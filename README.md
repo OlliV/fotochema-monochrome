@@ -86,6 +86,7 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 | `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and changing several pictures at once |
 | `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
 | `src/presets.zig`, `src/start.zig` | Saved presets, and what pictures without edits start with |
+| `src/tips.zig` | What the tooltips in the side panel say |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
@@ -126,11 +127,13 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 
 In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. *View › Reset Panel Layout* restores the original arrangement.
 
+Rest the pointer on a control or a section’s name in the side panel to read what it does.
+
 On sliders, drag anywhere on the row, hold Shift for fine control, and double-click to reset.
 
 ## Adding a setting
 
-Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls.
+Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls.
 
 ## Checking the interface without a window
 
@@ -138,7 +141,7 @@ Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `frame:0` (find the exposed frame and print it), `axis:1` (keep it in sight), `info:lens=Planar` (fill in metadata), `infoshot:out.png` (its window), `infodone:ok` or `infodone:cancel`, `open`, `openflat:light.3FR` (use it as the flat field), `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder[,preset]`, `exportsave:format,resize,size,name` (save an export preset), `exportshot:out.png[,preset]` (the export options), `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`, or the name of an export preset; after it metadata bits, resize, size, sharpening and strength as numbers). Edits are only saved when `save:` is given.
+Steps: `wait:ms` (rest, such as for a tooltip), `tips:1` (print controls without one), `frame:0` (find the exposed frame and print it), `axis:1` (keep it in sight), `info:lens=Planar` (fill in metadata), `infoshot:out.png` (its window), `infodone:ok` or `infodone:cancel`, `open`, `openflat:light.3FR` (use it as the flat field), `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder[,preset]`, `exportsave:format,resize,size,name` (save an export preset), `exportshot:out.png[,preset]` (the export options), `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`, or the name of an export preset; after it metadata bits, resize, size, sharpening and strength as numbers). Edits are only saved when `save:` is given.
 
 ## Licence
 

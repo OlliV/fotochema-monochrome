@@ -179,6 +179,10 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "panels")) { // panels:source,-film,… or nothing to print it
             var buf: [256]u8 = undefined;
             if (arg.len > 0) app.panels = .parse(arg) else std.debug.print("{s}\n", .{app.panels.format(&buf)});
+        } else if (std.mem.eql(u8, verb, "wait")) { // wait:milliseconds, such as for a tooltip
+            try io.sleep(.fromMilliseconds(@intFromFloat(n[0])), .awake);
+        } else if (std.mem.eql(u8, verb, "tips")) { // tips:1 prints controls in the side panel without a tooltip
+            app.ui.check_tips = n[0] != 0;
         } else if (std.mem.eql(u8, verb, "save")) {
             app.save();
         } else if (std.mem.eql(u8, verb, "info")) { // info:lens=Planar as if typed into the metadata window
@@ -275,6 +279,7 @@ test {
     _ = @import("detail.zig");
     _ = @import("curve.zig");
     _ = @import("ui.zig");
+    _ = @import("tips.zig");
     _ = @import("sidecar.zig");
     _ = @import("panels.zig");
     _ = @import("bypass.zig");

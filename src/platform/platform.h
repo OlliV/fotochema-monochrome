@@ -67,6 +67,7 @@ bool fc_headless_render(const char *png_path, float width, float height, float s
 
 void fc_submit(const FcFrame *frame);  // only valid inside fc_app_render
 void fc_request_redraw(void);          // main thread
+void fc_request_redraw_in(double seconds);
 void fc_wake(void);                    // any thread; leads to fc_app_wake
 void fc_show_open_dialog(void);
 // Turning it off returns the window to how it was before.

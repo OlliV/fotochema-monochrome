@@ -63,6 +63,13 @@ pub const Input = struct {
     alt: bool = false,
 };
 
+/// What a tooltip says about the control of that name.
+pub const Tip = struct { name: []const u8, text: []const u8 };
+
+pub fn canDraw(cp: u21) bool {
+    return std.mem.findScalar(u32, &codepoints, cp) != null;
+}
+
 pub const Id = u64;
 pub fn id(name: []const u8) Id {
     return std.hash.Wyhash.hash(1, name);
@@ -82,6 +89,15 @@ pub const Ui = struct {
     active: Id = 0,
     cursor: c_int = c.FC_CURSOR_ARROW,
 
+    /// For the controls drawn next. Without any they get no tooltips.
+    tips: []const Tip = &.{},
+    /// The one for what is under the pointer.
+    tip: ?struct { at: Rect, text: []const u8 } = null,
+    /// The last place something was said about.
+    told: ?Rect = null,
+    /// Print the names of controls that have no tooltip.
+    check_tips: bool = false,
+
     pub fn deinit(u: *Ui) void {
         u.list.deinit(u.gpa);
     }
@@ -96,6 +112,9 @@ pub const Ui = struct {
         u.list.clearRetainingCapacity();
         u.in = in;
         u.cursor = c.FC_CURSOR_ARROW;
+        u.tips = &.{};
+        u.tip = null;
+        u.told = null;
     }
 
     pub fn end(u: *Ui) void {
@@ -118,6 +137,62 @@ pub const Ui = struct {
         if (!u.in.pressed or u.active != 0 or !u.hovering(r)) return false;
         u.active = who;
         return true;
+    }
+
+    // ---- tooltips
+
+    pub fn tell(u: *Ui, r: Rect, text_: []const u8) void {
+        u.told = r;
+        if (u.hovering(r)) u.tip = .{ .at = r, .text = text_ };
+    }
+
+    /// Widgets do this by themselves with the name they show. If that isn't the
+    /// one in the list, do it before.
+    pub fn explain(u: *Ui, r: Rect, name: []const u8) void {
+        if (u.tips.len == 0) return;
+        if (u.told) |t| if (std.meta.eql(t, r)) return;
+        for (u.tips) |t| if (std.mem.eql(u8, t.name, name)) return u.tell(r, t.text);
+        if (u.check_tips) std.debug.print("No tooltip: {s}\n", .{name});
+    }
+
+    const tip_width = 250;
+    const tip_line = 17;
+
+    /// The next line of `s` that is no wider than a tooltip.
+    fn nextLine(u: *const Ui, s: []const u8) []const u8 {
+        var fits: usize = 0;
+        var it = std.mem.tokenizeScalar(u8, s, ' ');
+        while (it.next()) |_| {
+            if (fits > 0 and u.textWidth(.body, s[0..it.index]) > tip_width) break;
+            fits = it.index;
+        }
+        return s[0..fits];
+    }
+
+    /// `right` is where it ends, and it stays between `top` and `bottom`.
+    pub fn tooltip(u: *Ui, s: []const u8, right: f32, y: f32, top: f32, bottom: f32) void {
+        var lines: f32 = 0;
+        var wide: f32 = 0;
+        var rest = s;
+        while (rest.len > 0) : (lines += 1) {
+            const l = u.nextLine(rest);
+            wide = @max(wide, u.textWidth(.body, l));
+            rest = std.mem.trimStart(u8, rest[l.len..], " ");
+        }
+        const h = lines * tip_line + 14;
+        const r = rect(@round(right - wide - 20), @round(@max(top, @min(y, bottom - h))), @ceil(wide) + 20, h);
+        u.box(rect(r.x0 - 1, r.y0 + 1, r.width() + 2, r.height() + 2), .{ 0, 0, 0, 0.35 }, 7);
+        u.box(r, grey(0.17), 6);
+        u.border(r, grey(0.32), 6, 1);
+        rest = s;
+        var row = rect(r.x0 + 10, r.y0 + 7, wide, tip_line);
+        while (rest.len > 0) {
+            const l = u.nextLine(rest);
+            u.label(row, l, .body, theme.text, .left);
+            row.y0 += tip_line;
+            row.y1 += tip_line;
+            rest = std.mem.trimStart(u8, rest[l.len..], " ");
+        }
     }
 
     // ---- primitives
@@ -222,6 +297,7 @@ pub const Ui = struct {
     pub const ButtonState = struct { on: bool = false, enabled: bool = true };
 
     pub fn button(u: *Ui, r: Rect, name: []const u8, state: ButtonState) bool {
+        u.explain(r, name);
         const who = id(name) ^ @as(u32, @bitCast(r.x0)) ^ (@as(u64, @as(u32, @bitCast(r.y0))) << 32);
         const over = state.enabled and u.hot(r, who);
         if (state.enabled) _ = u.grab(r, who);
@@ -239,6 +315,7 @@ pub const Ui = struct {
         var result: ?usize = null;
         for (names, 0..) |name, i| {
             const cell = inset(rect(r.x0 + w * @as(f32, @floatFromInt(i)), r.y0, w, r.height()), 2);
+            u.explain(cell, name);
             const who = id(name) ^ @as(u32, @bitCast(cell.y0));
             if (u.grab(cell, who)) result = i;
             const on = i == selected;
@@ -278,6 +355,7 @@ pub const Ui = struct {
 
     /// `salt` tells apart boxes with the same name.
     pub fn tick(u: *Ui, r: Rect, name: []const u8, state: Tick, font: Font, salt: u64) bool {
+        u.explain(r, name);
         const who = id(name) +% salt;
         const clicked = u.grab(r, who);
         const b = rect(r.x0, (r.y0 + r.y1) / 2 - 7, 14, 14);
@@ -312,6 +390,7 @@ pub const Ui = struct {
     /// Relative drag anywhere on the row, so grabbing never makes the value
     /// jump. Shift is fine control, double-click resets.
     pub fn slider(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider) bool {
+        u.explain(r, name);
         const who = id(name) +% s.salt;
         const before = v.*;
         const track: Rect = .{ .x0 = r.x0 + 84, .x1 = r.x1 - 54, .y0 = (r.y0 + r.y1) / 2 - 1.5, .y1 = (r.y0 + r.y1) / 2 + 1.5 };

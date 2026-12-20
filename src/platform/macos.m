@@ -458,6 +458,10 @@ void fc_end_text(void) {
 
 void fc_request_redraw(void) { view.dirty = YES; }
 
+void fc_request_redraw_in(double seconds) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ view.dirty = YES; });
+}
+
 void fc_wake(void) {
     if (!view) return; // headless runs poll instead
     dispatch_async(dispatch_get_main_queue(), ^{

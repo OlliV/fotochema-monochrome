@@ -1,0 +1,218 @@
+//! What the tooltips in the side panel say. A control is found by its name in
+//! the list for its section, so an entry here is all that a new one needs.
+const std = @import("std");
+const ui = @import("ui.zig");
+const Section = @import("settings.zig").Section;
+const Tip = ui.Tip;
+
+/// For the heading of a section.
+pub fn about(s: Section) []const u8 {
+    return switch (s) {
+        .source => "How the colour photosites of the camera become one black-and-white picture.",
+        .flat => "Evens out the light panel, the falloff of the lens and shadows of dust, by a picture of the light alone.",
+        .film => "Turns the negative into a positive, and says which film densities become black and white.",
+        .lens => "Corrects the lens the film was photographed with to make this scan.",
+        .original => "Corrects the lens of the camera that exposed the film. It is centred on the film rather than on the scan.",
+        .frame => "Which way round the picture is, and what part of it is used.",
+        .perspective => "Straightens lines that converge because a camera was tilted.",
+        .grade => "Brightness and contrast of the positive.",
+        .curve => "A tone curve of your own on top of everything in Grade.",
+        .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
+        .detail => "Sharpening and blur at the scale of the grain.",
+        .vignette => "Lightens or darkens the edges of the scan by hand.",
+        .heal => "Replaces dust and scratches with film from nearby. The scan itself is not touched.",
+        .masks => "Up to eight parts of the picture, each with a grade of its own on top of the main one.",
+        .info => "",
+    };
+}
+
+pub const eye = "Click to see the picture without this, or hold for a moment. Exports still use it.";
+
+/// Above the sections.
+pub const top = [_]Tip{
+    .{ .name = "Histogram", .text = "How much of the picture has each tone, black on the left and white on the right. A red dot in a corner means that more than 0.1% is pure black or white." },
+    .{ .name = "Waveform", .text = "The tones found at each place across the picture, from left to right. 0 is black, 100 is white." },
+    .{ .name = "Version", .text = "Switch between versions of this picture, or start a new one. Each has its own edits and undo history." },
+    .{ .name = "Presets ▾", .text = "Apply saved settings, or save the current ones under a name." },
+    .{ .name = "Metadata…", .text = "Camera, lens, film, date, place and caption, for exported files (Cmd Shift I)." },
+};
+
+const ratio = "Crop to this shape. Click again to turn it the other way round.";
+const done = "Finish and put the tool away (Enter).";
+
+pub fn of(s: Section) []const Tip {
+    return switch (s) {
+        .source => &.{
+            .{ .name = "Every photosite", .text = "Uses each photosite as it is, for full resolution without demosaicing. Best for ordinary silver film, which has no colour." },
+            .{ .name = "Channel mix", .text = "Demosaics the picture and mixes it from red, green and blue. For stained or tinted film." },
+            .{ .name = "Pick neutral", .text = "Click a part of the film that ought to be grey to set the white balance." },
+            .{ .name = "Measured", .text = "White balance measured from the whole scan." },
+            .{ .name = "As shot", .text = "White balance the camera has written into the file." },
+            .{ .name = "WB red", .text = "Strength of red relative to green, before mixing." },
+            .{ .name = "WB blue", .text = "Strength of blue relative to green, before mixing." },
+            .{ .name = "Red mix", .text = "How much red counts. Only the proportion to green and blue matters." },
+            .{ .name = "Green mix", .text = "How much green counts. Only the proportion to red and blue matters. It usually has the least noise." },
+            .{ .name = "Blue mix", .text = "How much blue counts. Only the proportion to red and green matters. Yellow or brown stain shows up most here." },
+        },
+        .flat => &.{
+            .{ .name = "Even out the light", .text = "Corrects the scan by a picture of the empty film holder. Replaces the vignetting part of the lens profile." },
+            .{ .name = "Picture", .text = "Choose a picture of the empty film holder, taken with the same lens, aperture, focus and distance as the scan. Bright, but not overexposed." },
+            .{ .name = "Remove shadows of dust", .text = "Also removes dust on the sensor or light panel that was there in both pictures. Turn it off if it leaves bright marks where the dust has moved." },
+        },
+        .film => &.{
+            .{ .name = "Negative", .text = "Inverts the scan (I)." },
+            .{ .name = "Positive", .text = "For slides and other film that is positive already (I)." },
+            .{ .name = "Auto", .text = "Measures the levels from the film inside the crop (Cmd U)." },
+            .{ .name = "Pick base", .text = "Click clear film, such as the border of a frame, to make it black (B)." },
+            .{ .name = "Pick white", .text = "Click what should be white (B)." },
+            .{ .name = "Pick highlight", .text = "Click the densest part of the negative, which should be white (W)." },
+            .{ .name = "Film base", .text = "Density of the clear film, which becomes black. Higher makes the picture darker." },
+            .{ .name = "White point", .text = "Density that becomes white. Higher makes the picture brighter." },
+            .{ .name = "Range", .text = "How much denser than the base the film is where it becomes white. A smaller range gives more contrast." },
+        },
+        .lens => &.{
+            .{ .name = "Use a lens profile", .text = "Corrects distortion, vignetting and colour fringes with an Adobe lens profile." },
+            .{ .name = "Profile", .text = "Choose the profile. The lens named in the file comes first, if there is a profile for it." },
+            .{ .name = "Distortion", .text = "How much of the distortion in the profile to correct. 100% is as measured." },
+            .{ .name = "Vignetting", .text = "How much of the light falloff in the profile to correct. 100% is as measured." },
+            .{ .name = "Focused at", .text = "Distance the lens was focused at. It starts at the closest the profile knows, as negatives are copied close up." },
+            .{ .name = "Align red and blue photosites", .text = "Corrects lateral colour fringes, which blur the corners in black and white." },
+        },
+        .original => &.{
+            .{ .name = "Correct the lens that exposed the film", .text = "Finds the exposed frame and corrects the lens around its centre, with a profile or by hand." },
+            .{ .name = "Profile", .text = "Choose a profile for the lens of the film camera. Without one, use Distortion and Vignetting below." },
+            .{ .name = "Film", .text = "Format of the film. It says how much of the picture of the lens was used, and is guessed from the shape of the frame." },
+            .{ .name = "Find Frame", .text = "Looks for the edges of the exposed frame again." },
+            .{ .name = "Profile shape", .text = "How much of the distortion in the profile to correct. 100% is as measured." },
+            .{ .name = "Profile light", .text = "How much of the light falloff in the profile to correct. 100% is as measured." },
+            .{ .name = "Focused at", .text = "Distance the lens was focused at when the film was exposed." },
+            .{ .name = "Distortion", .text = "Bends straight lines that came out curved, by hand. Adds to the profile." },
+            .{ .name = "Vignetting", .text = "Makes up for dark corners of the lens, in stops of light in the camera. Adds to the profile." },
+            .{ .name = "Centre X", .text = "Moves the centre of the lens sideways, for a shifted lens or a frame that is partly covered. A cross shows where it is." },
+            .{ .name = "Centre Y", .text = "Moves the centre of the lens up or down, for a shifted lens or a frame that is partly covered. A cross shows where it is." },
+        },
+        .frame => &.{
+            .{ .name = "Emulsion side faces the camera", .text = "Mirrors the picture, as the film was copied from its dull side. Turn it off if text reads backwards." },
+            .{ .name = "Flip H", .text = "Swaps left and right (Cmd Shift H)." },
+            .{ .name = "Flip V", .text = "Swaps top and bottom (Cmd Shift V)." },
+            .{ .name = "↺ 90°", .text = "Turns the picture to the left (Cmd [)." },
+            .{ .name = "↻ 90°", .text = "Turns the picture to the right (Cmd ])." },
+            .{ .name = "Crop", .text = "Drag the edges or corners to crop (C)." },
+            .{ .name = "Done", .text = done },
+            .{ .name = "Crop to film", .text = "Straightens the picture by the film holder, finds the film in it and trims it to the nearest usual shape." },
+            .{ .name = "Reset", .text = "Back to the whole scan, not straightened." },
+            .{ .name = "Free", .text = "Crop to any shape." },
+            .{ .name = "1:1", .text = "Crop to a square." },
+            .{ .name = "4:5", .text = ratio },
+            .{ .name = "6:7", .text = ratio },
+            .{ .name = "3:4", .text = ratio },
+            .{ .name = "5:7", .text = ratio },
+            .{ .name = "2:3", .text = ratio },
+            .{ .name = "Straighten", .text = "Turns the picture a little, for a horizon that isn’t level. The crop gets smaller to leave no empty corners." },
+        },
+        .perspective => &.{
+            .{ .name = "Auto", .text = "Straightens uprights by the lines in the picture, but not all the way, which tends to look more natural." },
+            .{ .name = "Level", .text = "Only turns the picture until it is level." },
+            .{ .name = "Vertical", .text = "Makes upright lines parallel." },
+            .{ .name = "Full", .text = "Makes both upright and level lines parallel." },
+            .{ .name = "Guided", .text = "Draw along two to four lines that ought to be upright or level. Delete removes the last one." },
+            .{ .name = "Done", .text = done },
+            .{ .name = "Reset", .text = "Removes the perspective correction." },
+            .{ .name = "Vertical tilt", .text = "As if the camera had been pointed further up or down. For uprights that lean together or apart." },
+            .{ .name = "Horizontal", .text = "As if the camera had been pointed further left or right. For level lines that converge to one side." },
+            .{ .name = "Rotate", .text = "Turns the picture together with the correction." },
+            .{ .name = "Aspect", .text = "Makes the picture wider or narrower, if proportions look wrong after a strong correction." },
+        },
+        .grade => &.{
+            .{ .name = "Reset", .text = "Sets everything in Grade back (Cmd Shift R). Film base, range and point curve stay." },
+            .{ .name = "Exposure", .text = "Makes the whole picture brighter or darker, in stops." },
+            .{ .name = "Contrast", .text = "Pushes tones away from the pivot, or pulls them towards it." },
+            .{ .name = "Pivot", .text = "The tone that Contrast leaves as it is. Lower keeps the shadows in place, higher the highlights." },
+            .{ .name = "Lift", .text = "Raises or lowers black. White stays where it is." },
+            .{ .name = "Gamma", .text = "Makes middle tones brighter or darker. Black and white stay where they are." },
+            .{ .name = "Gain", .text = "Raises or lowers white. Black stays where it is." },
+            .{ .name = "Shadows", .text = "Opens up or deepens the dark parts only." },
+            .{ .name = "Highlights", .text = "Brightens the light parts only, or brings them down." },
+            .{ .name = "Toe", .text = "How gently the darkest tones run into black. 0 cuts them off." },
+            .{ .name = "Shoulder", .text = "How gently the lightest tones run into white. 0 cuts them off." },
+        },
+        .curve => &.{
+            .{ .name = "Graph", .text = "Click to add a point and drag it. Double-click it, or drag it out, to remove it. The scale is in zones from black (0) to white (X), with middle grey at V." },
+            .{ .name = "Reset", .text = "Removes all points." },
+        },
+        .presence => &.{
+            .{ .name = "Texture", .text = "Brings out or softens fine structure, such as skin, fabric or bark." },
+            .{ .name = "Clarity", .text = "Strengthens or softens contrast between larger parts of the picture. Too much leaves halos." },
+            .{ .name = "Dehaze", .text = "Removes a veil of haze or flare, or adds one." },
+        },
+        .detail => &.{
+            .{ .name = "Sharpening", .text = "Makes contours crisper. Judge it at 1:1. Exports have a sharpening of their own for screen or paper." },
+            .{ .name = "Radius", .text = "How wide the sharpening reaches around a contour. Small for a sharp scan, larger for a soft one." },
+            .{ .name = "Masking", .text = "Keeps sharpening to contours, so that even areas such as sky don’t get more grain." },
+            .{ .name = "Blur", .text = "Softens the picture." },
+            .{ .name = "Blur radius", .text = "How far the blur spreads." },
+            .{ .name = "Keep edges", .text = "Leaves contours out of the blur, so that it mostly smooths grain." },
+        },
+        .vignette => &.{
+            .{ .name = "Edges", .text = "Lightens or darkens towards the corners, in stops. It is centred on the scan, not the crop." },
+            .{ .name = "Midpoint", .text = "How far from the middle the effect begins." },
+        },
+        .heal => &.{
+            .{ .name = "Heal", .text = "Click a speck, or paint along a hair or scratch (H)." },
+            .{ .name = "Done", .text = done },
+            .{ .name = "Show repairs", .text = "Shows outlines, to select and change repairs (O). Without them a click always makes a new one." },
+            .{ .name = "Size", .text = "Width of the repair, in pixels of the scan. A little wider than the speck is best." },
+            .{ .name = "Other film", .text = "Tries another place to copy from for the selected repair (N)." },
+            .{ .name = "Remove", .text = "Removes the selected repair (Delete)." },
+            .{ .name = "Remove all", .text = "Removes every repair in this picture." },
+        },
+        .masks => &.{
+            .{ .name = "+ Gradient", .text = "Drag across the picture, from where the effect is full to where it ends (M)." },
+            .{ .name = "+ Radial", .text = "Drag from the middle of an oval outwards (Shift M)." },
+            .{ .name = "+ Brush", .text = "Paint a mask by hand (K)." },
+            .{ .name = "Mask", .text = "Click to select this mask, and again to put its tools away. Double-click to rename it." },
+            .{ .name = "Remove mask", .text = "Removes this mask (Delete)." },
+            .{ .name = "Shape", .text = "Move, resize and turn the mask by its handles." },
+            .{ .name = "Paint", .text = "Paint to add to the mask. Hold Option to erase." },
+            .{ .name = "Erase", .text = "Paint to take away from the mask. Hold Option to add." },
+            .{ .name = "Feather", .text = "How gradually the effect ends towards the edge of the oval." },
+            .{ .name = "Brush size", .text = "Width of the brush, in pixels of the scan ([ and ])." },
+            .{ .name = "Soft edge", .text = "How gradually a stroke ends at its sides." },
+            .{ .name = "Opacity", .text = "Strength of a stroke." },
+            .{ .name = "Invert", .text = "Swaps what is inside and outside the mask." },
+            .{ .name = "Show in red", .text = "Shows what the mask covers (O)." },
+            .{ .name = "Reset grade", .text = "Sets the sliders of this mask back. Its shape stays." },
+            .{ .name = "Exposure", .text = "Burns or dodges inside the mask, in stops." },
+            .{ .name = "Contrast", .text = "Adds to or takes from the main contrast inside the mask." },
+            .{ .name = "Lift", .text = "Raises or lowers black inside the mask." },
+            .{ .name = "Gamma", .text = "Makes middle tones inside the mask brighter or darker." },
+            .{ .name = "Gain", .text = "Raises or lowers white inside the mask." },
+            .{ .name = "Shadows", .text = "Opens up or deepens the dark parts inside the mask." },
+            .{ .name = "Highlights", .text = "Brightens the light parts inside the mask, or brings them down." },
+            .{ .name = "Texture", .text = "Adds to or takes from the main texture inside the mask." },
+            .{ .name = "Clarity", .text = "Adds to or takes from the main clarity inside the mask." },
+            .{ .name = "Dehaze", .text = "Removes or adds haze inside the mask." },
+            .{ .name = "Sharpness", .text = "Adds to or takes from the main sharpening inside the mask." },
+            .{ .name = "Blur", .text = "Adds to or takes from the main blur inside the mask." },
+        },
+        .info => &.{},
+    };
+}
+
+test "tips are short, can be drawn and are found by one name" {
+    for (std.enums.values(Section)) |s| {
+        for (of(s), 0..) |t, i| {
+            try check(t.text);
+            for (of(s)[0..i]) |other| try std.testing.expect(!std.mem.eql(u8, t.name, other.name));
+        }
+        if (s != .info) try check(about(s));
+    }
+    for (top) |t| try check(t.text);
+    try check(eye);
+}
+
+fn check(text: []const u8) !void {
+    try std.testing.expect(text.len > 10 and text.len < 200 and text[text.len - 1] == '.');
+    var it = (try std.unicode.Utf8View.init(text)).iterator();
+    while (it.nextCodepoint()) |cp| try std.testing.expect(ui.canDraw(cp));
+}

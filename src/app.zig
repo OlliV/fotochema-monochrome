@@ -28,6 +28,7 @@ const metadata = @import("metadata.zig");
 const Metadata = metadata.Metadata;
 const Recent = @import("recent.zig").Recent;
 const flat = @import("flat.zig");
+const tips = @import("tips.zig");
 const FlatJob = @import("flat_file.zig").Job;
 const natural = @import("natural.zig");
 const Section = settings.Section;
@@ -213,6 +214,9 @@ pub const App = struct {
     hidden_masks: bypass.MaskSet = .empty,
     /// The eye being pressed.
     held_eye: ?struct { of: Eye, was_hidden: bool, since: i64 } = null,
+    /// The tooltip: where the pointer is, since when, and whether a click there
+    /// or the like has sent it away.
+    tip: struct { at: ?Rect = null, since: i64 = 0, shown: bool = false, gone: bool = false, hidden_at: i64 = 0 } = .{},
     /// The edit as of the last redraw, to notice which tool is used.
     seen_edit: ?Edit = null,
 
@@ -1289,6 +1293,7 @@ pub const App = struct {
         const wide = r.width() > 240; // the loupe has no room for more
         const three = Column.cells(r, 3);
         const cells = if (wide) three[0..2].* else Column.cells(r, 2);
+        a.ui.explain(cells[0], "Version");
         if (a.ui.button(cells[0], version, .{})) a.showVersionMenu(cells[0]);
         if (a.ui.button(cells[1], "Presets ▾", .{})) a.showPresetMenu(cells[1]);
         if (wide and a.ui.button(three[2], "Metadata…", .{})) a.command(c.FC_CMD_INFO);
@@ -2253,6 +2258,7 @@ pub const App = struct {
                 a.answerForm(yes);
             }
         }
+        a.showTip();
         u.end();
         if (action) |what| switch (what) {
             .open => |path| a.open(path),
@@ -2264,6 +2270,30 @@ pub const App = struct {
             .choose_folder => a.chooseFolder(),
             .folder_menu => |at| a.showFolderMenu(at),
         };
+    }
+
+    /// Say what is under the pointer once it has rested there, or at once if
+    /// another tooltip was there just now.
+    fn showTip(a: *App) void {
+        const u = &a.ui;
+        const t = &a.tip;
+        const now = a.milliseconds();
+        const delay = 700;
+        defer t.shown = t.at != null and !t.gone and now - t.since >= delay;
+        const tip = u.tip orelse {
+            if (t.shown) t.hidden_at = now;
+            t.at = null;
+            return;
+        };
+        if (t.at == null or !std.meta.eql(t.at.?, tip.at)) {
+            const at_once = t.shown or now - t.hidden_at < 300;
+            t.* = .{ .at = tip.at, .since = if (at_once) now - delay else now };
+            if (!at_once) c.fc_request_redraw_in((delay + 20.0) / 1000.0);
+        }
+        if (u.down or u.in.scroll.y != 0) t.gone = true;
+        if (t.gone or now - t.since < delay) return;
+        // Beside the panel, where it hides none of the controls.
+        u.tooltip(tip.text, a.size.x - inspector_w - 8, tip.at.y0 - 4, toolbar_h + 8, a.size.y - 36);
     }
 
     /// What can't wait until the status bar is back.
@@ -3272,8 +3302,10 @@ pub const App = struct {
             const row = col.row(24);
             const chosen = a.mask == i;
             const who = ui_mod.id("mask") +% i;
+            u.explain(row, "Mask");
             if (chosen) {
                 const close = rect(row.x1 - 48, row.y0, 24, 24);
+                u.explain(close, "Remove mask");
                 if (u.grab(close, ui_mod.id("remove mask"))) remove = true;
             }
             const eye = rect(row.x1 - 24, row.y0, 24, 24);
@@ -3390,9 +3422,15 @@ pub const App = struct {
         u.box(rect(x, 0, 1, a.size.y), theme.line, 0);
 
         var top: Column = .{ .x = x + 14, .w = inspector_w - 28, .y = toolbar_h + 12 };
-        a.drawHistogram(top.row(84));
+        u.tips = &tips.top;
+        defer u.tips = &.{};
+        const histogram = top.row(84);
+        u.explain(histogram, "Histogram");
+        a.drawHistogram(histogram);
         top.y += 8;
-        a.drawWaveform(top.row(124));
+        const waveform = top.row(124);
+        u.explain(waveform, "Waveform");
+        a.drawWaveform(waveform);
         top.y += 12;
         u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
 
@@ -3411,6 +3449,7 @@ pub const App = struct {
         var gaps: [panels.count + 1]f32 = undefined;
         for (a.panels.order, gaps[0..panels.count]) |s, *gap| {
             gap.* = col.y;
+            u.tips = tips.of(s);
             const open_before = !a.panels.collapsed.contains(s);
             a.heading(&col, s, d);
             if (open_before) {
@@ -3464,6 +3503,7 @@ pub const App = struct {
             if (u.button(reset, "Reset", .{})) d.edit.tone.resetGrade();
             handle.x1 = reset.x0 - 6;
         }
+        u.tell(handle, tips.about(s));
         const who = ui_mod.id("section") +% @as(u64, @backingInt(s));
         if (u.grab(handle, who)) {
             a.held_section = s;
@@ -3506,6 +3546,7 @@ pub const App = struct {
             .section => |s| ui_mod.id("eye") +% @as(u64, @backingInt(s)),
             .mask => |i| ui_mod.id("mask eye") +% i,
         };
+        u.tell(r, tips.eye);
         if (u.grab(r, who)) {
             const was = a.isHidden(eye);
             a.setHidden(eye, !was);
@@ -3617,6 +3658,7 @@ pub const App = struct {
         var short: [256]u8 = undefined;
         var buf: [264]u8 = undefined;
         const title = std.fmt.bufPrint(&buf, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾";
+        u.explain(chooser, "Picture");
         if (u.button(chooser, title, .{ .enabled = a.measuring == null })) a.showFlatMenu(d, chooser);
         col.y += 2;
         if (!s.enabled) return;
@@ -3656,6 +3698,7 @@ pub const App = struct {
         var short: [256]u8 = undefined;
         var title: [264]u8 = undefined;
         const button_text = std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾";
+        u.explain(chooser, "Profile");
         if (u.button(chooser, button_text, .{ .enabled = a.library != null })) a.showLensMenu(.scan, chooser);
         col.y += 2;
         const info = &d.source.info;
@@ -3704,10 +3747,12 @@ pub const App = struct {
         var short: [256]u8 = undefined;
         var title: [264]u8 = undefined;
         const name = if (o.path.len > 0) o.name.slice() else "No profile";
+        u.explain(chooser, "Profile");
         if (u.button(chooser, std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾", .{ .enabled = a.library != null })) a.showLensMenu(.original, chooser);
         col.y += 6;
         const pair = Column.cells(col.row(24), 2);
         const format = std.fmt.bufPrint(&title, "Film: {s} ▾", .{o.actualFormat().title()}) catch "Film ▾";
+        u.explain(pair[0], "Film");
         if (u.button(pair[0], format, .{})) a.showFormatMenu(pair[0]);
         if (u.button(pair[1], "Find Frame", .{})) d.settleOriginal(a.io, &d.edit, true);
         col.y += 2;
@@ -3866,7 +3911,9 @@ pub const App = struct {
         const top = col.y;
         const degrees: Ui.Slider = .{ .min = -geo.Perspective.most, .max = geo.Perspective.most, .default = 0, .decimals = 1, .signed = true, .unit = "°" };
         var p = d.edit.geometry.perspective;
-        var moved = u.slider(col.row(24), "Vertical", &p.vertical, degrees);
+        const tilt = col.row(24);
+        u.explain(tilt, "Vertical tilt"); // there is a button of that name
+        var moved = u.slider(tilt, "Vertical", &p.vertical, degrees);
         moved = u.slider(col.row(24), "Horizontal", &p.horizontal, degrees) or moved;
         moved = u.slider(col.row(24), "Rotate", &p.rotate, .{ .min = -15, .max = 15, .default = 0, .signed = true, .unit = "°" }) or moved;
         moved = u.slider(col.row(24), "Aspect", &p.aspect, .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true }) or moved;
@@ -3912,7 +3959,9 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Masking", &v.masking, .{ .min = 0, .max = 1, .default = usual.masking, .scale = 100, .decimals = 0 });
         col.y += 6;
         _ = u.slider(col.row(24), "Blur", &v.blur, pct);
-        _ = u.slider(col.row(24), "Radius", &v.blur_radius, .{ .min = 0.5, .max = 60, .default = usual.blur_radius, .decimals = 1, .unit = " px", .salt = 2 });
+        const spread = col.row(24);
+        u.explain(spread, "Blur radius");
+        _ = u.slider(spread, "Radius", &v.blur_radius, .{ .min = 0.5, .max = 60, .default = usual.blur_radius, .decimals = 1, .unit = " px", .salt = 2 });
         _ = u.slider(col.row(24), "Keep edges", &v.keep_edges, pct);
     }
 
@@ -3922,6 +3971,7 @@ pub const App = struct {
         const u = &a.ui;
         const k = &d.edit.tone.curve;
         const r = col.row(210);
+        u.explain(r, "Graph");
         u.box(r, theme.well, 4);
         const p: Rect = .{ .x0 = r.x0 + 12, .y0 = r.y0 + 12, .x1 = r.x1 - 12, .y1 = r.y1 - 20 };
         const on = struct {
