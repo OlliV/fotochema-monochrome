@@ -107,6 +107,8 @@ uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height
 
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 // Tables of the same size one after the other: the picture, then each mask.
+// Send part of the picture again. `pixels` is all of it.
+void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 void fc_upload_curve(const float *values, size_t count);
 enum { FC_MASKS = 8 };
 // How much mask `index` covers, all of one size.
@@ -160,6 +162,7 @@ enum {
     FC_CMD_TRASH, FC_CMD_TRASH_EDITS,
     FC_CMD_CONFIRMED,  // the answer to fc_confirm
     FC_CMD_MASK_LINEAR, FC_CMD_MASK_RADIAL, FC_CMD_MASK_BRUSH, FC_CMD_MASK_OVERLAY,
+    FC_CMD_HEAL,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

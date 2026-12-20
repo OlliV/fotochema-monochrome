@@ -121,6 +121,17 @@ bool fc_upload_image(const void *pixels, uint32_t w, uint32_t h) {
     return true;
 }
 
+void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (!imageTexture) return;
+    const size_t stride = imageTexture.width * 2;
+    [imageTexture replaceRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0 withBytes:(const char *)pixels + y * stride + x * 2 bytesPerRow:stride];
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    [blit generateMipmapsForTexture:imageTexture];
+    [blit endEncoding];
+    [commands commit];
+}
+
 void fc_upload_curve(const float *values, size_t count) {
     curveBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
@@ -951,6 +962,7 @@ static void buildMenus(void) {
     addCommand(image, @"Auto Levels", FC_CMD_AUTO, @"u", cmd);
     addCommand(image, @"Reset Grade", FC_CMD_RESET_GRADE, @"r", cmd | shift);
     [image addItem:NSMenuItem.separatorItem];
+    addCommand(image, @"Heal Dust and Scratches  (key H)", FC_CMD_HEAL, @"", 0);
     addCommand(image, @"New Gradient Mask  (key M)", FC_CMD_MASK_LINEAR, @"", 0);
     addCommand(image, @"New Radial Mask  (Shift M)", FC_CMD_MASK_RADIAL, @"", 0);
     addCommand(image, @"New Brush Mask  (key K)", FC_CMD_MASK_BRUSH, @"", 0);

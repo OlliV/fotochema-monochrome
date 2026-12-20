@@ -17,6 +17,7 @@ const panels = @import("panels.zig");
 const lens_default = @import("lens/default.zig");
 const bypass = @import("bypass.zig");
 const masks = @import("masks.zig");
+const heal = @import("heal.zig");
 const Section = panels.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
@@ -45,7 +46,7 @@ pub const Page = enum { grid, loupe, edit };
 /// What is waiting for an answer.
 const Pending = struct { paths: [][:0]u8 = &.{}, whole: bool = false };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, heal };
 
 const MaskKind = std.meta.Tag(masks.Shape);
 
@@ -71,6 +72,10 @@ const Brush = struct {
 
 /// What the tone curves on the GPU were made from.
 const ShownTone = struct { tone: tone.Params, count: usize = 0, grades: [masks.max]masks.Grade = @splat(.{}) };
+
+const heal_usual = 4.6;
+const heal_min = 1.6;
+const heal_max = 8;
 
 const Handle = packed struct(u4) { left: bool = false, right: bool = false, top: bool = false, bottom: bool = false };
 
@@ -124,9 +129,20 @@ pub const App = struct {
     renaming: ?usize = null,
     /// Whether its text field was drawn this time.
     renaming_shown: bool = false,
-    /// Bring the Masks section into view.
-    reveal_masks: bool = false,
+    /// Bring this section into view.
+    reveal_section: ?Section = null,
     brush: Brush = .{},
+    /// Radius of the healing brush in source pixels, as a power of two.
+    heal_size: f32 = heal_usual,
+    /// The selected repair, if there are that many.
+    healed: ?usize = null,
+    /// Outline every repair while healing.
+    heal_outlines: bool = true,
+    heal_drag: enum { none, paint, source } = .none,
+    heal_start: [2]i32 = .{ 0, 0 },
+    /// Sources the selected repair has had.
+    heal_tried: [32][2]i32 = undefined,
+    heal_tries: usize = 0,
     /// Points of the stroke being painted, while it is.
     stroke: std.ArrayList([2]i32) = .empty,
     painting: bool = false,
@@ -858,10 +874,16 @@ pub const App = struct {
             'w' => a.setTool(.pick_white),
             'm' => a.newMask(if (shift) .radial else .linear),
             'k' => a.newMask(.brush),
-            'o' => a.mask_red = !a.mask_red,
+            'n' => if (a.tool == .heal) a.healAgain(),
+            'h' => a.command(c.FC_CMD_HEAL),
+            'o' => if (a.tool == .heal) {
+                a.heal_outlines = !a.heal_outlines;
+            } else {
+                a.mask_red = !a.mask_red;
+            },
             '[', ',' => a.resizeBrush(-0.25),
             ']', '.' => a.resizeBrush(0.25),
-            c.FC_KEY_DELETE => if (a.tool == .mask) a.removeMask(),
+            c.FC_KEY_DELETE => if (a.tool == .mask) a.removeMask() else if (a.tool == .heal) a.removeHeal(),
             c.FC_KEY_LEFT => a.step(-1),
             c.FC_KEY_RIGHT => a.step(1),
             c.FC_KEY_UP => a.step(-browser.columns),
@@ -1001,8 +1023,14 @@ pub const App = struct {
         const d = a.doc orelse return;
         const g = &d.edit.geometry;
         switch (cmd) {
-            c.FC_CMD_UNDO => d.undo(),
-            c.FC_CMD_REDO => d.redo(),
+            c.FC_CMD_UNDO => {
+                d.undo();
+                a.selectHeal(null);
+            },
+            c.FC_CMD_REDO => {
+                d.redo();
+                a.selectHeal(null);
+            },
             c.FC_CMD_FULLSCREEN => a.setSolo(!a.solo),
             c.FC_CMD_FIT => a.fit = true,
             c.FC_CMD_ACTUAL => a.zoomTo(1, a.viewer().center()),
@@ -1010,6 +1038,7 @@ pub const App = struct {
             c.FC_CMD_ZOOM_OUT => a.zoomTo(a.zoom / 1.5, a.viewer().center()),
             c.FC_CMD_CROP => a.setTool(if (a.tool == .crop) .view else .crop),
             c.FC_CMD_INVERT => a.setInvert(!d.edit.tone.invert),
+            c.FC_CMD_HEAL => a.setTool(if (a.tool == .heal) .view else .heal),
             c.FC_CMD_MASK_LINEAR => a.newMask(.linear),
             c.FC_CMD_MASK_RADIAL => a.newMask(.radial),
             c.FC_CMD_MASK_BRUSH => a.newMask(.brush),
@@ -1042,7 +1071,13 @@ pub const App = struct {
             .pick_base, .pick_white => a.hide(.film, false),
             .pick_wb => a.hide(.source, false),
             .mask => a.hide(.masks, false),
+            .heal => {
+                a.hide(.heal, false);
+                a.reveal(.heal);
+            },
         }
+        a.selectHeal(null);
+        a.heal_drag = .none;
         a.tool = tool;
     }
 
@@ -1173,10 +1208,15 @@ pub const App = struct {
         // the light.
         var light = look;
         light.tone.invert = d.edit.tone.invert;
+        if (a.compare) light.heal = heal.none;
         const rendered = light.rendered();
         if (a.shown_source == null or !std.meta.eql(a.shown_source.?, rendered) or !std.meta.eql(d.rendered, rendered)) {
             d.renderAs(rendered);
-            if (!c.fc_upload_image(d.pixels.ptr, d.source.info.width, d.source.info.height)) return;
+            const part = d.takeChanged();
+            const whole = part.width() == d.source.info.width and part.height() == d.source.info.height;
+            if (a.shown_source == null or whole) {
+                if (!c.fc_upload_image(d.pixels.ptr, d.source.info.width, d.source.info.height)) return;
+            } else if (!part.isEmpty()) c.fc_update_image(d.pixels.ptr, @intCast(part.x0), @intCast(part.y0), @intCast(part.width()), @intCast(part.height()));
             a.shown_source = rendered;
             stale = true;
         }
@@ -1442,6 +1482,7 @@ pub const App = struct {
             .pick_white => "Click the densest highlight",
             .pick_wb => "Click something that should be neutral",
             .mask => a.maskHint(),
+            .heal => if (a.selectedHeal() == null) "Click a speck or paint along a hair · , and . change the size · click a repair to select it · Enter when done" else "Drag the dashed outline to copy from elsewhere · N for other film · Delete removes the repair",
         };
         u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, hint, .body, theme.dim, .left);
 
@@ -1489,7 +1530,7 @@ pub const App = struct {
         } else if (picking) {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
-        } else if (a.tool == .mask) a.maskPane(v, who) else a.cropOverlay(who);
+        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else a.cropOverlay(who);
     }
 
     fn pan(a: *App, by: Vec) void {
@@ -1638,6 +1679,185 @@ pub const App = struct {
         g.dragCrop(want);
     }
 
+    // ---- healing ---------------------------------------------------------------
+
+    fn healRadius(a: *const App) f32 {
+        return @exp2(a.heal_size);
+    }
+
+    fn selectedHeal(a: *const App) ?usize {
+        const i = a.healed orelse return null;
+        const d = a.doc orelse return null;
+        return if (i < d.edit.heal.len) i else null;
+    }
+
+    fn selectHeal(a: *App, i: ?usize) void {
+        a.healed = i;
+        a.heal_tries = 0;
+    }
+
+    fn removeHeal(a: *App) void {
+        const i = a.selectedHeal() orelse return;
+        a.doc.?.removeHeal(i) catch return a.notify("Not enough memory", .{});
+        a.selectHeal(null);
+    }
+
+    /// Repair the selected place with other film than so far.
+    fn healAgain(a: *App) void {
+        const i = a.selectedHeal() orelse return;
+        const d = a.doc.?;
+        if (a.heal_tries == a.heal_tried.len) a.heal_tries = 0;
+        a.heal_tried[a.heal_tries] = d.edit.heal[i].from;
+        a.heal_tries += 1;
+        const found = d.otherSource(i, a.heal_tried[0..a.heal_tries]) catch null;
+        // Out of ideas: start over with the best one.
+        if (found == null) a.heal_tries = 0;
+        const from = found orelse (d.otherSource(i, &.{}) catch null) orelse return;
+        d.setHealSource(i, from) catch a.notify("Not enough memory", .{});
+    }
+
+    /// The repair at a position in the scan. The last one made is on top.
+    fn healAt(a: *const App, p: Vec) ?usize {
+        const list = a.doc.?.edit.heal;
+        var i = list.len;
+        while (i > 0) {
+            i -= 1;
+            if (list[i].distance(p, false) <= a.healReach(list[i])) return i;
+        }
+        return null;
+    }
+
+    /// Small repairs are drawn larger, so that they can be found and clicked.
+    fn healReach(a: *const App, s: heal.Spot) f32 {
+        return @max(s.radius, 4 * a.scale / a.zoom);
+    }
+
+    fn healPane(a: *App, v: Rect, who: ui_mod.Id) void {
+        const u = &a.ui;
+        const d = a.doc.?;
+        const over = u.hot(v, who);
+        const at = a.sourceAt(u.mouse);
+        const on_source = if (a.selectedHeal()) |i| d.edit.heal[i].distance(at, true) <= a.healReach(d.edit.heal[i]) else false;
+        const on_spot = a.heal_outlines and a.healAt(at) != null;
+        if (over) u.cursor = if (a.heal_drag == .source) c.FC_CURSOR_GRAB else if (a.heal_drag == .none and (on_source or on_spot)) c.FC_CURSOR_HAND else c.FC_CURSOR_CROSSHAIR;
+
+        if (u.grab(v, who)) {
+            a.drag_mouse = u.mouse;
+            if (on_source) {
+                a.heal_drag = .source;
+                a.heal_start = d.edit.heal[a.healed.?].from;
+            } else {
+                a.heal_drag = .paint;
+                a.stroke.clearRetainingCapacity();
+                a.strokeTo(u.mouse, a.healRadius() * 0.25);
+            }
+        } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) switch (a.heal_drag) {
+            .none => {},
+            .paint => a.strokeTo(u.mouse, a.healRadius() * 0.25),
+            .source => if (a.selectedHeal()) |i| {
+                const by = masks.sub(at, a.sourceAt(a.drag_mouse));
+                var from = a.heal_start;
+                // Even, as in heal.findSource.
+                inline for (.{ by.x, by.y }, 0..) |b, k| from[k] = 2 * @divFloor(from[k] + @as(i32, @intFromFloat(@round(std.math.clamp(b, -1e5, 1e5)))), 2);
+                d.setHealSource(i, from) catch {};
+            },
+        };
+        if (u.active == who and u.in.released) {
+            if (a.heal_drag == .paint) {
+                const still = masks.length(masks.sub(u.mouse, a.drag_mouse)) < 3;
+                if (still and a.stroke.items.len > 1) a.stroke.shrinkRetainingCapacity(1);
+                const hit = if (still and a.heal_outlines) a.healAt(at) else null;
+                if (hit) |i| a.selectHeal(if (a.healed == i) null else i) else if (a.stroke.items.len > 0) {
+                    const p = masks.vec(a.stroke.items[0]);
+                    const g = &d.edit.geometry;
+                    a.selectHeal(null);
+                    if (p.x >= 0 and p.y >= 0 and p.x < g.src_w and p.y < g.src_h) {
+                        const found = d.addHeal(a.healRadius(), a.stroke.items) catch false;
+                        if (!found) a.notify("No film nearby to repair this with; try a smaller brush", .{});
+                    }
+                }
+            }
+            a.heal_drag = .none;
+        }
+
+        if (a.heal_drag == .paint) {
+            const width = @max(2, 2 * a.healRadius() * a.zoom / a.scale);
+            for (a.stroke.items, 0..) |q, i| u.line(a.sourceToScreen(masks.vec(a.stroke.items[i -| 1])), a.sourceToScreen(masks.vec(q)), .{ 1, 1, 1, 0.35 }, width);
+        }
+        if (a.heal_outlines) for (d.edit.heal, 0..) |s, i| {
+            if (a.healed != i) a.drawHeal(s, false, 0.55);
+        };
+        if (a.selectedHeal()) |i| {
+            const s = d.edit.heal[i];
+            a.drawHeal(s, false, 1);
+            a.drawHeal(s, true, 0.8);
+            if (s.points.xy.len > 0) {
+                const p = masks.vec(s.points.xy[0]);
+                const from = a.sourceToScreen(add(p, masks.vec(s.from)));
+                const to = a.sourceToScreen(p);
+                const gap = masks.sub(to, from);
+                const r = a.healReach(s) * a.zoom / a.scale;
+                const len = masks.length(gap);
+                if (len > 2 * r) outline(u, add(from, scaled(gap, r / len)), masks.sub(to, scaled(gap, r / len)), 0.5);
+            }
+        }
+        if (over and a.heal_drag != .source and !(a.heal_drag == .none and (on_source or on_spot))) circle(u, u.mouse, @max(2, a.healRadius() * a.zoom / a.scale), 0.9);
+    }
+
+    /// The outline of a repair or, dashed, of what it is made with.
+    fn drawHeal(a: *App, s: heal.Spot, source: bool, strength: f32) void {
+        const u = &a.ui;
+        const xy = s.points.xy;
+        if (xy.len == 0) return;
+        const by: Vec = if (source) masks.vec(s.from) else .{ .x = 0, .y = 0 };
+        const r = a.healReach(s) * a.zoom / a.scale;
+        var last = a.sourceToScreen(add(masks.vec(xy[0]), by));
+        const end = a.sourceToScreen(add(masks.vec(xy[xy.len - 1]), by));
+        // Nothing to draw for those far out of sight.
+        const v = inset(u.clip, -r - 2);
+        if (xy.len == 1 and !v.contains(last)) return;
+        if (xy.len == 1) return arc(u, last, r, 0, std.math.tau, source, strength);
+        for (xy[1..], 0..) |q, i| {
+            const p = a.sourceToScreen(add(masks.vec(q), by));
+            const along = masks.sub(p, last);
+            const len = masks.length(along);
+            if (len < 1) continue;
+            const side = scaled(.{ .x = -along.y, .y = along.x }, r / len);
+            if (!source or i % 2 == 0) for ([_]f32{ -1, 1 }) |k| outline(u, add(last, scaled(side, k)), add(p, scaled(side, k)), strength);
+            last = p;
+        }
+        const first = a.sourceToScreen(add(masks.vec(xy[0]), by));
+        const second = a.sourceToScreen(add(masks.vec(xy[1]), by));
+        const before = a.sourceToScreen(add(masks.vec(xy[xy.len - 2]), by));
+        const a0 = std.math.atan2(first.y - second.y, first.x - second.x);
+        const a1 = std.math.atan2(end.y - before.y, end.x - before.x);
+        arc(u, first, r, a0 - std.math.pi / 2.0, a0 + std.math.pi / 2.0, source, strength);
+        arc(u, end, r, a1 - std.math.pi / 2.0, a1 + std.math.pi / 2.0, source, strength);
+    }
+
+    fn healSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const on = a.tool == .heal;
+        const count = d.edit.heal.len;
+        const b = Column.cells(col.row(24), 2);
+        if (u.button(b[0], if (on) "Done" else "Heal", .{ .on = on })) a.command(c.FC_CMD_HEAL);
+        if (u.button(b[1], "Show repairs", .{ .on = on and a.heal_outlines, .enabled = on })) a.heal_outlines = !a.heal_outlines;
+        col.y += 4;
+        var buf: [64]u8 = undefined;
+        _ = u.slider(col.row(24), "Size", &a.heal_size, .{ .min = heal_min, .max = heal_max, .default = heal_usual, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * a.healRadius()}) catch "" });
+        const picked = on and a.selectedHeal() != null;
+        const e = Column.cells(col.row(24), 3);
+        if (u.button(e[0], "Other film", .{ .enabled = picked })) a.healAgain();
+        if (u.button(e[1], "Remove", .{ .enabled = picked })) a.removeHeal();
+        if (u.button(e[2], "Remove all", .{ .enabled = count > 0 })) {
+            d.edit.heal = heal.none;
+            a.selectHeal(null);
+        }
+        col.y += 4;
+        const text = if (count == 0) "Click specks, paint along hairs and scratches" else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
+        u.label(col.row(20), text, .body, theme.dim, .left);
+    }
+
     // ---- masks -----------------------------------------------------------------
 
     /// The selected mask's place in the list.
@@ -1663,6 +1883,8 @@ pub const App = struct {
         a.painting = false;
         a.mask = null;
         a.renaming = null;
+        a.selectHeal(null);
+        a.heal_drag = .none;
         a.placing = null;
         a.mask_handle = .none;
         a.raster.deinit();
@@ -1676,12 +1898,12 @@ pub const App = struct {
         if (again) return;
         a.mask = null;
         a.placing = kind;
-        a.revealMasks();
+        a.reveal(.masks);
     }
 
-    fn revealMasks(a: *App) void {
-        a.panels.collapsed.remove(.masks);
-        a.reveal_masks = true;
+    fn reveal(a: *App, s: Section) void {
+        a.panels.collapsed.remove(s);
+        a.reveal_section = s;
     }
 
     fn selectMask(a: *App, i: usize) void {
@@ -1728,6 +1950,10 @@ pub const App = struct {
     }
 
     fn resizeBrush(a: *App, by: f32) void {
+        if (a.tool == .heal) {
+            a.heal_size = std.math.clamp(a.heal_size + by, heal_min, heal_max);
+            return;
+        }
         a.brush.size = std.math.clamp(a.brush.size + by, 3, 11.5);
     }
 
@@ -1783,7 +2009,7 @@ pub const App = struct {
                 a.mask_handle = a.handleAt(u.mouse);
                 if (a.mask_handle == .none) if (a.pinAt(u.mouse)) |i| {
                     a.selectMask(i);
-                    a.revealMasks();
+                    a.reveal(.masks);
                 };
             }
             if (a.selectedMask()) |i| a.mask_start = list.items[i];
@@ -1829,11 +2055,16 @@ pub const App = struct {
     }
 
     fn paintTo(a: *App, at: Vec) void {
+        a.strokeTo(at, a.brush.radius() * 0.04);
+    }
+
+    /// Add a point to the stroke unless it is hardly any further on.
+    fn strokeTo(a: *App, at: Vec, spacing: f32) void {
         const p = a.sourceAt(at);
         const limit = 1e6; // far outside, but safe to convert
         const q: [2]i32 = .{ @intFromFloat(@round(std.math.clamp(p.x, -limit, limit))), @intFromFloat(@round(std.math.clamp(p.y, -limit, limit))) };
         if (a.stroke.getLastOrNull()) |last| {
-            if (masks.length(masks.sub(masks.vec(q), masks.vec(last))) < @max(2, a.brush.radius() * 0.04)) return;
+            if (masks.length(masks.sub(masks.vec(q), masks.vec(last))) < @max(2, spacing)) return;
         }
         a.stroke.append(a.gpa, q) catch {};
     }
@@ -2139,6 +2370,7 @@ pub const App = struct {
                     .frame => a.frameSection(&col, d),
                     .grade => a.gradeSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
+                    .heal => a.healSection(&col, d),
                     .masks => a.masksSection(&col, d),
                 }
                 col.y += 8;
@@ -2148,9 +2380,9 @@ pub const App = struct {
         }
         gaps[panels.count] = col.y;
         a.moveSection(body, &gaps);
-        if (a.reveal_masks) {
-            a.reveal_masks = false;
-            const y = gaps[std.mem.findScalar(Section, &a.panels.order, .masks).?];
+        if (a.reveal_section) |s| {
+            a.reveal_section = null;
+            const y = gaps[std.mem.findScalar(Section, &a.panels.order, s).?];
             if (y < body.y0 or y > body.y1 - 300) a.inspector_scroll += y - body.y0;
         }
         const overflow = @max(0, col.y + a.inspector_scroll + 12 - body.y0 - body.height());
@@ -2506,4 +2738,16 @@ fn drawPin(u: *Ui, m: Vec, chosen: bool) void {
     u.box(rect(m.x - 7, m.y - 7, 14, 14), grey(0.05), 7);
     u.box(rect(m.x - 6, m.y - 6, 12, 12), grey(0.97), 6);
     u.box(rect(m.x - 3.5, m.y - 3.5, 7, 7), if (chosen) theme.accent else grey(0.3), 3.5);
+}
+
+/// Part of a circle, in dashes if asked for.
+fn arc(u: *Ui, m: Vec, r: f32, from: f32, to: f32, dashed: bool, strength: f32) void {
+    const steps: usize = @intFromFloat(std.math.clamp(@abs(to - from) * @sqrt(r) * 1.6, 8, 64));
+    var last: Vec = undefined;
+    for (0..steps + 1) |i| {
+        const t = std.math.lerp(from, to, @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps)));
+        const p: Vec = .{ .x = m.x + r * @cos(t), .y = m.y + r * @sin(t) };
+        if (i > 0 and (!dashed or i % 2 == 0)) outline(u, last, p, strength);
+        last = p;
+    }
 }

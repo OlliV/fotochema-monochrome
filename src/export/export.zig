@@ -5,6 +5,7 @@ const c = @import("c");
 const mono = @import("../mono.zig");
 const tone = @import("../tone.zig");
 const masks = @import("../masks.zig");
+const heal = @import("../heal.zig");
 const geo = @import("../geometry.zig");
 const parallel = @import("../parallel.zig");
 const files = @import("../files.zig");
@@ -57,6 +58,7 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
     const toned = blk: {
         defer pages.free(pixels); // not needed for the rest, and large
         try source.render(gpa, edit.source, edit.optics(), pixels);
+        for (edit.heal) |spot| (try heal.apply(gpa, pixels, source.info.width, spot)).deinit(gpa);
         break :blk try develop(pages, pixels, source.info.width, edit);
     };
     defer pages.free(toned);

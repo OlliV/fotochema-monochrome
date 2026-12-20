@@ -8,13 +8,14 @@ const analysis = @import("analysis.zig");
 const sidecar = @import("sidecar.zig");
 const lens = @import("lens/correction.zig");
 const masks = @import("masks.zig");
+const heal = @import("heal.zig");
 const lens_default = @import("lens/default.zig");
 
 /// What the pixels depend on.
-pub const Rendered = struct { source: mono.Settings, optics: lens.Optics };
+pub const Rendered = struct { source: mono.Settings, optics: lens.Optics, heal: heal.List };
 
 /// Everything the user can change. Plain data, so undo is a list of copies. Only
-/// the brush strokes are elsewhere, where they stay as long as the document.
+/// the brush strokes and repairs are elsewhere, where they stay as long as the document.
 pub const Edit = struct {
     source: mono.Settings = .{},
     tone: tone.Params = .{},
@@ -22,6 +23,8 @@ pub const Edit = struct {
     lens: lens.Settings = .{},
     vignette: lens.Vignette = .{},
     masks: masks.List = .{},
+    /// In the order they are made.
+    heal: heal.List = heal.none,
 
     /// Everything done to the light before tone.
     pub fn optics(e: *const Edit) lens.Optics {
@@ -31,7 +34,7 @@ pub const Edit = struct {
     }
 
     pub fn rendered(e: *const Edit) Rendered {
-        return .{ .source = e.source, .optics = e.optics() };
+        return .{ .source = e.source, .optics = e.optics(), .heal = e.heal };
     }
 
     pub fn view(e: *const Edit) geo.View {
@@ -48,6 +51,10 @@ pub const Document = struct {
     rendered: Rendered,
     /// Whether `pixels` holds anything yet.
     drawn: bool = false,
+    /// The repairs that were made in `pixels`.
+    patches: std.ArrayList(heal.Patch) = .empty,
+    /// The part of `pixels` that changed since `takeChanged`.
+    changed: heal.Area = .{},
     proxy: mono.Proxy,
     edit: Edit,
     /// The untouched starting point, with the measured film values.
@@ -126,6 +133,8 @@ pub const Document = struct {
     pub fn close(d: *Document) void {
         const gpa = d.gpa;
         d.history.deinit(gpa);
+        d.dropPatches(0);
+        d.patches.deinit(gpa);
         d.arena.deinit();
         d.proxy.deinit(gpa);
         gpa.free(d.pixels);
@@ -141,15 +150,97 @@ pub const Document = struct {
     /// Render with other settings than the edit's, to look at.
     pub fn renderAs(d: *Document, want: Rendered) void {
         if (std.meta.eql(d.rendered, want) and d.drawn) return;
-        d.source.render(d.gpa, want.source, want.optics, d.pixels) catch {
-            // Only CA correction needs memory of its own; go on without it.
-            var rest = want.optics;
-            rest.ca = false;
-            d.source.render(d.gpa, want.source, rest, d.pixels) catch unreachable;
-        };
+        if (!d.drawn or !std.meta.eql(d.rendered.source, want.source) or !std.meta.eql(d.rendered.optics, want.optics)) {
+            d.dropPatches(0);
+            d.source.render(d.gpa, want.source, want.optics, d.pixels) catch {
+                // Only CA correction needs memory of its own; go on without it.
+                var rest = want.optics;
+                rest.ca = false;
+                d.source.render(d.gpa, want.source, rest, d.pixels) catch unreachable;
+            };
+            d.changed = .{ .x1 = d.source.info.width, .y1 = d.source.info.height };
+        }
+        d.repair(want.heal);
         d.rendered = want;
         d.drawn = true;
-        d.proxy.update(d.pixels, d.source.info.width);
+        d.proxy.update(d.pixels, d.source.info.width, d.changed.y0, d.changed.y1);
+    }
+
+    /// Take back repairs up to where the lists differ, and go on from there.
+    fn repair(d: *Document, list: heal.List) void {
+        var keep: usize = 0;
+        while (keep < @min(list.len, d.patches.items.len) and std.meta.eql(list[keep], d.patches.items[keep].spot)) keep += 1;
+        d.dropPatches(keep);
+        for (list[keep..]) |spot| {
+            d.patches.ensureUnusedCapacity(d.gpa, 1) catch return;
+            const patch = heal.apply(d.gpa, d.pixels, d.source.info.width, spot) catch return;
+            d.patches.appendAssumeCapacity(patch);
+            d.changed = d.changed.join(patch.area);
+        }
+    }
+
+    fn dropPatches(d: *Document, keep: usize) void {
+        while (d.patches.items.len > keep) {
+            const patch = d.patches.pop().?;
+            patch.undo(d.pixels, d.source.info.width);
+            patch.deinit(d.gpa);
+            d.changed = d.changed.join(patch.area);
+        }
+    }
+
+    /// What has to be sent to the GPU again.
+    pub fn takeChanged(d: *Document) heal.Area {
+        defer d.changed = .{};
+        return d.changed;
+    }
+
+    /// Repair a speck, or along a line. Returns whether film was found to do
+    /// it with.
+    pub fn addHeal(d: *Document, radius: f32, points: []const [2]i32) !bool {
+        const arena = d.arena.allocator();
+        var rest = points;
+        while (true) {
+            const n = heal.pieceLength(rest);
+            var spot: heal.Spot = .{ .radius = radius, .points = .{ .xy = rest[0..n] } };
+            d.renderSource(); // with the repairs so far
+            spot.from = try heal.findSource(d.gpa, d.pixels, d.source.info.width, spot, &.{}) orelse return false;
+            spot.points.xy = try arena.dupe([2]i32, spot.points.xy);
+            const list = try arena.alloc(heal.Spot, d.edit.heal.len + 1);
+            @memcpy(list[0 .. list.len - 1], d.edit.heal);
+            list[list.len - 1] = spot;
+            d.edit.heal = list;
+            if (n == rest.len) return true;
+            rest = rest[n - 1 ..];
+        }
+    }
+
+    pub fn removeHeal(d: *Document, index: usize) !void {
+        const old = d.edit.heal;
+        if (old.len == 1) {
+            d.edit.heal = heal.none;
+            return;
+        }
+        const list = try d.arena.allocator().alloc(heal.Spot, old.len - 1);
+        @memcpy(list[0..index], old[0..index]);
+        @memcpy(list[index..], old[index + 1 ..]);
+        d.edit.heal = list;
+    }
+
+    /// Make a repair with other film.
+    pub fn setHealSource(d: *Document, index: usize, from: [2]i32) !void {
+        if (std.meta.eql(d.edit.heal[index].from, from)) return;
+        const list = try d.arena.allocator().dupe(heal.Spot, d.edit.heal);
+        list[index].from = from;
+        d.edit.heal = list;
+    }
+
+    /// Film for a repair that is not in `tried`.
+    pub fn otherSource(d: *Document, index: usize, tried: []const [2]i32) !?[2]i32 {
+        // As the picture was when it was made.
+        var want = d.edit.rendered();
+        want.heal = want.heal[0..index];
+        d.renderAs(want);
+        return heal.findSource(d.gpa, d.pixels, d.source.info.width, d.edit.heal[index], tried);
     }
 
     pub fn autoLevels(d: *Document) !void {

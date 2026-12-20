@@ -404,13 +404,18 @@ pub const Proxy = struct {
         gpa.free(p.data);
     }
 
-    pub fn update(p: *Proxy, full: []const f16, width: usize) void {
+    /// Bring the part made from these rows up to date.
+    pub fn update(p: *Proxy, full: []const f16, width: usize, from: usize, to: usize) void {
+        const first = @min(p.h, from / factor);
+        const last = @min(p.h, (to + factor - 1) / factor);
+        if (first >= last) return;
         const Ctx = struct {
             p: *Proxy,
             full: []const f16,
             width: usize,
+            first: usize,
             fn run(ctx: @This(), y0: usize, y1: usize) void {
-                for (y0..y1) |y| for (0..ctx.p.w) |x| {
+                for (ctx.first + y0..ctx.first + y1) |y| for (0..ctx.p.w) |x| {
                     var sum: f32 = 0;
                     for (0..factor) |dy| {
                         const line = ctx.full[(y * factor + dy) * ctx.width + x * factor ..][0..factor];
@@ -421,7 +426,7 @@ pub const Proxy = struct {
                 };
             }
         };
-        parallel.rows(p.h, Ctx{ .p = p, .full = full, .width = width }, Ctx.run);
+        parallel.rows(last - first, Ctx{ .p = p, .full = full, .width = width, .first = first }, Ctx.run);
     }
 
     /// Nearest sample at a position in full-resolution source pixels.

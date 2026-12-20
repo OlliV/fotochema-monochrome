@@ -33,6 +33,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **File browser.** The panel on the left shows one folder: its subfolders, then its RAW files in number order. It follows whatever file you open, notices files being added, and returns to the last folder at the next launch. Thumbnails come from the preview inside the RAW, inverted and cropped, so their tones are approximate until you have opened the file. A red dot by a name means there are saved edits. Files that are only in the cloud are marked and not downloaded until you open them.
 
+**Heal.** Click a speck, or paint along a hair or scratch, and it is replaced with film from nearby that has similar surroundings and no dust of its own. The copy keeps its own grain and only its density is shifted to fit. Click a repair to select it, then drag the dashed outline to copy from elsewhere, or press `N` to let the app try other film. With the outlines hidden, clicking always makes a new repair. Repairs are made on the light values before any grading and are saved as edits, so the scan is not touched.
+
 **Masks.** Up to eight, each with its own exposure, contrast, lift, gamma, gain, shadows and highlights on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle) or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned or straightened. Double-click a mask in the list to rename it. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
 
 **Culling.** *Grid* shows the whole folder, *Loupe* one picture at a time. Both are drawn by the same code as *Edit*: the grid starts with the previews inside the RAWs and replaces them, a fraction of a second each, with renderings of the RAW with its edits. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating. Exporting several never replaces a file; a number is added to the name instead.
@@ -45,6 +47,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `src/mono.zig` | Bayer data to linear transmittance |
 | `src/lens/` | Lens profile parser, index and matching, corrections |
 | `src/tone.zig` | Inversion and grading curve |
+| `src/heal.zig` | Dust and scratch repairs |
 | `src/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
 | `src/geometry.zig` | Orientation, straighten, crop |
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
@@ -67,6 +70,9 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `Cmd A`, `Shift` or `Cmd` click, `Shift` arrows (grid) | Select several |
 | `Delete` (grid, loupe), `Cmd Delete` | Move to Trash |
 | `C` | Crop (`Enter` when done) |
+| `H` | Heal dust and scratches (`Enter` when done) |
+| `N`, `Delete` (repair selected) | Copy from other film, remove the repair |
+| `O` (healing) | Show or hide the outlines of repairs |
 | `M`, `Shift M`, `K` | New gradient, radial or brush mask |
 | `O` | Show the selected mask in red |
 | `,` `.` or `[` `]` | Smaller or larger brush |

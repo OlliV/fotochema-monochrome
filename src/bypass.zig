@@ -4,6 +4,7 @@ const std = @import("std");
 const Edit = @import("document.zig").Edit;
 const Section = @import("panels.zig").Section;
 const masks = @import("masks.zig");
+const heal = @import("heal.zig");
 
 pub const Set = std.EnumSet(Section);
 /// Single masks, by their place in the list.
@@ -17,6 +18,7 @@ pub fn without(edit: Edit, initial: *const Edit, hidden: Set) Edit {
     if (hidden.contains(.lens)) e.lens.enabled = false;
     if (hidden.contains(.vignette)) e.vignette = .{};
     if (hidden.contains(.masks)) e.masks = .{};
+    if (hidden.contains(.heal)) e.heal = heal.none;
     if (hidden.contains(.frame)) {
         // The whole scan, but still the right way up.
         e.geometry.angle = 0;
@@ -98,6 +100,7 @@ pub fn differs(s: Section, a: *const Edit, b: *const Edit) bool {
             break :blk !std.meta.eql(t, b.tone);
         },
         .vignette => !std.meta.eql(a.vignette, b.vignette),
+        .heal => !heal.same(a.heal, b.heal),
         .masks => !a.masks.sameLook(&b.masks),
     };
 }
@@ -111,6 +114,7 @@ test "each tool is left out on its own" {
     e.lens.enabled = true;
     e.vignette.amount = 0.5;
     _ = e.masks.append(.{ .invert = true });
+    e.heal = &.{.{}};
     e.geometry.mirror = true;
     e.geometry.crop = .centered(40, 60);
 

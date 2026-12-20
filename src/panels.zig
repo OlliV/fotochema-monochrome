@@ -11,6 +11,7 @@ pub const Section = enum {
     frame,
     grade,
     vignette,
+    heal,
     masks,
 
     pub fn title(s: Section) []const u8 {
@@ -21,6 +22,7 @@ pub const Section = enum {
             .frame => "Frame",
             .grade => "Grade",
             .vignette => "Vignette",
+            .heal => "Heal",
             .masks => "Masks",
         };
     }
@@ -80,15 +82,15 @@ pub const Layout = struct {
 test "sections move to the gap they are dropped in" {
     var l: Layout = .{};
     l.move(.vignette, 1);
-    try std.testing.expectEqual([count]Section{ .source, .vignette, .film, .lens, .frame, .grade, .masks }, l.order);
-    l.move(.vignette, count - 1);
+    try std.testing.expectEqual([count]Section{ .source, .vignette, .film, .lens, .frame, .grade, .heal, .masks }, l.order);
+    l.move(.vignette, count - 2);
     try std.testing.expectEqual((Layout{}).order, l.order);
     // Both gaps next to a section leave it where it is.
     l.move(.lens, 2);
     l.move(.lens, 3);
     try std.testing.expectEqual((Layout{}).order, l.order);
     l.move(.source, 3);
-    try std.testing.expectEqual([count]Section{ .film, .lens, .source, .frame, .grade, .vignette, .masks }, l.order);
+    try std.testing.expectEqual([count]Section{ .film, .lens, .source, .frame, .grade, .vignette, .heal, .masks }, l.order);
 }
 
 test "layout survives being saved, and odd text is tolerated" {
@@ -96,9 +98,9 @@ test "layout survives being saved, and odd text is tolerated" {
     var l: Layout = .{};
     l.move(.grade, 0);
     l.collapsed.insert(.lens);
-    try std.testing.expectEqualStrings("grade,source,film,-lens,frame,vignette,masks", l.format(&buf));
+    try std.testing.expectEqualStrings("grade,source,film,-lens,frame,vignette,heal,masks", l.format(&buf));
     try std.testing.expectEqual(l, Layout.parse(l.format(&buf)));
     try std.testing.expectEqual(Layout{}, Layout.parse(""));
     const odd: Layout = .parse("-,future,film,film,-grade");
-    try std.testing.expectEqual([count]Section{ .film, .grade, .source, .lens, .frame, .vignette, .masks }, odd.order);
+    try std.testing.expectEqual([count]Section{ .film, .grade, .source, .lens, .frame, .vignette, .heal, .masks }, odd.order);
 }

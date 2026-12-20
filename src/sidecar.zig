@@ -185,9 +185,11 @@ test "masks survive saving and loading" {
     _ = e.masks.append(.{ .name = .of("Yö \"1\""), .shape = .{ .linear = .{ .from = .{ .x = 1.25, .y = -3 } } }, .grade = .{ .exposure = 0.3 } });
     _ = e.masks.append(.{ .shape = .{ .radial = .{ .other = 7 } }, .invert = true });
     _ = e.masks.append(.{ .strokes = &.{ .{ .points = .{ .xy = &.{ .{ 5, -6 }, .{ 700, 8 } } } }, .{ .erase = true, .radius = 12.5 } } });
+    e.heal = &.{ .{ .radius = 12.5, .from = .{ -40, 6 }, .points = .{ .xy = &.{.{ 30, 40 }} } }, .{ .points = .{ .xy = &.{ .{ 1, 2 }, .{ 3, 4 } } } } };
     const bytes = try serialize(arena, .{ .edit = e });
-    const back = parse(arena, bytes).?.edit.?.masks;
-    try std.testing.expectEqualDeep(e.masks, back);
+    const loaded = parse(arena, bytes).?.edit.?;
+    try std.testing.expectEqualDeep(e.masks, loaded.masks);
+    try std.testing.expectEqualDeep(e.heal, loaded.heal);
     try std.testing.expect(std.mem.find(u8, bytes, "\"5,-6 700,8\"") != null);
     // Compare as saved, since strokes are told apart by where they are.
     try std.testing.expectEqualStrings(bytes, try serialize(arena, parse(arena, bytes).?));
