@@ -27,6 +27,8 @@ const Format = @import("lens/original.zig").Format;
 const metadata = @import("metadata.zig");
 const Metadata = metadata.Metadata;
 const Recent = @import("recent.zig").Recent;
+const flat = @import("flat.zig");
+const FlatJob = @import("flat_file.zig").Job;
 const natural = @import("natural.zig");
 const Section = settings.Section;
 const browser = @import("browser/browser.zig");
@@ -267,6 +269,10 @@ pub const App = struct {
     scanned: std.atomic.Value(bool) = .init(false),
     scan_result: ?*library.Library = null,
     recent: Recent,
+    /// A picture of the light being measured.
+    measuring: ?*FlatJob = null,
+    /// Those used before, the latest first.
+    flats: std.ArrayList([:0]u8) = .empty,
     /// What the metadata window says while it is open. Until then the picture
     /// stays the open one, and only looking at it is possible.
     info: ?Metadata = null,
@@ -338,6 +344,7 @@ pub const App = struct {
         defer a.syncRating();
         if (a.scanner != null and a.scanned.load(.acquire)) a.finishScan();
         if (a.exporting) |e| if (e.done.load(.acquire)) a.finishExport();
+        if (a.measuring) |j| if (j.done.load(.acquire)) a.finishFlat(j);
         // An export reads from the open document, so let it finish first.
         if (a.exporting != null) return;
         const thread = a.loader orelse return;
@@ -516,6 +523,105 @@ pub const App = struct {
         return null;
     }
 
+    // ---- flat field ---------------------------------------------------------------
+
+    fn measureFlat(a: *App, path: []const u8) void {
+        const d = a.doc orelse return;
+        if (a.measuring != null) return;
+        a.measuring = FlatJob.start(a.gpa, path, d.path) catch return a.notify("Not enough memory to measure the light", .{});
+    }
+
+    fn finishFlat(a: *App, j: *FlatJob) void {
+        defer {
+            a.measuring = null;
+            j.destroy();
+        }
+        const new = j.result orelse {
+            a.notify("{s}", .{std.mem.sliceTo(&j.problem, 0)});
+            a.forgetFlat(j.path);
+            return;
+        };
+        a.rememberFlat(j.path);
+        const d = a.doc orelse return;
+        // The user has gone on to another picture.
+        if (!std.mem.eql(u8, d.path, j.scan)) return;
+        a.useFlat(new);
+        a.commit();
+    }
+
+    fn useFlat(a: *App, new: flat.Settings) void {
+        a.doc.?.setFlat(new) catch a.notify("Not enough memory to measure the levels again", .{});
+    }
+
+    fn forgetFlat(a: *App, path: []const u8) void {
+        for (a.flats.items, 0..) |f, i| if (std.mem.eql(u8, f, path)) {
+            a.gpa.free(a.flats.orderedRemove(i));
+            break;
+        };
+        a.saveFlats();
+    }
+
+    fn rememberFlat(a: *App, path: []const u8) void {
+        if (std.mem.findScalar(u8, path, '\n') != null) return;
+        const copy = a.gpa.dupeSentinel(u8, path, 0) catch return;
+        for (a.flats.items, 0..) |f, i| if (std.mem.eql(u8, f, path)) {
+            a.gpa.free(a.flats.orderedRemove(i));
+            break;
+        };
+        a.flats.insert(a.gpa, 0, copy) catch return a.gpa.free(copy);
+        while (a.flats.items.len > 8) a.gpa.free(a.flats.pop().?);
+        a.saveFlats();
+    }
+
+    fn saveFlats(a: *App) void {
+        var out: std.Io.Writer.Allocating = .init(a.gpa);
+        defer out.deinit();
+        for (a.flats.items) |f| out.writer.print("{s}\n", .{f}) catch return;
+        const text = a.gpa.dupeSentinel(u8, out.written(), 0) catch return;
+        defer a.gpa.free(text);
+        c.fc_set_setting("flats", text.ptr);
+    }
+
+    pub fn loadFlats(a: *App) void {
+        var buf: [16 * 1024]u8 = undefined;
+        buf[0] = 0;
+        c.fc_get_setting("flats", &buf, buf.len);
+        var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(&buf, 0), '\n');
+        while (it.next()) |path| {
+            const copy = a.gpa.dupeSentinel(u8, path, 0) catch return;
+            a.flats.append(a.gpa, copy) catch return a.gpa.free(copy);
+        }
+    }
+
+    fn chooseFlat(a: *App) void {
+        const d = a.doc orelse return;
+        const z = a.gpa.dupeSentinel(u8, std.fs.path.dirname(d.path) orelse "", 0) catch return;
+        defer a.gpa.free(z);
+        c.fc_choose_raw(c.FC_CMD_FLAT_FILE, "Choose a picture of the light: the empty film holder, taken with the same lens, aperture and distance as the scans.", z.ptr);
+    }
+
+    fn showFlatMenu(a: *App, d: *const Document, at: Rect) void {
+        if (a.flats.items.len == 0) return a.chooseFlat();
+        var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        var items: std.ArrayList(c.FcMenuItem) = .empty;
+        for (a.flats.items) |path| {
+            // File names say little without the folder.
+            const folder = std.fs.path.basename(std.fs.path.dirname(path) orelse "");
+            const title = std.fmt.allocPrint(arena, "{s} – {s}", .{ std.fs.path.basename(path), folder }) catch return;
+            items.append(arena, .{
+                .title = (arena.dupeSentinel(u8, title, 0) catch return).ptr,
+                .value = path.ptr,
+                .command = c.FC_CMD_FLAT_FILE,
+                .checked = std.mem.eql(u8, path, d.edit.flat.path.slice()),
+            }) catch return;
+        }
+        items.append(arena, std.mem.zeroes(c.FcMenuItem)) catch return;
+        items.append(arena, .{ .title = "Choose a Picture of the Light…", .command = c.FC_CMD_FLAT_FILE }) catch return;
+        c.fc_popup_menu(items.items.ptr, items.items.len, at.x0, at.y1 + 4);
+    }
+
     /// A choice from a popup menu.
     pub fn menu(a: *App, cmd: c_int, value: []const u8) void {
         if (a.form != null or a.info != null) return;
@@ -531,6 +637,7 @@ pub const App = struct {
             // Once without a folder to ask for one, then with the answer.
             c.FC_CMD_LENS_FOLDER => if (value.len > 0) a.setLensFolder(value) else a.chooseLensFolder(),
             c.FC_CMD_FOLDER => if (value.len > 0) a.browser.go(value, "") else a.chooseFolder(),
+            c.FC_CMD_FLAT_FILE => if (value.len > 0) a.measureFlat(value) else a.chooseFlat(),
             c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
             c.FC_CMD_LENS_RELOAD => a.setLensFolder(a.lens_folder),
             c.FC_CMD_PRESET_APPLY => a.applyPreset(value, false),
@@ -1377,6 +1484,9 @@ pub const App = struct {
         if (a.copied) |clip| clip.destroy();
         a.freePaths(a.pending.paths);
         a.recent.deinit();
+        if (a.measuring) |j| j.destroy();
+        for (a.flats.items) |f| a.gpa.free(f);
+        a.flats.deinit(a.gpa);
         a.waitForScan();
         while (a.loader != null) {
             a.loader.?.join();
@@ -1957,7 +2067,7 @@ pub const App = struct {
     }
 
     /// Have the GPU hold the picture before editing as well, while it is wanted.
-    fn refreshBefore(a: *App, d: *const Document, look: *const Edit) void {
+    fn refreshBefore(a: *App, d: *Document, look: *const Edit) void {
         if (!a.split) {
             if (a.shown_before != null) _ = c.fc_upload_before(null, 0, 0);
             a.shown_before = null;
@@ -2384,7 +2494,7 @@ pub const App = struct {
         // Measure with everything on, whatever is hidden.
         d.renderSource();
         if (a.tool == .pick_wb) {
-            const wb = d.source.pickWhiteBalance(p.x, p.y) orelse return;
+            const wb = d.evened(d.edit.flat.use()).pickWhiteBalance(p.x, p.y) orelse return;
             d.edit.source.wb_r = wb[0];
             d.edit.source.wb_b = wb[1];
         } else {
@@ -3306,6 +3416,7 @@ pub const App = struct {
             if (open_before) {
                 switch (s) {
                     .source => a.sourceSection(&col, d),
+                    .flat => a.flatSection(&col, d),
                     .film => a.filmSection(&col, d),
                     .lens => a.lensSection(&col, d),
                     .original => a.originalSection(&col, d),
@@ -3487,6 +3598,45 @@ pub const App = struct {
         }
     }
 
+    fn flatSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const s = d.edit.flat;
+        const toggle = u.checkbox(col.row(22), "Even out the light", s.enabled);
+        col.y += 6;
+        const chooser = col.row(24);
+        if (toggle) {
+            if (s.light.text.len > 0) {
+                var new = s;
+                new.enabled = !s.enabled;
+                a.useFlat(new);
+            } else a.showFlatMenu(d, chooser);
+        }
+        const name = if (a.measuring != null) "Measuring the light…" //
+            else if (s.path.len > 0) std.fs.path.basename(s.path.slice()) //
+            else "Choose a picture of the light";
+        var short: [256]u8 = undefined;
+        var buf: [264]u8 = undefined;
+        const title = std.fmt.bufPrint(&buf, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾";
+        if (u.button(chooser, title, .{ .enabled = a.measuring == null })) a.showFlatMenu(d, chooser);
+        col.y += 2;
+        if (!s.enabled) return;
+        const info = &d.source.info;
+        const same_size = s.width == info.width and s.height == info.height;
+        const other_opening = s.aperture > 0 and info.aperture > 0 and @abs(@log2(s.aperture / info.aperture)) > 0.1;
+        const note: []const u8 = if (!same_size) "Made with another camera" //
+            else if (!std.mem.eql(u8, s.lens.slice(), std.mem.sliceTo(&info.lens, 0))) "Made with another lens" //
+            else if (s.film) "Made through clear film, whose dust doesn’t count" //
+            else if (other_opening) std.fmt.bufPrint(&buf, "Made at f/{d:.1}, but this scan at f/{d:.1}", .{ s.aperture, info.aperture }) catch "" //
+            else "";
+        if (note.len > 0) u.label(col.row(20), note, .body, theme.dim, .left);
+        // Dust is elsewhere on another sensor.
+        if (same_size and u.checkbox(col.row(22), "Remove shadows of dust", s.spots)) {
+            var new = s;
+            new.spots = !s.spots;
+            a.useFlat(new);
+        }
+    }
+
     fn lensSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.lens;
@@ -3520,7 +3670,9 @@ pub const App = struct {
             const k = &s.coefficients;
             const strength: Ui.Slider = .{ .min = 0, .max = 2, .default = 1, .scale = 100, .decimals = 0, .unit = "%" };
             _ = u.slider(col.row(24), "Distortion", &s.distortion, strength);
-            if (k.has_vignette) _ = u.slider(col.row(24), "Vignetting", &s.vignetting, strength);
+            const evened = d.edit.flat.use().light.text.len > 0;
+            if (k.has_vignette and evened) u.label(col.row(20), "The flat field takes care of vignetting", .body, theme.dim, .left);
+            if (k.has_vignette and !evened) _ = u.slider(col.row(24), "Vignetting", &s.vignetting, strength);
             if (a.profileAt(.scan, s.path.slice())) |p| {
                 const range = p.distances();
                 if (range[1] > range[0]) {

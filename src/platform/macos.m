@@ -466,17 +466,22 @@ void fc_wake(void) {
     });
 }
 
+static NSOpenPanel *raw_panel(void) {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeRAWImage];
+    for (NSString *ext in @[ @"3fr", @"fff", @"dng" ]) {
+        UTType *t = [UTType typeWithFilenameExtension:ext];
+        if (t) [types addObject:t];
+    }
+    panel.allowedContentTypes = types;
+    return panel;
+}
+
 void fc_show_open_dialog(void) {
     if (!view) return;
     // Leave the current event handler before running the panel.
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSOpenPanel *panel = [NSOpenPanel openPanel];
-        NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeRAWImage];
-        for (NSString *ext in @[ @"3fr", @"fff", @"dng" ]) {
-            UTType *t = [UTType typeWithFilenameExtension:ext];
-            if (t) [types addObject:t];
-        }
-        panel.allowedContentTypes = types;
+        NSOpenPanel *panel = raw_panel();
         [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
             fc_app_open(panel.URL.fileSystemRepresentation);
@@ -572,6 +577,21 @@ void fc_preset_folder(char *out, size_t size) {
 }
 
 // ---- lens profiles
+
+void fc_choose_raw(int command, const char *message, const char *start) {
+    if (!view) return;
+    NSString *text = @(message), *from = @(start);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSOpenPanel *panel = raw_panel();
+        panel.message = text;
+        if (from.length) panel.directoryURL = [NSURL fileURLWithPath:from isDirectory:YES];
+        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            if (r != NSModalResponseOK) return;
+            fc_app_menu(command, panel.URL.fileSystemRepresentation);
+            view.dirty = YES;
+        }];
+    });
+}
 
 void fc_choose_folder(int command, const char *message, const char *start) {
     if (!view) return;

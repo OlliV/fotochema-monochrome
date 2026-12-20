@@ -73,6 +73,8 @@ void fc_show_open_dialog(void);
 void fc_set_fullscreen(bool on);
 // Asks for a folder; leads to fc_app_menu(command, path). `start` may be "".
 void fc_choose_folder(int command, const char *message, const char *start);
+// The same for a RAW file.
+void fc_choose_raw(int command, const char *message, const char *start);
 // The folder remembered from the last fc_set_lens_folder, or "".
 void fc_get_lens_folder(char *out, size_t size);
 void fc_set_lens_folder(const char *path);
@@ -233,6 +235,7 @@ enum {
     FC_CMD_SPLIT,
     FC_CMD_INFO, FC_CMD_INFO_RAW,
     FC_CMD_ORIGINAL_PROFILE, FC_CMD_ORIGINAL_FORMAT,
+    FC_CMD_FLAT_FILE,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

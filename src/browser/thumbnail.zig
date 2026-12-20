@@ -6,6 +6,7 @@
 const std = @import("std");
 const c = @import("c");
 const mono = @import("../mono.zig");
+const flat = @import("../flat.zig");
 const masks = @import("../masks.zig");
 const Layers = @import("../detail.zig").Layers;
 const geo = @import("../geometry.zig");
@@ -105,13 +106,15 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
     const full: geo.Vec = .{ .x = @floatFromInt(w * mono.Proxy.factor), .y = @floatFromInt(h * mono.Proxy.factor) };
     var edit: Edit = .{ .geometry = .init(full.x, full.y, @intCast(turns & 3)) };
     edit.geometry.mirror = true;
-    const film = try analysis.measureFilm(gpa, &proxy, edit.view());
+    const view = edit.view();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const saved = sidecar.peek(arena.allocator(), io, path) orelse sidecar.Saved{};
     if (saved.edit()) |e| {
         edit = e.*;
     } else if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
+    flat.evenPreview(gpa, edit.flat.use(), data, w, h);
+    const film = try analysis.measureFilm(gpa, &proxy, view);
     // The camera's preview has its own tone curve, so film values measured in
     // the RAW don't apply to it.
     if (film) |f| {

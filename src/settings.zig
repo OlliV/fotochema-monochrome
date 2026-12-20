@@ -13,6 +13,7 @@ const heal = @import("heal.zig");
 /// The tools, in the default order of the panel.
 pub const Section = enum {
     source,
+    flat,
     film,
     lens,
     original,
@@ -36,6 +37,7 @@ pub const Section = enum {
     pub fn title(s: Section) []const u8 {
         return switch (s) {
             .source => "RAW to monochrome",
+            .flat => "Flat field",
             .film => "Film",
             .lens => "Scanning lens",
             .original => "Taking lens",
@@ -63,6 +65,7 @@ pub const Section = enum {
 pub const Part = enum {
     method,
     white_balance,
+    flat,
     polarity,
     levels,
     lens_profile,
@@ -110,6 +113,7 @@ pub const Part = enum {
         return switch (p) {
             .method => .{ .section = .source, .title = "Method and channel mix", .fields = &.{ "source.mode", "source.mix" } },
             .white_balance => .{ .section = .source, .title = "White balance", .fields = &.{ "source.wb_r", "source.wb_b" } },
+            .flat => .{ .section = .flat, .title = "Flat field", .fields = &.{"flat"} },
             .polarity => .{ .section = .film, .title = "Negative or positive", .fields = &.{"tone.invert"} },
             .levels => .{ .section = .film, .title = "Film base and range", .fields = &.{ "tone.base", "tone.range" }, .usual = false },
             .lens_profile => .{ .section = .lens, .title = "Profile and focus distance", .fields = &.{ "lens.enabled", "lens.path", "lens.name", "lens.distance", "lens.coefficients" } },
@@ -158,16 +162,16 @@ pub const usual: Set = blk: {
 };
 
 /// What a preset is made of unless the user says otherwise. The lens profile
-/// is found by itself.
-pub const look = usual.differenceWith(.initOne(.lens_profile));
+/// is found by itself, and the light has to do with how it was scanned.
+pub const look = usual.differenceWith(.initMany(&.{ .lens_profile, .flat }));
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
-pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .levels, .orientation, .straighten, .crop, .perspective, .heal }));
+pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .flat, .levels, .orientation, .straighten, .crop, .perspective, .heal }));
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
-const common: Set = .initMany(&.{ .polarity, .lens_profile, .lens_strength, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
+const common: Set = .initMany(&.{ .flat, .polarity, .lens_profile, .lens_strength, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
 
 /// `e` before anything was done to it but turning it into a picture.
 /// `initial` is the untouched starting point of the same picture.
@@ -257,6 +261,7 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
     @setEvalBranchQuota(400_000);
     switch (s) {
         // What is measured or matched at the start is a correction as well.
+        .flat => e.flat.enabled = false,
         .lens => e.lens.enabled = false,
         .original => e.original.enabled = false,
         .film => {
@@ -312,6 +317,7 @@ pub fn dupe(arena: std.mem.Allocator, v: anytype) !@TypeOf(v) {
     const T = @TypeOf(v);
     switch (@typeInfo(T)) {
         .@"struct" => {
+            if (@hasDecl(T, "shared")) return v;
             var out = v;
             inline for (comptime std.meta.fieldNames(T)) |name| @field(out, name) = try dupe(arena, @field(v, name));
             return out;
@@ -365,6 +371,7 @@ fn changed(initial: Edit) Edit {
     var e = initial;
     e.source = .{ .mode = .color, .wb_r = 2, .mix = .{ 1, 0, 0 } };
     e.tone = .{ .invert = !initial.tone.invert, .base = -0.5, .range = 1.1, .exposure = 1, .contrast = 0.2, .gamma = 0.1, .shadows = 0.3, .toe = 0.4 };
+    e.flat = .{ .enabled = true, .aperture = 8, .light = .{ .text = "light" } };
     e.lens.enabled = true;
     e.lens.distortion = 0.5;
     e.original = .{ .enabled = true, .bend = 0.02, .offset = .{ 1, -2 }, .format = .f6x6 };
@@ -454,6 +461,7 @@ test "before keeps the frame, the polarity and the lens" {
     const initial: Edit = .{ .geometry = .init(300, 200, 0), .tone = .{ .base = -0.4 } };
     var e = initial;
     e.tone.invert = !e.tone.invert;
+    e.flat.enabled = true;
     e.lens.enabled = true;
     e.lens.vignetting = 0.5;
     e.original = .{ .enabled = true, .bend = 0.02, .film = .whole(300, 200) };

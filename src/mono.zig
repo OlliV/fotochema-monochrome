@@ -17,6 +17,7 @@ const c = @import("c");
 const parallel = @import("parallel.zig");
 const Optics = @import("lens/correction.zig").Optics;
 const Light = @import("lens/original.zig").Light;
+const flat = @import("flat.zig");
 
 pub const Mode = enum { neutral, color };
 
@@ -179,6 +180,29 @@ pub const Source = struct {
         if (optics.film.active) parallel.rows(s.info.height, FilmFalloff.init(optics.film, s.info.width, out), FilmFalloff.run);
     }
 
+    /// The same scan as if the light had been even. Null if there is nothing to
+    /// do. Better before anything else: the colours are evened out as well.
+    pub fn flatten(s: *const Source, gpa: std.mem.Allocator, use: flat.Use) !?Flattened {
+        if (use.light.text.len == 0) return null;
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const field = try flat.Field.decode(arena.allocator(), use.light.text);
+        const map: flat.Map = try .init(arena.allocator(), &field, s.info.width, s.info.height, use.spots);
+        // Straight from the system, as it is large.
+        const data = try std.heap.page_allocator.alloc(u16, @as(usize, s.info.width) * s.info.height);
+        parallel.rows(s.info.height, Even{ .src = s, .map = &map, .out = data }, Even.run);
+        var out: Flattened = .{ .source = .{ .info = s.info }, .data = data };
+        out.source.info.data = data.ptr;
+        out.source.info.stride = s.info.width;
+        out.source.fitGains();
+        return out;
+    }
+
+    /// For measuring the light.
+    pub fn mosaic(s: *const Source) flat.Mosaic {
+        return .{ .data = s.info.data, .stride = s.info.stride, .w = s.info.width, .h = s.info.height, .cfa = s.info.cfa, .black = s.info.black, .white = s.info.white, .electrons = 45_000 * 100 / @max(100, s.info.iso) };
+    }
+
     fn convert(s: *const Source, settings: Settings, out: []f16) void {
         const job: Job = .{ .src = s, .set = settings, .out = out };
         switch (settings.mode) {
@@ -189,6 +213,36 @@ pub const Source = struct {
 };
 
 /// Position relative to the lens centre, in half diagonals.
+/// A scan with pixels of its own.
+pub const Flattened = struct {
+    source: Source,
+    data: []u16,
+
+    pub fn deinit(f: Flattened) void {
+        std.heap.page_allocator.free(f.data);
+    }
+};
+
+const Even = struct {
+    src: *const Source,
+    map: *const flat.Map,
+    out: []u16,
+
+    fn run(e: Even, y0: usize, y1: usize) void {
+        const s = e.src;
+        const w: usize = s.info.width;
+        var rows: flat.Rows = .{ .map = e.map };
+        var gains: [3][flat.Rows.widest * 4 + 4]f32 = undefined;
+        for (y0..y1) |y| {
+            rows.row(y, &.{ gains[0][0..w], gains[1][0..w], gains[2][0..w] });
+            for (e.out[y * w ..][0..w], 0..) |*o, x| {
+                const black = s.info.black[(y & 1) * 2 + (x & 1)];
+                o.* = @intFromFloat(std.math.clamp(@round(black + s.value(x, y) * gains[s.color(x, y)][x]), 0, 65535));
+            }
+        }
+    }
+};
+
 const Radius = struct {
     cx: f32,
     cy: f32,

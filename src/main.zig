@@ -75,6 +75,7 @@ pub fn main(init: std.process.Init) !void {
     c.fc_get_setting("copy", &copy, copy.len);
     app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0), settings.usual);
     app.loadRecent();
+    app.loadFlats();
     var presets: [4096]u8 = @splat(0);
     c.fc_preset_folder(&presets, presets.len);
     app.setPresetFolder(std.mem.sliceTo(&presets, 0));
@@ -113,7 +114,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info")) {
+        if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -140,6 +141,13 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "menu")) { // menu:command,value as if chosen from a popup menu
             const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
             app.menu(try std.fmt.parseInt(c_int, arg[0..comma], 10), arg[@min(comma + 1, arg.len)..]);
+        } else if (std.mem.eql(u8, verb, "openflat")) { // openflat:light.3fr evens out the light by that
+            app.menu(c.FC_CMD_FLAT_FILE, arg);
+            while (app.measuring != null) {
+                try io.sleep(.fromMilliseconds(5), .awake);
+                app.poll();
+            }
+            if (app.notice[0] != 0) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
         } else if (std.mem.eql(u8, verb, "trash")) { // trash:folder to move deleted files to
             app.trash_folder = arg;
         } else if (std.mem.eql(u8, verb, "exportall")) { // exportall:folder[,preset name], as JPEG without one
@@ -256,6 +264,8 @@ fn send(e: c.FcEvent) void {
 
 test {
     _ = @import("mono.zig");
+    _ = @import("flat.zig");
+    _ = @import("document.zig");
     _ = @import("tone.zig");
     _ = @import("masks.zig");
     _ = @import("heal.zig");

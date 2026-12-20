@@ -10,6 +10,7 @@ const lens = @import("lens/correction.zig");
 const masks = @import("masks.zig");
 const detail = @import("detail.zig");
 const heal = @import("heal.zig");
+const flat = @import("flat.zig");
 const perspective = @import("perspective.zig");
 const settings = @import("settings.zig");
 const lens_default = @import("lens/default.zig");
@@ -19,12 +20,13 @@ const Name = masks.Name;
 const Metadata = @import("metadata.zig").Metadata;
 
 /// What the pixels depend on.
-pub const Rendered = struct { source: mono.Settings, optics: lens.Optics, heal: heal.List };
+pub const Rendered = struct { source: mono.Settings, flat: flat.Use, optics: lens.Optics, heal: heal.List };
 
 /// Everything the user can change. Plain data, so undo is a list of copies. Only
 /// the brush strokes and repairs are elsewhere, where they stay as long as the document.
 pub const Edit = struct {
     source: mono.Settings = .{},
+    flat: flat.Settings = .{},
     tone: tone.Params = .{},
     geometry: geo.Geometry = .{},
     /// Of the lens that made the scan...
@@ -42,13 +44,15 @@ pub const Edit = struct {
     /// Everything done to the light before tone.
     pub fn optics(e: *const Edit) lens.Optics {
         var o = e.lens.optics();
+        // The same lens made the picture of the light.
+        if (e.flat.use().light.text.len > 0) o.vignetting = 0;
         e.vignette.addTo(&o, e.tone.invert);
         o.film = e.original.light(e.geometry.src_w, e.geometry.src_h, e.tone.invert);
         return o;
     }
 
     pub fn rendered(e: *const Edit) Rendered {
-        return .{ .source = e.source, .optics = e.optics(), .heal = e.heal };
+        return .{ .source = e.source, .flat = e.flat.use(), .optics = e.optics(), .heal = e.heal };
     }
 
     /// Which layers it takes to show this.
@@ -98,6 +102,9 @@ pub const Document = struct {
     gpa: std.mem.Allocator,
     path: [:0]u8,
     source: mono.Source,
+    /// `source` as if the light had been even, and what light that is for.
+    flattened: ?mono.Flattened = null,
+    flattened_for: flat.Use = .{},
     pixels: []f16,
     /// The settings `pixels` was made with.
     rendered: Rendered,
@@ -198,6 +205,11 @@ pub const Document = struct {
         d.start = d.initial;
         if (first) |f| {
             d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source.info);
+            if (d.start_info.parts.contains(.flat) and !d.start_info.parts.contains(.levels)) {
+                const new = d.start.flat;
+                d.start.flat = .{};
+                try d.relight(&d.start, new);
+            }
             d.settleOriginal(f.io, &d.start, false);
         }
     }
@@ -226,6 +238,7 @@ pub const Document = struct {
         d.arena.deinit();
         d.proxy.deinit(gpa);
         gpa.free(d.pixels);
+        if (d.flattened) |f| f.deinit();
         d.source.deinit();
         gpa.free(d.path);
         gpa.destroy(d);
@@ -238,7 +251,7 @@ pub const Document = struct {
     /// Render with other settings than the edit's, to look at.
     pub fn renderAs(d: *Document, want: Rendered) void {
         if (std.meta.eql(d.rendered, want) and d.drawn) return;
-        if (!d.drawn or !std.meta.eql(d.rendered.source, want.source) or !std.meta.eql(d.rendered.optics, want.optics)) {
+        if (!d.drawn or !std.meta.eql(d.rendered.source, want.source) or !std.meta.eql(d.rendered.flat, want.flat) or !std.meta.eql(d.rendered.optics, want.optics)) {
             d.dropPatches(0);
             d.develop(want, d.pixels);
             d.changed = .{ .x1 = d.source.info.width, .y1 = d.source.info.height };
@@ -250,13 +263,26 @@ pub const Document = struct {
     }
 
     /// Everything but the repairs, into `out`.
-    pub fn develop(d: *const Document, want: Rendered, out: []f16) void {
-        d.source.render(d.gpa, want.source, want.optics, out) catch {
+    pub fn develop(d: *Document, want: Rendered, out: []f16) void {
+        const source = d.evened(want.flat);
+        source.render(d.gpa, want.source, want.optics, out) catch {
             // Only CA correction needs memory of its own; go on without it.
             var rest = want.optics;
             rest.ca = false;
-            d.source.render(d.gpa, want.source, rest, out) catch unreachable;
+            source.render(d.gpa, want.source, rest, out) catch unreachable;
         };
+    }
+
+    /// The scan with the light evened out.
+    pub fn evened(d: *Document, use_: flat.Use) *const mono.Source {
+        if (use_.light.text.len == 0) return &d.source;
+        if (!std.meta.eql(d.flattened_for, use_)) {
+            if (d.flattened) |f| f.deinit();
+            d.flattened = null;
+            d.flattened_for = use_;
+            d.flattened = d.source.flatten(d.gpa, use_) catch null;
+        }
+        return if (d.flattened) |*f| &f.source else &d.source;
     }
 
     /// Take back repairs up to where the lists differ, and go on from there.
@@ -337,10 +363,36 @@ pub const Document = struct {
     }
 
     pub fn autoLevels(d: *Document) !void {
+        try d.measureLevels(&d.edit);
+    }
+
+    fn measureLevels(d: *Document, e: *Edit) !void {
+        d.renderAs(e.rendered());
+        const film = try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return;
+        e.tone.base = film.base;
+        e.tone.range = film.range;
+    }
+
+    /// Change the light a picture is corrected for. Levels that were measured
+    /// are measured again, but not those the user has set.
+    fn relight(d: *Document, e: *Edit, new: flat.Settings) !void {
+        if (std.meta.eql(e.flat.use(), new.use())) {
+            e.flat = new;
+            return;
+        }
+        var then = e.*;
+        var measured = then.tone.base == d.initial.tone.base and then.tone.range == d.initial.tone.range;
+        if (!measured) {
+            try d.measureLevels(&then);
+            measured = then.tone.base == e.tone.base and then.tone.range == e.tone.range;
+        }
+        e.flat = new;
+        if (measured) try d.measureLevels(e);
+    }
+
+    pub fn setFlat(d: *Document, new: flat.Settings) !void {
+        try d.relight(&d.edit, new);
         d.renderSource();
-        const film = try analysis.measureFilm(d.gpa, &d.proxy, d.edit.view()) orelse return;
-        d.edit.tone.base = film.base;
-        d.edit.tone.range = film.range;
     }
 
     /// Straighten by the edges of the film holder, if there is any to be seen,
@@ -425,7 +477,13 @@ pub const Document = struct {
             settings.keep(&e, &d.edit, settings.film.differenceWith(d.start_info.parts));
         }
         if (change.from) |from| {
+            const light = e.flat;
             try settings.transfer(d.arena.allocator(), &e, from, change.parts);
+            if (!change.parts.contains(.levels)) {
+                const new = e.flat;
+                e.flat = light;
+                try d.relight(&e, new);
+            }
             // The profile is the same, but not necessarily the aperture.
             if (change.parts.contains(.lens_profile)) lens_default.refit(d.gpa, io, &e.lens, &d.source.info);
             d.settleOriginal(io, &e, false);

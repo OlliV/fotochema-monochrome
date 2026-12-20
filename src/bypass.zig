@@ -77,6 +77,7 @@ test "each tool is left out on its own" {
     e.source.mode = .color;
     e.tone.base = -0.5;
     e.tone.exposure = 1;
+    e.flat.enabled = true;
     e.lens.enabled = true;
     e.original.enabled = true;
     _ = e.tone.curve.insert(.{ 0.4, 0.5 });

@@ -99,7 +99,9 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
     // produce the halos that interpolating transmittance does in dense areas.
     const toned = blk: {
         defer pages.free(pixels); // not needed for the rest, and large
-        try source.render(gpa, edit.source, edit.optics(), pixels);
+        const even = try source.flatten(gpa, edit.flat.use());
+        defer if (even) |f| f.deinit();
+        try (if (even) |*f| &f.source else source).render(gpa, edit.source, edit.optics(), pixels);
         for (edit.heal) |spot| (try heal.apply(gpa, pixels, source.info.width, spot)).deinit(gpa);
         break :blk try develop(pages, pixels, source.info.width, edit);
     };
