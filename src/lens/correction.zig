@@ -2,6 +2,7 @@
 const std = @import("std");
 const lcp = @import("lcp.zig");
 const geo = @import("../geometry.zig");
+const Light = @import("original.zig").Light;
 
 /// Text stored inline, so that an edit stays plain data. Saved as a string.
 pub fn Text(comptime capacity: usize) type {
@@ -100,6 +101,8 @@ pub const Optics = struct {
     ca: bool = false,
     red: [4]f32 = .{ 1, 0, 0, 0 },
     blue: [4]f32 = .{ 1, 0, 0, 0 },
+    /// Of the lens that exposed the film.
+    film: Light = .{},
 
     /// Gain that undoes light falloff; `r2` is the squared radius relative to
     /// the half diagonal.

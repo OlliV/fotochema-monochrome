@@ -4,7 +4,7 @@ using namespace metal;
 // ---- picture ----------------------------------------------------------------
 
 struct ImageView {
-    float4 view, to_source_x, to_source_y, crop, background, lens_center, lens_k;
+    float4 view, to_source_x, to_source_y, crop, background, lens_center, lens_k, film_center, film_k, film_r;
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
@@ -23,6 +23,12 @@ vertex ImageOut image_vertex(uint id [[vertex_id]], constant ImageView &v [[buff
 // Must match geometry.Warp.
 static float2 undistort(constant ImageView &v, float2 uv) {
     float2 size = v.lens_center.zw, center = v.lens_center.xy;
+    if (v.film_r.z > 0.5) {
+        float2 p = (uv * size - v.film_center.zw) * v.film_k.w + v.film_center.zw - v.film_center.xy;
+        float s2 = min(dot(p, p) * v.film_r.x, v.film_r.y);
+        uv = (v.film_center.xy + p * (1 + s2 * (v.film_k.x + s2 * (v.film_k.y + s2 * v.film_k.z)))) / size;
+    }
+    if (v.undistort < 0.5) return uv;
     float2 q = (uv - 0.5) * size * v.lens_k.w + size * 0.5 - center;
     float r2 = dot(q, q) * 4 / dot(size, size);
     return (center + q * (1 + r2 * (v.lens_k.x + r2 * (v.lens_k.y + r2 * v.lens_k.z)))) / size;
@@ -55,7 +61,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     float3 p = float3(in.point, 1);
     float2 uv = float2(dot(v.to_source_x.xyz, p), dot(v.to_source_y.xyz, p));
     bool missing = any(uv < 0) || any(uv > 1);
-    if (v.undistort > 0.5) uv = undistort(v, uv);
+    uv = undistort(v, uv);
     // Sample before any branch so the mip level derivatives stay valid.
     float t = v.nearest > 0.5 ? image.sample(sharp, uv).r : image.sample(smooth, uv).r;
     float t0 = v.nearest > 0.5 ? before.sample(sharp, uv).r : before.sample(smooth, uv).r;

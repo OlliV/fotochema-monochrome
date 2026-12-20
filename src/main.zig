@@ -169,6 +169,16 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             const is = std.mem.findScalar(u8, arg, '=') orelse return error.BadStep;
             const field = std.meta.stringToEnum(@import("metadata.zig").Field, arg[0..is]) orelse return error.BadStep;
             if (!app.fillIn(field, arg[is + 1 ..])) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
+        } else if (std.mem.eql(u8, verb, "frame")) { // frame:0 prints where the exposed frame is, as parts of the scan
+            const d = app.doc orelse return error.BadStep;
+            d.edit.original.enabled = true;
+            d.settleOriginal(io, &d.edit, true);
+            const film = d.edit.original.film;
+            const gw = d.edit.geometry.src_w;
+            const gh = d.edit.geometry.src_h;
+            std.debug.print("{s} {s}: {s}, centre {d:.4} {d:.4}, size {d:.4} {d:.4}, ratio {d:.3}\n", .{ std.fs.path.basename(d.path), @tagName(film.found), @tagName(d.edit.original.actualFormat()), film.center[0] / gw, film.center[1] / gh, film.size[0] / gw, film.size[1] / gh, @max(film.size[0], film.size[1]) / @min(film.size[0], film.size[1]) });
+        } else if (std.mem.eql(u8, verb, "axis")) { // axis:1 keeps the frame and the centre of its lens in sight
+            app.keep_axis = n[0] != 0;
         } else if (std.mem.eql(u8, verb, "infodone")) { // infodone:ok or infodone:cancel after cmd opened the window
             c.fc_close_fields();
             app.finishInfo(std.mem.eql(u8, arg, "ok"));
@@ -243,6 +253,7 @@ test {
     _ = @import("settings.zig");
     _ = @import("presets.zig");
     _ = @import("metadata.zig");
+    _ = @import("lens/original.zig");
     _ = @import("recent.zig");
     _ = @import("export/tags.zig");
     _ = @import("natural.zig");

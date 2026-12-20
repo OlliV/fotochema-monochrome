@@ -79,6 +79,9 @@ pub const Warp = struct {
     fill: f32 = 1,
     k: [3]f32 = @splat(0), // for radii in half diagonals
     inv_r2: f32 = 0,
+    /// Squared radius from which on it only scales, as the polynomial means
+    /// nothing far outside the picture it is for.
+    limit: f32 = 1e6,
 
     pub fn fit(w: f32, h: f32, center: [2]f32, k: [3]f32) Warp {
         var m: Warp = .{
@@ -88,24 +91,55 @@ pub const Warp = struct {
             .k = k,
             .inv_r2 = 4 / (w * w + h * h),
         };
+        m.grow(.{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h });
+        return m;
+    }
+
+    /// For a lens whose picture is only `r`, somewhere in the image.
+    pub fn fitIn(r: Rect, center: Vec, k: [3]f32) Warp {
+        const w = r.width();
+        const h = r.height();
+        var m: Warp = .{
+            .active = true,
+            .middle = r.center(),
+            .center = center,
+            .k = k,
+            .inv_r2 = 4 / @max(1, w * w + h * h),
+        };
+        const x = w / 2 + @abs(center.x - m.middle.x);
+        const y = h / 2 + @abs(center.y - m.middle.y);
+        m.limit = 1.1 * (x * x + y * y) * m.inv_r2;
+        // Profiles used beyond what they were made for may fold the picture.
+        for (1..101) |i| {
+            const r2 = m.limit * @as(f32, @floatFromInt(i)) / 100;
+            if (1 + r2 * (3 * k[0] + r2 * (5 * k[1] + r2 * 7 * k[2])) > 0.4) continue;
+            m.limit = m.limit * @as(f32, @floatFromInt(i - 1)) / 100;
+            break;
+        }
+        m.grow(r);
+        return m;
+    }
+
+    fn grow(m: *Warp, r: Rect) void {
         var lo: f32 = 0.7;
         var hi: f32 = 1.4;
         for (0..20) |_| {
             m.fill = (lo + hi) / 2;
-            if (m.fills(w, h)) lo = m.fill else hi = m.fill;
+            if (m.fills(r)) lo = m.fill else hi = m.fill;
         }
         m.fill = lo;
-        return m;
     }
 
-    /// Does every point on the border come from inside the image?
-    fn fills(m: Warp, w: f32, h: f32) bool {
+    /// Does every point on the border come from inside it?
+    fn fills(m: Warp, r: Rect) bool {
         const n = 24;
         for (0..n + 1) |i| {
             const t = @as(f32, @floatFromInt(i)) / n;
-            for ([_]Vec{ .{ .x = w * t, .y = 0 }, .{ .x = w * t, .y = h }, .{ .x = 0, .y = h * t }, .{ .x = w, .y = h * t } }) |p| {
+            const x = std.math.lerp(r.x0, r.x1, t);
+            const y = std.math.lerp(r.y0, r.y1, t);
+            for ([_]Vec{ .{ .x = x, .y = r.y0 }, .{ .x = x, .y = r.y1 }, .{ .x = r.x0, .y = y }, .{ .x = r.x1, .y = y } }) |p| {
                 const q = m.apply(p);
-                if (q.x < 0 or q.y < 0 or q.x > w or q.y > h) return false;
+                if (q.x < r.x0 or q.y < r.y0 or q.x > r.x1 or q.y > r.y1) return false;
             }
         }
         return true;
@@ -115,45 +149,69 @@ pub const Warp = struct {
         if (!m.active) return p;
         const x = (p.x - m.middle.x) * m.fill + m.middle.x - m.center.x;
         const y = (p.y - m.middle.y) * m.fill + m.middle.y - m.center.y;
-        const r2 = (x * x + y * y) * m.inv_r2;
+        const r2 = @min((x * x + y * y) * m.inv_r2, m.limit);
         const f = 1 + r2 * (m.k[0] + r2 * (m.k[1] + r2 * m.k[2]));
         return .{ .x = m.center.x + x * f, .y = m.center.y + y * f };
     }
 
     /// The opposite of `apply`, for points in and around the image.
     pub fn undo(m: Warp, p: Vec) Vec {
-        var q = p;
-        for (0..12) |_| {
-            const there = m.apply(q);
-            q.x += p.x - there.x;
-            q.y += p.y - there.y;
+        if (!m.active) return p;
+        const x = p.x - m.center.x;
+        const y = p.y - m.center.y;
+        // It only changes the distance from the centre.
+        const there = @sqrt((x * x + y * y) * m.inv_r2);
+        var lo: f32 = 0;
+        var hi = there / 4;
+        for (0..6) |_| {
+            if (m.moved(hi) >= there) break;
+            lo = hi;
+            hi *= 2;
         }
-        return q;
+        for (0..24) |_| {
+            const r = (lo + hi) / 2;
+            if (m.moved(r) < there) lo = r else hi = r;
+        }
+        const f = if (there > 0) (lo + hi) / 2 / there else 1;
+        return .{
+            .x = m.middle.x + (m.center.x - m.middle.x + x * f) / m.fill,
+            .y = m.middle.y + (m.center.y - m.middle.y + y * f) / m.fill,
+        };
+    }
+
+    /// Where something at this distance from the centre came from.
+    fn moved(m: Warp, r: f32) f32 {
+        const r2 = @min(r * r, m.limit);
+        return r * (1 + r2 * (m.k[0] + r2 * (m.k[1] + r2 * m.k[2])));
     }
 };
 
 /// Everything between the picture on screen and the sensor.
 pub const View = struct {
     geometry: Geometry,
+    /// Of the lens that made the scan, next to the sensor.
     warp: Warp = .{},
+    /// Of the lens that exposed the film.
+    film: Warp = .{},
 
     pub fn mapping(v: View) Mapping {
-        return .{ .affine = v.geometry.frameToSource(), .warp = v.warp };
+        return .{ .affine = v.geometry.frameToSource(), .warp = v.warp, .film = v.film };
     }
     pub fn toSource(v: View, p: Vec) Vec {
-        return v.warp.apply(v.geometry.toSource(p));
+        return v.warp.apply(v.film.apply(v.geometry.toSource(p)));
     }
     pub fn toFrame(v: View, p: Vec) Vec {
-        return v.geometry.toFrame(v.warp.undo(p));
+        return v.geometry.toFrame(v.film.undo(v.warp.undo(p)));
     }
 };
 
 pub const Mapping = struct {
     affine: Affine,
     warp: Warp,
+    film: Warp,
 
     pub inline fn apply(m: Mapping, p: Vec) Vec {
-        return m.warp.apply(m.affine.apply(p));
+        return m.warp.apply(m.film.apply(m.affine.apply(p)));
     }
 };
 
@@ -487,10 +545,10 @@ test "distortion correction fills the frame without empty corners" {
     const h = 600;
     for ([_][3]f32{ .{ -0.08, 0, 0 }, .{ 0.06, 0, 0 }, .{ 0.1, -0.15, 0.02 } }) |k| {
         const m: Warp = .fit(w, h, .{ 0.5, 0.5 }, k);
-        try std.testing.expect(m.fills(w, h));
+        try std.testing.expect(m.fills(.{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }));
         var more = m;
         more.fill *= 1.002; // any larger and it would not
-        try std.testing.expect(!more.fills(w, h));
+        try std.testing.expect(!more.fills(.{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }));
         try expectVec(.{ .x = 400, .y = 300 }, m.apply(.{ .x = 400, .y = 300 }));
     }
     // Along the diagonal, the radius follows the polynomial.
@@ -530,4 +588,13 @@ test "the nearest ratio is found either way up" {
     try std.testing.expectEqualStrings("4:5", name(120, 95));
     try std.testing.expectEqualStrings("2:3", name(24, 36.5));
     try std.testing.expectEqualStrings("Free", name(65, 24));
+}
+
+test "strong corrections can be undone" {
+    for ([_]f32{ -0.4, 0.5 }) |k| for ([_]Vec{ .{ .x = 100, .y = 100 }, .{ .x = 3100, .y = 100 }, .{ .x = 1600, .y = 1100 }, .{ .x = 0, .y = 2300 } }) |p| {
+        const m: Warp = .fitIn(.{ .x0 = 100, .y0 = 100, .x1 = 3100, .y1 = 2100 }, .{ .x = 2500, .y = 1500 }, .{ k, 0.05, 0 });
+        const back = m.undo(m.apply(p));
+        try std.testing.expectApproxEqAbs(p.x, back.x, 0.5);
+        try std.testing.expectApproxEqAbs(p.y, back.y, 0.5);
+    };
 }

@@ -78,6 +78,7 @@ test "each tool is left out on its own" {
     e.tone.base = -0.5;
     e.tone.exposure = 1;
     e.lens.enabled = true;
+    e.original.enabled = true;
     e.vignette.amount = 0.5;
     _ = e.masks.append(.{ .invert = true });
     e.heal = &.{.{}};

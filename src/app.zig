@@ -19,6 +19,7 @@ const bypass = @import("bypass.zig");
 const masks = @import("masks.zig");
 const heal = @import("heal.zig");
 const settings = @import("settings.zig");
+const Format = @import("lens/original.zig").Format;
 const metadata = @import("metadata.zig");
 const Metadata = metadata.Metadata;
 const Recent = @import("recent.zig").Recent;
@@ -234,7 +235,7 @@ pub const App = struct {
     library: ?*library.Library = null,
     /// The profile for the lens named in the open RAW.
     lens_match: ?*const library.Item = null,
-    lens_profile: ?OpenProfile = null,
+    lens_profile: [2]?OpenProfile = @splat(null), // by Which
     lens_folder: []u8 = &.{},
     /// What pictures without saved edits start with.
     start: Start,
@@ -245,6 +246,10 @@ pub const App = struct {
     /// What the metadata window says while it is open. Until then the picture
     /// stays the open one, and only looking at it is possible.
     info: ?Metadata = null,
+    /// Whether to show where the film and its lens are.
+    show_axis: bool = false,
+    /// The same for automated checks.
+    keep_axis: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
         return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .start = .init(gpa, io), .recent = .{ .gpa = gpa } };
@@ -418,27 +423,35 @@ pub const App = struct {
     }
 
     fn forgetProfile(a: *App) void {
-        if (a.lens_profile) |*o| if (o.profile) |*p| p.deinit();
-        a.lens_profile = null;
+        for (&a.lens_profile) |*slot| dropProfile(slot);
     }
 
+    fn dropProfile(slot: *?OpenProfile) void {
+        if (slot.*) |*o| if (o.profile) |*p| p.deinit();
+        slot.* = null;
+    }
+
+    /// The lens that made the scan, or the one that exposed the film.
+    const Which = enum { scan, original };
+
     /// The contents of a profile, or null if it cannot be read.
-    fn profileAt(a: *App, path: []const u8) ?*const lcp.Profile {
+    fn profileAt(a: *App, which: Which, path: []const u8) ?*const lcp.Profile {
         const text = correction.Text(1024).from(path) orelse return null;
-        if (a.lens_profile == null or !std.mem.eql(u8, a.lens_profile.?.path.slice(), path)) {
-            a.forgetProfile();
-            a.lens_profile = .{ .path = text, .profile = blk: {
+        const slot = &a.lens_profile[@backingInt(which)];
+        if (slot.* == null or !std.mem.eql(u8, slot.*.?.path.slice(), path)) {
+            dropProfile(slot);
+            slot.* = .{ .path = text, .profile = blk: {
                 const bytes = std.Io.Dir.cwd().readFileAlloc(a.io, path, a.gpa, .limited(64 << 20)) catch break :blk null;
                 defer a.gpa.free(bytes);
                 break :blk lcp.Profile.parse(a.gpa, bytes) catch null;
             } };
         }
-        return if (a.lens_profile.?.profile) |*p| p else null;
+        return if (slot.*.?.profile) |*p| p else null;
     }
 
     fn useProfile(a: *App, path: []const u8) void {
         const d = a.doc orelse return;
-        const p = a.profileAt(path) orelse return a.notify("{s} can’t be used as a lens profile", .{std.fs.path.basename(path)});
+        const p = a.profileAt(.scan, path) orelse return a.notify("{s} can’t be used as a lens profile", .{std.fs.path.basename(path)});
         const new = lens_default.settings(p, path, &d.source.info) orelse return;
         const s = &d.edit.lens;
         s.enabled = true;
@@ -448,6 +461,34 @@ pub const App = struct {
         s.coefficients = new.coefficients;
     }
 
+    /// Use a profile for the lens that exposed the film, or none.
+    fn useOriginalProfile(a: *App, path: []const u8) void {
+        const d = a.doc orelse return;
+        const o = &d.edit.original;
+        o.enabled = true;
+        o.path = .{};
+        o.name = .{};
+        o.coefficients = .{};
+        if (path.len > 0) {
+            const p = a.profileAt(.original, path) orelse return a.notify("{s} can’t be used as a lens profile", .{std.fs.path.basename(path)});
+            o.path = correction.Text(1024).from(path) orelse return;
+            o.name = correction.Text(160).from(if (p.header.name.len > 0) p.header.name else std.fs.path.stem(path)) orelse .{};
+            // Most of the world is far away.
+            const farthest = p.distances()[1];
+            o.distance = if (std.math.isInf(farthest)) 0 else farthest;
+        }
+        d.settleOriginal(a.io, &d.edit, false);
+    }
+
+    /// The profile for the lens in the metadata, if that came from the list.
+    fn originalMatch(a: *const App, d: *const Document) ?*const library.Item {
+        const name = d.edit.info.lens.slice();
+        const l = a.library orelse return null;
+        if (name.len == 0) return null;
+        for (l.items) |*item| if (std.ascii.eqlIgnoreCase(item.lensName(), name)) return item;
+        return null;
+    }
+
     /// A choice from a popup menu.
     pub fn menu(a: *App, cmd: c_int, value: []const u8) void {
         if (a.form != null or a.info != null) return;
@@ -455,6 +496,11 @@ pub const App = struct {
         switch (cmd) {
             c.FC_CMD_LENS_AUTO => if (a.lens_match) |m| a.useProfile(m.path),
             c.FC_CMD_LENS_PROFILE => a.useProfile(value),
+            c.FC_CMD_ORIGINAL_PROFILE => a.useOriginalProfile(value),
+            c.FC_CMD_ORIGINAL_FORMAT => if (a.doc) |d| {
+                d.edit.original.format = std.meta.stringToEnum(Format, value) orelse return;
+                d.settleOriginal(a.io, &d.edit, false);
+            },
             // Once without a folder to ask for one, then with the answer.
             c.FC_CMD_LENS_FOLDER => if (value.len > 0) a.setLensFolder(value) else a.chooseLensFolder(),
             c.FC_CMD_FOLDER => if (value.len > 0) a.browser.go(value, "") else a.chooseFolder(),
@@ -471,15 +517,15 @@ pub const App = struct {
         a.commit();
     }
 
-    fn showLensMenu(a: *App, at: Rect) void {
+    fn showLensMenu(a: *App, which: Which, at: Rect) void {
         const l = a.library orelse return;
         const d = a.doc orelse return;
         var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
         defer arena_state.deinit();
-        a.buildLensMenu(arena_state.allocator(), l, d, at) catch a.notify("Not enough memory for the menu", .{});
+        a.buildLensMenu(arena_state.allocator(), l, d, which, at) catch a.notify("Not enough memory for the menu", .{});
     }
 
-    fn buildLensMenu(a: *App, arena: std.mem.Allocator, l: *const library.Library, d: *const Document, at: Rect) !void {
+    fn buildLensMenu(a: *App, arena: std.mem.Allocator, l: *const library.Library, d: *const Document, which: Which, at: Rect) !void {
         var items: std.ArrayList(c.FcMenuItem) = .empty;
         const z = struct {
             fn z(al: std.mem.Allocator, s: []const u8) ![*:0]const u8 {
@@ -487,8 +533,19 @@ pub const App = struct {
             }
         }.z;
         const separator = std.mem.zeroes(c.FcMenuItem);
-        const current = d.edit.lens.path.slice();
-        if (a.lens_match) |m| {
+        const original = which == .original;
+        const choose: c_int = if (original) c.FC_CMD_ORIGINAL_PROFILE else c.FC_CMD_LENS_PROFILE;
+        const current = if (original) d.edit.original.path.slice() else d.edit.lens.path.slice();
+        if (original) {
+            try items.append(arena, .{ .title = "No Profile", .value = "", .command = choose, .checked = current.len == 0 });
+            if (a.originalMatch(d)) |m| try items.append(arena, .{
+                .title = try z(arena, try std.fmt.allocPrint(arena, "Lens in the metadata: {s}", .{m.title()})),
+                .value = try z(arena, m.path),
+                .command = choose,
+                .checked = std.mem.eql(u8, m.path, current),
+            });
+            try items.append(arena, separator);
+        } else if (a.lens_match) |m| {
             try items.append(arena, .{
                 .title = try z(arena, try std.fmt.allocPrint(arena, "Lens in the file: {s}", .{m.title()})),
                 .command = c.FC_CMD_LENS_AUTO,
@@ -508,7 +565,7 @@ pub const App = struct {
                 },
                 .subgroup = if (origin == .builtin) try z(arena, if (item.header.make.len > 0) item.header.make else "Other") else null,
                 .value = try z(arena, item.path),
-                .command = c.FC_CMD_LENS_PROFILE,
+                .command = choose,
                 .checked = std.mem.eql(u8, item.path, current),
             });
         };
@@ -1173,6 +1230,8 @@ pub const App = struct {
         a.notice[0] = 0;
         const old = d.edit.info;
         d.edit.info = new;
+        // Profiles depend on what the lens was set to.
+        if (new.focal != old.focal or new.aperture != old.aperture) d.settleOriginal(a.io, &d.edit, false);
         a.commit();
         for (std.enums.values(metadata.Field)) |f| {
             var buf: [2][64]u8 = undefined;
@@ -1696,7 +1755,9 @@ pub const App = struct {
             frame.has_image = true;
             const look = a.shown(d);
             const g = look.geometry;
-            const warp = look.view().warp;
+            const seen = look.view();
+            const warp = seen.warp;
+            const film = seen.film;
             const v = a.viewer();
             const k = a.scale / a.zoom;
             const m = v.center();
@@ -1714,6 +1775,9 @@ pub const App = struct {
                 .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
                 .lens_k = .{ warp.k[0], warp.k[1], warp.k[2], warp.fill },
                 .undistort = if (warp.active) 1 else 0,
+                .film_center = .{ film.center.x, film.center.y, film.middle.x, film.middle.y },
+                .film_k = .{ film.k[0], film.k[1], film.k[2], film.fill },
+                .film_r = .{ film.inv_r2, film.limit, if (film.active) 1 else 0, 0 },
                 .overlay = if (a.redMask(&look)) |i| @floatFromInt(i + 1) else 0,
                 .mask_scale = .{ g.src_w / (@as(f32, @floatFromInt(a.raster.w)) * a.raster.factor), g.src_h / (@as(f32, @floatFromInt(a.raster.h)) * a.raster.factor) },
                 .mask_count = @floatFromInt(a.curves.count),
@@ -1954,6 +2018,8 @@ pub const App = struct {
             a.soloStatus();
             return u.end();
         }
+        a.drawAxis();
+        a.show_axis = false; // unless the inspector says so again
         a.toolbar();
         a.statusBar();
         if (a.page == .edit) a.inspector();
@@ -3039,6 +3105,7 @@ pub const App = struct {
                     .source => a.sourceSection(&col, d),
                     .film => a.filmSection(&col, d),
                     .lens => a.lensSection(&col, d),
+                    .original => a.originalSection(&col, d),
                     .frame => a.frameSection(&col, d),
                     .grade => a.gradeSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
@@ -3223,7 +3290,7 @@ pub const App = struct {
             if (s.enabled) s.enabled = false //
             else if (s.path.len > 0) s.enabled = true //
             else if (a.lens_match) |m| a.useProfile(m.path) //
-            else a.showLensMenu(chooser);
+            else a.showLensMenu(.scan, chooser);
         }
         const name = if (s.path.len > 0) s.name.slice() //
             else if (a.lens_match) |m| m.title() //
@@ -3232,11 +3299,11 @@ pub const App = struct {
         var short: [256]u8 = undefined;
         var title: [264]u8 = undefined;
         const button_text = std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾";
-        if (u.button(chooser, button_text, .{ .enabled = a.library != null })) a.showLensMenu(chooser);
+        if (u.button(chooser, button_text, .{ .enabled = a.library != null })) a.showLensMenu(.scan, chooser);
         col.y += 2;
         const info = &d.source.info;
         const lens = std.mem.sliceTo(&info.lens, 0);
-        const missing = s.enabled and a.profileAt(s.path.slice()) == null;
+        const missing = s.enabled and a.profileAt(.scan, s.path.slice()) == null;
         const note: []const u8 = if (missing) "Profile file not found. Using the saved values." //
             else if (lens.len == 0) "The file does not name its lens" //
             else if (a.lens_match == null and s.path.len == 0 and a.library != null and a.scanner == null) "No profile matches the lens in the file" //
@@ -3247,7 +3314,7 @@ pub const App = struct {
             const strength: Ui.Slider = .{ .min = 0, .max = 2, .default = 1, .scale = 100, .decimals = 0, .unit = "%" };
             _ = u.slider(col.row(24), "Distortion", &s.distortion, strength);
             if (k.has_vignette) _ = u.slider(col.row(24), "Vignetting", &s.vignetting, strength);
-            if (a.profileAt(s.path.slice())) |p| {
+            if (a.profileAt(.scan, s.path.slice())) |p| {
                 const range = p.distances();
                 if (range[1] > range[0]) {
                     // Even steps in dioptres, like a focusing ring.
@@ -3261,6 +3328,106 @@ pub const App = struct {
                 }
             }
             if (k.has_ca and u.checkbox(col.row(22), "Align red and blue photosites", s.ca)) s.ca = !s.ca;
+        }
+    }
+
+    fn originalSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const o = &d.edit.original;
+        if (u.checkbox(col.row(22), "Correct the lens that exposed the film", o.enabled)) {
+            o.enabled = !o.enabled;
+            if (o.enabled and o.path.len == 0) if (a.originalMatch(d)) |m| a.useOriginalProfile(m.path);
+            d.settleOriginal(a.io, &d.edit, false);
+        }
+        if (!o.enabled) return;
+        col.y += 6;
+        const chooser = col.row(24);
+        var short: [256]u8 = undefined;
+        var title: [264]u8 = undefined;
+        const name = if (o.path.len > 0) o.name.slice() else "No profile";
+        if (u.button(chooser, std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾", .{ .enabled = a.library != null })) a.showLensMenu(.original, chooser);
+        col.y += 6;
+        const pair = Column.cells(col.row(24), 2);
+        const format = std.fmt.bufPrint(&title, "Film: {s} ▾", .{o.actualFormat().title()}) catch "Film ▾";
+        if (u.button(pair[0], format, .{})) a.showFormatMenu(pair[0]);
+        if (u.button(pair[1], "Find Frame", .{})) d.settleOriginal(a.io, &d.edit, true);
+        col.y += 2;
+        u.label(col.row(20), switch (o.film.found) {
+            .frame => "Centred on the exposed frame",
+            .holder => "Centred on the opening of the holder",
+            .nothing => "No film edges found, centred on the scan",
+        }, .body, theme.dim, .left);
+
+        if (o.path.len > 0) {
+            const missing = a.profileAt(.original, o.path.slice()) == null;
+            const note = if (missing) "Profile file not found. Using the saved values." //
+                else if (d.edit.info.focal == 0 or d.edit.info.aperture == 0) "Uses focal length and aperture in Metadata" else "";
+            if (note.len > 0) u.label(col.row(20), note, .body, theme.dim, .left);
+            const strength: Ui.Slider = .{ .min = 0, .max = 2, .default = 1, .scale = 100, .decimals = 0, .unit = "%", .salt = 1 };
+            _ = u.slider(col.row(24), "Profile shape", &o.distortion, strength);
+            if (o.coefficients.has_vignette) _ = u.slider(col.row(24), "Profile light", &o.vignetting, strength);
+            if (a.profileAt(.original, o.path.slice())) |p| {
+                const range = p.distances();
+                if (range[1] > range[0]) {
+                    var power = if (o.distance > 0) 1 / o.distance else 0;
+                    var buf: [32]u8 = undefined;
+                    const text = if (power < 0.01) "∞" else std.fmt.bufPrint(&buf, "{d:.2} m", .{1 / power}) catch "";
+                    if (u.slider(col.row(24), "Focused at", &power, .{ .min = 1 / range[1], .max = 1 / range[0], .default = 1 / range[1], .text = text, .salt = 1 })) {
+                        o.distance = if (power < 0.01) 0 else 1 / power;
+                        o.coefficients = lens_default.resolveOriginal(p, o, &d.edit.info);
+                    }
+                }
+            }
+        }
+        _ = u.slider(col.row(24), "Distortion", &o.bend, .{ .min = -0.15, .max = 0.15, .default = 0, .scale = 100, .decimals = 1, .signed = true, .unit = "%", .salt = 1 });
+        _ = u.slider(col.row(24), "Vignetting", &o.edges, .{ .min = -3, .max = 3, .default = 0, .signed = true, .salt = 1 });
+
+        // The way it looks on screen, whichever way round the film was.
+        var g = d.edit.geometry;
+        g.angle = 0;
+        var on_screen = g.toFrame(.{ .x = g.src_w / 2 + o.offset[0], .y = g.src_h / 2 + o.offset[1] });
+        const limit = 0.25 * o.actualFormat().size()[0];
+        const shift: Ui.Slider = .{ .min = -limit, .max = limit, .default = 0, .decimals = 1, .signed = true, .unit = " mm" };
+        const first = col.row(24);
+        const second = col.row(24);
+        const moved_x = u.slider(first, "Centre X", &on_screen.x, shift);
+        const moved_y = u.slider(second, "Centre Y", &on_screen.y, shift);
+        if (moved_x or moved_y) {
+            const p = g.toSource(on_screen);
+            o.offset = .{ p.x - g.src_w / 2, p.y - g.src_h / 2 };
+        }
+        a.show_axis = u.hovering(first) or u.hovering(second) or u.hovering(pair[1]) or u.active == ui_mod.id("Centre X") or u.active == ui_mod.id("Centre Y");
+    }
+
+    fn showFormatMenu(a: *App, at: Rect) void {
+        const d = a.doc orelse return;
+        var items: [std.enums.values(Format).len]c.FcMenuItem = undefined;
+        for (std.enums.values(Format), &items) |f, *item| item.* = .{
+            .title = f.title().ptr,
+            .value = @tagName(f).ptr,
+            .command = c.FC_CMD_ORIGINAL_FORMAT,
+            .checked = d.edit.original.format == f,
+        };
+        c.fc_popup_menu(&items, items.len, at.x0, at.y1 + 4);
+    }
+
+    /// The exposed frame, and where the axis of its lens went through it.
+    fn drawAxis(a: *App) void {
+        const d = a.doc orelse return;
+        const o = &a.shown(d).original;
+        if (!(a.show_axis or a.keep_axis) or !o.enabled) return;
+        const u = &a.ui;
+        const w = d.edit.geometry.src_w;
+        const h = d.edit.geometry.src_h;
+        const film = if (o.isPlaced()) o.film else @TypeOf(o.film).whole(w, h);
+        const corners = [4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
+        var at: [4]Vec = undefined;
+        for (corners, &at) |k, *p| p.* = a.sourceToScreen(.{ .x = film.center[0] + k[0] * film.size[0] / 2, .y = film.center[1] + k[1] * film.size[1] / 2 });
+        for (at, 0..) |p, i| u.line(p, at[(i + 1) % 4], theme.accent, 1);
+        const p = a.sourceToScreen(o.axis(w, h));
+        for ([_]struct { f32, ui_mod.Color }{ .{ 3, .{ 0, 0, 0, 0.6 } }, .{ 1.2, theme.accent } }) |s| {
+            u.line(.{ .x = p.x - 14, .y = p.y }, .{ .x = p.x + 14, .y = p.y }, s[1], s[0]);
+            u.line(.{ .x = p.x, .y = p.y - 14 }, .{ .x = p.x, .y = p.y + 14 }, s[1], s[0]);
         }
     }
 

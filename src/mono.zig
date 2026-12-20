@@ -16,6 +16,7 @@ const std = @import("std");
 const c = @import("c");
 const parallel = @import("parallel.zig");
 const Optics = @import("lens/correction.zig").Optics;
+const Light = @import("lens/original.zig").Light;
 
 pub const Mode = enum { neutral, color };
 
@@ -175,6 +176,7 @@ pub const Source = struct {
             copy.convert(settings, out);
         } else s.convert(settings, out);
         if (optics.vignetting != 0 or optics.manual != 0) parallel.rows(s.info.height, Falloff.init(optics, s.info.width, s.info.height, out), Falloff.run);
+        if (optics.film.active) parallel.rows(s.info.height, FilmFalloff.init(optics.film, s.info.width, out), FilmFalloff.run);
     }
 
     fn convert(s: *const Source, settings: Settings, out: []f16) void {
@@ -224,6 +226,43 @@ const Falloff = struct {
                 const i: usize = @intFromFloat(at);
                 const gain = std.math.lerp(f.table[i], f.table[i + 1], at - @as(f32, @floatFromInt(i)));
                 v.* = @floatCast(v.* * gain);
+            }
+        }
+    }
+};
+
+/// The same for the lens that exposed the film, which is only part of the scan.
+const FilmFalloff = struct {
+    light: Light,
+    w: usize,
+    out: []f16,
+    table: [@as(usize, size) + 2]f32,
+
+    const size = 2048.0;
+    const reach = 3.0; // squared; a shifted lens can be far off the middle
+
+    fn init(light: Light, w: usize, out: []f16) FilmFalloff {
+        var f: FilmFalloff = .{ .light = light, .w = w, .out = out, .table = undefined };
+        for (&f.table, 0..) |*t, i| t.* = light.gain(@as(f32, @floatFromInt(i)) * reach / size);
+        return f;
+    }
+
+    fn run(f: FilmFalloff, y0: usize, y1: usize) void {
+        const l = &f.light;
+        const scale = l.scale() * (size / reach);
+        for (y0..y1) |y| {
+            const fy = @as(f32, @floatFromInt(y)) + 0.5;
+            const dy = fy - l.axis[1];
+            const below = @abs(fy - l.center[1]) - l.half[1];
+            for (f.out[y * f.w ..][0..f.w], 0..) |*v, x| {
+                const fx = @as(f32, @floatFromInt(x)) + 0.5;
+                const part = l.part(@max(below, @abs(fx - l.center[0]) - l.half[0]));
+                if (part == 0) continue;
+                const dx = fx - l.axis[0];
+                const at = @min(size, (dx * dx + dy * dy) * scale);
+                const i: usize = @intFromFloat(at);
+                const gain = std.math.lerp(f.table[i], f.table[i + 1], at - @as(f32, @floatFromInt(i)));
+                v.* = @floatCast(v.* * (1 + (gain - 1) * part));
             }
         }
     }

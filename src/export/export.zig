@@ -97,7 +97,7 @@ fn reframe(gpa: std.mem.Allocator, toned: []const f32, src_w: usize, src_h: usiz
         .w = w,
         .crop = g.crop,
         .map = view.mapping(),
-        .exact = g.angle == 0 and !view.warp.active,
+        .exact = g.angle == 0 and !view.warp.active and !view.film.active,
     }, Reframe.run);
     return .{ .w = w, .h = h, .data = out };
 }

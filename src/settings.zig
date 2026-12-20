@@ -15,6 +15,7 @@ pub const Section = enum {
     source,
     film,
     lens,
+    original,
     frame,
     grade,
     vignette,
@@ -32,7 +33,8 @@ pub const Section = enum {
         return switch (s) {
             .source => "RAW to monochrome",
             .film => "Film",
-            .lens => "Lens",
+            .lens => "Scanning lens",
+            .original => "Taking lens",
             .frame => "Frame",
             .grade => "Grade",
             .vignette => "Vignette",
@@ -57,6 +59,9 @@ pub const Part = enum {
     levels,
     lens_profile,
     lens_strength,
+    original_profile,
+    original_strength,
+    original_center,
     orientation,
     straighten,
     crop,
@@ -95,6 +100,9 @@ pub const Part = enum {
             .levels => .{ .section = .film, .title = "Film base and range", .fields = &.{ "tone.base", "tone.range" }, .usual = false },
             .lens_profile => .{ .section = .lens, .title = "Profile and focus distance", .fields = &.{ "lens.enabled", "lens.path", "lens.name", "lens.distance", "lens.coefficients" } },
             .lens_strength => .{ .section = .lens, .title = "Amount of correction", .fields = &.{ "lens.distortion", "lens.vignetting", "lens.ca" } },
+            .original_profile => .{ .section = .original, .title = "Profile and film format", .fields = &.{ "original.enabled", "original.path", "original.name", "original.distance", "original.coefficients", "original.format" }, .usual = false },
+            .original_strength => .{ .section = .original, .title = "Amount of correction", .fields = &.{ "original.distortion", "original.vignetting", "original.bend", "original.edges" }, .usual = false },
+            .original_center => .{ .section = .original, .title = "Centre", .fields = &.{ "original.offset", "original.film" }, .usual = false },
             .orientation => .{ .section = .frame, .title = "Orientation", .fields = &.{ "geometry.turns", "geometry.mirror" }, .usual = false },
             .straighten => .{ .section = .frame, .title = "Straighten", .fields = &.{"geometry.angle"}, .usual = false },
             .crop => .{ .section = .frame, .title = "Crop", .fields = &.{"geometry.crop"}, .usual = false },
@@ -135,11 +143,11 @@ pub const look = usual.differenceWith(.initOne(.lens_profile));
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
-pub const film: Set = Section.parts(.info).unionWith(.initMany(&.{ .levels, .orientation, .straighten, .crop, .heal }));
+pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .levels, .orientation, .straighten, .crop, .heal }));
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
-const common: Set = .initMany(&.{ .polarity, .lens_profile, .lens_strength, .orientation, .straighten, .crop });
+const common: Set = .initMany(&.{ .polarity, .lens_profile, .lens_strength, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop });
 
 /// `e` before anything was done to it but turning it into a picture.
 /// `initial` is the untouched starting point of the same picture.
@@ -230,6 +238,7 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
     switch (s) {
         // What is measured or matched at the start is a correction as well.
         .lens => e.lens.enabled = false,
+        .original => e.original.enabled = false,
         .film => {
             e.tone.invert = false;
             e.tone.base = initial.tone.base;
@@ -257,6 +266,8 @@ pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, parts: Se
         .orientation, .straighten, .crop => {}, // together, below
         .heal => out.heal = try heal.fitted(arena, from.heal, there, here),
         .masks => out.masks = try from.masks.fitted(arena, there, here),
+        // The film lies elsewhere in every scan.
+        .original_center => out.original.offset = from.original.offset,
         // Otherwise it was only measured, and is of no use.
         .white_balance => if (from.source.mode == .color) assign(&out, from, p),
         else => assign(&out, from, p),
@@ -329,6 +340,7 @@ fn changed(initial: Edit) Edit {
     e.tone = .{ .invert = !initial.tone.invert, .base = -0.5, .range = 1.1, .exposure = 1, .contrast = 0.2, .gamma = 0.1, .shadows = 0.3, .toe = 0.4 };
     e.lens.enabled = true;
     e.lens.distortion = 0.5;
+    e.original = .{ .enabled = true, .bend = 0.02, .offset = .{ 1, -2 }, .format = .f6x6 };
     e.vignette.amount = 0.5;
     _ = e.masks.append(.{ .invert = true, .strokes = &.{.{ .points = .{ .xy = &.{.{ 30, 40 }} } }} });
     e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};
@@ -413,6 +425,7 @@ test "before keeps the frame, the polarity and the lens" {
     e.tone.invert = !e.tone.invert;
     e.lens.enabled = true;
     e.lens.vignetting = 0.5;
+    e.original = .{ .enabled = true, .bend = 0.02, .film = .whole(300, 200) };
     e.geometry.rotateClockwise();
     e.geometry.straighten(3, .centered(40, 60));
     try std.testing.expectEqual(e, before(&e, &initial));

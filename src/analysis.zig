@@ -2,6 +2,7 @@
 const std = @import("std");
 const tone = @import("tone.zig");
 const geo = @import("geometry.zig");
+const Placed = @import("lens/original.zig").Film;
 const masks = @import("masks.zig");
 const Proxy = @import("mono.zig").Proxy;
 
@@ -175,6 +176,129 @@ pub fn holderTilt(gpa: std.mem.Allocator, proxy: *const Proxy, warp: geo.Warp) !
         if (agree > 1 and group.weight > best.weight) best = group;
     }
     return if (best.weight > 0) best.tilt else null;
+}
+
+/// Find the exposed frame on the film, which is seldom in the middle of the
+/// holder. `view` is only used for its lens. Null without a holder or frame.
+pub fn findFrame(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) !?Placed {
+    // Level with the holder, and otherwise as on the sensor.
+    var level: geo.View = .{ .geometry = .init(view.geometry.src_w, view.geometry.src_h, 0), .warp = view.warp };
+    const g = &level.geometry;
+    if (try holderTilt(gpa, proxy, view.warp)) |tilt| g.angle = -tilt;
+    const film = try measureFilm(gpa, proxy, level) orelse return null;
+    const r = film.frame;
+    if (r.width() <= 64 or r.height() <= 64) return null;
+    const m = level.mapping();
+
+    // How deep the clear border is on each side, as a part of the film.
+    var depths: [4]?f32 = @splat(null);
+    for (&depths, 0..) |*depth, i| {
+        const upright = i < 2;
+        const far = i & 1 == 1;
+        const lines = 400;
+        const steps = 400; // over the whole film
+        const deepest = steps * 3 / 10;
+        // How many lines first meet the picture at each depth.
+        var meets: [deepest]u32 = @splat(0);
+        for (0..lines) |j| {
+            const t = (@as(f32, @floatFromInt(j)) + 0.5) / lines;
+            var last: [deepest]f32 = undefined;
+            for (&last, 0..) |*v, k| {
+                const inward = (@as(f32, @floatFromInt(k)) + 0.5) / steps;
+                const s = if (far) 1 - inward else inward;
+                const p = m.apply(.{
+                    .x = std.math.lerp(r.x0, r.x1, if (upright) s else t),
+                    .y = std.math.lerp(r.y0, r.y1, if (upright) t else s),
+                });
+                v.* = @log10(@max(proxy.sample(p.x, p.y) orelse 1e-6, 1e-6));
+            }
+            if (meetsPicture(&last, film.base)) |k| meets[k] += 1;
+        }
+        depth.* = if (commonDepth(&meets, lines)) |at| at / steps else null;
+    }
+    // Shadows look like a border too. Holders are made for the film, so a wide
+    // one is only believed with another across from it.
+    const thin = 0.045;
+    var sides = [4]f32{ r.x0, r.x1, r.y0, r.y1 };
+    var seen: usize = 0;
+    for (&sides, depths, 0..) |*side, maybe, i| {
+        const depth = maybe orelse continue;
+        if (depth > thin and depths[i ^ 1] == null) continue;
+        seen += 1;
+        const size = if (i < 2) r.width() else r.height();
+        side.* += if (i & 1 == 1) -depth * size else depth * size;
+    }
+
+    const x = (sides[0] + sides[1]) / 2;
+    const y = (sides[2] + sides[3]) / 2;
+    const center = m.apply(.{ .x = x, .y = y });
+    const left = m.apply(.{ .x = sides[0], .y = y });
+    const right = m.apply(.{ .x = sides[1], .y = y });
+    const top = m.apply(.{ .x = x, .y = sides[2] });
+    const bottom = m.apply(.{ .x = x, .y = sides[3] });
+    return .{
+        .center = .{ center.x, center.y },
+        .size = .{ std.math.hypot(right.x - left.x, right.y - left.y), std.math.hypot(bottom.x - top.x, bottom.y - top.y) },
+        .found = if (seen > 0) .frame else if (isWhole(r, g.*)) return null else .holder,
+    };
+}
+
+fn isWhole(r: geo.Rect, g: geo.Geometry) bool {
+    const all = g.full();
+    return r.width() > 0.985 * all.width() and r.height() > 0.985 * all.height();
+}
+
+/// Where a line from the edge of the film inwards leaves the clear border. Null
+/// if it doesn't begin with one: as clear as film gets, even, and ending
+/// abruptly, as the frame of the camera touched the film.
+fn meetsPicture(line: []const f32, base: f32) ?usize {
+    const dark = 0.08; // density
+    const sharp = 5;
+    var clear: f32 = -std.math.inf(f32);
+    var first: usize = 0;
+    for (line, 0..) |v, i| {
+        // The shadow of the holder comes first.
+        if (clear < base - 0.12) {
+            clear = @max(clear, v);
+            first = i;
+            if (i > line.len / 8) return null;
+            continue;
+        }
+        if (v > clear) clear = v;
+        if (v > clear - dark) continue;
+        if (i - first < 2 or i + 4 > line.len) return null;
+        // It is the picture from here on, and was still border shortly before.
+        if (line[i -| sharp] < clear - dark / 2.0 and i - first > sharp) return null;
+        for (line[i..][0..4]) |next| if (next > clear - dark) return null;
+        return i;
+    }
+    return null;
+}
+
+/// The edge of the frame is straight, so many lines meet it equally deep. Lines
+/// through the shadows of the picture go deeper.
+fn commonDepth(meets: []const u32, lines: u32) ?f32 {
+    const width = 7;
+    var most: u32 = 0;
+    for (0..meets.len - width) |i| most = @max(most, sumOf(meets[i..][0..width]));
+    if (most < lines / 5) return null;
+    const need = @max(lines / 5, most * 6 / 10);
+    var i: usize = 0;
+    while (sumOf(meets[i..][0..width]) < need) i += 1;
+    // Go on to where it is densest, then take the middle.
+    while (i + width < meets.len and sumOf(meets[i + 1 ..][0..width]) > sumOf(meets[i..][0..width])) i += 1;
+    var sum: f32 = 0;
+    var n: f32 = 0;
+    for (meets[i..][0..width], i..) |v, k| {
+        sum += @as(f32, @floatFromInt(v)) * @as(f32, @floatFromInt(k));
+        n += @floatFromInt(v);
+    }
+    return sum / n;
+}
+fn sumOf(v: []const u32) u32 {
+    var sum: u32 = 0;
+    for (v) |x| sum += x;
+    return sum;
 }
 
 const Edge = struct { tilt: f32 = 0, weight: f32 = 0 };
@@ -414,4 +538,36 @@ test "scopes follow the crop and the tone curve" {
     g.crop.x0 = 0; // the clear half only
     s.update(&proxy, &curves, null, .{ .geometry = g });
     try std.testing.expectEqual(@as(f32, 0), s.clipped_white);
+}
+
+test "the exposed frame is found inside the holder" {
+    const gpa = std.testing.allocator;
+    var proxy: Proxy = try .init(gpa, 3200, 2400);
+    defer proxy.deinit(gpa);
+    for ([_]f32{ 0, 1.5 }) |tilt| {
+        const r = std.math.degreesToRadians(tilt);
+        for (0..proxy.h) |iy| for (0..proxy.w) |ix| {
+            // Positions on the film, from the middle of the holder.
+            const x = @as(f32, @floatFromInt(ix)) + 0.5 - 200;
+            const y = @as(f32, @floatFromInt(iy)) + 0.5 - 150;
+            const u = @cos(r) * x + @sin(r) * y;
+            const v = -@sin(r) * x + @cos(r) * y;
+            const light = std.math.clamp((@min(170 - @abs(u), 125 - @abs(v)) + 3) / 6, 0, 1);
+            // The frame is off to one side, and clear in places at its edge.
+            const exposed = @abs(u - 12) < 140 and @abs(v + 8) < 100;
+            const shadow = @mod(v, 60) < 25 and u < 0;
+            proxy.data[iy * proxy.w + ix] = 0.0001 + 0.3 * light * @as(f32, if (exposed and !shadow) 0.3 else 1);
+        };
+        const film = (try findFrame(gpa, &proxy, .{ .geometry = .init(3200, 2400, 3) })).?;
+        try std.testing.expect(film.found == .frame);
+        const u = 12 * @cos(r) + 8 * @sin(r);
+        const v = 12 * @sin(r) - 8 * @cos(r);
+        try std.testing.expectApproxEqAbs((200 + u) * 8, film.center[0], 20);
+        try std.testing.expectApproxEqAbs((150 + v) * 8, film.center[1], 20);
+        try std.testing.expectApproxEqAbs(280 * 8, film.size[0], 40);
+        try std.testing.expectApproxEqAbs(200 * 8, film.size[1], 40);
+    }
+    // Without a border or a holder there is nothing to go by.
+    @memset(proxy.data, 0.1);
+    try std.testing.expectEqual(null, try findFrame(gpa, &proxy, .{ .geometry = .init(3200, 2400, 0) }));
 }

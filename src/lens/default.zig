@@ -7,6 +7,8 @@ const c = @import("c");
 const lcp = @import("lcp.zig");
 const library = @import("library.zig");
 const correction = @import("correction.zig");
+const Original = @import("original.zig").Original;
+const Metadata = @import("../metadata.zig").Metadata;
 
 pub const Defaults = struct {
     gpa: std.mem.Allocator,
@@ -110,6 +112,27 @@ pub fn refit(gpa: std.mem.Allocator, io: std.Io, s: *correction.Settings, info: 
     var p = lcp.Profile.parse(gpa, bytes) catch return;
     defer p.deinit();
     s.coefficients = resolve(&p, info, s.distance);
+}
+
+/// The same for the lens that exposed the film. What it was set to is in the
+/// metadata, and its picture is as large as the film.
+pub fn refitOriginal(gpa: std.mem.Allocator, io: std.Io, o: *Original, info: *const Metadata) void {
+    if (o.path.len == 0) return;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, o.path.slice(), gpa, .limited(64 << 20)) catch return;
+    defer gpa.free(bytes);
+    var p = lcp.Profile.parse(gpa, bytes) catch return;
+    defer p.deinit();
+    o.coefficients = resolveOriginal(&p, o, info);
+}
+
+pub fn resolveOriginal(p: *const lcp.Profile, o: *const Original, info: *const Metadata) lcp.Coefficients {
+    const size = o.actualFormat().size();
+    return p.resolve(.{
+        .sensor = .{ .w = size[0], .h = size[1], .diagonal = std.math.hypot(size[0], size[1]) },
+        .focal = info.focal,
+        .aperture = if (info.aperture > 0) 2 * @log2(info.aperture) else 0,
+        .distance = if (o.distance > 0) o.distance else std.math.inf(f32),
+    });
 }
 
 /// Work out the coefficients of a profile for one picture.

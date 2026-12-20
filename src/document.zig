@@ -12,6 +12,7 @@ const heal = @import("heal.zig");
 const settings = @import("settings.zig");
 const lens_default = @import("lens/default.zig");
 const Start = @import("start.zig").Start;
+const Original = @import("lens/original.zig").Original;
 const Name = masks.Name;
 const Metadata = @import("metadata.zig").Metadata;
 
@@ -24,7 +25,10 @@ pub const Edit = struct {
     source: mono.Settings = .{},
     tone: tone.Params = .{},
     geometry: geo.Geometry = .{},
+    /// Of the lens that made the scan...
     lens: lens.Settings = .{},
+    /// ...and of the one that exposed the film.
+    original: Original = .{},
     vignette: lens.Vignette = .{},
     masks: masks.List = .{},
     /// In the order they are made.
@@ -35,6 +39,7 @@ pub const Edit = struct {
     pub fn optics(e: *const Edit) lens.Optics {
         var o = e.lens.optics();
         e.vignette.addTo(&o, e.tone.invert);
+        o.film = e.original.light(e.geometry.src_w, e.geometry.src_h, e.tone.invert);
         return o;
     }
 
@@ -43,6 +48,13 @@ pub const Edit = struct {
     }
 
     pub fn view(e: *const Edit) geo.View {
+        var v = e.scanView();
+        v.film = e.original.warp(v.warp, e.geometry.src_w, e.geometry.src_h);
+        return v;
+    }
+
+    /// With the film as it lies there, only the scan corrected.
+    pub fn scanView(e: *const Edit) geo.View {
         return .{ .geometry = e.geometry, .warp = e.lens.warp(e.geometry.src_w, e.geometry.src_h) };
     }
 };
@@ -172,7 +184,10 @@ pub const Document = struct {
     /// Work out what the picture looks like without edits.
     fn findStart(d: *Document, first: ?*Start) !void {
         d.start = d.initial;
-        if (first) |f| d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source.info);
+        if (first) |f| {
+            d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source.info);
+            d.settleOriginal(f.io, &d.start, false);
+        }
     }
 
     /// The default preset may have changed. Returns whether the picture did.
@@ -321,7 +336,8 @@ pub const Document = struct {
     /// Returns which of `geo.aspects` that was.
     pub fn cropToFilm(d: *Document) !?usize {
         d.renderSource();
-        var view = d.edit.view();
+        // Its edges are straight where the lens of the camera has no part in it.
+        var view = d.edit.scanView();
         if (try analysis.holderTilt(d.gpa, &d.proxy, view.warp)) |tilt| view.geometry.turnAround(if (view.geometry.mirror) tilt else -tilt);
         const film = try analysis.measureFilm(d.gpa, &d.proxy, view) orelse return null;
         if (film.frame.width() <= 64 or film.frame.height() <= 64) return null;
@@ -330,6 +346,16 @@ pub const Document = struct {
         g.straighten(view.geometry.angle, film.frame);
         if (geo.aspects[aspect].ratio) |r| g.setAspect(if (g.crop.width() >= g.crop.height()) r else 1 / r);
         return aspect;
+    }
+
+    /// Find out where the film is and what its lens did there, after `e` got
+    /// other settings for it. Looks for the film again only if told to.
+    pub fn settleOriginal(d: *const Document, io: std.Io, e: *Edit, again: bool) void {
+        const o = &e.original;
+        if (!o.enabled) return;
+        const g = e.geometry;
+        if (again or !o.isPlaced()) o.film = (analysis.findFrame(d.gpa, &d.proxy, e.scanView()) catch null) orelse .whole(g.src_w, g.src_h);
+        lens_default.refitOriginal(d.gpa, io, o, &e.info);
     }
 
     /// Add a finished brush stroke to a mask.
@@ -360,6 +386,7 @@ pub const Document = struct {
             try settings.transfer(d.arena.allocator(), &e, from, change.parts);
             // The profile is the same, but not necessarily the aperture.
             if (change.parts.contains(.lens_profile)) lens_default.refit(d.gpa, io, &e.lens, &d.source.info);
+            d.settleOriginal(io, &e, false);
         }
         if (change.add) {
             var number: u32 = 0;
@@ -418,6 +445,7 @@ pub const Document = struct {
             if (w.number == saved.current) current = i;
             var v: Version = .{ .number = w.number, .name = w.name, .edit = try settings.dupe(arena, w.edit) };
             v.edit.lens.coefficients = v.edit.lens.coefficients.sane();
+            v.edit.original.coefficients = v.edit.original.coefficients.sane();
             for (d.versions.items) |old| if (old.number == w.number) {
                 try v.history.appendSlice(d.gpa, old.history.items[0 .. old.position + 1]);
             };
