@@ -143,6 +143,36 @@ pub const Mapping = struct {
     }
 };
 
+pub const Aspect = struct { name: []const u8, ratio: ?f32 };
+
+/// Ratios to crop to. All are landscape; portrait is the inverse.
+pub const aspects = [_]Aspect{
+    .{ .name = "Free", .ratio = null },
+    .{ .name = "1:1", .ratio = 1.0 },
+    .{ .name = "4:5", .ratio = 5.0 / 4.0 },
+    .{ .name = "6:7", .ratio = 7.0 / 6.0 },
+    .{ .name = "3:4", .ratio = 4.0 / 3.0 },
+    .{ .name = "5:7", .ratio = 7.0 / 5.0 },
+    .{ .name = "2:3", .ratio = 3.0 / 2.0 },
+};
+
+/// The listed ratio closest to that of `r`, or 0 (free) if it is like none of
+/// them, as a panorama is.
+pub fn nearestAspect(r: Rect) usize {
+    const tolerance = 0.08; // just over half the widest gap between two ratios
+    const ratio = @max(r.width(), r.height()) / @max(1e-6, @min(r.width(), r.height()));
+    var best: usize = 0;
+    var off: f32 = tolerance;
+    for (aspects, 0..) |aspect, i| {
+        const d = @abs(@log(ratio / (aspect.ratio orelse continue)));
+        if (d < off) {
+            off = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
 pub const Geometry = struct {
     src_w: f32 = 1,
     src_h: f32 = 1,
@@ -371,4 +401,17 @@ test "source to frame and back" {
     const p = g.toFrame(g.toSource(.{ .x = 31, .y = -17 }));
     try std.testing.expectApproxEqAbs(31, p.x, 1e-3);
     try std.testing.expectApproxEqAbs(-17, p.y, 1e-3);
+}
+
+test "the nearest ratio is found either way up" {
+    const name = struct {
+        fn of(w: f32, h: f32) []const u8 {
+            return aspects[nearestAspect(.centered(w, h))].name;
+        }
+    }.of;
+    try std.testing.expectEqualStrings("1:1", name(56, 54));
+    try std.testing.expectEqualStrings("6:7", name(60, 71));
+    try std.testing.expectEqualStrings("4:5", name(120, 95));
+    try std.testing.expectEqualStrings("2:3", name(24, 36.5));
+    try std.testing.expectEqualStrings("Free", name(65, 24));
 }

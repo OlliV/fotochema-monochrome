@@ -27,7 +27,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Tone.** The scan is converted to density above film base and inverted first. Every control after that works on the positive. The whole chain is one 1D curve (`src/tone.zig`), baked into a table that both the GPU viewer and the scopes read.
 
-**Frame.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once.
+**Frame.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once. *Crop to film* finds the film inside its holder and trims it to the nearest of the listed ratios, or leaves the shape alone if none is close.
 
 **Saved edits.** Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) and come back when you reopen it. The RAW is never written to. A sidecar that can't be read is kept as `.fcm.bak`. Undo history is not saved.
 

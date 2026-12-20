@@ -48,18 +48,9 @@ const Tool = enum { view, crop, pick_base, pick_white, pick_wb };
 
 const Handle = packed struct(u4) { left: bool = false, right: bool = false, top: bool = false, bottom: bool = false };
 
-const Aspect = struct { name: []const u8, ratio: ?f32 };
 /// Ratios are long side / short side; the crop's own orientation decides which
 /// way round they go.
-const aspects = [_]Aspect{
-    .{ .name = "Free", .ratio = null },
-    .{ .name = "1:1", .ratio = 1.0 },
-    .{ .name = "4:5", .ratio = 5.0 / 4.0 },
-    .{ .name = "6:7", .ratio = 7.0 / 6.0 },
-    .{ .name = "3:4", .ratio = 4.0 / 3.0 },
-    .{ .name = "5:7", .ratio = 7.0 / 5.0 },
-    .{ .name = "2:3", .ratio = 3.0 / 2.0 },
-};
+const aspects = geo.aspects;
 
 /// The last profile read in full, or the fact that it could not be.
 const OpenProfile = struct { path: correction.Text(1024), profile: ?lcp.Profile };
@@ -1860,7 +1851,10 @@ pub const App = struct {
         col.y += 6;
         const e = Column.cells(col.row(24), 3);
         if (u.button(e[0], if (a.tool == .crop) "Done" else "Crop", .{ .on = a.tool == .crop })) a.command(c.FC_CMD_CROP);
-        if (u.button(e[1], "Crop to film", .{})) d.cropToFilm() catch {};
+        if (u.button(e[1], "Crop to film", .{})) {
+            // Select the ratio as well, so that adjusting the crop keeps it.
+            if (d.cropToFilm() catch null) |aspect| a.aspect = aspect;
+        }
         if (u.button(e[2], "Reset", .{ .enabled = g.isCropped() })) {
             g.angle = 0;
             g.crop = g.full();
