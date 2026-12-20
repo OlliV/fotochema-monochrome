@@ -70,3 +70,11 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 ```
 
 Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
+
+## Licence
+
+Copyright (C) 2026 Olli Vanhoja
+
+GNU General Public License, version 3; see [LICENSE.txt](LICENSE.txt).
+
+LibRaw is used under the LGPL 2.1, libjxl, Highway and skcms under BSD licences, and Brotli under the MIT licence.

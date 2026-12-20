@@ -76,9 +76,11 @@ fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, identity: []const u8) std
     run.addFileArg(b.path("assets/Info.plist"));
     run.addFileArg(b.path("assets/AppIcon.icns"));
     run.addFileArg(b.path("assets/Credits.html"));
+    run.addArg("Fotochema Monochrome");
+    run.addFileArg(b.path("LICENSE.txt"));
     for ([_][3][]const u8{
         .{ "LibRaw", "libraw", "COPYRIGHT" },
-        .{ "LibRaw", "libraw", "LICENSE.CDDL" },
+        .{ "LibRaw", "libraw", "LICENSE.LGPL" },
         .{ "libjxl", "libjxl", "LICENSE" },
         .{ "Highway", "highway", "LICENSE-BSD3" },
         .{ "Brotli", "brotli", "LICENSE" },

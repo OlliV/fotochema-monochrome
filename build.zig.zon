@@ -25,5 +25,5 @@
             .hash = "N-V-__8AAMdC4ACP-Vg1vuqud-dvBe7V9K41yJpvjhzlICXu",
         },
     },
-    .paths = .{ "build.zig", "build_libjxl.zig", "build.zig.zon", "mise.toml", "src", "assets", "tools" },
+    .paths = .{ "build.zig", "build_libjxl.zig", "build.zig.zon", "mise.toml", "LICENSE.txt", "src", "assets", "tools" },
 }
