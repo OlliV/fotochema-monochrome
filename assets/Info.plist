@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key><string>io.github.olliv.fotochema-monochrome</string>
-	<key>CFBundleName</key><string>Fotochema</string>
+	<key>CFBundleName</key><string>Fotochema Monochrome</string>
 	<key>CFBundleDisplayName</key><string>Fotochema Monochrome</string>
 	<key>CFBundleExecutable</key><string>fotochema-monochrome</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>

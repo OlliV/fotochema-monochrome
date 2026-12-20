@@ -766,18 +766,18 @@ static void addCommand(NSMenu *menu, NSString *title, int command, NSString *key
 static void buildMenus(void) {
     const NSEventModifierFlags cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift;
     NSMenu *bar = [NSMenu new];
-    NSMenu *app = addMenu(bar, @"Fotochema");
+    NSMenu *app = addMenu(bar, @"Fotochema Monochrome");
     [app addItemWithTitle:@"About Fotochema Monochrome" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
     addCommand(app, @"Lens Profile Folder…", FC_CMD_LENS_FOLDER, @"", 0);
     [app addItem:NSMenuItem.separatorItem];
     NSApp.servicesMenu = addMenu(app, @"Services");
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"Hide Fotochema" action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"Hide Fotochema Monochrome" action:@selector(hide:) keyEquivalent:@"h"];
     [app addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"].keyEquivalentModifierMask = cmd | NSEventModifierFlagOption;
     [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"Quit Fotochema" action:@selector(terminate:) keyEquivalent:@"q"];
+    [app addItemWithTitle:@"Quit Fotochema Monochrome" action:@selector(terminate:) keyEquivalent:@"q"];
 
     NSMenu *file = addMenu(bar, @"File");
     [file addItemWithTitle:@"Open…" action:@selector(open:) keyEquivalent:@"o"];
@@ -834,7 +834,7 @@ void fc_run(const char *shaders) {
         NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         if (!gpuInit(shaders)) {
             NSAlert *alert = [NSAlert new];
-            alert.messageText = @"Fotochema needs a Metal-capable GPU";
+            alert.messageText = @"Fotochema Monochrome needs a Metal-capable GPU";
             [alert runModal];
             return;
         }
