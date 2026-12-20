@@ -15,7 +15,7 @@ export fn fc_app_render(w: f32, h: f32, scale: f32) void {
     app.render(w, h, scale);
 }
 export fn fc_app_open(path: [*:0]const u8) void {
-    app.open(std.mem.span(path));
+    app.openNew(std.mem.span(path));
 }
 export fn fc_app_command(cmd: c_int) void {
     app.command(cmd);
@@ -28,6 +28,9 @@ export fn fc_app_wake() void {
 }
 export fn fc_app_export(path: [*:0]const u8, format: c_int, quality: f32, lossless: bool) void {
     app.exportTo(std.mem.span(path), .{ .format = @fromBackingInt(@intCast(format)), .quality = quality, .lossless = lossless });
+}
+export fn fc_app_export_all(folder: [*:0]const u8, format: c_int, quality: f32, lossless: bool) void {
+    app.exportAll(std.mem.span(folder), .{ .format = @fromBackingInt(@intCast(format)), .quality = quality, .lossless = lossless });
 }
 export fn fc_app_menu(cmd: c_int, value: ?[*:0]const u8) void {
     app.menu(cmd, if (value) |v| std.mem.span(v) else "");
@@ -60,6 +63,9 @@ pub fn main(init: std.process.Init) !void {
     var shown: [8]u8 = @splat(0);
     c.fc_get_setting("browser", &shown, shown.len);
     app.browser.shown = shown[0] != '0';
+    var page: [8]u8 = @splat(0);
+    c.fc_get_setting("page", &page, page.len);
+    if (page[0] == 'g') app.page = .grid;
     var last_folder: [4096]u8 = @splat(0);
     c.fc_get_setting("folder", &last_folder, last_folder.len);
     var last_file: [1024]u8 = @splat(0);
@@ -71,7 +77,7 @@ pub fn main(init: std.process.Init) !void {
     // Options starting with a dash are for AppKit, such as -AppleLanguages.
     if (args.len > 1 and !std.mem.startsWith(u8, args[1], "-")) {
         var full: [std.c.PATH_MAX]u8 = undefined;
-        app.open(if (std.c.realpath(args[1].ptr, &full)) |p| std.mem.span(p) else args[1]);
+        app.openNew(if (std.c.realpath(args[1].ptr, &full)) |p| std.mem.span(p) else args[1]);
     }
     c.fc_run(shaders);
 }
@@ -86,7 +92,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache")) {
+        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "trash") and !std.mem.eql(u8, verb, "exportall")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -108,6 +114,10 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             if (std.mem.eql(u8, arg, "auto")) app.menu(c.FC_CMD_LENS_AUTO, "") else app.menu(c.FC_CMD_LENS_PROFILE, arg);
         } else if (std.mem.eql(u8, verb, "cache")) { // cache:folder for thumbnails
             app.browser.cache = arg;
+        } else if (std.mem.eql(u8, verb, "trash")) { // trash:folder to move deleted files to
+            app.trash_folder = arg;
+        } else if (std.mem.eql(u8, verb, "exportall")) { // exportall:folder, as JPEG
+            app.exportAll(arg, .{ .format = .jpeg, .quality = 90, .lossless = false });
         } else if (std.mem.eql(u8, verb, "browse")) { // browse:/folder
             app.browser.shown = true;
             app.browser.go(arg, "");
@@ -115,7 +125,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             var quiet: usize = 0;
             while (quiet < 2) {
                 _ = c.fc_headless_render("/dev/null", size[0], size[1], 1);
-                quiet = if (app.browser.busy() or app.loader != null) 0 else quiet + 1;
+                quiet = if (app.browser.busy() or app.loader != null or app.batch != null) 0 else quiet + 1;
                 try io.sleep(.fromMilliseconds(5), .awake);
                 app.poll();
             }
@@ -152,10 +162,11 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             send(.{ .type = c.FC_EVENT_MOVE, .x = n[0], .y = n[1] });
         } else if (std.mem.eql(u8, verb, "scroll")) {
             send(.{ .type = c.FC_EVENT_SCROLL, .x = n[0], .y = n[1], .dx = n[2], .dy = n[3] });
-        } else if (std.mem.eql(u8, verb, "click") or std.mem.eql(u8, verb, "double")) {
+        } else if (std.mem.eql(u8, verb, "click") or std.mem.eql(u8, verb, "double")) { // click:x,y[,modifiers]
             const clicks: c_int = if (verb[0] == 'd') 2 else 1;
-            send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = clicks });
-            send(.{ .type = c.FC_EVENT_UP, .x = n[0], .y = n[1] });
+            const mods: u32 = @intFromFloat(n[2]);
+            send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = clicks, .mods = mods });
+            send(.{ .type = c.FC_EVENT_UP, .x = n[0], .y = n[1], .mods = mods });
         } else if (std.mem.eql(u8, verb, "drag") or std.mem.eql(u8, verb, "hold")) { // hold keeps the button down
             send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = 1 });
             for (1..9) |i| {
@@ -182,6 +193,8 @@ test {
     _ = @import("natural.zig");
     _ = @import("browser/thumbnail.zig");
     _ = @import("browser/listing.zig");
+    _ = @import("browser/browser.zig");
+    _ = @import("export/batch.zig");
     _ = @import("lens/lcp.zig");
     _ = @import("lens/library.zig");
     _ = @import("lens/correction.zig");

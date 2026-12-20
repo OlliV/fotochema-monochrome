@@ -33,6 +33,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **File browser.** The panel on the left shows one folder: its subfolders, then its RAW files in number order. It follows whatever file you open, notices files being added, and returns to the last folder at the next launch. Thumbnails come from the preview inside the RAW, inverted and cropped, so their tones are approximate until you have opened the file. A red dot by a name means there are saved edits. Files that are only in the cloud are marked and not downloaded until you open them.
 
+**Culling.** *Grid* shows the whole folder, *Loupe* one picture at a time. Both are drawn by the same code as *Edit*: the grid starts with the previews inside the RAWs and replaces them, a fraction of a second each, with renderings of the RAW with its edits. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating. Exporting several never replaces a file; a number is added to the name instead.
+
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
@@ -44,7 +46,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `src/geometry.zig` | Orientation, straighten, crop |
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
 | `src/sidecar.zig` | Saved edits |
-| `src/browser/` | File browser, folder listing, thumbnails |
+| `src/browser/` | File browser, culling grid, folder listing, thumbnails |
 | `src/export/` | Full-resolution rendering, ICC profile, JPEG XL |
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
@@ -56,6 +58,11 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 | Key | Action |
 |---|---|
+| `G`, `E`, `D` | Grid, loupe, edit |
+| `0` to `5` | Rate |
+| `Space` (grid) | Look closer; `Esc` goes back |
+| `Cmd A`, `Shift` or `Cmd` click, `Shift` arrows (grid) | Select several |
+| `Delete` (grid, loupe), `Cmd Delete` | Move to Trash |
 | `C` | Crop (`Enter` when done) |
 | `I` | Negative / positive |
 | `B`, `W` | Pick film base, pick highlight |
@@ -78,7 +85,7 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
+Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
 
 ## Licence
 

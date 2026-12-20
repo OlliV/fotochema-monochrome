@@ -21,6 +21,14 @@ pub const Format = enum(c_int) {
         }
         return null;
     }
+
+    pub fn extension(f: Format) []const u8 {
+        return switch (f) {
+            .tiff => ".tif",
+            .jxl => ".jxl",
+            .jpeg => ".jpg",
+        };
+    }
 };
 
 pub const Options = struct {

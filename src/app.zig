@@ -17,6 +17,8 @@ const panels = @import("panels.zig");
 const Section = panels.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
+const sidecar = @import("sidecar.zig");
+const Batch = @import("export/batch.zig").Batch;
 
 const Ui = ui_mod.Ui;
 const theme = ui_mod.theme;
@@ -30,6 +32,13 @@ const Vec = geo.Vec;
 const toolbar_h = 40;
 const status_h = 26;
 const inspector_w = 312;
+
+/// Every picture in the folder, one picture to look at, or one to work on. The
+/// last two are the same view with and without the controls.
+pub const Page = enum { grid, loupe, edit };
+
+/// What is waiting for an answer.
+const Pending = struct { paths: [][:0]u8 = &.{}, whole: bool = false };
 
 const Tool = enum { view, crop, pick_base, pick_white, pick_wb };
 
@@ -107,6 +116,12 @@ pub const App = struct {
     notice: [256]u8 = @splat(0), // status line, until the next action
 
     browser: browser.Browser,
+    page: Page = .edit,
+    batch: ?*Batch = null,
+    /// Files to move to the Trash once that is confirmed.
+    pending: Pending = .{},
+    /// Where scripts put what would go to the Trash.
+    trash_folder: []const u8 = "",
     /// Only the picture, in full screen.
     solo: bool = false,
     /// The open document's own thumbnail, and whether it must be drawn again.
@@ -127,6 +142,12 @@ pub const App = struct {
     }
 
     // ---- loading ---------------------------------------------------------
+
+    /// Open a file from outside the app.
+    pub fn openNew(a: *App, path: []const u8) void {
+        if (a.page == .grid) a.setPage(.edit);
+        a.open(path);
+    }
 
     pub fn open(a: *App, path: []const u8) void {
         const copy = a.gpa.dupe(u8, path) catch return;
@@ -158,6 +179,8 @@ pub const App = struct {
     /// Adopt finished background work. Called on the main thread.
     pub fn poll(a: *App) void {
         a.browser.poll();
+        if (a.batch) |b| if (b.done.load(.acquire)) a.finishBatch();
+        defer a.syncRating();
         if (a.scanner != null and a.scanned.load(.acquire)) a.finishScan();
         if (a.exporting) |e| if (e.done.load(.acquire)) a.finishExport();
         // An export reads from the open document, so let it finish first.
@@ -174,6 +197,7 @@ pub const App = struct {
             if (a.doc) |old| old.close();
             a.doc = doc;
             a.thumb_stale = true;
+            a.browser.setLive(doc.path);
             a.matchLens();
             a.load_result = null;
             a.shown_source = null;
@@ -190,6 +214,17 @@ pub const App = struct {
             a.open(p);
             a.gpa.free(p);
         }
+    }
+
+    /// The file has the last word on ratings; the document only keeps its own
+    /// to write it back along with the edits.
+    fn syncRating(a: *App) void {
+        const d = a.doc orelse return;
+        const l = a.browser.listing orelse return;
+        if (!std.mem.eql(u8, std.fs.path.dirname(d.path) orelse "", l.path)) return;
+        if (l.find(std.fs.path.basename(d.path))) |i| if (!d.foreign_sidecar and a.browser.scanner == null) {
+            d.rating = l.items[i].rating;
+        };
     }
 
     fn notify(a: *App, comptime fmt: []const u8, args: anytype) void {
@@ -364,7 +399,9 @@ pub const App = struct {
     fn storeThumb(a: *App) void {
         const d = a.doc orelse return;
         a.updateThumb();
-        const stamp = thumbnail.Stamp.of(d.path) orelse return;
+        // Edits that could not be saved would be filed under the wrong ones.
+        if (d.needsSaving()) return;
+        const stamp = thumbnail.Stamp.of(d.path, sidecar.summary(a.gpa, a.io, d.path).edits) orelse return;
         thumbnail.store(a.gpa, a.io, a.browser.cache, d.path, stamp, &a.thumb) catch {}; // only a cache
     }
 
@@ -421,15 +458,238 @@ pub const App = struct {
         c.fc_show_export_dialog(dir_z.ptr, name_z.ptr);
     }
 
+    // ---- ratings, the Trash and exporting several
+
+    fn inGrid(a: *const App) bool {
+        return a.page == .grid;
+    }
+
+    /// Rate what is selected, or just the item whose stars were clicked.
+    fn rate(a: *App, only: ?usize, rating: u8) void {
+        const b = &a.browser;
+        const any = a.inGrid() and b.picked() > 0 and (only == null or b.tiles[only.?].picked);
+        var found = false;
+        if (b.listing) |l| for (l.items, 0..) |item, i| {
+            if (item.folder) continue;
+            const hit = if (any) b.tiles[i].picked else if (only) |o| i == o else std.mem.eql(u8, item.name, b.selected) and (!a.inGrid() or b.isVisible(i));
+            if (!hit) continue;
+            found = true;
+            var buf: [4096]u8 = undefined;
+            const path = b.pathOf(i, &buf) orelse continue;
+            if (a.rateFile(path, rating)) b.rated(i, rating);
+        };
+        if (!found and !a.inGrid()) if (a.doc) |d| {
+            _ = a.rateFile(d.path, rating);
+        };
+        if (a.solo) a.notify("{d} of 5 stars", .{rating});
+        // What no longer passes the filter leaves, and the next takes its place.
+        const was = b.current();
+        b.applyFilter();
+        if (a.page == .edit or was == null or b.isVisible(was.?)) return;
+        const next = b.neighbour(1) orelse b.neighbour(-1) orelse return;
+        if (a.inGrid()) b.setCurrent(next) else a.openItem(next);
+    }
+
+    fn rateFile(a: *App, path: []const u8, rating: u8) bool {
+        const d: ?*Document = if (a.doc) |d| if (std.mem.eql(u8, d.path, path)) d else null else null;
+        a.setRating(d, path, rating) catch |e| {
+            if (e == error.UnreadableSidecar) a.notify("{s} has a sidecar that can’t be read, so it was not rated", .{std.fs.path.basename(path)}) else a.notify("The rating could not be saved next to the RAW ({s})", .{@errorName(e)});
+            return false;
+        };
+        if (d) |doc| doc.rating = rating;
+        return true;
+    }
+
+    fn setRating(a: *App, doc: ?*Document, path: []const u8, rating: u8) !void {
+        if (doc) |d| if (d.foreign_sidecar) {
+            try sidecar.setAside(a.gpa, a.io, path);
+            d.foreign_sidecar = false;
+        };
+        try sidecar.setRating(a.gpa, a.io, path, rating);
+    }
+
+    /// Paths of the selected pictures, or of the open one outside the grid.
+    /// With `edited`, only those that have a sidecar.
+    fn targets(a: *App, edited: bool) ![][:0]u8 {
+        var list: std.ArrayList([:0]u8) = .empty;
+        errdefer {
+            for (list.items) |p| a.gpa.free(p);
+            list.deinit(a.gpa);
+        }
+        const b = &a.browser;
+        const any = a.inGrid() and b.picked() > 0;
+        if (b.listing) |l| for (l.items, 0..) |item, i| {
+            if (item.folder or edited and !item.sidecar) continue;
+            const hit = if (a.inGrid()) b.isTarget(i, any) else std.mem.eql(u8, item.name, b.selected);
+            if (!hit) continue;
+            var buf: [4096]u8 = undefined;
+            const path = b.pathOf(i, &buf) orelse continue;
+            try list.ensureUnusedCapacity(a.gpa, 1);
+            list.appendAssumeCapacity(try a.gpa.dupeSentinel(u8, path, 0));
+        };
+        return list.toOwnedSlice(a.gpa);
+    }
+
+    fn targetCount(a: *const App) usize {
+        const n = a.browser.picked();
+        if (n > 0) return n;
+        const i = a.browser.current() orelse return 0;
+        return @intFromBool(a.browser.isVisible(i));
+    }
+
+    fn freePaths(a: *App, paths: [][:0]u8) void {
+        for (paths) |p| a.gpa.free(p);
+        a.gpa.free(paths);
+    }
+
+    /// Ask before moving files to the Trash: RAWs with their sidecars, or only
+    /// the sidecars.
+    fn askTrash(a: *App, whole: bool) void {
+        if (a.loader != null or a.exporting != null or a.batch != null) return a.notify("Wait until the file has been read or exported", .{});
+        // So that edits made a moment ago are there to be deleted.
+        if (!whole) a.save();
+        const paths = a.targets(false) catch return;
+        if (paths.len == 0) return a.freePaths(paths);
+        a.freePaths(a.pending.paths);
+        a.pending = .{ .paths = paths, .whole = whole };
+        var title: [1200]u8 = undefined;
+        var one: [1100]u8 = undefined;
+        const what = if (paths.len == 1) std.fs.path.basename(paths[0]) else std.fmt.bufPrint(&one, "{d} pictures", .{paths.len}) catch return;
+        const t = if (whole)
+            std.fmt.bufPrintSentinel(&title, "Move {s} to the Trash?", .{what}, 0) catch return
+        else
+            std.fmt.bufPrintSentinel(&title, "Delete the edits of {s}?", .{what}, 0) catch return;
+        c.fc_confirm(t.ptr, if (whole)
+            "The RAW and its saved edits and rating both go to the Trash."
+        else
+            "The saved edits and the rating go to the Trash. The RAW stays.", if (whole) "Move to Trash" else "Delete Edits");
+    }
+
+    fn trash(a: *App, path: [:0]const u8) bool {
+        if (a.trash_folder.len == 0) return c.fc_trash(path.ptr);
+        var buf: [4096]u8 = undefined;
+        const to = std.fmt.bufPrint(&buf, "{s}/{s}", .{ a.trash_folder, std.fs.path.basename(path) }) catch return false;
+        const cwd = std.Io.Dir.cwd();
+        cwd.rename(path, cwd, to, a.io) catch return false;
+        return true;
+    }
+
+    fn confirmed(a: *App) void {
+        const p = a.pending;
+        a.pending = .{};
+        defer a.freePaths(p.paths);
+        const b = &a.browser;
+        const next = if (p.whole) b.survivor(p.paths) else null;
+        var failed: usize = 0;
+        var gone = false;
+        for (p.paths) |path| {
+            const open_doc = if (a.doc) |d| std.mem.eql(u8, d.path, path) else false;
+            if (p.whole) {
+                if (!a.trash(path)) {
+                    failed += 1;
+                    continue;
+                }
+                if (std.mem.eql(u8, std.fs.path.basename(path), b.selected)) gone = true;
+                if (open_doc) a.dropDocument();
+            }
+            const side = std.fmt.allocPrintSentinel(a.gpa, "{s}" ++ sidecar.extension, .{path}, 0) catch continue;
+            defer a.gpa.free(side);
+            var modified: i64 = 0;
+            var size: u64 = 0;
+            const exists = c.fc_file_info(side.ptr, &modified, &size, null);
+            if (exists and !a.trash(side)) {
+                failed += 1;
+                continue;
+            }
+            if (!p.whole and open_doc) {
+                a.doc.?.forgetEdits();
+                a.thumb_stale = true;
+            }
+        }
+        if (failed > 0) {
+            a.notify("{d} of {d} could not be moved to the Trash", .{ failed, p.paths.len });
+        } else if (p.whole) a.notify("Moved {d} {s} to the Trash", .{ p.paths.len, if (p.paths.len == 1) "picture" else "pictures" });
+        if (gone) if (next) |i| if (a.inGrid()) b.setCurrent(i) else a.openItem(i);
+        b.pickNone();
+        b.refresh();
+    }
+
+    /// Close the open scan without saving it.
+    fn dropDocument(a: *App) void {
+        const d = a.doc orelse return;
+        a.doc = null;
+        d.close();
+        a.browser.setLive("");
+        a.shown_source = null;
+        a.shown_tone = null;
+        a.shown_view = null;
+        a.tool = .view;
+        a.lens_match = null;
+        c.fc_set_title("Fotochema Monochrome", null);
+    }
+
+    fn showBatch(a: *App) void {
+        const n = a.targetCount();
+        if (n == 0 or a.batch != null or a.exporting != null) return;
+        var offline: usize = 0;
+        for (a.browser.tiles, 0..) |t, i| {
+            if (t.state == .offline and a.browser.isTarget(i, a.browser.picked() > 0)) offline += 1;
+        }
+        var text: [256]u8 = undefined;
+        const s = if (n == 1) "" else "s";
+        const message = if (offline > 0)
+            std.fmt.bufPrintSentinel(&text, "Choose a folder for {d} exported picture{s}. {d} only in the cloud will be downloaded first.", .{ n, s, offline }, 0) catch return
+        else
+            std.fmt.bufPrintSentinel(&text, "Choose a folder for {d} exported picture{s}.", .{ n, s }, 0) catch return;
+        const z = a.gpa.dupeSentinel(u8, a.browser.folder, 0) catch return;
+        defer a.gpa.free(z);
+        c.fc_show_batch_dialog(z.ptr, message.ptr);
+    }
+
+    pub fn exportAll(a: *App, folder: []const u8, options: exporter.Options) void {
+        if (a.batch != null or a.exporting != null) return;
+        a.save();
+        const paths = a.targets(false) catch return;
+        if (paths.len == 0) return a.freePaths(paths);
+        a.batch = Batch.start(a.gpa, a.io, paths, folder, options) catch {
+            a.freePaths(paths);
+            return a.notify("Export could not start", .{});
+        };
+        a.notice[0] = 0;
+    }
+
+    fn finishBatch(a: *App) void {
+        const b = a.batch orelse return;
+        b.thread.join();
+        const done = b.written;
+        if (b.failed > 0) {
+            a.notify("Exported {d} of {d}. {d} failed, the first was {s}", .{ done, b.paths.len, b.failed, std.fs.path.basename(b.paths[b.first_failed]) });
+        } else if (done < b.paths.len) {
+            a.notify("Stopped after {d} of {d}", .{ done, b.paths.len });
+        } else a.notify("Exported {d} {s} to {s}", .{ done, if (done == 1) "picture" else "pictures", std.fs.path.basename(b.folder) });
+        a.batch = null;
+        a.freePaths(b.paths);
+        b.destroy();
+    }
+
     /// The process is about to end.
     pub fn quit(a: *App) void {
         a.save();
         a.storeThumb();
         a.finishExport();
+        a.stopBatch();
+    }
+
+    /// Finishes the picture being written, and no more.
+    fn stopBatch(a: *App) void {
+        if (a.batch) |b| b.cancel.store(true, .release);
+        a.finishBatch();
     }
 
     pub fn deinit(a: *App) void {
         a.finishExport();
+        a.stopBatch();
+        a.freePaths(a.pending.paths);
         a.waitForScan();
         a.browser.deinit();
         a.forgetProfile();
@@ -471,7 +731,7 @@ pub const App = struct {
             },
             c.FC_EVENT_SCROLL => in.scroll = .{ .x = e.dx, .y = e.dy },
             c.FC_EVENT_MAGNIFY => in.magnify = e.magnify,
-            c.FC_EVENT_KEY => if (!in.cmd) a.key(e.key),
+            c.FC_EVENT_KEY => if (!in.cmd) a.key(e.key, in.shift),
             c.FC_EVENT_KEY_UP => switch (e.key) {
                 '\\' => a.compare = false,
                 c.FC_KEY_SPACE => a.space = false,
@@ -494,7 +754,33 @@ pub const App = struct {
         if (d.needsSaving()) c.fc_save_soon();
     }
 
-    fn key(a: *App, k: u32) void {
+    fn key(a: *App, k: u32, shift: bool) void {
+        switch (k) {
+            '0'...'5' => return a.rate(null, @intCast(k - '0')),
+            'g' => return a.setPage(.grid),
+            'e' => return a.setPage(.loupe),
+            'd' => return a.setPage(.edit),
+            else => {},
+        }
+        if (a.inGrid()) {
+            const row: isize = @intCast(a.browser.grid.columns);
+            switch (k) {
+                c.FC_KEY_LEFT => a.browser.move(-1, shift),
+                c.FC_KEY_RIGHT => a.browser.move(1, shift),
+                c.FC_KEY_UP => a.browser.move(-row, shift),
+                c.FC_KEY_DOWN => a.browser.move(row, shift),
+                c.FC_KEY_SPACE, c.FC_KEY_ENTER => a.setPage(.loupe),
+                c.FC_KEY_ESCAPE => a.browser.pickNone(),
+                c.FC_KEY_DELETE => a.askTrash(true),
+                else => {},
+            }
+            return;
+        }
+        if (a.page == .loupe and !a.solo and a.held_section == null) switch (k) {
+            c.FC_KEY_ENTER, c.FC_KEY_ESCAPE => return a.setPage(.grid),
+            c.FC_KEY_DELETE => return a.askTrash(true),
+            else => {},
+        };
         switch (k) {
             '\\' => a.compare = true,
             c.FC_KEY_SPACE => a.space = true,
@@ -517,8 +803,37 @@ pub const App = struct {
 
     /// Open another picture in the same folder.
     fn step(a: *App, by: isize) void {
+        if (a.inGrid()) return a.browser.move(by, false);
+        if (a.browser.neighbour(by)) |i| a.openItem(i);
+    }
+
+    fn openItem(a: *App, i: usize) void {
         var buf: [4096]u8 = undefined;
-        if (a.browser.neighbour(by, &buf)) |path| a.open(path);
+        if (a.browser.pathOf(i, &buf)) |path| a.open(path);
+    }
+
+    pub fn setPage(a: *App, page: Page) void {
+        if (page == a.page) return;
+        a.save();
+        if (a.solo) a.setSolo(false);
+        a.setTool(.view);
+        a.space = false;
+        a.compare = false;
+        a.page = page;
+        a.fit = true;
+        c.fc_set_setting("page", if (page == .grid) "grid" else "edit");
+        const b = &a.browser;
+        if (page == .grid) {
+            if (b.selected.len > 0) b.setFilter(b.filter); // scrolls to the current picture
+            return;
+        }
+        // The grid may have moved on to a picture that is not open yet.
+        b.pickNone();
+        const i = b.current() orelse return;
+        var buf: [4096]u8 = undefined;
+        const path = b.pathOf(i, &buf) orelse return;
+        if (a.load_path orelse if (a.doc) |d| d.path else null) |now| if (std.mem.eql(u8, now, path) and a.next_path == null) return;
+        a.open(path);
     }
 
     fn chooseFolder(a: *App) void {
@@ -565,13 +880,20 @@ pub const App = struct {
             c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
+            c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_CONFIRMED => return true,
+            c.FC_CMD_SELECT_ALL => return a.inGrid(),
+            c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
+            c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => if (a.inGrid()) return true,
+            c.FC_CMD_EXPORT => if (a.inGrid()) return a.targetCount() > 0 and a.batch == null and a.exporting == null,
             else => {},
         }
+        // The rest is about the open picture, which the grid doesn't show.
+        if (a.inGrid()) return false;
         const d = a.doc orelse return false;
         return switch (cmd) {
             c.FC_CMD_UNDO => d.canUndo(),
             c.FC_CMD_REDO => d.canRedo(),
-            c.FC_CMD_EXPORT => a.exporting == null,
+            c.FC_CMD_EXPORT => a.exporting == null and a.batch == null,
             else => true,
         };
     }
@@ -587,8 +909,22 @@ pub const App = struct {
                 a.panels = .{};
                 return a.savePanels();
             },
+            c.FC_CMD_GRID => return a.setPage(.grid),
+            c.FC_CMD_LOUPE => return a.setPage(.loupe),
+            c.FC_CMD_EDIT => return a.setPage(.edit),
+            c.FC_CMD_SELECT_ALL => return if (a.inGrid()) a.browser.pickAll(),
+            c.FC_CMD_RATE_0...c.FC_CMD_RATE_5 => return a.rate(null, @intCast(cmd - c.FC_CMD_RATE_0)),
+            c.FC_CMD_TRASH => return a.askTrash(true),
+            c.FC_CMD_TRASH_EDITS => return a.askTrash(false),
+            c.FC_CMD_CONFIRMED => return a.confirmed(),
             else => {},
         }
+        if (a.inGrid()) return switch (cmd) {
+            c.FC_CMD_ZOOM_IN => a.browser.resizeCells(1.25),
+            c.FC_CMD_ZOOM_OUT => a.browser.resizeCells(0.8),
+            c.FC_CMD_EXPORT => a.showBatch(),
+            else => {},
+        };
         const d = a.doc orelse return;
         const g = &d.edit.geometry;
         switch (cmd) {
@@ -617,6 +953,7 @@ pub const App = struct {
         if (a.doc == null) return;
         // Tools need the panels around the picture.
         if (a.solo and tool != .view) a.setSolo(false);
+        if (a.page == .loupe and tool != .view) a.setPage(.edit);
         // The crop tool shows the whole scan, so refit when entering or leaving.
         if ((a.tool == .crop) != (tool == .crop)) a.fit = true;
         a.tool = tool;
@@ -642,9 +979,14 @@ pub const App = struct {
 
     // ---- view transform ------------------------------------------------------
 
+    /// Where the controls on the right begin.
+    fn right(a: *const App) f32 {
+        return if (a.page == .edit) a.size.x - inspector_w else a.size.x;
+    }
+
     fn viewer(a: *const App) Rect {
         if (a.solo) return .{ .x0 = 0, .y0 = 0, .x1 = a.size.x, .y1 = a.size.y };
-        return .{ .x0 = if (a.browser.shown) browser.width else 0, .y0 = toolbar_h, .x1 = a.size.x - inspector_w, .y1 = a.size.y - status_h };
+        return .{ .x0 = if (a.browser.shown) browser.width else 0, .y0 = toolbar_h, .x1 = a.right(), .y1 = a.size.y - status_h };
     }
 
     fn updateFit(a: *App) void {
@@ -695,7 +1037,7 @@ pub const App = struct {
         var frame = std.mem.zeroes(c.FcFrame);
         frame.instances = a.ui.list.items.ptr;
         frame.count = a.ui.list.items.len;
-        if (a.doc) |d| {
+        if (a.doc) |d| if (!a.inGrid()) {
             frame.has_image = true;
             const g = d.edit.geometry;
             const warp = d.edit.view().warp;
@@ -718,7 +1060,7 @@ pub const App = struct {
                 .undistort = if (warp.active) 1 else 0,
                 .pad = 0,
             };
-        }
+        };
         c.fc_submit(&frame);
     }
 
@@ -761,19 +1103,34 @@ pub const App = struct {
     fn layout(a: *App, in: ui_mod.Input) void {
         const u = &a.ui;
         u.begin(in);
-        a.updateFit();
-        if (a.doc != null) a.viewerPane() else a.emptyState();
+        a.browser.tick();
+        // A second way to spend every core would only slow opening down.
+        a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.exporting == null;
+        var action: ?browser.Action = null;
+        if (a.inGrid()) {
+            action = a.browser.gridPane(u, a.viewer());
+        } else {
+            a.updateFit();
+            if (a.doc != null) a.viewerPane() else a.emptyState();
+        }
         if (a.solo) {
             a.soloStatus();
             return u.end();
         }
         a.toolbar();
         a.statusBar();
-        a.inspector();
-        const action = if (a.browser.shown) a.browser.pane(u, .{ .x0 = 0, .y0 = toolbar_h, .x1 = browser.width, .y1 = a.size.y }, a.loader != null) else null;
+        if (a.page == .edit) a.inspector();
+        if (a.browser.shown) if (a.browser.pane(u, .{ .x0 = 0, .y0 = toolbar_h, .x1 = browser.width, .y1 = a.size.y }, !a.inGrid(), a.loader != null)) |from_pane| {
+            action = from_pane;
+        };
         u.end();
         if (action) |what| switch (what) {
             .open => |path| a.open(path),
+            .look => |path| {
+                a.browser.select(path);
+                a.setPage(.loupe);
+            },
+            .rate => |r| a.rate(r.item, r.rating),
             .choose_folder => a.chooseFolder(),
             .folder_menu => |at| a.showFolderMenu(at),
         };
@@ -814,6 +1171,8 @@ pub const App = struct {
         u.border(.{ .x0 = icon.x0, .x1 = icon.x1, .y0 = icon.y0 - 0.5, .y1 = icon.y1 + 0.5 }, ink, 2, 1);
         u.box(rect(icon.x0 + 1, icon.y0, 5, icon.height()), if (a.browser.shown) ink else alpha(ink, 0.35), 0);
         if (u.button(rect(48, 8, 64, 24), "Open…", .{})) c.fc_show_open_dialog();
+        a.pageButtons();
+        if (a.inGrid()) return a.gridButtons();
         const d = a.doc orelse return;
 
         const name = std.fs.path.basename(d.path);
@@ -834,31 +1193,82 @@ pub const App = struct {
             i.iso,
         }) catch "";
         const meta_x = 128 + u.textWidth(.strong, name) + 18;
-        const right = a.size.x - inspector_w;
-        if (meta_x + u.textWidth(.body, meta) < right - 250) u.text(.body, meta_x, 24, meta, theme.dim);
+        const end = a.size.x - inspector_w;
+        if (meta_x + u.textWidth(.body, meta) < end - 250) u.text(.body, meta_x, 24, meta, theme.dim);
 
         const zoom = std.fmt.bufPrint(buf[0..32], "{d:.0}%", .{a.zoom * 100}) catch "";
-        u.label(rect(right - 234, 8, 54, 24), zoom, .body, theme.dim, .right);
-        if (u.button(rect(right - 170, 8, 40, 24), "Fit", .{})) a.command(c.FC_CMD_FIT);
-        if (u.button(rect(right - 126, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
-        const exp = rect(a.size.x - 98, 8, 84, 24);
-        if (u.button(exp, if (a.exporting == null) "Export…" else "Exporting…", .{ .enabled = a.exporting == null })) a.command(c.FC_CMD_EXPORT);
+        u.label(rect(end - 234, 8, 54, 24), zoom, .body, theme.dim, .right);
+        if (u.button(rect(end - 170, 8, 40, 24), "Fit", .{})) a.command(c.FC_CMD_FIT);
+        if (u.button(rect(end - 126, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
+        a.exportButton("Export…", true);
         // Momentary: shows the untouched scan for as long as it is held.
-        const compare = rect(right - 82, 8, 70, 24);
+        const compare = rect(end - 82, 8, 70, 24);
         _ = u.button(compare, "Compare", .{ .on = a.compare });
         if (u.in.pressed and u.hovering(compare)) a.compare = true;
         if (u.in.released) a.compare = false;
     }
 
+    fn pageButtons(a: *App) void {
+        const at = rect(a.size.x - inspector_w + 14, 8, 186, 24);
+        if (a.ui.segmented(at, &.{ "Grid", "Loupe", "Edit" }, @backingInt(a.page))) |i| a.setPage(@fromBackingInt(@intCast(i)));
+    }
+
+    fn exportButton(a: *App, name: []const u8, enabled: bool) void {
+        const r = rect(a.size.x - 98, 8, 84, 24);
+        if (a.batch) |b| {
+            const stopping = b.cancel.load(.acquire);
+            if (a.ui.button(r, if (stopping) "Stopping…" else "Stop", .{ .enabled = !stopping })) b.cancel.store(true, .release);
+            return;
+        }
+        const busy = a.exporting != null;
+        if (a.ui.button(r, if (busy) "Exporting…" else name, .{ .enabled = enabled and !busy })) a.command(c.FC_CMD_EXPORT);
+    }
+
+    /// What can be done with the pictures selected in the grid.
+    fn gridButtons(a: *App) void {
+        const u = &a.ui;
+        const n = a.targetCount();
+        var buf: [64]u8 = undefined;
+        const end = a.size.x - inspector_w;
+        if (u.button(rect(end - 202, 8, 92, 24), "Delete Edits…", .{ .enabled = n > 0 })) a.askTrash(false);
+        if (u.button(rect(end - 104, 8, 92, 24), "Delete…", .{ .enabled = n > 0 })) a.askTrash(true);
+        a.exportButton(if (n > 1) std.fmt.bufPrint(&buf, "Export {d}…", .{n}) catch "Export…" else "Export…", n > 0);
+        const b = &a.browser;
+        var pictures: usize = 0;
+        if (b.listing) |l| pictures = l.items.len - b.folders;
+        const picked = b.picked();
+        var text: [128]u8 = undefined;
+        const all = if (b.filter.active())
+            std.fmt.bufPrint(&text, "{d} of {d} pictures", .{ b.visible.items.len, pictures }) catch ""
+        else
+            std.fmt.bufPrint(&text, "{d} {s}", .{ pictures, if (pictures == 1) "picture" else "pictures" }) catch "";
+        u.text(.strong, 128, 24, all, theme.text);
+        if (picked > 0) u.text(.body, 128 + u.textWidth(.strong, all) + 18, 24, std.fmt.bufPrint(&buf, "{d} selected", .{picked}) catch "", theme.dim);
+    }
+
+    /// The current picture's rating.
+    fn currentRating(a: *const App) ?u8 {
+        if (a.browser.current()) |i| return a.browser.listing.?.items[i].rating;
+        return if (a.doc) |d| d.rating else null;
+    }
+
     fn statusBar(a: *App) void {
         const u = &a.ui;
         const left = a.viewer().x0;
-        const bar = rect(left, a.size.y - status_h, a.size.x - inspector_w - left, status_h);
+        const bar = rect(left, a.size.y - status_h, a.right() - left, status_h);
         u.box(bar, theme.panel, 0);
         u.box(rect(left, bar.y0, bar.width(), 1), theme.line, 0);
+        var progress: [1200]u8 = undefined;
+        const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else null;
+        if (a.inGrid()) {
+            const text = exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else "0–5 to rate · Space to look closer · Shift or Cmd click to select several · pinch to resize";
+            return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
+        }
+        const stars_x = bar.x1 - 12 - Ui.stars_width(12);
+        if (a.currentRating()) |now| if (u.stars(stars_x, (bar.y0 + bar.y1) / 2, 12, now, ui_mod.id("rating"), true)) |n| a.rate(null, n);
         const d = a.doc orelse return;
-        const hint = if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else switch (a.tool) {
-            .view => "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
+        const hint = exporting orelse if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else switch (a.tool) {
+            .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
             .crop => "Drag a handle to resize · drag outside to rotate · Enter when done",
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
             .pick_white => "Click the densest highlight",
@@ -872,7 +1282,7 @@ pub const App = struct {
         var buf: [96]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
         const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%", .{ density, a.lut.eval(t) * 100 }) catch return;
-        u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = bar.x1 - 12, .y1 = bar.y1 }, s, .body, theme.text, .right);
+        u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
     }
 
     fn sampleAt(a: *const App, screen: Vec) ?f32 {

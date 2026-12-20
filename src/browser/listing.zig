@@ -2,6 +2,7 @@
 const std = @import("std");
 const c = @import("c");
 const natural = @import("../natural.zig");
+const sidecar = @import("../sidecar.zig");
 const thumbnail = @import("thumbnail.zig");
 
 pub const Item = struct {
@@ -10,6 +11,9 @@ pub const Item = struct {
     label: []const u8,
     folder: bool,
     stamp: thumbnail.Stamp = .{},
+    rating: u8 = 0,
+    /// It has a sidecar, though perhaps only with a rating.
+    sidecar: bool = false,
 };
 
 pub const Listing = struct {
@@ -46,7 +50,10 @@ pub const Listing = struct {
             var item: Item = .{ .name = name, .label = try label(arena, name), .folder = folder };
             if (!folder) {
                 const full = try std.fmt.allocPrintSentinel(arena, "{s}/{s}", .{ path, name }, 0);
-                item.stamp = thumbnail.Stamp.of(full) orelse continue;
+                const s = sidecar.summary(gpa, io, full);
+                item.rating = s.rating;
+                item.sidecar = s.exists;
+                item.stamp = thumbnail.Stamp.of(full, s.edits) orelse continue;
             }
             try items.append(arena, item);
         }
@@ -105,7 +112,7 @@ test "folders come first, then files in number order" {
     defer l.destroy();
     try std.testing.expectEqual(3, l.items.len);
     for ([_][]const u8{ "zz", "B9.3FR", "B10.3FR" }, l.items) |want, item| try std.testing.expectEqualStrings(want, item.name);
-    try std.testing.expect(l.items[1].stamp.edited != 0 and l.items[2].stamp.edited == 0);
+    try std.testing.expect(l.items[1].sidecar and !l.items[2].sidecar);
     const gone: *Listing = try .read(gpa, io, "/nowhere/at/all");
     defer gone.destroy();
     try std.testing.expect(gone.failed);

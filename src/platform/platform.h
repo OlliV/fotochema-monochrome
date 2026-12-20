@@ -7,7 +7,7 @@
 
 // ---- drawing ---------------------------------------------------------------
 
-enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4, FC_KIND_THUMB = 5 };
+enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4, FC_KIND_THUMB = 5, FC_KIND_STAR = 6 };
 
 // One UI primitive. Coordinates are in points; colours are display-encoded.
 typedef struct {
@@ -81,6 +81,12 @@ typedef struct {
 void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y);
 // Asks where and how to export; leads to fc_app_export. `name` has no extension.
 void fc_show_export_dialog(const char *directory, const char *name);
+// Asks for a folder and format for several pictures; leads to fc_app_export_all.
+void fc_show_batch_dialog(const char *directory, const char *message);
+// Asks before doing something; leads to fc_app_command(FC_CMD_CONFIRMED) if the
+// answer is yes. Without a window the answer is yes.
+void fc_confirm(const char *title, const char *message, const char *action);
+bool fc_trash(const char *path);
 // Calls fc_app_save after a pause, restarting the wait if already pending.
 void fc_save_soon(void);
 void fc_set_title(const char *title, const char *path);
@@ -100,7 +106,7 @@ bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 void fc_upload_curve(const float *values, size_t count);
 // Thumbnails share one texture, divided into square slots. `pixels` are 8-bit
 // grey, packed, at most FC_THUMB_SIZE either way.
-enum { FC_THUMB_SIZE = 256, FC_THUMB_ACROSS = 10, FC_THUMB_SLOTS = 100 };
+enum { FC_THUMB_SIZE = 512, FC_THUMB_ACROSS = 16, FC_THUMB_SLOTS = 256 };
 void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t width, uint32_t height);
 
 // The preview stored in a RAW as linear grey, at most `max` pixels either way,
@@ -123,7 +129,7 @@ void fc_upload_waveform(const uint8_t *values, uint32_t width, uint32_t height);
 
 enum { FC_EVENT_MOVE, FC_EVENT_DOWN, FC_EVENT_UP, FC_EVENT_SCROLL, FC_EVENT_MAGNIFY, FC_EVENT_KEY, FC_EVENT_KEY_UP, FC_EVENT_LEAVE };
 enum { FC_MOD_SHIFT = 1, FC_MOD_CMD = 2, FC_MOD_ALT = 4 };
-enum { FC_KEY_ENTER = 13, FC_KEY_ESCAPE = 27, FC_KEY_SPACE = 32,
+enum { FC_KEY_ENTER = 13, FC_KEY_ESCAPE = 27, FC_KEY_SPACE = 32, FC_KEY_DELETE = 127,
        FC_KEY_UP = 0xF700, FC_KEY_DOWN, FC_KEY_LEFT, FC_KEY_RIGHT };
 
 typedef struct {
@@ -142,7 +148,10 @@ enum {
     FC_CMD_AUTO, FC_CMD_RESET_GRADE, FC_CMD_EXPORT,
     FC_CMD_LENS_AUTO, FC_CMD_LENS_PROFILE, FC_CMD_LENS_FOLDER, FC_CMD_LENS_NO_FOLDER, FC_CMD_LENS_RELOAD,
     FC_CMD_RESET_PANELS, FC_CMD_BROWSER, FC_CMD_FOLDER, FC_CMD_NEXT, FC_CMD_PREVIOUS,
-    FC_CMD_FULLSCREEN,
+    FC_CMD_FULLSCREEN, FC_CMD_GRID, FC_CMD_LOUPE, FC_CMD_EDIT, FC_CMD_SELECT_ALL,
+    FC_CMD_RATE_0, FC_CMD_RATE_1, FC_CMD_RATE_2, FC_CMD_RATE_3, FC_CMD_RATE_4, FC_CMD_RATE_5,
+    FC_CMD_TRASH, FC_CMD_TRASH_EDITS,
+    FC_CMD_CONFIRMED,  // the answer to fc_confirm
 };
 
 void fc_app_event(const FcEvent *event);
@@ -155,5 +164,6 @@ void fc_app_menu(int command, const char *value);
 void fc_app_left_fullscreen(void); // by any means
 void fc_app_folder_changed(void);  // the watched folder
 void fc_app_export(const char *path, int format, float quality, bool lossless);
+void fc_app_export_all(const char *folder, int format, float quality, bool lossless);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export

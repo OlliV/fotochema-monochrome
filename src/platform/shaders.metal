@@ -86,6 +86,18 @@ static float box(float2 p, float4 rect, float radius) {
     return length(max(q, 0)) + min(max(q.x, q.y), 0.0f) - radius;
 }
 
+// Distance to a five-pointed star that touches a circle of radius r.
+static float star(float2 p, float r) {
+    const float2 k1 = float2(0.809016994, -0.587785252), k2 = float2(-k1.x, k1.y);
+    p = float2(abs(p.x), -p.y);
+    p -= 2 * max(dot(k1, p), 0.0f) * k1;
+    p -= 2 * max(dot(k2, p), 0.0f) * k2;
+    p = float2(abs(p.x), p.y - r);
+    float2 ba = 0.48 * float2(-k1.y, k1.x) - float2(0, 1);
+    float h = clamp(dot(p, ba) / dot(ba, ba), 0.0f, r);
+    return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
+}
+
 fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buffer(0)]], constant Screen &s [[buffer(1)]],
                             texture2d<float> glyphs [[texture(0)]], texture2d<float> waveform [[texture(1)]],
                             texture2d<float> thumbs [[texture(2)]]) {
@@ -108,6 +120,7 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
     }
     case 4: alpha = wave; break;
     case 5: return float4(float3(thumb), 1);
+    case 6: alpha = saturate(0.5 - star(in.point - (i.rect.xy + i.rect.zw) * 0.5, (i.rect.z - i.rect.x) * 0.5) * s.scale); break;
     }
     alpha *= i.color.a;
     return float4(i.color.rgb * alpha, alpha);

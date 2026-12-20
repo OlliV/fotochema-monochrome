@@ -248,6 +248,27 @@ pub const Ui = struct {
         return result;
     }
 
+    /// Five stars to click. Returns the new rating; clicking the current one
+    /// clears it. `empty` draws the missing ones too.
+    pub fn stars(u: *Ui, x: f32, y: f32, size: f32, rating: u8, who: Id, empty: bool) ?u8 {
+        const step = stars_width(size) / 5;
+        const area = rect(x - 1, y - size / 2 - 3, step * 5, size + 6);
+        _ = u.grab(area, who);
+        const over = u.hot(area, who);
+        const under: u8 = @intFromFloat(std.math.clamp((u.mouse.x - area.x0) / step, 0, 4) + 1);
+        for (0..5) |i| {
+            const filled = i < rating;
+            if (!filled and !empty and !over) continue;
+            const color = if (over and i < under) theme.accent else if (filled) theme.text else theme.line;
+            u.push(c.FC_KIND_STAR, rect(x + step * @as(f32, @floatFromInt(i)), y - size / 2, size, size), .{ 0, 0, 0, 0 }, color, 0, 0);
+        }
+        if (u.active != who or !u.in.released or !over) return null;
+        return if (under == rating) 0 else under;
+    }
+    pub fn stars_width(size: f32) f32 {
+        return 5 * (size + 2);
+    }
+
     pub fn checkbox(u: *Ui, r: Rect, name: []const u8, on: bool) bool {
         const who = id(name);
         const clicked = u.grab(r, who);

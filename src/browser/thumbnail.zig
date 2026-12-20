@@ -26,16 +26,12 @@ pub const Thumb = struct {
 pub const Stamp = extern struct {
     modified: i64 = 0,
     size: u64 = 0,
-    /// Of the sidecar, 0 if there is none.
-    edited: i64 = 0,
+    /// `sidecar.Summary.edits`.
+    edits: u64 = 0,
 
-    pub fn of(path: [:0]const u8) ?Stamp {
-        var s: Stamp = .{};
+    pub fn of(path: [:0]const u8, edits: u64) ?Stamp {
+        var s: Stamp = .{ .edits = edits };
         if (!c.fc_file_info(path.ptr, &s.modified, &s.size, null)) return null;
-        var buf: [4096]u8 = undefined;
-        const side_path = std.fmt.bufPrintSentinel(&buf, "{s}" ++ sidecar.extension, .{path}, 0) catch return s;
-        var ignored: u64 = 0;
-        _ = c.fc_file_info(side_path.ptr, &s.edited, &ignored, null);
         return s;
     }
 };
@@ -48,7 +44,7 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, lut: *const tone.Lut, view: geo.V
     out.w = @intFromFloat(std.math.clamp(@round(crop.width() * k), 1, limit));
     out.h = @intFromFloat(std.math.clamp(@round(crop.height() * k), 1, limit));
     const m = view.mapping();
-    const n = 4; // samples each way
+    const n = 2; // samples each way; the proxy is hardly larger
     for (0..out.h) |y| for (0..out.w) |x| {
         var sum: f32 = 0;
         var hits: f32 = 0;
@@ -91,7 +87,9 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, out: 
     var edit: Edit = .{ .geometry = .init(full.x, full.y, @intCast(turns & 3)) };
     edit.geometry.mirror = true;
     const film = try analysis.measureFilm(gpa, &proxy, edit.view());
-    if (sidecar.peek(gpa, io, path)) |saved| edit = saved;
+    if (sidecar.peek(gpa, io, path)) |saved| if (saved.edit) |e| {
+        edit = e;
+    };
     // The camera's preview has its own tone curve, so film values measured in
     // the RAW don't apply to it.
     if (film) |f| {
@@ -107,7 +105,7 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, out: 
 
 const Header = extern struct {
     magic: [4]u8 = "FCMT".*,
-    version: u32 = 1,
+    version: u32 = 2,
     stamp: Stamp,
     w: u32,
     h: u32,
@@ -168,7 +166,7 @@ test "thumbnail shows the crop, mirrored and inverted" {
     fromEdit(&t, &proxy, &edit);
     try std.testing.expectEqual(side, t.w);
     try std.testing.expectEqual(side / 2, t.h);
-    const row = t.pixels[t.w * 60 ..][0..t.w];
+    const row = t.pixels[t.w * (side / 4) ..][0..t.w];
     try std.testing.expect(row[20] < 20); // clear film is black, now on the left
     try std.testing.expect(row[t.w - 20] > 200);
 }
@@ -183,13 +181,13 @@ test "cached thumbnails are only used for the same version of a file" {
     const t = try gpa.create(Thumb);
     defer gpa.destroy(t);
     t.* = .{ .w = 3, .h = 2, .pixels = @splat(7) };
-    const stamp: Stamp = .{ .modified = 5, .size = 6, .edited = 7 };
+    const stamp: Stamp = .{ .modified = 5, .size = 6, .edits = 7 };
     try store(gpa, io, dir, "/a/b.3FR", stamp, t);
     const got = try gpa.create(Thumb);
     defer gpa.destroy(got);
     try std.testing.expect(fetch(gpa, io, dir, "/a/b.3FR", stamp, got));
     try std.testing.expectEqual(3, got.w);
     try std.testing.expectEqualSlices(u8, t.pixels[0..6], got.pixels[0..6]);
-    try std.testing.expect(!fetch(gpa, io, dir, "/a/b.3FR", .{ .modified = 5, .size = 6, .edited = 8 }, got));
+    try std.testing.expect(!fetch(gpa, io, dir, "/a/b.3FR", .{ .modified = 5, .size = 6, .edits = 8 }, got));
     try std.testing.expect(!fetch(gpa, io, dir, "/a/c.3FR", stamp, got));
 }

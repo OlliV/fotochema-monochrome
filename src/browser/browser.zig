@@ -1,5 +1,5 @@
-//! The file browser on the left: one folder, its subfolders, and thumbnails of
-//! its RAW files. Reading happens on worker threads; everything else, including
+//! The folder being browsed: the pane on the left with its subfolders and
+//! pictures, and the culling grid with larger ones. Reading happens on worker threads; everything else, including
 //! taking over their results, on the main thread.
 const std = @import("std");
 const c = @import("c");
@@ -7,6 +7,8 @@ const geo = @import("../geometry.zig");
 const ui_mod = @import("../ui.zig");
 const thumbnail = @import("thumbnail.zig");
 const Listing = @import("listing.zig").Listing;
+const Item = @import("listing.zig").Item;
+const Document = @import("../document.zig").Document;
 const Thumb = thumbnail.Thumb;
 const Ui = ui_mod.Ui;
 const Rect = geo.Rect;
@@ -15,27 +17,104 @@ const rect = ui_mod.rect;
 
 pub const width = 236;
 const header_h = 40;
+const filter_h = 28;
 const folder_h = 24;
 pub const columns = 2;
 const pad = 10;
 const gap = 8;
-const tile_w = (width - 2 * pad - gap * (columns - 1)) / columns;
-const picture_h = 78;
-const tile_h = picture_h + 20;
+const star_size = 9;
+/// Below the picture: its name and its stars.
+const caption_h = 34;
+/// Thumbnails held in memory, before the least recently seen are dropped.
+const keep_thumbs = 600;
 
 pub const Action = union(enum) {
     /// Absolute path of a RAW; only valid until the next call.
     open: []const u8,
+    /// The same, to look at it on its own.
+    look: []const u8,
     choose_folder,
     folder_menu: Rect,
+    /// Stars clicked on an item.
+    rate: struct { item: usize, rating: u8 },
 };
 
-/// What is known about one file's thumbnail, kept while its folder is shown.
+pub const Filter = struct {
+    min: u8 = 0,
+    unrated: bool = false,
+
+    pub fn passes(f: Filter, rating: u8) bool {
+        return if (f.unrated) rating == 0 else rating >= f.min;
+    }
+    pub fn active(f: Filter) bool {
+        return f.unrated or f.min > 0;
+    }
+};
+
+/// What is known about one item, kept while its folder is shown.
 const Tile = struct {
     state: enum { wanted, loading, ready, failed, offline } = .wanted,
     thumb: ?*Thumb = null,
+    /// Drawn from the RAW by the editor's own renderer, not from its preview.
+    real: bool = false,
     /// Place in the GPU's atlas.
-    slot: ?u8 = null,
+    slot: ?u16 = null,
+    used: u64 = 0,
+    /// Selected in the grid, for doing something with several pictures.
+    picked: bool = false,
+};
+
+/// A scrolling arrangement of folders and pictures.
+const Area = struct {
+    body: Rect = rect(0, 0, 0, 0),
+    scroll: f32 = 0,
+    columns: usize = columns,
+    tile_w: f32 = 0,
+    picture_h: f32 = 0,
+    folders: usize = 0,
+    /// Scroll to the item named `reveal` at the next opportunity.
+    reveal: bool = false,
+
+    fn fit(r: *Area, body: Rect, across: usize) void {
+        r.body = body;
+        r.columns = across;
+        const n: f32 = @floatFromInt(across);
+        r.tile_w = @floor((body.width() - 2 * pad - gap * (n - 1)) / n);
+        r.picture_h = @floor(r.tile_w * 0.76);
+    }
+    fn folder(r: *const Area, i: usize) Rect {
+        return rect(r.body.x0 + 4, r.body.y0 + 4 - r.scroll + folder_h * @as(f32, @floatFromInt(i)), r.body.width() - 8, folder_h);
+    }
+    fn picture(r: *const Area, i: usize) Rect {
+        const below: f32 = if (r.folders > 0) r.folder(r.folders).y0 + 4 else r.body.y0 + pad - r.scroll;
+        return rect(
+            r.body.x0 + pad + (r.tile_w + gap) * @as(f32, @floatFromInt(i % r.columns)),
+            below + (r.picture_h + caption_h + gap) * @as(f32, @floatFromInt(i / r.columns)),
+            r.tile_w,
+            r.picture_h + caption_h,
+        );
+    }
+    fn show(r: *Area, item: Rect) void {
+        if (item.y0 < r.body.y0) r.scroll -= r.body.y0 - item.y0 + gap;
+        if (item.y1 > r.body.y1) r.scroll += item.y1 - r.body.y1 + gap;
+    }
+    /// Follow the scroll wheel, within `pictures` and the folders.
+    fn wheel(r: *Area, u: *const Ui, pictures: usize) void {
+        if (u.hovering(r.body)) r.scroll -= u.in.scroll.y;
+        const end = r.height(pictures);
+        r.scroll = std.math.clamp(r.scroll, 0, @max(0, end - r.body.height()));
+    }
+    fn height(r: *const Area, pictures: usize) f32 {
+        const last = if (pictures > 0) r.picture(pictures - 1) else if (r.folders > 0) r.folder(r.folders - 1) else return 0;
+        return last.y1 + r.scroll + pad - r.body.y0;
+    }
+    fn bar(r: *const Area, u: *Ui, pictures: usize) void {
+        const all = r.height(pictures);
+        const h = r.body.height();
+        if (all <= h) return;
+        const size = @max(24, h * h / all);
+        u.box(rect(r.body.x1 - 6, r.body.y0 + (h - size) * r.scroll / (all - h), 3, size), theme.line, 1.5);
+    }
 };
 
 const Job = struct {
@@ -44,6 +123,10 @@ const Job = struct {
     path: [:0]u8,
     stamp: thumbnail.Stamp,
     thumb: *Thumb,
+    /// Draw it with the editor's renderer, which takes much longer.
+    real: bool,
+    /// It was in the cache, which only holds real ones.
+    cached: bool = false,
     result: @FieldType(Tile, "state") = .failed,
     done: std.atomic.Value(bool) = .init(false),
 };
@@ -60,18 +143,32 @@ pub const Browser = struct {
     title: []u8 = &.{},
     listing: ?*Listing = null,
     tiles: []Tile = &.{},
-    /// File that is open, or was last.
+    /// Items in `listing` before the first picture.
+    folders: usize = 0,
+    filter: Filter = .{},
+    /// The pictures that pass the filter.
+    visible: std.ArrayList(usize) = .empty,
+    /// The current picture: the one that is open, or was last.
     selected: []u8 = &.{},
-    /// Scroll to this item once the folder has been read.
+    /// Where a range selection starts.
+    anchor: usize = 0,
+    /// Path of the open document. Its thumbnail is drawn live.
+    live: []u8 = &.{},
     reveal: []u8 = &.{},
-    scroll: f32 = 0,
-    body: Rect = rect(0, 0, 0, 0),
+    side: Area = .{},
+    grid: Area = .{},
+    /// Preferred width of a picture in the grid.
+    cell: f32 = 210,
+    /// Replace previews with real renderings.
+    refine: bool = false,
 
     scanner: ?std.Thread = null,
     scanned: std.atomic.Value(bool) = .init(false),
     scan_path: []u8 = &.{},
     scan_result: ?*Listing = null,
     scan_again: bool = false,
+    /// Ratings changed after the scan read them.
+    scan_outdated: bool = false,
     jobs: [4]?*Job = @splat(null),
 
     /// Which item each atlas slot holds, and the frame it was last drawn in.
@@ -84,7 +181,8 @@ pub const Browser = struct {
         for (&b.jobs) |*slot| if (slot.*) |j| b.finish(j);
         b.clearTiles();
         if (b.listing) |l| l.destroy();
-        for ([_][]u8{ b.folder, b.title, b.selected, b.reveal, b.scan_path }) |s| b.gpa.free(s);
+        for ([_][]u8{ b.folder, b.title, b.selected, b.reveal, b.scan_path, b.live }) |s| b.gpa.free(s);
+        b.visible.deinit(b.gpa);
     }
 
     // ---- where we are
@@ -102,6 +200,8 @@ pub const Browser = struct {
         const trimmed = std.mem.trimEnd(u8, path, "/");
         const folder = if (trimmed.len == 0) "/" else trimmed;
         b.assign(&b.reveal, item);
+        b.side.reveal = item.len > 0;
+        b.grid.reveal = item.len > 0;
         if (!std.mem.eql(u8, folder, b.folder)) {
             b.assign(&b.folder, folder);
             b.assign(&b.title, "");
@@ -115,14 +215,15 @@ pub const Browser = struct {
             b.clearTiles();
             if (b.listing) |l| l.destroy();
             b.listing = null;
-            b.scroll = 0;
+            b.side.scroll = 0;
+            b.grid.scroll = 0;
             if (b.gpa.dupeSentinel(u8, folder, 0)) |z| {
                 defer b.gpa.free(z);
                 c.fc_watch_folder(z.ptr);
                 c.fc_set_setting("folder", z.ptr);
             } else |_| {}
             b.refresh();
-        } else if (b.listing != null) b.scrollToReveal();
+        }
     }
 
     /// Follow a file that is being opened, wherever it was opened from.
@@ -140,6 +241,23 @@ pub const Browser = struct {
         } else |_| {}
     }
 
+    /// Which document is open, or "".
+    pub fn setLive(b: *Browser, path: []const u8) void {
+        b.assign(&b.live, path);
+    }
+
+    /// The visible picture to go to when those at `paths` are gone.
+    pub fn survivor(b: *const Browser, paths: []const [:0]u8) ?usize {
+        const from = b.current() orelse return null;
+        var best: ?usize = null;
+        outer: for (b.visible.items) |i| {
+            for (paths) |p| if (std.mem.eql(u8, std.fs.path.basename(p), b.listing.?.items[i].name)) continue :outer;
+            best = i;
+            if (i > from) break;
+        }
+        return best;
+    }
+
     fn up(b: *Browser) void {
         const parent = std.fs.path.dirname(b.folder) orelse return;
         const from = b.gpa.dupe(u8, std.fs.path.basename(b.folder)) catch return;
@@ -155,15 +273,95 @@ pub const Browser = struct {
         field.* = copy;
     }
 
-    /// Path of the file `by` places from the selected one.
-    pub fn neighbour(b: *Browser, by: isize, buf: []u8) ?[]const u8 {
+    /// Make an item of the listing current, without opening it.
+    pub fn setCurrent(b: *Browser, i: usize) void {
+        var buf: [4096]u8 = undefined;
+        b.select(b.pathOf(i, &buf) orelse return);
+    }
+
+    pub fn pathOf(b: *const Browser, i: usize, buf: []u8) ?[:0]const u8 {
         const l = b.listing orelse return null;
-        const i = l.find(b.selected) orelse return null;
-        const j = std.math.add(isize, @intCast(i), by) catch return null;
-        if (j < 0 or j >= l.items.len) return null;
-        const item = l.items[@intCast(j)];
-        if (item.folder) return null;
-        return std.fmt.bufPrint(buf, "{s}/{s}", .{ l.path, item.name }) catch null;
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ if (l.path.len == 1) "" else l.path, l.items[i].name }, 0) catch null;
+    }
+
+    pub fn current(b: *const Browser) ?usize {
+        return (b.listing orelse return null).find(b.selected);
+    }
+
+    /// The visible picture `by` places from the current one, which need not be
+    /// visible itself.
+    pub fn neighbour(b: *const Browser, by: isize) ?usize {
+        const from = b.current() orelse return if (b.visible.items.len > 0) b.visible.items[0] else null;
+        var at: isize = 0;
+        for (b.visible.items) |i| at += @intFromBool(i < from);
+        const here = at < b.visible.items.len and b.visible.items[@intCast(at)] == from;
+        const to = at + by - @as(isize, if (!here and by > 0) 1 else 0);
+        if (to < 0 or to >= b.visible.items.len) return null;
+        return b.visible.items[@intCast(to)];
+    }
+
+    // ---- choosing
+
+    pub fn isVisible(b: *const Browser, i: usize) bool {
+        return std.mem.findScalar(usize, b.visible.items, i) != null;
+    }
+
+    pub fn setFilter(b: *Browser, f: Filter) void {
+        b.filter = f;
+        b.applyFilter();
+        b.assign(&b.reveal, b.selected);
+        b.side.reveal = true;
+        b.grid.reveal = true;
+    }
+
+    pub fn applyFilter(b: *Browser) void {
+        b.visible.clearRetainingCapacity();
+        b.folders = 0;
+        const l = b.listing orelse return;
+        for (l.items, b.tiles, 0..) |item, *tile, i| {
+            if (item.folder) {
+                b.folders += 1;
+                continue;
+            }
+            if (b.filter.passes(item.rating)) b.visible.append(b.gpa, i) catch return else tile.picked = false;
+        }
+    }
+
+    pub fn picked(b: *const Browser) usize {
+        var n: usize = 0;
+        for (b.tiles) |t| n += @intFromBool(t.picked);
+        return n;
+    }
+    pub fn pickNone(b: *Browser) void {
+        for (b.tiles) |*t| t.picked = false;
+    }
+    pub fn pickAll(b: *Browser) void {
+        for (b.visible.items) |i| b.tiles[i].picked = true;
+    }
+    fn pickRange(b: *Browser, to: usize) void {
+        for (b.visible.items) |i| b.tiles[i].picked = i >= @min(b.anchor, to) and i <= @max(b.anchor, to);
+    }
+
+    /// Move through the grid with the arrow keys.
+    pub fn move(b: *Browser, by: isize, extend: bool) void {
+        if (b.picked() == 0) b.anchor = b.current() orelse 0;
+        const to = b.neighbour(by) orelse return;
+        if (extend) b.pickRange(to) else b.pickNone();
+        if (!extend) b.anchor = to;
+        b.setCurrent(to);
+    }
+
+    /// The pictures that a command in the grid applies to: those picked, or
+    /// else the current one.
+    pub fn isTarget(b: *const Browser, i: usize, any_picked: bool) bool {
+        return if (any_picked) b.tiles[i].picked else std.mem.eql(u8, b.listing.?.items[i].name, b.selected) and b.isVisible(i);
+    }
+
+    /// Note a rating that has been written to disk.
+    pub fn rated(b: *Browser, i: usize, rating: u8) void {
+        b.listing.?.items[i].rating = rating;
+        b.listing.?.items[i].sidecar = true;
+        b.scan_outdated = b.scanner != null;
     }
 
     // ---- reading
@@ -203,9 +401,10 @@ pub const Browser = struct {
         b.scanner = null;
         if (b.scan_result) |l| {
             b.scan_result = null;
-            if (std.mem.eql(u8, l.path, b.folder)) b.adopt(l) else l.destroy();
+            if (!b.scan_outdated and std.mem.eql(u8, l.path, b.folder)) b.adopt(l) else l.destroy();
         }
-        if (b.scan_again) {
+        if (b.scan_again or b.scan_outdated) {
+            b.scan_outdated = false;
             b.scan_again = false;
             b.refresh();
         }
@@ -215,13 +414,12 @@ pub const Browser = struct {
         const tiles = b.gpa.alloc(Tile, l.items.len) catch return l.destroy();
         @memset(tiles, .{});
         if (b.listing) |old| {
-            // Keep the thumbnails of files that are still the same.
+            // Keep what is known about files that are still the same.
             for (old.items, b.tiles) |item, *tile| {
                 const i = l.find(item.name) orelse continue;
-                // The open file's thumbnail is drawn live, so it is never old.
-                const live = std.mem.eql(u8, item.name, b.selected);
-                if (tile.thumb == null or !live and !std.meta.eql(item.stamp, l.items[i].stamp)) continue;
-                tiles[i] = .{ .state = .ready, .thumb = tile.thumb };
+                tiles[i].picked = tile.picked;
+                if (tile.thumb == null or !b.isLive(old, item.name) and !std.meta.eql(item.stamp, l.items[i].stamp)) continue;
+                tiles[i] = .{ .state = .ready, .thumb = tile.thumb, .real = tile.real, .used = tile.used, .picked = tile.picked };
                 tile.thumb = null;
             }
             b.clearTiles();
@@ -229,7 +427,13 @@ pub const Browser = struct {
         }
         b.listing = l;
         b.tiles = tiles;
-        b.scrollToReveal();
+        b.applyFilter();
+        // Pictures have moved if files came or went above them.
+        b.anchor = @min(b.anchor, l.items.len);
+    }
+
+    fn isLive(b: *const Browser, l: *const Listing, name: []const u8) bool {
+        return std.mem.eql(u8, std.fs.path.basename(b.live), name) and std.mem.eql(u8, std.fs.path.dirname(b.live) orelse "", l.path);
     }
 
     fn clearTiles(b: *Browser) void {
@@ -239,15 +443,20 @@ pub const Browser = struct {
         for (&b.slots) |*s| s.tile = null;
     }
 
-    fn start(b: *Browser, i: usize) void {
-        const slot = for (&b.jobs) |*s| {
-            if (s.* == null) break s;
-        } else return;
-        const l = b.listing.?;
+    fn start(b: *Browser, i: usize, real: bool) void {
+        var free: ?*?*Job = null;
+        for (&b.jobs) |*s| {
+            // One at a time: each uses every core and a few hundred megabytes.
+            if (s.*) |j| if (real and j.real) return;
+            if (s.* == null) free = s;
+        }
+        const slot = free orelse return;
         const j = b.gpa.create(Job) catch return;
-        j.* = .{ .thread = undefined, .browser = b, .path = undefined, .stamp = l.items[i].stamp, .thumb = undefined };
+        var buf: [4096]u8 = undefined;
+        const path = b.pathOf(i, &buf) orelse return b.gpa.destroy(j);
+        j.* = .{ .thread = undefined, .browser = b, .path = undefined, .stamp = b.listing.?.items[i].stamp, .thumb = undefined, .real = real };
         j.thumb = b.gpa.create(Thumb) catch return b.gpa.destroy(j);
-        j.path = std.fmt.allocPrintSentinel(b.gpa, "{s}/{s}", .{ l.path, l.items[i].name }, 0) catch {
+        j.path = b.gpa.dupeSentinel(u8, path, 0) catch {
             b.gpa.destroy(j.thumb);
             return b.gpa.destroy(j);
         };
@@ -257,24 +466,39 @@ pub const Browser = struct {
             return b.gpa.destroy(j);
         };
         slot.* = j;
-        b.tiles[i].state = .loading;
+        if (!real) b.tiles[i].state = .loading;
     }
 
     fn load(j: *Job) void {
-        const b = j.browser;
-        j.result = blk: {
-            if (thumbnail.fetch(b.gpa, b.io, b.cache, j.path, j.stamp, j.thumb)) break :blk .ready;
-            // Reading a file that is only in the cloud would download all of it.
-            var offline = false;
-            var modified: i64 = 0;
-            var size: u64 = 0;
-            if (!c.fc_file_info(j.path.ptr, &modified, &size, &offline)) break :blk .failed;
-            if (offline) break :blk .offline;
-            thumbnail.fromPreview(b.gpa, b.io, j.path, j.thumb) catch break :blk .failed;
-            break :blk .ready;
-        };
+        j.result = if (j.real) render(j) else preview(j);
         j.done.store(true, .release);
         c.fc_wake();
+    }
+
+    fn preview(j: *Job) @FieldType(Tile, "state") {
+        const b = j.browser;
+        if (thumbnail.fetch(b.gpa, b.io, b.cache, j.path, j.stamp, j.thumb)) {
+            j.cached = true;
+            return .ready;
+        }
+        // Reading a file that is only in the cloud would download all of it.
+        var offline = false;
+        var modified: i64 = 0;
+        var size: u64 = 0;
+        if (!c.fc_file_info(j.path.ptr, &modified, &size, &offline)) return .failed;
+        if (offline) return .offline;
+        thumbnail.fromPreview(b.gpa, b.io, j.path, j.thumb) catch return .failed;
+        return .ready;
+    }
+
+    fn render(j: *Job) @FieldType(Tile, "state") {
+        const b = j.browser;
+        var err: [256]u8 = undefined;
+        const d = Document.open(b.gpa, b.io, j.path, &err) catch return .failed;
+        defer d.close();
+        thumbnail.fromEdit(j.thumb, &d.proxy, &d.edit);
+        thumbnail.store(b.gpa, b.io, b.cache, j.path, j.stamp, j.thumb) catch {}; // only a cache
+        return .ready;
     }
 
     fn finish(b: *Browser, j: *Job) void {
@@ -283,14 +507,43 @@ pub const Browser = struct {
             b.gpa.free(j.path);
             b.gpa.destroy(j);
         }
-        if (b.tileAt(j.path)) |i| if (b.tiles[i].thumb == null) {
-            b.tiles[i].state = j.result;
-            if (j.result == .ready) {
-                b.tiles[i].thumb = j.thumb;
-                return;
-            }
-        };
+        if (b.tileAt(j.path)) |i| {
+            const tile = &b.tiles[i];
+            // The listing may have been read again, or the file opened, since.
+            if (!tile.real and std.meta.eql(j.stamp, b.listing.?.items[i].stamp)) {
+                if (j.result == .ready) {
+                    if (tile.thumb) |old| b.gpa.destroy(old);
+                    b.release(tile);
+                    tile.* = .{ .state = .ready, .thumb = j.thumb, .real = j.real or j.cached, .used = b.frame, .picked = tile.picked };
+                    return;
+                }
+                // Without a preview there is still the RAW, and the reverse.
+                if (tile.thumb == null) tile.state = j.result;
+                if (j.real) tile.real = true;
+            } else if (tile.state == .loading) tile.state = .wanted;
+        }
         b.gpa.destroy(j.thumb);
+    }
+
+    fn release(b: *Browser, tile: *Tile) void {
+        if (tile.slot) |s| b.slots[s].tile = null;
+        tile.slot = null;
+    }
+
+    /// Forget the thumbnails that have gone unseen the longest.
+    fn trim(b: *Browser) void {
+        var n: usize = 0;
+        for (b.tiles) |t| n += @intFromBool(t.thumb != null);
+        while (n > keep_thumbs) : (n -= 1) {
+            var oldest: ?*Tile = null;
+            for (b.tiles) |*t| if (t.thumb != null and t.used + 1 < b.frame and (oldest == null or t.used < oldest.?.used)) {
+                oldest = t;
+            };
+            const t = oldest orelse return;
+            b.release(t);
+            b.gpa.destroy(t.thumb.?);
+            t.* = .{ .picked = t.picked };
+        }
     }
 
     fn tileAt(b: *const Browser, path: []const u8) ?usize {
@@ -306,8 +559,8 @@ pub const Browser = struct {
         if (tile.thumb == null) tile.thumb = b.gpa.create(Thumb) catch return;
         tile.thumb.?.* = t.*;
         tile.state = .ready;
-        if (tile.slot) |s| b.slots[s].tile = null;
-        tile.slot = null;
+        tile.real = true;
+        b.release(tile);
     }
 
     /// Whether there is a tile that `update` would change.
@@ -317,41 +570,27 @@ pub const Browser = struct {
 
     // ---- drawing
 
-    const Place = struct { r: Rect, folder: bool };
-
-    fn place(b: *const Browser, i: usize) Place {
-        const items = b.listing.?.items;
-        var folders: usize = 0;
-        while (folders < items.len and items[folders].folder) folders += 1;
-        const top = b.body.y0 + 4 - b.scroll;
-        if (i < folders) return .{ .folder = true, .r = rect(4, top + folder_h * @as(f32, @floatFromInt(i)), width - 9, folder_h) };
-        const n = i - folders;
-        const below = top + folder_h * @as(f32, @floatFromInt(folders)) + (if (folders > 0) @as(f32, 8) else 4);
-        return .{ .folder = false, .r = rect(
-            pad + (tile_w + gap) * @as(f32, @floatFromInt(n % columns)),
-            below + (tile_h + gap) * @as(f32, @floatFromInt(n / columns)),
-            tile_w,
-            tile_h,
-        ) };
+    /// Keeps the named item in view, once it is known where things are.
+    fn settle(b: *Browser, area: *Area) void {
+        if (!area.reveal) return;
+        const i = b.listing.?.find(b.reveal) orelse return;
+        area.reveal = false;
+        if (i < b.folders) {
+            if (i < area.folders) area.show(area.folder(i));
+        } else if (std.mem.findScalar(usize, b.visible.items, i)) |at| area.show(area.picture(at));
     }
 
-    fn scrollToReveal(b: *Browser) void {
-        const l = b.listing orelse return;
-        const i = l.find(b.reveal) orelse return;
-        // Before the first layout the height is unknown; keep it for then.
-        if (b.body.height() < 1) return;
-        const r = b.place(i).r;
-        if (r.y0 < b.body.y0) b.scroll -= b.body.y0 - r.y0 + gap;
-        if (r.y1 > b.body.y1) b.scroll += r.y1 - b.body.y1 + gap;
-        b.assign(&b.reveal, "");
-    }
-
-    /// `opening` is true while a file is being read.
-    pub fn pane(b: *Browser, u: *Ui, r: Rect, opening: bool) ?Action {
+    /// Call once for each layout, before the panes.
+    pub fn tick(b: *Browser) void {
         b.frame += 1;
+        b.trim();
+    }
+
+    /// The pane on the left. `pictures` is false next to the grid, which has
+    /// them. `opening` is true while a file is being read.
+    pub fn pane(b: *Browser, u: *Ui, r: Rect, pictures: bool, opening: bool) ?Action {
         u.box(r, theme.panel, 0);
         u.box(.{ .x0 = r.x1 - 1, .x1 = r.x1, .y0 = r.y0, .y1 = r.y1 }, theme.line, 0);
-        b.body = .{ .x0 = r.x0, .x1 = r.x1 - 1, .y0 = r.y0 + header_h, .y1 = r.y1 };
         var action: ?Action = null;
 
         if (b.folder.len == 0) {
@@ -371,66 +610,164 @@ pub const Browser = struct {
         var title: [1110]u8 = undefined;
         const text = std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, b.title, name.width() - 30)}) catch "▾";
         if (u.button(name, text, .{})) action = .{ .folder_menu = name };
-        u.box(rect(r.x0, b.body.y0 - 1, width - 1, 1), theme.line, 0);
+
+        const y = r.y0 + header_h + filter_h / 2 - 3;
+        if (u.stars(r.x0 + pad + 1, y, 13, b.filter.min, ui_mod.id("filter"), true)) |n| b.setFilter(.{ .min = n });
+        u.label(rect(r.x0 + pad + 82, y - 10, 60, 20), if (b.filter.min == 0) "any" else if (b.filter.min == 5) "only" else "and up", .body, theme.dim, .left);
+        if (u.button(rect(r.x1 - pad - 63, y - 10, 62, 20), "Unrated", .{ .on = b.filter.unrated })) b.setFilter(.{ .unrated = !b.filter.unrated });
+
+        const area = &b.side;
+        area.fit(.{ .x0 = r.x0, .x1 = r.x1 - 1, .y0 = r.y0 + header_h + filter_h, .y1 = r.y1 }, columns);
+        area.folders = b.folders;
+        u.box(rect(r.x0, area.body.y0 - 1, width - 1, 1), theme.line, 0);
 
         const l = b.listing orelse {
             if (go_up) b.up();
             return action;
         };
-        if (l.items.len == 0) {
-            u.label(rect(r.x0, b.body.y0 + 20, width, 20), if (l.failed) "This folder can’t be opened" else "No RAW files here", .body, theme.dim, .center);
-            if (go_up) b.up();
-            return action;
+        const shown = if (pictures) b.visible.items else &.{};
+        if (shown.len == 0 and (pictures or l.failed or b.folders == 0)) {
+            const why = if (l.failed) "This folder can’t be opened" else if (!pictures) "No folders inside" else b.emptyText();
+            u.label(rect(r.x0, area.folder(b.folders).y0 + 16, width, 20), why, .body, theme.dim, .center);
         }
-        if (b.reveal.len > 0) b.scrollToReveal();
 
-        u.clip = b.body;
-        if (u.hovering(b.body)) b.scroll -= u.in.scroll.y;
-        const end = b.place(l.items.len - 1).r.y1 + b.scroll + pad;
-        b.scroll = std.math.clamp(b.scroll, 0, @max(0, end - b.body.y1));
-
+        u.clip = area.body;
+        b.settle(area);
+        area.wheel(u, shown.len);
         var enter: ?usize = null;
-        for (l.items, 0..) |item, i| {
-            const p = b.place(i);
-            if (p.r.y1 < b.body.y0 or p.r.y0 > b.body.y1) continue;
+        for (l.items[0..b.folders], 0..) |item, i| {
+            const f = area.folder(i);
+            if (f.y1 < area.body.y0 or f.y0 > area.body.y1) continue;
             const who = ui_mod.id(item.name) ^ ui_mod.id("browser");
-            _ = u.grab(p.r, who);
-            const hot = u.hot(p.r, who);
-            const clicked = hot and u.active == who and u.in.released;
-            if (p.folder) {
-                if (hot) u.box(p.r, theme.control, 4);
-                folderIcon(u, p.r.x0 + 8, (p.r.y0 + p.r.y1) / 2, if (hot) theme.text else theme.dim);
-                u.label(.{ .x0 = p.r.x0 + 30, .x1 = p.r.x1, .y0 = p.r.y0, .y1 = p.r.y1 }, u.shortened(&short, .body, item.label, p.r.width() - 36), .body, theme.text, .left);
-                if (clicked) enter = i;
-                continue;
+            _ = u.grab(f, who);
+            const hot = u.hot(f, who);
+            if (hot) u.box(f, theme.control, 4);
+            folderIcon(u, f.x0 + 8, (f.y0 + f.y1) / 2, if (hot) theme.text else theme.dim);
+            u.label(.{ .x0 = f.x0 + 30, .x1 = f.x1, .y0 = f.y0, .y1 = f.y1 }, u.shortened(&short, .body, item.label, f.width() - 36), .body, theme.text, .left);
+            if (hot and u.active == who and u.in.released) enter = i;
+        }
+        for (shown, 0..) |i, at| {
+            const place = area.picture(at);
+            if (place.y1 < area.body.y0 or place.y0 > area.body.y1) continue;
+            const who = tileId(l.items[i]);
+            if (b.drawTile(u, i, place, area.picture_h, false, opening)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
+            _ = u.grab(place, who);
+            if (u.hot(place, who) and u.active == who and u.in.released) {
+                if (b.arenaPath(i)) |path| action = .{ .open = path };
             }
-            const selected = std.mem.eql(u8, item.name, b.selected);
-            b.drawTile(u, i, p.r, hot, selected, selected and opening);
-            if (clicked) if (std.fmt.allocPrint(l.arena.allocator(), "{s}/{s}", .{ l.path, item.name })) |path| {
-                action = .{ .open = path };
-            } else |_| {};
         }
-        // Then a screenful ahead, so that scrolling finds them ready.
-        for (b.tiles, 0..) |t, i| {
-            if (t.state != .wanted or l.items[i].folder) continue;
-            const y = b.place(i).r.y0;
-            if (y > b.body.y0 - b.body.height() and y < b.body.y1 + b.body.height()) b.start(i);
-        }
+        b.ahead(area, shown);
         u.clip = .{ .x0 = -1e6, .y0 = -1e6, .x1 = 1e6, .y1 = 1e6 };
+        area.bar(u, shown.len);
 
-        if (end - b.body.y0 > b.body.height()) {
-            const h = b.body.height();
-            const size = @max(24, h * h / (end - b.body.y0));
-            const y = b.body.y0 + (h - size) * b.scroll / (end - b.body.y1);
-            u.box(rect(r.x1 - 6, y, 3, size), theme.line, 1.5);
-        }
         // These replace the listing, so they come last.
         if (go_up) b.up() else if (enter) |i| {
-            const path = std.fmt.allocPrint(b.gpa, "{s}/{s}", .{ if (l.path.len == 1) "" else l.path, l.items[i].name }) catch return action;
-            defer b.gpa.free(path);
-            b.go(path, "");
+            var buf: [4096]u8 = undefined;
+            if (b.pathOf(i, &buf)) |path| b.go(path, "");
         }
         return action;
+    }
+
+    /// The culling page: every picture that passes the filter.
+    pub fn gridPane(b: *Browser, u: *Ui, r: Rect) ?Action {
+        u.box(r, theme.viewer, 0);
+        var action: ?Action = null;
+        const area = &b.grid;
+        if (u.hovering(r) and u.in.magnify != 0) b.resizeCells(1 + u.in.magnify);
+        area.fit(r, @intFromFloat(@max(1, @floor((r.width() - 2 * pad + gap) / (b.cell + gap)))));
+        const l = b.listing orelse {
+            if (b.folder.len == 0) {
+                const m = r.center();
+                u.label(rect(r.x0, m.y - 40, r.width(), 24), "Pick a folder to browse", .title, theme.text, .center);
+                if (u.button(rect(m.x - 64, m.y, 128, 28), "Choose Folder…", .{})) action = .choose_folder;
+            }
+            return action;
+        };
+        const shown = b.visible.items;
+        if (shown.len == 0) u.label(rect(r.x0, r.center().y - 20, r.width(), 30), if (l.failed) "This folder can’t be opened" else b.emptyText(), .title, theme.dim, .center);
+
+        u.clip = area.body;
+        b.settle(area);
+        area.wheel(u, shown.len);
+        for (shown, 0..) |i, at| {
+            const place = area.picture(at);
+            if (place.y1 < area.body.y0 or place.y0 > area.body.y1) continue;
+            const who = tileId(l.items[i]);
+            if (b.drawTile(u, i, place, area.picture_h, true, false)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
+            if (!u.grab(place, who)) continue;
+            if (u.in.clicks >= 2) {
+                b.pickNone();
+                if (b.arenaPath(i)) |path| action = .{ .look = path };
+            } else b.click(i, u.in.shift, u.in.cmd);
+        }
+        // A click beside the pictures clears the selection.
+        if (u.grab(r, ui_mod.id("grid"))) b.pickNone();
+        b.ahead(area, shown);
+        u.clip = .{ .x0 = -1e6, .y0 = -1e6, .x1 = 1e6, .y1 = 1e6 };
+        area.bar(u, shown.len);
+        return action;
+    }
+
+    fn click(b: *Browser, i: usize, shift: bool, cmd: bool) void {
+        if (shift) {
+            if (b.picked() == 0) b.anchor = b.current() orelse i;
+            b.pickRange(i);
+        } else if (cmd) {
+            // The current picture counts as selected until something else is.
+            if (b.picked() == 0) if (b.current()) |now| if (now != i and b.isVisible(now)) {
+                b.tiles[now].picked = true;
+            };
+            b.tiles[i].picked = !b.tiles[i].picked;
+            b.anchor = i;
+        } else {
+            b.pickNone();
+            b.anchor = i;
+        }
+        b.setCurrent(i);
+    }
+
+    pub fn resizeCells(b: *Browser, by: f32) void {
+        b.cell = std.math.clamp(b.cell * by, 120, 480);
+        b.assign(&b.reveal, b.selected);
+        b.grid.reveal = true;
+    }
+
+    fn emptyText(b: *const Browser) []const u8 {
+        for (b.listing.?.items) |item| if (!item.folder) return "Nothing with this rating";
+        return "No RAW files here";
+    }
+
+    fn arenaPath(b: *Browser, i: usize) ?[]const u8 {
+        var buf: [4096]u8 = undefined;
+        return b.listing.?.arena.allocator().dupe(u8, b.pathOf(i, &buf) orelse return null) catch null;
+    }
+
+    fn tileId(item: Item) ui_mod.Id {
+        return ui_mod.id(item.name) ^ ui_mod.id("browser");
+    }
+
+    /// Start work on what is in view, then on a screenful either side, so that
+    /// scrolling finds it ready.
+    fn ahead(b: *Browser, area: *const Area, shown: []const usize) void {
+        for ([_]f32{ 0, 1 }) |screens| {
+            const more = area.body.height() * screens;
+            for (shown, 0..) |i, at| {
+                const place = area.picture(at);
+                if (place.y1 < area.body.y0 - more or place.y0 > area.body.y1 + more) continue;
+                const t = &b.tiles[i];
+                if (t.state == .wanted) b.start(i, false);
+            }
+        }
+        if (!b.refine) return;
+        for ([_]f32{ 0, 1 }) |screens| {
+            const more = area.body.height() * screens;
+            for (shown, 0..) |i, at| {
+                const place = area.picture(at);
+                if (place.y1 < area.body.y0 - more or place.y0 > area.body.y1 + more) continue;
+                const t = &b.tiles[i];
+                if (!t.real and (t.state == .ready or t.state == .failed)) return b.start(i, true);
+            }
+        }
     }
 
     fn folderIcon(u: *Ui, x: f32, y: f32, color: ui_mod.Color) void {
@@ -438,17 +775,21 @@ pub const Browser = struct {
         u.box(rect(x, y - 4, 14, 10), color, 1.5);
     }
 
-    fn drawTile(b: *Browser, u: *Ui, i: usize, r: Rect, hot: bool, selected: bool, opening: bool) void {
+    /// Returns a rating if one was clicked.
+    fn drawTile(b: *Browser, u: *Ui, i: usize, r: Rect, picture_h: f32, in_grid: bool, opening: bool) ?u8 {
         const item = b.listing.?.items[i];
         const tile = &b.tiles[i];
+        const hot = u.hot(r, tileId(item));
+        const now = std.mem.eql(u8, item.name, b.selected);
         const frame = rect(r.x0, r.y0, r.width(), picture_h);
-        u.box(frame, if (hot) theme.control else theme.well, 4);
-        if (tile.state == .wanted) b.start(i);
+        const marked = in_grid and tile.picked;
+        u.box(if (marked) r else frame, if (marked) theme.line else if (hot) theme.control else theme.well, 4);
+        const margin: f32 = if (in_grid) 16 else 8;
         if (b.upload(i)) |slot| {
             const t = tile.thumb.?;
             const w: f32 = @floatFromInt(t.w);
             const h: f32 = @floatFromInt(t.h);
-            const k = @min((frame.width() - 8) / w, (frame.height() - 8) / h);
+            const k = @min((frame.width() - margin) / w, (frame.height() - margin) / h);
             const m = frame.center();
             const across: usize = c.FC_THUMB_ACROSS;
             const sx: f32 = @floatFromInt(slot % across);
@@ -464,23 +805,24 @@ pub const Browser = struct {
             .offline => "In the cloud",
             else => "",
         }, .body, theme.faint, .center);
-        if (opening) {
+        if (now and opening) {
             u.box(frame, .{ 0, 0, 0, 0.55 }, 4);
             u.label(frame, "Opening…", .body, theme.text, .center);
         }
-        if (selected) u.border(frame, theme.accent, 4, 1.5);
+        if (now) u.border(if (marked) r else frame, theme.accent, 4, if (in_grid) 2 else 1.5);
         var buf: [1100]u8 = undefined;
-        const edited = item.stamp.edited != 0;
-        const name: Rect = .{ .x0 = r.x0, .x1 = r.x1, .y0 = frame.y1 + 3, .y1 = r.y1 };
+        const name = rect(r.x0, frame.y1 + 2, r.width(), 16);
         const label = u.shortened(&buf, .body, item.label, r.width() - 12);
-        u.label(name, label, .body, if (selected) theme.text else theme.dim, .center);
+        u.label(name, label, .body, if (now or marked) theme.text else theme.dim, .center);
         // Has saved edits.
-        if (edited) u.box(rect(@min(r.x1 - 4, name.center().x + u.textWidth(.body, label) / 2 + 4), name.center().y - 2, 4, 4), theme.accent, 2);
+        if (item.stamp.edits != 0) u.box(rect(@min(r.x1 - 4, name.center().x + u.textWidth(.body, label) / 2 + 4), name.center().y - 2, 4, 4), theme.accent, 2);
+        return u.stars(name.center().x - Ui.stars_width(star_size) / 2, name.y1 + 6, star_size, item.rating, tileId(item) ^ ui_mod.id("stars"), hot);
     }
 
     /// The atlas slot with this tile's picture, or null if it has none yet.
     fn upload(b: *Browser, i: usize) ?usize {
         const tile = &b.tiles[i];
+        tile.used = b.frame;
         const t = tile.thumb orelse return null;
         if (tile.slot) |s| if (b.slots[s].tile == i) {
             b.slots[s].used = b.frame;
@@ -498,3 +840,11 @@ pub const Browser = struct {
         return oldest;
     }
 };
+
+test "a filter shows one rating and up, or what has none" {
+    const up: Filter = .{ .min = 3 };
+    try std.testing.expect(up.passes(3) and up.passes(5) and !up.passes(2) and !up.passes(0));
+    const none: Filter = .{ .unrated = true };
+    try std.testing.expect(none.passes(0) and !none.passes(1));
+    try std.testing.expect(!(Filter{}).active() and (Filter{}).passes(0));
+}

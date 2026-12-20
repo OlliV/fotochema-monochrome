@@ -49,6 +49,8 @@ pub const Document = struct {
     initial: Edit,
     /// What the sidecar holds (or `initial` while there is none).
     saved: Edit,
+    /// 0 to 5 stars. Kept in the sidecar, but no part of the edit or its undo.
+    rating: u8 = 0,
     /// A sidecar exists that could not be read.
     foreign_sidecar: bool = false,
     history: std.ArrayList(Edit) = .empty,
@@ -96,8 +98,9 @@ pub const Document = struct {
         d.initial = d.edit;
         switch (try sidecar.load(gpa, io, path, geometry.src_w, geometry.src_h)) {
             .none => {},
-            .edit => |loaded| {
-                var e = loaded;
+            .saved => |loaded| {
+                d.rating = loaded.rating;
+                var e = loaded.edit orelse d.edit;
                 e.lens.coefficients = e.lens.coefficients.sane();
                 d.edit = e;
                 if (!std.meta.eql(d.rendered, e.rendered())) d.renderSource();
@@ -161,8 +164,19 @@ pub const Document = struct {
         if (!d.needsSaving()) return;
         if (d.foreign_sidecar) try sidecar.setAside(d.gpa, io, d.path);
         d.foreign_sidecar = false;
-        try sidecar.save(d.gpa, io, d.path, d.edit);
+        try sidecar.save(d.gpa, io, d.path, .{ .rating = d.rating, .edit = d.edit });
         d.saved = d.edit;
+    }
+
+    /// The sidecar was deleted; start over.
+    pub fn forgetEdits(d: *Document) void {
+        d.edit = d.initial;
+        d.saved = d.initial;
+        d.rating = 0;
+        d.foreign_sidecar = false;
+        d.history.items.len = 1;
+        d.history.items[0] = d.initial;
+        d.position = 0;
     }
 
     /// Record the current edit as an undo step, if it changed.

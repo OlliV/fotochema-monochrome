@@ -582,6 +582,7 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
     _qualityLabel.stringValue = _quality.enabled ? [NSString stringWithFormat:@"%.0f", _quality.doubleValue] : @"–";
     if (sender == _quality) return;
     UTType *jxl = [UTType typeWithFilenameExtension:@"jxl"];
+    if ([_panel isKindOfClass:NSOpenPanel.class]) return; // it asks for a folder
     _panel.allowedContentTypes = @[ f == FC_FORMAT_TIFF ? UTTypeTIFF : f == FC_FORMAT_JXL ? jxl : UTTypeJPEG ];
 }
 - (void)remember {
@@ -591,6 +592,55 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
     [saved setBool:_lossless.state forKey:@"exportLossless"];
 }
 @end
+
+void fc_show_batch_dialog(const char *directory, const char *message) {
+    if (!view) return;
+    NSString *dir = @(directory), *text = @(message);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static NSURL *last;
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.canChooseDirectories = YES;
+        panel.canChooseFiles = NO;
+        panel.canCreateDirectories = YES;
+        panel.directoryURL = last ?: [NSURL fileURLWithPath:dir isDirectory:YES];
+        panel.message = text;
+        panel.prompt = @"Export";
+        ExportOptions *options = [[ExportOptions alloc] initWithPanel:panel];
+        panel.accessoryViewDisclosed = YES;
+        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            if (r != NSModalResponseOK) return;
+            [options remember];
+            last = panel.URL;
+            fc_app_export_all(panel.URL.fileSystemRepresentation, (int)options.format.indexOfSelectedItem,
+                              options.quality.doubleValue, options.lossless.state == NSControlStateValueOn);
+            view.dirty = YES;
+        }];
+    });
+}
+
+void fc_confirm(const char *title, const char *message, const char *action) {
+    if (!view) return fc_app_command(FC_CMD_CONFIRMED);
+    NSString *what = @(title), *why = @(message), *yes = @(action);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = what;
+        alert.informativeText = why;
+        [alert addButtonWithTitle:yes].hasDestructiveAction = YES;
+        [alert addButtonWithTitle:@"Cancel"];
+        [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            if (r != NSAlertFirstButtonReturn) return;
+            fc_app_command(FC_CMD_CONFIRMED);
+            view.dirty = YES;
+        }];
+    });
+}
+
+bool fc_trash(const char *path) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        return [NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:nil];
+    }
+}
 
 void fc_show_export_dialog(const char *directory, const char *name) {
     if (!view) return;
@@ -786,12 +836,22 @@ static void buildMenus(void) {
     [file addItem:NSMenuItem.separatorItem];
     addCommand(file, @"Next Picture", FC_CMD_NEXT, @"", 0);
     addCommand(file, @"Previous Picture", FC_CMD_PREVIOUS, @"", 0);
+    NSMenu *rate = addMenu(file, @"Rating");
+    for (int i = 0; i <= 5; i++) {
+        NSString *stars = i ? [@"" stringByPaddingToLength:i withString:@"★" startingAtIndex:0] : @"None";
+        addCommand(rate, [stars stringByAppendingFormat:@"  (key %d)", i], FC_CMD_RATE_0 + i, @"", 0);
+    }
+    [file addItem:NSMenuItem.separatorItem];
+    addCommand(file, @"Delete Saved Edits…", FC_CMD_TRASH_EDITS, @"", 0);
+    addCommand(file, @"Move to Trash…", FC_CMD_TRASH, [NSString stringWithFormat:@"%C", (unichar)NSBackspaceCharacter], cmd);
     [file addItem:NSMenuItem.separatorItem];
     [file addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
 
     NSMenu *edit = addMenu(bar, @"Edit");
     addCommand(edit, @"Undo", FC_CMD_UNDO, @"z", cmd);
     addCommand(edit, @"Redo", FC_CMD_REDO, @"z", cmd | shift);
+    [edit addItem:NSMenuItem.separatorItem];
+    addCommand(edit, @"Select All", FC_CMD_SELECT_ALL, @"a", cmd);
 
     NSMenu *image = addMenu(bar, @"Image");
     addCommand(image, @"Invert Negative", FC_CMD_INVERT, @"i", cmd);
@@ -805,6 +865,10 @@ static void buildMenus(void) {
     addCommand(image, @"Rotate Counterclockwise", FC_CMD_ROTATE_CCW, @"[", cmd);
 
     NSMenu *viewMenu = addMenu(bar, @"View");
+    addCommand(viewMenu, @"Grid  (key G)", FC_CMD_GRID, @"", 0);
+    addCommand(viewMenu, @"Loupe  (key E)", FC_CMD_LOUPE, @"", 0);
+    addCommand(viewMenu, @"Edit  (key D)", FC_CMD_EDIT, @"", 0);
+    [viewMenu addItem:NSMenuItem.separatorItem];
     addCommand(viewMenu, @"Zoom to Fit", FC_CMD_FIT, @"0", cmd);
     addCommand(viewMenu, @"Actual Pixels", FC_CMD_ACTUAL, @"1", cmd);
     addCommand(viewMenu, @"Zoom In", FC_CMD_ZOOM_IN, @"=", cmd);
