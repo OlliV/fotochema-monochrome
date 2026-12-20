@@ -1,5 +1,6 @@
 // Minimal C ABI over LibRaw. Everything LibRaw-specific stays behind this file.
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -23,6 +24,12 @@ typedef struct {
     char make[64];
     char camera[128];
     char lens[128];
+    char model[64];       // without the make
+    char lens_make[64];
+    char artist[64];
+    char date[20];        // 2026-10-15 12:30:00, or empty
+    bool has_gps;
+    double latitude, longitude;
 } FcRawInfo;
 
 // Returns 0 on success. On failure `err` holds a human-readable reason.

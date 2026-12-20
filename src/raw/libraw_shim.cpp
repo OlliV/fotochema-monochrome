@@ -1,4 +1,5 @@
 #include "libraw_shim.h"
+#include <time.h>
 #include "libraw/libraw.h"
 
 #include <atomic>
@@ -81,6 +82,17 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     snprintf(info->make, sizeof info->make, "%s", d.idata.make);
     snprintf(info->camera, sizeof info->camera, "%s %s", d.idata.make, d.idata.model);
     snprintf(info->lens, sizeof info->lens, "%s", d.lens.Lens);
+    snprintf(info->model, sizeof info->model, "%s", d.idata.model);
+    snprintf(info->lens_make, sizeof info->lens_make, "%s", d.lens.LensMake);
+    snprintf(info->artist, sizeof info->artist, "%s", d.other.artist);
+    info->date[0] = 0;
+    struct tm taken;
+    // LibRaw read it as local time, whatever it was.
+    if (d.other.timestamp > 0 && localtime_r(&d.other.timestamp, &taken)) strftime(info->date, sizeof info->date, "%Y-%m-%d %H:%M:%S", &taken);
+    const libraw_gps_info_t &gps = d.other.parsed_gps;
+    info->has_gps = gps.gpsparsed && (gps.latref == 'N' || gps.latref == 'S') && (gps.longref == 'E' || gps.longref == 'W');
+    info->latitude = (gps.latitude[0] + gps.latitude[1] / 60.0 + gps.latitude[2] / 3600.0) * (gps.latref == 'S' ? -1 : 1);
+    info->longitude = (gps.longitude[0] + gps.longitude[1] / 60.0 + gps.longitude[2] / 3600.0) * (gps.longref == 'W' ? -1 : 1);
     *out = raw;
     return 0;
 }

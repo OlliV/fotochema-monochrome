@@ -3,9 +3,10 @@
 #include <jxl/encode_cxx.h>
 #include <jxl/thread_parallel_runner_cxx.h>
 #include <stdlib.h>
+#include <vector>
 
 extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32_t height, float quality,
-                                  bool lossless, size_t *out_len) {
+                                  bool lossless, const uint8_t *exif, size_t exif_len, const uint8_t *xmp, size_t xmp_len, size_t *out_len) {
     auto enc = JxlEncoderMake(nullptr);
     auto runner = JxlThreadParallelRunnerMake(nullptr, JxlThreadParallelRunnerDefaultNumWorkerThreads());
     if (!enc || !runner) return nullptr;
@@ -27,6 +28,15 @@ extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32
     JxlColorEncoding color;
     JxlColorEncodingSetToSRGB(&color, JXL_TRUE);
     if (JxlEncoderSetColorEncoding(enc.get(), &color) != JXL_ENC_SUCCESS) return nullptr;
+
+    if (exif_len > 0 || xmp_len > 0) {
+        if (JxlEncoderUseBoxes(enc.get()) != JXL_ENC_SUCCESS) return nullptr;
+        std::vector<uint8_t> block(4, 0); // the TIFF header follows at once
+        block.insert(block.end(), exif, exif + exif_len);
+        if (exif_len > 0 && JxlEncoderAddBox(enc.get(), "Exif", block.data(), block.size(), JXL_FALSE) != JXL_ENC_SUCCESS) return nullptr;
+        if (xmp_len > 0 && JxlEncoderAddBox(enc.get(), "xml ", xmp, xmp_len, JXL_FALSE) != JXL_ENC_SUCCESS) return nullptr;
+        JxlEncoderCloseBoxes(enc.get());
+    }
 
     JxlEncoderFrameSettings *frame = JxlEncoderFrameSettingsCreate(enc.get(), nullptr);
     if (!frame) return nullptr;

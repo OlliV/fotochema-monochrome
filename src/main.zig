@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const App = @import("app.zig").App;
 const settings = @import("settings.zig");
+const Metadata = @import("metadata.zig").Metadata;
 const exporter = @import("export/export.zig");
 
 const shaders = @embedFile("platform/shaders.metal");
@@ -30,11 +31,24 @@ export fn fc_app_command_enabled(cmd: c_int) bool {
 export fn fc_app_wake() void {
     app.poll();
 }
-export fn fc_app_export(path: [*:0]const u8, format: c_int, quality: f32, lossless: bool) void {
-    app.exportTo(std.mem.span(path), .{ .format = @fromBackingInt(@intCast(format)), .quality = quality, .lossless = lossless });
+export fn fc_app_export(path: [*:0]const u8, format: c_int, quality: f32, lossless: bool, what: c_int) void {
+    app.exportTo(std.mem.span(path), .{ .format = @fromBackingInt(@intCast(format)), .quality = quality, .lossless = lossless, .include = included(what) });
 }
-export fn fc_app_export_all(folder: [*:0]const u8, format: c_int, quality: f32, lossless: bool) void {
-    app.exportAll(std.mem.span(folder), .{ .format = @fromBackingInt(@intCast(format)), .quality = quality, .lossless = lossless });
+export fn fc_app_export_all(folder: [*:0]const u8, format: c_int, quality: f32, lossless: bool, what: c_int) void {
+    app.exportAll(std.mem.span(folder), .{ .format = @fromBackingInt(@intCast(format)), .quality = quality, .lossless = lossless, .include = included(what) });
+}
+fn included(bits: c_int) Metadata.Include {
+    return .{
+        .info = bits & c.FC_INCLUDE_INFO != 0,
+        .location = bits & c.FC_INCLUDE_LOCATION != 0,
+        .copyright = bits & c.FC_INCLUDE_COPYRIGHT != 0,
+    };
+}
+export fn fc_app_field(field: usize, value: [*:0]const u8) bool {
+    return app.fillIn(@fromBackingInt(@intCast(field)), std.mem.span(value));
+}
+export fn fc_app_fields_done(ok: bool) void {
+    app.finishInfo(ok);
 }
 export fn fc_app_menu(cmd: c_int, value: ?[*:0]const u8) void {
     app.menu(cmd, if (value) |v| std.mem.span(v) else "");
@@ -65,6 +79,7 @@ pub fn main(init: std.process.Init) !void {
     var copy: [512]u8 = @splat(0);
     c.fc_get_setting("copy", &copy, copy.len);
     app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0), settings.usual);
+    app.loadRecent();
     var presets: [4096]u8 = @splat(0);
     c.fc_preset_folder(&presets, presets.len);
     app.setPresetFolder(std.mem.sliceTo(&presets, 0));
@@ -103,7 +118,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.eql(u8, verb, "exportall")) {
+        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.eql(u8, verb, "exportall") and !std.mem.startsWith(u8, verb, "info")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -150,7 +165,17 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             if (arg.len > 0) app.panels = .parse(arg) else std.debug.print("{s}\n", .{app.panels.format(&buf)});
         } else if (std.mem.eql(u8, verb, "save")) {
             app.save();
-        } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless]
+        } else if (std.mem.eql(u8, verb, "info")) { // info:lens=Planar as if typed into the metadata window
+            const is = std.mem.findScalar(u8, arg, '=') orelse return error.BadStep;
+            const field = std.meta.stringToEnum(@import("metadata.zig").Field, arg[0..is]) orelse return error.BadStep;
+            if (!app.fillIn(field, arg[is + 1 ..])) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
+        } else if (std.mem.eql(u8, verb, "infodone")) { // infodone:ok or infodone:cancel after cmd opened the window
+            c.fc_close_fields();
+            app.finishInfo(std.mem.eql(u8, arg, "ok"));
+        } else if (std.mem.eql(u8, verb, "infoshot")) { // infoshot:out.png of the metadata window
+            if (app.info == null) app.command(c.FC_CMD_INFO);
+            if (!c.fc_headless_fields(arg.ptr)) return error.RenderFailed;
+        } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits]]
             var it = std.mem.splitScalar(u8, arg, ',');
             const path = it.first();
             const q = it.next() orelse "90";
@@ -159,6 +184,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
                 .format = exporter.Format.fromPath(path) orelse return error.BadStep,
                 .lossless = lossless,
                 .quality = if (lossless) 99 else try std.fmt.parseFloat(f32, q),
+                .include = included(if (it.next()) |bits| try std.fmt.parseInt(c_int, bits, 10) else 7),
             });
             while (app.exporting != null) {
                 try io.sleep(.fromMilliseconds(5), .awake);
@@ -216,6 +242,9 @@ test {
     _ = @import("bypass.zig");
     _ = @import("settings.zig");
     _ = @import("presets.zig");
+    _ = @import("metadata.zig");
+    _ = @import("recent.zig");
+    _ = @import("export/tags.zig");
     _ = @import("natural.zig");
     _ = @import("browser/thumbnail.zig");
     _ = @import("browser/listing.zig");

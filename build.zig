@@ -40,8 +40,8 @@ pub fn build(b: *std.Build) void {
     root.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
     root.linkLibrary(libraw);
     root.linkLibrary(libjxl.build(b, target));
-    root.addCSourceFile(.{
-        .file = b.path("src/platform/macos.m"),
+    root.addCSourceFiles(.{
+        .files = &.{ "src/platform/macos.m", "src/platform/fields.m" },
         .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" },
     });
     for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers" }) |name| {

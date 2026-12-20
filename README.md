@@ -47,6 +47,10 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Before and after.** *Compare* (`Y`) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity and lens profile. Before has none of the rest: grade, vignette, repairs and masks are off, and the film base and range are as first measured. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
 
+**Metadata.** *Metadata…* (`Cmd Shift I`) opens a small window for what a scan can't know: camera, lens, film, ISO, exposure, date, GPS location, caption, creator and copyright. Exported files contain what is in this window and nothing about the camera that copied the negative. If the RAW is the original, *Copy from RAW* takes over what it says. Lenses are suggested from the lens profiles, and everything typed before is suggested again, but any text will do. Nothing changes until *OK*, and *Cancel* (`Esc`) gives up all of it; until then the picture can be zoomed but not edited. Dates can be partial (`1998-10`), and locations can be pasted from a map as decimals or degrees. All of it belongs to the edit: it can be undone, copied, pasted and saved in presets. *Save as Default…* with only *Creator and copyright* ticked puts your copyright on every picture without saved edits. The export dialog has checkboxes to leave out the camera and caption, the location or the copyright.
+
+The metadata is written as EXIF and XMP. EXIF has no field for the film, so it goes into `AnalogExif:Film`, as the AnalogExif program does it, and into the keywords, where Lightroom and others can search for it. Partial dates are only in XMP.
+
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
@@ -61,11 +65,12 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
 | `src/sidecar.zig` | Saved edits |
 | `src/browser/` | File browser, culling grid, folder listing, thumbnails |
-| `src/export/` | Full-resolution rendering, ICC profile, JPEG XL |
+| `src/export/` | Full-resolution rendering, ICC profile, JPEG XL, EXIF and XMP |
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
 | `src/settings.zig` | The tools and their parts: which settings belong together |
 | `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and changing several pictures at once |
+| `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
 | `src/presets.zig`, `src/start.zig` | Saved presets, and what pictures without edits start with |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus |
@@ -99,6 +104,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `Cmd C`, `Cmd V` | Copy settings, paste them |
 | `Cmd '` | New version from the one in use, for all selected in the grid |
 | `Cmd Shift N` | Save a preset |
+| `Cmd Shift I` | Metadata |
 | `Cmd E` | Export |
 | `Y` | Before and after, side by side |
 | `\` (hold) | Show the untouched scan |
@@ -118,7 +124,7 @@ Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
+Steps: `info:lens=Planar` (fill in metadata), `infoshot:out.png` (its window), `infodone:ok` or `infodone:cancel`, `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
 
 ## Licence
 

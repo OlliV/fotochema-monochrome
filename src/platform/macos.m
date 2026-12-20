@@ -7,6 +7,7 @@
 #import <fcntl.h>
 #import <sys/stat.h>
 #import "platform.h"
+#import "text_keys.h"
 
 typedef struct { float size[2]; float scale; float pad; } Screen;
 
@@ -386,21 +387,8 @@ static uint32_t modifiers(NSEvent *e) {
 static TextField *textField;
 
 @implementation TextField
-// The Edit menu is about the picture, so these are handled here.
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
-    NSText *editor = self.currentEditor;
-    NSEventModifierFlags mods = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
-    if (!editor || !(mods & NSEventModifierFlagCommand)) return [super performKeyEquivalent:e];
-    NSString *key = e.charactersIgnoringModifiers.lowercaseString;
-    if (mods == NSEventModifierFlagCommand) {
-        if ([key isEqual:@"x"]) return [editor cut:nil], YES;
-        if ([key isEqual:@"c"]) return [editor copy:nil], YES;
-        if ([key isEqual:@"v"]) return [editor paste:nil], YES;
-        if ([key isEqual:@"a"]) return [editor selectAll:nil], YES;
-        if ([key isEqual:@"z"]) return [editor.undoManager undo], YES;
-    }
-    if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"z"]) return [editor.undoManager redo], YES;
-    return [super performKeyEquivalent:e];
+    return (self.currentEditor && textKey(self.currentEditor, e)) || [super performKeyEquivalent:e];
 }
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)text doCommandBySelector:(SEL)command {
     if (command != @selector(cancelOperation:)) return NO;
@@ -658,6 +646,7 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
 @property(nonatomic) NSButton *lossless;
 @property(nonatomic) NSSlider *quality;
 @property(nonatomic) NSTextField *qualityLabel;
+@property(nonatomic) NSArray<NSButton *> *include; // in the order of the FC_INCLUDE_ bits
 @end
 
 @implementation ExportOptions
@@ -665,7 +654,7 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
     self = [super init];
     _panel = panel;
     NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
-    [saved registerDefaults:@{@"exportFormat" : @(FC_FORMAT_TIFF), @"exportQuality" : @90, @"exportLossless" : @NO}];
+    [saved registerDefaults:@{@"exportFormat" : @(FC_FORMAT_TIFF), @"exportQuality" : @90, @"exportLossless" : @NO, @"exportInclude" : @7}];
     _format = [NSPopUpButton new];
     [_format addItemsWithTitles:@[ @"TIFF, 16-bit", @"JPEG XL, 16-bit", @"JPEG" ]]; // in FC_FORMAT order
     [_format selectItemAtIndex:MIN(MAX([saved integerForKey:@"exportFormat"], 0), 2)];
@@ -678,10 +667,20 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
     _format.target = self;
     _format.action = @selector(changed:);
 
+    NSMutableArray *include = [NSMutableArray new];
+    for (NSString *title in @[ @"Camera and caption", @"Location", @"Copyright" ]) {
+        NSButton *box = [NSButton checkboxWithTitle:title target:nil action:nil];
+        box.state = [saved integerForKey:@"exportInclude"] >> include.count & 1;
+        [include addObject:box];
+    }
+    _include = include;
+
     NSGridView *grid = [NSGridView gridViewWithViews:@[
         @[ [NSTextField labelWithString:@"Format:"], _format, _lossless ],
         @[ [NSTextField labelWithString:@"Quality:"], _quality, _qualityLabel ],
+        @[ [NSTextField labelWithString:@"Metadata:"], [NSStackView stackViewWithViews:include] ],
     ]];
+    [[grid rowAtIndex:2] mergeCellsInRange:NSMakeRange(1, 2)];
     [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
     grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
     grid.translatesAutoresizingMaskIntoConstraints = NO;
@@ -693,7 +692,7 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
         [grid.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
         [grid.leadingAnchor constraintGreaterThanOrEqualToAnchor:box.leadingAnchor constant:20],
     ]];
-    box.frame = NSMakeRect(0, 0, 400, box.fittingSize.height);
+    box.frame = NSMakeRect(0, 0, 460, box.fittingSize.height);
     panel.accessoryView = box;
     [self changed:nil];
     return self;
@@ -713,6 +712,12 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
     [saved setInteger:_format.indexOfSelectedItem forKey:@"exportFormat"];
     [saved setDouble:_quality.doubleValue forKey:@"exportQuality"];
     [saved setBool:_lossless.state forKey:@"exportLossless"];
+    [saved setInteger:self.included forKey:@"exportInclude"];
+}
+- (int)included {
+    int bits = 0;
+    for (NSUInteger i = 0; i < _include.count; i++) bits |= (_include[i].state == NSControlStateValueOn) << i;
+    return bits;
 }
 @end
 
@@ -735,7 +740,7 @@ void fc_show_batch_dialog(const char *directory, const char *message) {
             [options remember];
             last = panel.URL;
             fc_app_export_all(panel.URL.fileSystemRepresentation, (int)options.format.indexOfSelectedItem,
-                              options.quality.doubleValue, options.lossless.state == NSControlStateValueOn);
+                              options.quality.doubleValue, options.lossless.state == NSControlStateValueOn, options.included);
             view.dirty = YES;
         }];
     });
@@ -781,7 +786,7 @@ void fc_show_export_dialog(const char *directory, const char *name) {
             [options remember];
             last = panel.URL.URLByDeletingLastPathComponent;
             fc_app_export(panel.URL.fileSystemRepresentation, (int)options.format.indexOfSelectedItem,
-                          options.quality.doubleValue, options.lossless.state == NSControlStateValueOn);
+                          options.quality.doubleValue, options.lossless.state == NSControlStateValueOn, options.included);
             view.dirty = YES;
         }];
     });
@@ -904,6 +909,17 @@ void fc_set_fullscreen(bool on) {
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action != @selector(command:) || fc_app_command_enabled((int)item.tag); }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (void)applicationDidBecomeActive:(NSNotification *)n { fc_app_folder_changed(); }
+// Not while there may be something typed in the other window.
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+    if (!fc_fields_open()) return NSTerminateNow;
+    fc_attend_fields();
+    return NSTerminateCancel;
+}
+- (BOOL)windowShouldClose:(NSWindow *)w {
+    if (!fc_fields_open()) return YES;
+    fc_attend_fields();
+    return NO;
+}
 - (void)windowWillEnterFullScreen:(NSNotification *)n { changingFull = wantsFull = true; }
 - (void)windowWillExitFullScreen:(NSNotification *)n {
     changingFull = true;
@@ -985,6 +1001,7 @@ static void buildMenus(void) {
     NSMenu *image = addMenu(bar, @"Image");
     addCommand(image, @"New Version", FC_CMD_VERSION_NEW, @"'", cmd);
     addCommand(image, @"Delete Version…", FC_CMD_VERSION_DELETE, @"", 0);
+    addCommand(image, @"Edit Metadata…", FC_CMD_INFO, @"i", cmd | shift);
     addCommand(image, @"Save Preset…", FC_CMD_PRESET_SAVE, @"n", cmd | shift);
     addCommand(image, @"Save as Default…", FC_CMD_DEFAULT_SAVE, @"", 0);
     addCommand(image, @"Reset Default to Factory Settings…", FC_CMD_DEFAULT_RESET, @"", 0);

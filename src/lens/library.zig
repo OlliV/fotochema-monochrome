@@ -13,6 +13,11 @@ pub const Item = struct {
     pub fn title(i: *const Item) []const u8 {
         return if (i.header.name.len > 0) i.header.name else std.fs.path.stem(i.path);
     }
+
+    /// What the lens is called, rather than the profile.
+    pub fn lensName(i: *const Item) []const u8 {
+        return if (i.header.pretty.len > 0) i.header.pretty else i.header.lens;
+    }
 };
 
 const adobe = "/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0";

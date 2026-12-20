@@ -13,6 +13,7 @@ const settings = @import("settings.zig");
 const lens_default = @import("lens/default.zig");
 const Start = @import("start.zig").Start;
 const Name = masks.Name;
+const Metadata = @import("metadata.zig").Metadata;
 
 /// What the pixels depend on.
 pub const Rendered = struct { source: mono.Settings, optics: lens.Optics, heal: heal.List };
@@ -28,6 +29,7 @@ pub const Edit = struct {
     masks: masks.List = .{},
     /// In the order they are made.
     heal: heal.List = heal.none,
+    info: Metadata = .{},
 
     /// Everything done to the light before tone.
     pub fn optics(e: *const Edit) lens.Optics {

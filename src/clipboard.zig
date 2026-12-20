@@ -46,7 +46,8 @@ pub const Clip = struct {
 
 const row_h = 25;
 const pad = 24;
-const width = 580;
+const columns = 3;
+const width = 800;
 const title_h = 76;
 const footer_h = 92;
 
@@ -81,14 +82,17 @@ pub fn dialog(u: *Ui, size: geo.Vec, form: *Form) ?Answer {
     const sections = std.enums.values(settings.Section);
     var rows: usize = 0;
     for (sections) |s| rows += height(s);
-    // Two columns, the first one at least as long.
+    // The columns start with these sections.
     var longest: f32 = 0;
     var y: f32 = 0;
     var so_far: usize = 0;
-    var second: usize = sections.len;
+    var starts: [columns]usize = @splat(sections.len);
+    starts[0] = 0;
+    var filled: usize = 1;
     for (sections, 0..) |s, i| {
-        if (so_far * 2 >= rows and second == sections.len) {
-            second = i;
+        if (filled < columns and so_far * columns >= rows * filled) {
+            starts[filled] = i;
+            filled += 1;
             y = 0;
         }
         so_far += height(s);
@@ -130,11 +134,11 @@ pub fn dialog(u: *Ui, size: geo.Vec, form: *Form) ?Answer {
         }
     }
 
-    const column = (width - 3 * pad) / 2;
+    const column = (width - (columns + 1) * pad) / columns;
     var x = line.x0;
     y = card.y0 + head;
     for (sections, 0..) |s, i| {
-        if (i == second) {
+        if (i > 0 and std.mem.findScalar(usize, &starts, i) != null) {
             x += column + pad;
             y = card.y0 + head;
         }

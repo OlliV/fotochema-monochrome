@@ -82,6 +82,7 @@ test "each tool is left out on its own" {
     _ = e.masks.append(.{ .invert = true });
     e.heal = &.{.{}};
     e.geometry.mirror = true;
+    e.info.iso = 400;
     e.geometry.crop = .centered(40, 60);
 
     try std.testing.expectEqual(e, without(e, &initial, .empty));

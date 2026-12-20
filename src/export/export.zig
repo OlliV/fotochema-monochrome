@@ -10,6 +10,8 @@ const geo = @import("../geometry.zig");
 const parallel = @import("../parallel.zig");
 const files = @import("../files.zig");
 const Edit = @import("../document.zig").Edit;
+const Metadata = @import("../metadata.zig").Metadata;
+const tags = @import("tags.zig");
 
 pub const Format = enum(c_int) {
     tiff = c.FC_FORMAT_TIFF,
@@ -37,6 +39,7 @@ pub const Options = struct {
     format: Format,
     quality: f32 = 90, // 1..100, ignored for TIFF
     lossless: bool = false, // JPEG XL only
+    include: Metadata.Include = .{},
 };
 
 pub const Image = struct {
@@ -160,16 +163,33 @@ const Reframe = struct {
 pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
     const image = try render(gpa, source, edit);
     defer gpa.free(image.data);
+    var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const info = edit.info.only(options.include);
+    const size: tags.Size = .{ .w = image.w, .h = image.h };
+    var exif: []const u8 = "";
+    var xmp: []const u8 = "";
+    if (options.format == .jxl and !info.isEmpty()) {
+        exif = try tags.exifBlock(arena, &info, size);
+        xmp = try tags.xmp(arena, &info);
+    }
     var len: usize = 0;
     const icc = &@import("icc.zig").grey_srgb;
     const encoded = switch (options.format) {
-        .jxl => c.fc_jxl_encode(image.data.ptr, image.w, image.h, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, &len),
+        .jxl => c.fc_jxl_encode(image.data.ptr, image.w, image.h, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, exif.ptr, exif.len, xmp.ptr, xmp.len, &len),
         .tiff, .jpeg => c.fc_encode_image(image.data.ptr, image.w, image.h, @backingInt(options.format), options.quality, icc, icc.len, &len),
     };
     if (encoded == null) return error.EncodingFailed;
     defer std.c.free(encoded);
-    try files.writeAtomic(io, path, encoded[0..len]);
-    return len;
+    var file: []const u8 = encoded[0..len];
+    if (!info.isEmpty()) switch (options.format) {
+        .jxl => {}, // has it already
+        .tiff => file = try tags.addToTiff(arena, file, &info, size),
+        .jpeg => file = try tags.addToJpeg(arena, file, &info, size),
+    };
+    try files.writeAtomic(io, path, file);
+    return file.len;
 }
 
 // ---------------------------------------------------------------- tests

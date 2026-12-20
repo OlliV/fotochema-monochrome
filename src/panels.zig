@@ -5,10 +5,10 @@ const std = @import("std");
 
 const Section = @import("settings.zig").Section;
 
-pub const count = std.enums.values(Section).len;
+pub const count = Section.tools.len;
 
 pub const Layout = struct {
-    order: [count]Section = std.enums.values(Section)[0..count].*,
+    order: [count]Section = Section.tools[0..count].*,
     collapsed: std.EnumSet(Section) = .empty,
 
     /// Move a section to just before the one now at `gap`, or to the end if
@@ -42,13 +42,14 @@ pub const Layout = struct {
         while (it.next()) |word| {
             const hidden = word[0] == '-';
             const s = std.meta.stringToEnum(Section, if (hidden) word[1..] else word) orelse continue;
+            if (std.mem.findScalar(Section, Section.tools, s) == null) continue;
             if (seen.contains(s)) continue;
             seen.insert(s);
             if (hidden) l.collapsed.insert(s);
             l.order[n] = s;
             n += 1;
         }
-        for (std.enums.values(Section)) |s| if (!seen.contains(s)) {
+        for (Section.tools) |s| if (!seen.contains(s)) {
             l.order[n] = s;
             n += 1;
         };
@@ -78,6 +79,6 @@ test "layout survives being saved, and odd text is tolerated" {
     try std.testing.expectEqualStrings("grade,source,film,-lens,frame,vignette,heal,masks", l.format(&buf));
     try std.testing.expectEqual(l, Layout.parse(l.format(&buf)));
     try std.testing.expectEqual(Layout{}, Layout.parse(""));
-    const odd: Layout = .parse("-,future,film,film,-grade");
+    const odd: Layout = .parse("-,future,info,film,film,-grade");
     try std.testing.expectEqual([count]Section{ .film, .grade, .source, .lens, .frame, .vignette, .heal, .masks }, odd.order);
 }

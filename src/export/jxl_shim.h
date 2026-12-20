@@ -8,9 +8,10 @@ extern "C" {
 #endif
 
 // `pixels` is tightly packed 16-bit grey with the sRGB transfer curve.
+// `exif` is a TIFF block and `xmp` a packet; both may be empty.
 // `quality` is 1..99 on the JPEG-like scale, ignored if `lossless`. On success returns a malloc'd buffer to free(); on failure null.
 uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32_t height, float quality,
-                       bool lossless, size_t *out_len);
+                       bool lossless, const uint8_t *exif, size_t exif_len, const uint8_t *xmp, size_t xmp_len, size_t *out_len);
 
 #ifdef __cplusplus
 }

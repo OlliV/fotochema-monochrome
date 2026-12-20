@@ -19,6 +19,10 @@ const bypass = @import("bypass.zig");
 const masks = @import("masks.zig");
 const heal = @import("heal.zig");
 const settings = @import("settings.zig");
+const metadata = @import("metadata.zig");
+const Metadata = metadata.Metadata;
+const Recent = @import("recent.zig").Recent;
+const natural = @import("natural.zig");
 const Section = settings.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
@@ -237,9 +241,13 @@ pub const App = struct {
     scanner: ?std.Thread = null,
     scanned: std.atomic.Value(bool) = .init(false),
     scan_result: ?*library.Library = null,
+    recent: Recent,
+    /// What the metadata window says while it is open. Until then the picture
+    /// stays the open one, and only looking at it is possible.
+    info: ?Metadata = null,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .start = .init(gpa, io) };
+        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .start = .init(gpa, io), .recent = .{ .gpa = gpa } };
     }
 
     /// Once it is where it stays.
@@ -258,6 +266,7 @@ pub const App = struct {
 
     /// Open a file from outside the app.
     pub fn openNew(a: *App, path: []const u8) void {
+        if (a.info != null) return c.fc_attend_fields();
         if (a.page == .grid) a.setPage(.edit);
         a.open(path);
     }
@@ -394,6 +403,9 @@ pub const App = struct {
             a.scan_result = null;
             // Files may have changed too, so read the one in use again.
             a.forgetProfile();
+            var arena: std.heap.ArenaAllocator = .init(a.gpa);
+            defer arena.deinit();
+            a.suggest(arena.allocator(), .lens) catch {};
         }
         a.matchLens();
     }
@@ -438,7 +450,7 @@ pub const App = struct {
 
     /// A choice from a popup menu.
     pub fn menu(a: *App, cmd: c_int, value: []const u8) void {
-        if (a.form != null) return;
+        if (a.form != null or a.info != null) return;
         a.notice[0] = 0;
         switch (cmd) {
             c.FC_CMD_LENS_AUTO => if (a.lens_match) |m| a.useProfile(m.path),
@@ -1058,10 +1070,126 @@ pub const App = struct {
     /// Which version is used, and the presets.
     fn versionButtons(a: *App, r: Rect) void {
         const d = a.doc orelse return;
-        const cells = Column.cells(r, 2);
         var buf: [32]u8 = undefined;
-        if (a.ui.button(cells[0], std.fmt.bufPrint(&buf, "Version {d} ▾", .{d.version().number}) catch "Version ▾", .{})) a.showVersionMenu(cells[0]);
+        const version = std.fmt.bufPrint(&buf, "Version {d} ▾", .{d.version().number}) catch "Version ▾";
+        const wide = r.width() > 240; // the loupe has no room for more
+        const three = Column.cells(r, 3);
+        const cells = if (wide) three[0..2].* else Column.cells(r, 2);
+        if (a.ui.button(cells[0], version, .{})) a.showVersionMenu(cells[0]);
         if (a.ui.button(cells[1], "Presets ▾", .{})) a.showPresetMenu(cells[1]);
+        if (wide and a.ui.button(three[2], "Metadata…", .{})) a.command(c.FC_CMD_INFO);
+    }
+
+    // ---- metadata window
+
+    fn openInfo(a: *App) void {
+        if (a.info != null) return c.fc_attend_fields();
+        if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
+        a.info = (a.doc orelse return).edit.info;
+        a.showInfo();
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        for (std.enums.values(metadata.Field)) |f| a.suggest(arena.allocator(), f) catch {};
+    }
+
+    /// Whether a command has to wait for the metadata window.
+    fn waitsForInfo(a: *const App, cmd: c_int) bool {
+        return a.info != null and switch (cmd) {
+            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => false,
+            else => true,
+        };
+    }
+
+    /// Make the window say what is in `info`.
+    fn showInfo(a: *App) void {
+        const d = a.doc orelse return;
+        const now = a.info orelse return;
+        var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const fields = std.enums.values(metadata.Field);
+        var list: [fields.len]c.FcField = undefined;
+        for (fields, &list) |f, *out| {
+            const i = f.info();
+            var buf: [64]u8 = undefined;
+            out.* = .{
+                .label = i.label.ptr,
+                .hint = if (i.hint.len == 0) "" else (std.fmt.allocPrintSentinel(arena, "e.g. {s}", .{i.hint}, 0) catch return).ptr,
+                .group = if (i.group) |g| g.ptr else null,
+                .value = (arena.dupeSentinel(u8, now.get(f, &buf), 0) catch return).ptr,
+                .kind = @backingInt(i.kind),
+            };
+        }
+        const title = std.fmt.allocPrintSentinel(arena, "Metadata · {s}", .{std.fs.path.basename(d.path)}, 0) catch return;
+        c.fc_show_fields(title.ptr, &list, list.len, "Copy from RAW", c.FC_CMD_INFO_RAW);
+    }
+
+    /// What was used before comes first.
+    fn suggest(a: *App, arena: std.mem.Allocator, f: metadata.Field) !void {
+        var list: std.ArrayList([*:0]const u8) = .empty;
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        if (f.info().kind == .line or f.info().kind == .paragraph) return;
+        for (a.recent.items.items) |it| if (it.field == f and !(try seen.getOrPut(arena, it.text)).found_existing) try list.append(arena, it.text.ptr);
+        const known: []const [:0]const u8 = switch (f) {
+            .camera_make => &metadata.camera_makers,
+            .lens_make => &metadata.lens_makers,
+            .film => &metadata.films,
+            .status => &metadata.statuses,
+            else => &.{},
+        };
+        for (known) |s| if (!(try seen.getOrPut(arena, s)).found_existing) try list.append(arena, s.ptr);
+        if (f == .lens) if (a.library) |l| {
+            var names: std.ArrayList([]const u8) = .empty;
+            for (l.items) |*item| {
+                const name = item.lensName();
+                // Phones and tablets, of which there are many.
+                if (std.mem.find(u8, name, " camera ") != null) continue;
+                if (name.len > 0 and !(try seen.getOrPut(arena, name)).found_existing) try names.append(arena, name);
+            }
+            std.mem.sort([]const u8, names.items, {}, natural.lessThan);
+            for (names.items) |name| try list.append(arena, (try arena.dupeSentinel(u8, name, 0)).ptr);
+        };
+        c.fc_suggest(@backingInt(f), list.items.ptr, list.items.len);
+    }
+
+    /// A field of the window was filled in. False if it makes no sense. Without
+    /// the window, the picture is changed at once.
+    pub fn fillIn(a: *App, f: metadata.Field, text: []const u8) bool {
+        const at_once = a.info == null;
+        if (at_once) a.info = (a.doc orelse return false).edit.info;
+        a.notice[0] = 0;
+        const ok = a.info.?.set(f, text);
+        if (!ok) a.notify("{s}: '{s}' is not understood{s}{s}", .{ f.info().label, text, if (f.info().hint.len > 0) ", try " else "", f.info().hint });
+        if (at_once) a.finishInfo(ok) else a.showInfo();
+        return ok;
+    }
+
+    /// The window was closed, with OK or not.
+    pub fn finishInfo(a: *App, ok: bool) void {
+        const new = a.info orelse return;
+        a.info = null;
+        const d = a.doc orelse return;
+        if (!ok) return;
+        a.notice[0] = 0;
+        const old = d.edit.info;
+        d.edit.info = new;
+        a.commit();
+        for (std.enums.values(metadata.Field)) |f| {
+            var buf: [2][64]u8 = undefined;
+            const text = new.get(f, &buf[0]);
+            if (f.info().kind == .suggest and !std.mem.eql(u8, text, old.get(f, &buf[1]))) a.recent.add(f, text) catch return;
+        }
+        const text = a.recent.format(a.gpa) catch return;
+        defer a.gpa.free(text);
+        c.fc_set_setting("recent", text.ptr);
+    }
+
+    pub fn loadRecent(a: *App) void {
+        const buf = a.gpa.alloc(u8, 128 * 1024) catch return;
+        defer a.gpa.free(buf);
+        buf[0] = 0;
+        c.fc_get_setting("recent", buf.ptr, buf.len);
+        a.recent.parse(std.mem.sliceTo(buf, 0)) catch {};
     }
 
     /// The open picture has other settings all at once.
@@ -1139,6 +1267,7 @@ pub const App = struct {
         if (a.form) |f| f.clip.destroy();
         if (a.copied) |clip| clip.destroy();
         a.freePaths(a.pending.paths);
+        a.recent.deinit();
         a.waitForScan();
         while (a.loader != null) {
             a.loader.?.join();
@@ -1164,6 +1293,7 @@ pub const App = struct {
 
     pub fn event(a: *App, e: c.FcEvent) void {
         const u = &a.ui;
+        if (a.info != null and (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_KEY)) return c.fc_attend_fields();
         var in: ui_mod.Input = .{
             .shift = e.mods & c.FC_MOD_SHIFT != 0,
             .cmd = e.mods & c.FC_MOD_CMD != 0,
@@ -1348,7 +1478,7 @@ pub const App = struct {
     }
 
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
-        if (a.renaming != null or a.form != null) return false;
+        if (a.renaming != null or a.form != null or a.waitsForInfo(cmd)) return false;
         switch (cmd) {
             c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
@@ -1379,6 +1509,7 @@ pub const App = struct {
 
     pub fn command(a: *App, cmd: c_int) void {
         if (a.form != null) return;
+        if (a.waitsForInfo(cmd)) return c.fc_attend_fields();
         switch (cmd) { // what needs no open document
             c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
             c.FC_CMD_FOLDER => return a.chooseFolder(),
@@ -1446,6 +1577,11 @@ pub const App = struct {
             c.FC_CMD_AUTO => d.autoLevels() catch {},
             c.FC_CMD_RESET_GRADE => d.edit.tone.resetGrade(),
             c.FC_CMD_EXPORT => a.showExport(),
+            c.FC_CMD_INFO => return a.openInfo(),
+            c.FC_CMD_INFO_RAW => if (a.info) |*info| {
+                info.takeFrom(&d.source.info);
+                return a.showInfo();
+            },
             c.FC_CMD_VERSION_DELETE => return a.askVersion(),
             else => {},
         }
@@ -1593,7 +1729,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         if (a.seen_edit) |seen| {
             // Using a hidden tool brings it back, or nothing would happen.
-            for (std.enums.values(Section)) |s| if (settings.differs(s, &seen, &d.edit)) {
+            for (Section.tools) |s| if (settings.differs(s, &seen, &d.edit)) {
                 a.hide(s, false);
                 a.thumb_stale = true;
             };
@@ -2908,6 +3044,7 @@ pub const App = struct {
                     .vignette => a.vignetteSection(&col, d),
                     .heal => a.healSection(&col, d),
                     .masks => a.masksSection(&col, d),
+                    .info => {},
                 }
                 col.y += 8;
             }

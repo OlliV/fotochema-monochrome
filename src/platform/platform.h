@@ -83,6 +83,28 @@ typedef struct {
     bool checked;
 } FcMenuItem;
 void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y);
+// A small window with fields to fill in, one under the other; what is filled in
+// leads to fc_app_field, and OK or Cancel to fc_app_fields_done. Showing it again
+// brings it up to date, but leaves alone a field that is being typed in and
+// those with something the app refused. `button` is for `command`.
+enum { FC_FIELD_LINE, FC_FIELD_PARAGRAPH, FC_FIELD_SUGGEST, FC_FIELD_CHOICE };
+typedef struct {
+    const char *label, *hint;
+    const char *group;  // a heading to put above it, may be null
+    const char *value;
+    int kind;
+} FcField;
+void fc_show_fields(const char *title, const FcField *fields, size_t count, const char *button, int command);
+// What to suggest for a field, or the choices it has. Copied.
+void fc_suggest(size_t field, const char *const *values, size_t count);
+bool fc_fields_open(void);
+void fc_attend_fields(void);  // the user has to deal with it first
+void fc_close_fields(void);   // without telling the app
+bool fc_headless_fields(const char *png_path);
+
+// Which metadata to write into exported files.
+enum { FC_INCLUDE_INFO = 1, FC_INCLUDE_LOCATION = 2, FC_INCLUDE_COPYRIGHT = 4 };
+
 // Asks where and how to export; leads to fc_app_export. `name` has no extension.
 void fc_show_export_dialog(const char *directory, const char *name);
 // Asks for a folder and format for several pictures; leads to fc_app_export_all.
@@ -174,6 +196,7 @@ enum {
     FC_CMD_DEFAULT_SAVE, FC_CMD_DEFAULT_RESET,
     FC_CMD_VERSION_NEW, FC_CMD_VERSION_USE, FC_CMD_VERSION_DELETE,
     FC_CMD_SPLIT,
+    FC_CMD_INFO, FC_CMD_INFO_RAW,
 };
 
 // A text field over the interface, for as long as it is asked for: the first
@@ -192,7 +215,10 @@ void fc_app_wake(void);
 void fc_app_menu(int command, const char *value);
 void fc_app_left_fullscreen(void); // by any means
 void fc_app_folder_changed(void);  // the watched folder
-void fc_app_export(const char *path, int format, float quality, bool lossless);
-void fc_app_export_all(const char *folder, int format, float quality, bool lossless);
+// `include` has the FC_INCLUDE_ bits.
+void fc_app_export(const char *path, int format, float quality, bool lossless, int include);
+void fc_app_export_all(const char *folder, int format, float quality, bool lossless, int include);
+bool fc_app_field(size_t field, const char *value); // false if it makes no sense
+void fc_app_fields_done(bool ok);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export

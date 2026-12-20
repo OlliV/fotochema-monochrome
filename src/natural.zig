@@ -1,6 +1,11 @@
 //! Ordering names the way people do, by the value of the numbers in them.
 const std = @import("std");
 
+/// For sorting.
+pub fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+    return less(a, b);
+}
+
 /// Orders "f5.6" before "f16".
 pub fn less(a: []const u8, b: []const u8) bool {
     var i: usize = 0;

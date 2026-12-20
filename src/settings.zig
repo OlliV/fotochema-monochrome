@@ -20,6 +20,13 @@ pub const Section = enum {
     vignette,
     heal,
     masks,
+    /// Not a tool: it has a window of its own.
+    info,
+
+    pub const tools = blk: {
+        const all = std.enums.values(Section);
+        break :blk all[0 .. all.len - 1];
+    };
 
     pub fn title(s: Section) []const u8 {
         return switch (s) {
@@ -31,6 +38,7 @@ pub const Section = enum {
             .vignette => "Vignette",
             .heal => "Heal",
             .masks => "Masks",
+            .info => "Metadata",
         };
     }
 
@@ -60,6 +68,14 @@ pub const Part = enum {
     vignette,
     heal,
     masks,
+    info_camera,
+    info_lens,
+    info_film,
+    info_exposure,
+    info_date,
+    info_location,
+    info_caption,
+    info_copyright,
 
     pub const Info = struct {
         section: Section,
@@ -90,6 +106,14 @@ pub const Part = enum {
             .vignette => .{ .section = .vignette, .title = "Vignette", .fields = &.{"vignette"} },
             .heal => .{ .section = .heal, .title = "Heal", .fields = &.{"heal"}, .usual = false },
             .masks => .{ .section = .masks, .title = "Masks", .fields = &.{"masks"}, .usual = false },
+            .info_camera => .{ .section = .info, .title = "Camera", .fields = &.{ "info.camera_make", "info.camera" }, .usual = false },
+            .info_lens => .{ .section = .info, .title = "Lens and focal length", .fields = &.{ "info.lens_make", "info.lens", "info.focal" }, .usual = false },
+            .info_film => .{ .section = .info, .title = "Film and ISO", .fields = &.{ "info.film", "info.iso" }, .usual = false },
+            .info_exposure => .{ .section = .info, .title = "Shutter and aperture", .fields = &.{ "info.shutter", "info.aperture" }, .usual = false },
+            .info_date => .{ .section = .info, .title = "Date taken", .fields = &.{"info.date"}, .usual = false },
+            .info_location => .{ .section = .info, .title = "Location", .fields = &.{"info.location"}, .usual = false },
+            .info_caption => .{ .section = .info, .title = "Title and caption", .fields = &.{ "info.title", "info.caption" }, .usual = false },
+            .info_copyright => .{ .section = .info, .title = "Creator and copyright", .fields = &.{ "info.creator", "info.copyright", "info.status", "info.usage", "info.url" }, .usual = false },
         };
     }
 };
@@ -111,7 +135,7 @@ pub const look = usual.differenceWith(.initOne(.lens_profile));
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
-pub const film: Set = .initMany(&.{ .levels, .orientation, .straighten, .crop, .heal });
+pub const film: Set = Section.parts(.info).unionWith(.initMany(&.{ .levels, .orientation, .straighten, .crop, .heal }));
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
@@ -163,11 +187,13 @@ fn at(base: anytype, comptime path: []const u8) *const Field(@TypeOf(base.*), pa
 }
 
 fn assign(e: *Edit, from: *const Edit, comptime p: Part) void {
+    @setEvalBranchQuota(100_000);
     inline for (comptime p.info().fields) |path| @constCast(at(e, path)).* = at(from, path).*;
 }
 
 /// Take parts from another edit of the same picture.
 pub fn keep(e: *Edit, from: *const Edit, parts: Set) void {
+    @setEvalBranchQuota(100_000);
     inline for (comptime std.enums.values(Part)) |p| if (parts.contains(p)) assign(e, from, p);
 }
 
@@ -180,6 +206,7 @@ fn sameField(a: anytype, b: @TypeOf(a)) bool {
 
 /// The parts that are different.
 pub fn differences(a: *const Edit, b: *const Edit) Set {
+    @setEvalBranchQuota(100_000);
     var set: Set = .empty;
     inline for (comptime std.enums.values(Part)) |p| {
         inline for (comptime p.info().fields) |path| {
@@ -199,6 +226,7 @@ pub fn differs(s: Section, a: *const Edit, b: *const Edit) bool {
 /// Make `e` as it would be if a tool had not been used. `initial` is the
 /// untouched starting point of the same picture.
 pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
+    @setEvalBranchQuota(100_000);
     switch (s) {
         // What is measured or matched at the start is a correction as well.
         .lens => e.lens.enabled = false,
@@ -221,6 +249,7 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
 /// Strokes and repairs are copied into `arena`. A lens profile still has to be
 /// resolved for the picture.
 pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, parts: Set) !void {
+    @setEvalBranchQuota(100_000);
     const there: geo.Vec = .{ .x = from.geometry.src_w, .y = from.geometry.src_h };
     const here: geo.Vec = .{ .x = e.geometry.src_w, .y = e.geometry.src_h };
     var out = e.*;
@@ -306,6 +335,12 @@ fn changed(initial: Edit) Edit {
     e.geometry.flipHorizontal();
     e.geometry.angle = 2;
     e.geometry.crop = .{ .x0 = -30, .y0 = -20, .x1 = 10, .y1 = 40 };
+    for (std.enums.values(@import("metadata.zig").Field)) |f| std.debug.assert(e.info.set(f, switch (f) {
+        .status => "Copyrighted",
+        .date => "2020",
+        .location => "1, 2",
+        else => "100",
+    }));
     return e;
 }
 
