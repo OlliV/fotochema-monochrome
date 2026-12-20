@@ -36,6 +36,11 @@ pub const Header = struct {
     raw: bool = false,
     fisheye: bool = false,
     alternates: []const []const u8 = &.{},
+
+    /// What the lens is called, rather than the profile.
+    pub fn lensName(h: *const Header) []const u8 {
+        return if (h.pretty.len > 0) h.pretty else h.lens;
+    }
 };
 
 pub const Sensor = struct {
@@ -120,6 +125,12 @@ pub const Profile = struct {
             hi = @max(hi, e.distance);
         }
         return .{ lo, hi };
+    }
+
+    /// The focal length in mm, or 0 if it was measured at several, as zooms are.
+    pub fn fixedFocal(p: *const Profile) f32 {
+        for (p.entries) |e| if (@abs(e.focal - p.entries[0].focal) > 0.5) return 0;
+        return p.entries[0].focal;
     }
 
     pub fn resolve(p: *const Profile, q: Query) Coefficients {

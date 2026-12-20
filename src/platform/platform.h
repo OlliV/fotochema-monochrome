@@ -97,7 +97,7 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y);
 // A small window with fields to fill in, one under the other; what is filled in
 // leads to fc_app_field, and OK or Cancel to fc_app_fields_done. Showing it again
 // brings it up to date, but leaves alone a field that is being typed in and
-// those with something the app refused. `button` is for `command`.
+// those with something the app refused. The buttons are as many as the first time.
 enum { FC_FIELD_LINE, FC_FIELD_PARAGRAPH, FC_FIELD_SUGGEST, FC_FIELD_CHOICE };
 typedef struct {
     const char *label, *hint;
@@ -105,7 +105,12 @@ typedef struct {
     const char *value;
     int kind;
 } FcField;
-void fc_show_fields(const char *title, const FcField *fields, size_t count, const char *button, int command);
+typedef struct {
+    const char *title, *help;
+    int command;
+    bool enabled;
+} FcFieldsButton;
+void fc_show_fields(const char *title, const FcField *fields, size_t count, const FcFieldsButton *buttons, size_t button_count);
 // What to suggest for a field, or the choices it has. Copied.
 void fc_suggest(size_t field, const char *const *values, size_t count);
 bool fc_fields_open(void);
@@ -237,6 +242,7 @@ enum {
     FC_CMD_INFO, FC_CMD_INFO_RAW,
     FC_CMD_ORIGINAL_PROFILE, FC_CMD_ORIGINAL_FORMAT,
     FC_CMD_FLAT_FILE,
+    FC_CMD_INFO_LENS,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

@@ -67,6 +67,21 @@ pub const Metadata = struct {
         if (artist.len > 0) m.creator = artist;
     }
 
+    /// Take over the lens from a profile, which knows nothing of the exposure.
+    /// `camera_maker` is of the camera it was made with, and `measured` its focal
+    /// length or 0.
+    pub fn takeLens(m: *Metadata, name: []const u8, camera_maker: []const u8, measured: f32) void {
+        const lens = line(128, name);
+        // What belonged to another lens is wrong now, even if nothing replaces it.
+        const other = m.lens.len > 0 and !std.ascii.eqlIgnoreCase(m.lens.slice(), lens.slice());
+        m.lens = lens;
+        const maker = lensMaker(name, camera_maker);
+        if (maker.len > 0 or other) m.lens_make = line(64, maker);
+        // Some profiles have a wrong number, so the name counts for more.
+        const focal = focalIn(name) orelse known(measured);
+        if (focal > 0 or other) m.focal = focal;
+    }
+
     /// As shown to the user. Empty if unknown.
     pub fn get(m: *const Metadata, f: Field, buf: []u8) []const u8 {
         return switch (f) {
@@ -319,6 +334,43 @@ pub const Location = struct {
     }
 };
 
+/// Profiles name the maker of the camera only, but most lenses begin with theirs.
+fn lensMaker(name: []const u8, camera_maker: []const u8) []const u8 {
+    var best: []const u8 = "";
+    for (lens_makers) |maker| if (maker.len > best.len and beginsWith(name, maker)) {
+        best = maker;
+    };
+    if (best.len > 0) return best;
+    if (beginsWith(name, "Voigtlander")) return "Voigtländer";
+    if (std.ascii.findIgnoreCase(name, "pentax") != null) return "Pentax";
+    var words = std.mem.tokenizeScalar(u8, camera_maker, ' ');
+    const first = words.next() orelse return "";
+    return if (beginsWith(name, first)) name[0..first.len] else "";
+}
+
+/// With whole words.
+fn beginsWith(text: []const u8, start: []const u8) bool {
+    return std.ascii.startsWithIgnoreCase(text, start) and (text.len == start.len or !std.ascii.isAlphanumeric(text[start.len]));
+}
+
+/// The focal length in the name of a lens: 0 for a zoom, null if it has none.
+fn focalIn(name: []const u8) ?f32 {
+    const mm = std.ascii.findIgnoreCase(name, "mm") orelse return null;
+    const text = std.mem.trimEnd(u8, name[0..mm], " ");
+    var start = text.len;
+    while (start > 0 and (std.ascii.isDigit(text[start - 1]) or text[start - 1] == '.')) start -= 1;
+    const v = std.fmt.parseFloat(f32, text[start..]) catch return null;
+    // "12-24mm", and "18mm-55mm" where the first one ends with a dash.
+    const before = std.mem.trimEnd(u8, text[0..start], " ");
+    if (std.mem.endsWith(u8, before, "-")) {
+        const from = std.mem.trimEnd(u8, before[0 .. before.len - 1], " ");
+        if (from.len > 0 and std.ascii.isDigit(from[from.len - 1])) return 0;
+    }
+    const after = std.mem.trimStart(u8, name[mm + 2 ..], " ");
+    if (after.len > 1 and after[0] == '-' and std.ascii.isDigit(after[1])) return 0;
+    return known(v);
+}
+
 fn known(v: f32) f32 {
     return if (std.math.isFinite(v) and v > 0) v else 0;
 }
@@ -443,6 +495,34 @@ test "fields are understood the way people write them" {
     try expectField(.status, "Mine", null);
     try expectField(.camera, " Hasselblad\n500 C/M ", "Hasselblad 500 C/M");
     try expectField(.caption, "One\nTwo", "One\nTwo");
+}
+
+test "the lens of a profile" {
+    const cases = [_]struct { []const u8, []const u8, f32, []const u8, f32 }{
+        .{ "Hasselblad XCD 2,8/65mm", "Hasselblad", 65, "Hasselblad", 65 },
+        .{ "Zeiss Otus 1.4/85 ZF.2", "NIKON CORPORATION", 85, "Zeiss", 85 },
+        .{ "Viltrox AF 56mm F1.7 E", "SONY", 56, "", 56 },
+        .{ "Voigtlander VM 35mm f/1.2 Nokton II", "Leica Camera AG", 35, "Voigtländer", 35 },
+        .{ "smc PENTAX-DA 50 mm F1.8", "PENTAX", 50, "Pentax", 50 },
+        .{ "Sony E PZ 16-50mm F3.5-5.6 OSS II", "SONY", 16, "Sony", 0 },
+        .{ "Some 18mm-55mm", "", 0, "", 0 },
+        .{ "Samyang 12mm f/2 NCS CS", "Olympus", 55, "", 12 },
+        .{ "Carl Zeiss Jena Biotar", "", 0, "Carl Zeiss Jena", 0 },
+        .{ "Canonet", "Canon", 0, "", 0 },
+    };
+    for (cases) |case| {
+        var m: Metadata = .{};
+        m.takeLens(case[0], case[1], case[2]);
+        try std.testing.expectEqualStrings(case[0], m.lens.slice());
+        try std.testing.expectEqualStrings(case[3], m.lens_make.slice());
+        try std.testing.expectEqual(case[4], m.focal);
+    }
+    // What was typed stays if it was about this lens, or about none.
+    var m: Metadata = .{ .focal = 35, .aperture = 8, .lens_make = line(64, "Mine") };
+    m.takeLens("Viltrox 16-50mm", "SONY", 0);
+    try std.testing.expect(m.focal == 35 and m.aperture == 8 and std.mem.eql(u8, m.lens_make.slice(), "Mine"));
+    m.takeLens("Viltrox 20-40mm", "SONY", 0);
+    try std.testing.expect(m.focal == 0 and m.aperture == 8 and m.lens_make.len == 0);
 }
 
 test "what is left out of a file" {

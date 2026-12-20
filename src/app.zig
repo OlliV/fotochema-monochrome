@@ -1314,7 +1314,7 @@ pub const App = struct {
     /// Whether a command has to wait for the metadata window.
     fn waitsForInfo(a: *const App, cmd: c_int) bool {
         return a.info != null and switch (cmd) {
-            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => false,
+            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_INFO_LENS, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => false,
             else => true,
         };
     }
@@ -1340,7 +1340,25 @@ pub const App = struct {
             };
         }
         const title = std.fmt.allocPrintSentinel(arena, "Metadata · {s}", .{std.fs.path.basename(d.path)}, 0) catch return;
-        c.fc_show_fields(title.ptr, &list, list.len, "Copy from RAW", c.FC_CMD_INFO_RAW);
+        const o = &d.edit.original;
+        const lens = a.takingLens(d);
+        const about_lens = if (lens) |p|
+            std.fmt.allocPrintSentinel(arena, "Fills in the lens, and its maker and focal length if known: {s}", .{p.header.lensName()}, 0) catch return
+        else if (o.path.len > 0) "The file of the profile in Taking lens was not found" else "Choose a lens profile in Taking lens first";
+        const buttons = [_]c.FcFieldsButton{
+            .{ .title = "Copy from RAW", .help = "Fills in what the camera wrote into the file, if it isn’t a copy of film", .command = c.FC_CMD_INFO_RAW, .enabled = true },
+            .{ .title = "Copy from Taking lens", .help = about_lens.ptr, .command = c.FC_CMD_INFO_LENS, .enabled = lens != null },
+        };
+        c.fc_show_fields(title.ptr, &list, list.len, &buttons, buttons.len);
+    }
+
+    /// The profile chosen for the lens that exposed the film, if it is still there
+    /// and says what lens that is.
+    fn takingLens(a: *App, d: *const Document) ?*const lcp.Profile {
+        const path = d.edit.original.path.slice();
+        if (path.len == 0) return null;
+        const p = a.profileAt(.original, path) orelse return null;
+        return if (p.header.lensName().len > 0) p else null;
     }
 
     /// What was used before comes first.
@@ -1810,6 +1828,11 @@ pub const App = struct {
             c.FC_CMD_INFO => return a.openInfo(),
             c.FC_CMD_INFO_RAW => if (a.info) |*info| {
                 info.takeFrom(&d.source.info);
+                return a.showInfo();
+            },
+            c.FC_CMD_INFO_LENS => if (a.info) |*info| {
+                const p = a.takingLens(d) orelse return;
+                info.takeLens(p.header.lensName(), p.header.make, p.fixedFocal());
                 return a.showInfo();
             },
             c.FC_CMD_VERSION_DELETE => return a.askVersion(),

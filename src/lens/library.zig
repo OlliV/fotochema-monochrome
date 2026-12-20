@@ -16,7 +16,7 @@ pub const Item = struct {
 
     /// What the lens is called, rather than the profile.
     pub fn lensName(i: *const Item) []const u8 {
-        return if (i.header.pretty.len > 0) i.header.pretty else i.header.lens;
+        return i.header.lensName();
     }
 };
 

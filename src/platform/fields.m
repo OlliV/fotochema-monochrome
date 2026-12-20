@@ -16,7 +16,8 @@ static const CGFloat kControlWidth = 270;
 @property(nonatomic) NSMutableArray<NSControl *> *controls; // tagged with their index
 @property(nonatomic) NSMutableArray<NSString *> *values;    // what the app has
 @property(nonatomic) NSMutableArray<NSArray<NSString *> *> *all, *matching;
-@property(nonatomic) NSButton *button, *ok, *cancel;
+@property(nonatomic) NSArray<NSButton *> *buttons; // for commands
+@property(nonatomic) NSButton *ok, *cancel;
 @property(nonatomic) NSMutableIndexSet *refused; // what is in these makes no sense
 @property(nonatomic) BOOL open;
 @property(nonatomic) NSInteger typed; // the field that has been typed in, or -1
@@ -26,7 +27,7 @@ static FieldsWindow *window;
 
 @implementation FieldsWindow
 
-- (instancetype)initWithFields:(const FcField *)fields count:(size_t)count {
+- (instancetype)initWithFields:(const FcField *)fields count:(size_t)count buttons:(size_t)buttonCount {
     self = [super initWithContentRect:NSMakeRect(0, 0, 440, 400)
                             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskUtilityWindow
                               backing:NSBackingStoreBuffered defer:YES];
@@ -83,7 +84,11 @@ static FieldsWindow *window;
     scroll.autohidesScrollers = YES;
     scroll.drawsBackground = NO;
     scroll.documentView = page;
-    _button = [NSButton buttonWithTitle:@"" target:self action:@selector(press:)];
+    NSMutableArray<NSButton *> *buttons = [NSMutableArray new];
+    for (size_t i = 0; i < buttonCount; i++) [buttons addObject:[NSButton buttonWithTitle:@"" target:self action:@selector(press:)]];
+    _buttons = buttons;
+    NSStackView *row = [NSStackView stackViewWithViews:buttons];
+    row.spacing = 10;
     _ok = [NSButton buttonWithTitle:@"OK" target:self action:@selector(ok:)];
     _ok.keyEquivalent = @"\r";
     _cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel:)];
@@ -92,7 +97,7 @@ static FieldsWindow *window;
     [_cancel.widthAnchor constraintGreaterThanOrEqualToConstant:76].active = YES;
     NSView *content = self.contentView;
     [content addSubview:scroll];
-    for (NSButton *b in @[ _button, _cancel, _ok ]) {
+    for (NSView *b in @[ row, _cancel, _ok ]) {
         b.translatesAutoresizingMaskIntoConstraints = NO;
         [content addSubview:b];
     }
@@ -106,17 +111,17 @@ static FieldsWindow *window;
         [scroll.topAnchor constraintEqualToAnchor:content.topAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:_button.topAnchor constant:-10],
-        [_button.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:18],
+        [scroll.bottomAnchor constraintEqualToAnchor:row.topAnchor constant:-10],
+        [row.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:18],
         [_ok.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-18],
         [_cancel.trailingAnchor constraintEqualToAnchor:_ok.leadingAnchor constant:-10],
-        [_button.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-14],
-        [_ok.centerYAnchor constraintEqualToAnchor:_button.centerYAnchor],
-        [_cancel.centerYAnchor constraintEqualToAnchor:_button.centerYAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:_ok.topAnchor constant:-12],
+        [_ok.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-14],
+        [_cancel.centerYAnchor constraintEqualToAnchor:_ok.centerYAnchor],
     ]];
     const NSSize need = page.fittingSize;
     const CGFloat room = NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame.size.height - 60 : 900;
-    const CGFloat height = need.height + _button.fittingSize.height + 24;
+    const CGFloat height = need.height + row.fittingSize.height + _ok.fittingSize.height + 36;
     [self setContentSize:NSMakeSize(need.width, MIN(height, room))];
     self.contentMinSize = NSMakeSize(need.width, 240);
     self.contentMaxSize = NSMakeSize(need.width, height);
@@ -283,15 +288,20 @@ static FieldsWindow *window;
 
 // ---- called by the app ------------------------------------------------------
 
-void fc_show_fields(const char *title, const FcField *fields, size_t count, const char *button, int command) {
+void fc_show_fields(const char *title, const FcField *fields, size_t count, const FcFieldsButton *buttons, size_t button_count) {
     if (!window) {
         if (count == 0) return;
         [NSApplication sharedApplication];
-        window = [[FieldsWindow alloc] initWithFields:fields count:count];
+        window = [[FieldsWindow alloc] initWithFields:fields count:count buttons:button_count];
     }
     window.title = @(title) ?: @"";
-    window.button.title = @(button);
-    window.button.tag = command;
+    for (size_t i = 0; i < MIN(button_count, window.buttons.count); i++) {
+        NSButton *b = window.buttons[i];
+        b.title = @(buttons[i].title);
+        b.toolTip = @(buttons[i].help);
+        b.tag = buttons[i].command;
+        b.enabled = buttons[i].enabled;
+    }
     const BOOL opening = !window.open;
     if (opening) {
         window.open = YES;
