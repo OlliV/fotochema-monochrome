@@ -319,6 +319,19 @@ pub const Geometry = struct {
         g.crop = .lerp(from, reference, g.furthest(from, reference));
     }
 
+    /// Set the angle without changing what is at the centre of the crop, which
+    /// grows to hold all it did before. It may stick out of the image.
+    pub fn turnAround(g: *Geometry, angle: f32) void {
+        const old = g.*;
+        g.angle = angle;
+        var r: Rect = .{ .x0 = std.math.inf(f32), .y0 = std.math.inf(f32), .x1 = -std.math.inf(f32), .y1 = -std.math.inf(f32) };
+        for ([_]Vec{ .{ .x = old.crop.x0, .y = old.crop.y0 }, .{ .x = old.crop.x1, .y = old.crop.y0 }, .{ .x = old.crop.x0, .y = old.crop.y1 }, .{ .x = old.crop.x1, .y = old.crop.y1 } }) |corner| {
+            const p = g.toFrame(old.toSource(corner));
+            r = .{ .x0 = @min(r.x0, p.x), .y0 = @min(r.y0, p.y), .x1 = @max(r.x1, p.x), .y1 = @max(r.y1, p.y) };
+        }
+        g.crop = r;
+    }
+
     pub const Parts = struct { orientation: bool = false, straighten: bool = false, crop: bool = false };
 
     /// Take over parts of the frame of another picture. Whatever is left alone
@@ -413,6 +426,21 @@ test "straightening keeps the crop inside and is reversible" {
     try std.testing.expectApproxEqRel(ref.width() / ref.height(), g.crop.width() / g.crop.height(), 1e-3);
     g.straighten(0, ref);
     try std.testing.expectEqual(ref, g.crop);
+}
+
+test "turning around the crop keeps its middle and its corners" {
+    var g: Geometry = .init(800, 600, 1);
+    g.mirror = true;
+    g.angle = 2;
+    g.crop = .{ .x0 = -100, .y0 = -50, .x1 = 200, .y1 = 150 };
+    const old = g;
+    g.turnAround(2);
+    try std.testing.expectApproxEqAbs(old.crop.x1, g.crop.x1, 0.01);
+    g.turnAround(-5);
+    try std.testing.expectEqual(@as(f32, -5), g.angle);
+    try expectVec(old.toSource(old.crop.center()), g.toSource(g.crop.center()));
+    const p = g.toFrame(old.toSource(.{ .x = 200, .y = -50 }));
+    try std.testing.expect(p.x < g.crop.x1 + 0.01 and p.y > g.crop.y0 - 0.01);
 }
 
 test "a frame taken from another picture shows the same part of it" {

@@ -309,15 +309,18 @@ pub const Document = struct {
         d.edit.tone.range = film.range;
     }
 
-    /// Crop to the film, trimmed to the listed ratio it comes closest to.
+    /// Straighten by the edges of the film holder, if there is any to be seen,
+    /// and crop to the film, trimmed to the listed ratio it comes closest to.
     /// Returns which of `geo.aspects` that was.
     pub fn cropToFilm(d: *Document) !?usize {
         d.renderSource();
-        const film = try analysis.measureFilm(d.gpa, &d.proxy, d.edit.view()) orelse return null;
+        var view = d.edit.view();
+        if (try analysis.holderTilt(d.gpa, &d.proxy, view.warp)) |tilt| view.geometry.turnAround(if (view.geometry.mirror) tilt else -tilt);
+        const film = try analysis.measureFilm(d.gpa, &d.proxy, view) orelse return null;
         if (film.frame.width() <= 64 or film.frame.height() <= 64) return null;
         const g = &d.edit.geometry;
         const aspect = geo.nearestAspect(film.frame);
-        g.crop = film.frame;
+        g.straighten(view.geometry.angle, film.frame);
         if (geo.aspects[aspect].ratio) |r| g.setAspect(if (g.crop.width() >= g.crop.height()) r else 1 / r);
         return aspect;
     }

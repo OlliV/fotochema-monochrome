@@ -65,6 +65,10 @@ pub fn measureFilm(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) 
     const holder = try gpa.alloc(bool, w * h);
     defer gpa.free(holder);
     try findHolder(gpa, proxy, holder);
+    // The holder's edge is out of focus; grow the mask past the blur.
+    const grow = 9;
+    for (0..h) |y| dilate(holder[y * w ..][0..w], w, 1, grow);
+    for (0..w) |x| dilate(holder[x..], h, w, grow);
 
     const m = view.mapping();
     const nx = 480;
@@ -115,6 +119,153 @@ pub fn measureFilm(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) 
             .y1 = std.math.lerp(g.crop.y0, g.crop.y1, cy[1]),
         },
     };
+}
+
+/// How far the opening of the holder is turned in the source, in degrees
+/// clockwise, going by its edges. Null if too little of it can be seen.
+///
+/// The edges are out of focus, but blur moves all of an edge alike: where the
+/// light has fallen to half still is a straight line, parallel to the metal.
+pub fn holderTilt(gpa: std.mem.Allocator, proxy: *const Proxy, warp: geo.Warp) !?f32 {
+    const holder = try gpa.alloc(bool, proxy.w * proxy.h);
+    defer gpa.free(holder);
+    try findHolder(gpa, proxy, holder);
+    const points = try gpa.alloc(geo.Vec, @max(proxy.w, proxy.h));
+    defer gpa.free(points);
+
+    var edges: [4]Edge = @splat(.{});
+    for (&edges, 0..) |*e, side| {
+        const upright = side < 2; // left and right, then top and bottom
+        const across = if (upright) proxy.w else proxy.h;
+        const along = if (upright) proxy.h else proxy.w;
+        var n: usize = 0;
+        for (0..along) |t| {
+            const line: Line = .{
+                .proxy = proxy,
+                .first = (if (upright) t * proxy.w else t) + if (side & 1 == 1) (across - 1) * @as(usize, if (upright) 1 else proxy.w) else 0,
+                .step = @as(isize, if (upright) 1 else @intCast(proxy.w)) * @as(isize, if (side & 1 == 1) -1 else 1),
+                .len = across,
+            };
+            const from_border = line.edge(holder) orelse continue;
+            const s = if (side & 1 == 1) @as(f32, @floatFromInt(across)) - from_border else from_border;
+            const p = warp.undo(.{
+                .x = (if (upright) s else @as(f32, @floatFromInt(t)) + 0.5) * Proxy.factor,
+                .y = (if (upright) @as(f32, @floatFromInt(t)) + 0.5 else s) * Proxy.factor,
+            });
+            points[n] = if (upright) .{ .x = p.y, .y = p.x } else p;
+            n += 1;
+        }
+        e.* = fitEdge(points[0..n], @floatFromInt(along * Proxy.factor));
+        if (upright) e.tilt = -e.tilt;
+    }
+
+    // The opening is a rectangle, so its edges agree. A single one could be
+    // anything dark, like a sky that reaches the border.
+    var best: Edge = .{};
+    for (edges) |a| {
+        var sum: f32 = 0;
+        var group: Edge = .{};
+        var agree: usize = 0;
+        if (a.weight > 0) for (edges) |b| if (b.weight > 0 and @abs(a.tilt - b.tilt) < 0.6) {
+            sum += b.tilt * b.weight;
+            group.weight += b.weight;
+            agree += 1;
+        };
+        group.tilt = sum / @max(1, group.weight);
+        if (agree > 1 and group.weight > best.weight) best = group;
+    }
+    return if (best.weight > 0) best.tilt else null;
+}
+
+const Edge = struct { tilt: f32 = 0, weight: f32 = 0 };
+
+/// A row or column of the scan, from its border inwards.
+const Line = struct {
+    proxy: *const Proxy,
+    first: usize,
+    step: isize,
+    len: usize,
+
+    fn index(l: Line, i: usize) usize {
+        return @intCast(@as(isize, @intCast(l.first)) + l.step * @as(isize, @intCast(i)));
+    }
+    fn at(l: Line, i: usize) f32 {
+        return l.proxy.data[l.index(i)];
+    }
+
+    /// Distance from the border to where the holder ends.
+    fn edge(l: Line, holder: []const bool) ?f32 {
+        var out: usize = 0;
+        while (out < l.len / 2 and holder[l.index(out)]) out += 1;
+        if (out < 3 or out == l.len / 2) return null;
+        // Half of the light just inside, whatever the film there lets through.
+        var top = out;
+        for (out..@min(l.len, out + 12)) |i| if (l.at(i) > l.at(top)) {
+            top = i;
+        };
+        const half = l.at(top) / 2;
+        var i = top;
+        while (i > 0 and l.at(i - 1) >= half) i -= 1;
+        if (i == 0) return null;
+        const a = l.at(i - 1);
+        return @as(f32, @floatFromInt(i)) - 0.5 + (half - a) / @max(1e-9, l.at(i) - a);
+    }
+};
+
+/// The line most points are on, as long as they are an edge: straight, and a
+/// fair part of `length`. Other points may be anywhere, as at round corners or
+/// where the film is as dark as the holder.
+fn fitEdge(points: []const geo.Vec, length: f32) Edge {
+    const max_tilt = 15.0;
+    const tolerance = 1.0 * Proxy.factor;
+    if (points.len < 40) return .{};
+    var slope: f32 = 0;
+    var offset: f32 = 0;
+    var most: usize = 0;
+    // Through pairs of points a good way apart.
+    const tries = 24;
+    for (0..tries - tries / 4) |i| for (i + tries / 4..tries) |j| {
+        const a = points[i * (points.len - 1) / (tries - 1)];
+        const b = points[j * (points.len - 1) / (tries - 1)];
+        if (b.x - a.x < 1) continue;
+        const k = (b.y - a.y) / (b.x - a.x);
+        const c = a.y - k * a.x;
+        var n: usize = 0;
+        for (points) |p| if (@abs(p.y - k * p.x - c) < tolerance) {
+            n += 1;
+        };
+        if (n > most) {
+            most = n;
+            slope = k;
+            offset = c;
+        }
+    };
+    // Then the best through all that are near it.
+    var count: f32 = 0;
+    for (0..4) |_| {
+        count = 0;
+        var mx: f32 = 0;
+        var my: f32 = 0;
+        for (points) |p| if (@abs(p.y - slope * p.x - offset) < tolerance) {
+            count += 1;
+            mx += p.x;
+            my += p.y;
+        };
+        if (count < 2) return .{};
+        mx /= count;
+        my /= count;
+        var xx: f32 = 0;
+        var xy: f32 = 0;
+        for (points) |p| if (@abs(p.y - slope * p.x - offset) < tolerance) {
+            xx += (p.x - mx) * (p.x - mx);
+            xy += (p.x - mx) * (p.y - my);
+        };
+        slope = xy / @max(1, xx);
+        offset = my - slope * mx;
+    }
+    const tilt = std.math.radiansToDegrees(std.math.atan(slope));
+    if (count * Proxy.factor < length / 4 or @abs(tilt) > max_tilt) return .{};
+    return .{ .tilt = tilt, .weight = count };
 }
 
 /// First and last position that is (almost) entirely film, as fractions.
@@ -168,10 +319,6 @@ fn findHolder(gpa: std.mem.Allocator, proxy: *const Proxy, mask: []bool) !void {
             }
         };
     }
-    // The holder's edge is out of focus; grow the mask past the blur.
-    const grow = 9;
-    for (0..h) |y| dilate(mask[y * w ..][0..w], w, 1, grow);
-    for (0..w) |x| dilate(mask[x..], h, w, grow);
 }
 
 fn dilate(line: []bool, n: usize, stride: usize, r: usize) void {
@@ -224,6 +371,33 @@ test "film is measured without the holder" {
     // Frame coordinates are centred: the film's left edge is at 240 - 800.
     try std.testing.expect(film.frame.x0 > -560 and film.frame.x0 < -460);
     try std.testing.expect(film.frame.y1 < 440 and film.frame.y1 > 340);
+}
+
+test "the tilt of the holder is found through blur, whatever is on the film" {
+    const gpa = std.testing.allocator;
+    var proxy: Proxy = try .init(gpa, 3200, 2400);
+    defer proxy.deinit(gpa);
+    for ([_]f32{ -3.2, -0.4, 0, 1.7, 8 }) |tilt| {
+        const r = std.math.degreesToRadians(tilt);
+        for (0..proxy.h) |iy| for (0..proxy.w) |ix| {
+            const x = @as(f32, @floatFromInt(ix)) + 0.5 - 210;
+            const y = @as(f32, @floatFromInt(iy)) + 0.5 - 145;
+            const u = @cos(r) * x + @sin(r) * y;
+            const v = -@sin(r) * x + @cos(r) * y;
+            const inside = @min(130 - @abs(u), 95 - @abs(v));
+            const light = std.math.clamp((inside + 6) / 12, 0, 1);
+            // Darker to one side, and opaque in places along the top.
+            var film: f32 = 0.3 * @exp(-0.01 * (u + 130));
+            if (v < -60 and @mod(u, 50) < 15) film = 0.0005;
+            proxy.data[iy * proxy.w + ix] = 0.0001 + film * light * light * (3 - 2 * light);
+        };
+        try std.testing.expectApproxEqAbs(tilt, (try holderTilt(gpa, &proxy, .{})).?, 0.1);
+    }
+    // One dark edge is not a holder.
+    for (proxy.data, 0..) |*v, i| v.* = if (i / proxy.w > 250 - (i % proxy.w) / 200) 0.0001 else 0.2;
+    try std.testing.expectEqual(null, try holderTilt(gpa, &proxy, .{}));
+    @memset(proxy.data, 0.2);
+    try std.testing.expectEqual(null, try holderTilt(gpa, &proxy, .{}));
 }
 
 test "scopes follow the crop and the tone curve" {
