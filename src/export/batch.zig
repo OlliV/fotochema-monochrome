@@ -2,6 +2,7 @@
 const std = @import("std");
 const c = @import("c");
 const exporter = @import("export.zig");
+const Defaults = @import("../lens/default.zig").Defaults;
 const Document = @import("../document.zig").Document;
 
 pub const Batch = struct {
@@ -12,6 +13,7 @@ pub const Batch = struct {
     paths: [][:0]u8,
     folder: []u8,
     options: exporter.Options,
+    lenses: ?*Defaults,
 
     /// The one being worked on.
     at: std.atomic.Value(usize) = .init(0),
@@ -22,12 +24,12 @@ pub const Batch = struct {
     failed: usize = 0,
     first_failed: usize = 0,
 
-    pub fn start(gpa: std.mem.Allocator, io: std.Io, paths: [][:0]u8, folder: []const u8, options: exporter.Options) !*Batch {
+    pub fn start(gpa: std.mem.Allocator, io: std.Io, paths: [][:0]u8, folder: []const u8, options: exporter.Options, lenses: ?*Defaults) !*Batch {
         const b = try gpa.create(Batch);
         errdefer gpa.destroy(b);
         const copy = try gpa.dupe(u8, folder);
         errdefer gpa.free(copy);
-        b.* = .{ .gpa = gpa, .io = io, .thread = undefined, .paths = paths, .folder = copy, .options = options };
+        b.* = .{ .gpa = gpa, .io = io, .thread = undefined, .paths = paths, .folder = copy, .options = options, .lenses = lenses };
         b.thread = try std.Thread.spawn(.{}, run, .{b});
         return b;
     }
@@ -58,7 +60,7 @@ pub const Batch = struct {
 
     fn one(b: *Batch, path: []const u8) !void {
         var err: [256]u8 = undefined;
-        const d = try Document.open(b.gpa, b.io, path, &err);
+        const d = try Document.open(b.gpa, b.io, path, b.lenses, &err);
         defer d.close();
         // Better to stop here than to export a picture without its edits.
         if (d.foreign_sidecar) return error.UnreadableSidecar;

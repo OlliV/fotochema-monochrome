@@ -66,14 +66,14 @@ pub fn main(init: std.process.Init) !void {
     var page: [8]u8 = @splat(0);
     c.fc_get_setting("page", &page, page.len);
     if (page[0] == 'g') app.page = .grid;
+    var folder: [4096]u8 = @splat(0);
+    c.fc_get_lens_folder(&folder, folder.len);
+    app.setLensFolder(std.mem.sliceTo(&folder, 0));
     var last_folder: [4096]u8 = @splat(0);
     c.fc_get_setting("folder", &last_folder, last_folder.len);
     var last_file: [1024]u8 = @splat(0);
     c.fc_get_setting("file", &last_file, last_file.len);
     app.browser.restore(std.mem.sliceTo(&last_folder, 0), std.mem.sliceTo(&last_file, 0));
-    var folder: [4096]u8 = @splat(0);
-    c.fc_get_lens_folder(&folder, folder.len);
-    app.setLensFolder(std.mem.sliceTo(&folder, 0));
     // Options starting with a dash are for AppKit, such as -AppleLanguages.
     if (args.len > 1 and !std.mem.startsWith(u8, args[1], "-")) {
         var full: [std.c.PATH_MAX]u8 = undefined;
@@ -201,6 +201,7 @@ test {
     _ = @import("export/batch.zig");
     _ = @import("lens/lcp.zig");
     _ = @import("lens/library.zig");
+    _ = @import("lens/default.zig");
     _ = @import("lens/correction.zig");
     _ = @import("export/export.zig");
 }

@@ -7,7 +7,7 @@ const geo = @import("geometry.zig");
 const analysis = @import("analysis.zig");
 const sidecar = @import("sidecar.zig");
 const lens = @import("lens/correction.zig");
-const lcp = @import("lens/lcp.zig");
+const lens_default = @import("lens/default.zig");
 
 /// What the pixels depend on.
 pub const Rendered = struct { source: mono.Settings, optics: lens.Optics };
@@ -59,8 +59,9 @@ pub const Document = struct {
     position: usize = 0,
 
     /// Decodes and prepares a scan. Slow; runs on a worker thread. On failure
-    /// the reason is written to `err`.
-    pub fn open(gpa: std.mem.Allocator, io: std.Io, path: []const u8, err: *[256]u8) !*Document {
+    /// the reason is written to `err`. Without `lenses` no lens is corrected
+    /// unless the saved edits say so.
+    pub fn open(gpa: std.mem.Allocator, io: std.Io, path: []const u8, lenses: ?*lens_default.Defaults, err: *[256]u8) !*Document {
         @memset(err, 0);
         const owned = try gpa.dupeSentinel(u8, path, 0);
         errdefer gpa.free(owned);
@@ -81,6 +82,7 @@ pub const Document = struct {
         const start: Edit = .{
             .source = .{ .wb_r = source.gain_r, .wb_b = source.gain_b },
             .geometry = geometry,
+            .lens = if (lenses) |l| l.settingsFor(&source.info) else .{},
         };
         const d = try gpa.create(Document);
         errdefer gpa.destroy(d);
@@ -140,17 +142,6 @@ pub const Document = struct {
         d.rendered = want;
         d.drawn = true;
         d.proxy.update(d.pixels, d.source.info.width);
-    }
-
-    /// Work out the coefficients of `profile` for this picture.
-    pub fn resolveLens(d: *const Document, profile: *const lcp.Profile, distance: f32) lcp.Coefficients {
-        const i = d.source.info;
-        return profile.resolve(.{
-            .sensor = .{ .w = @floatFromInt(i.width), .h = @floatFromInt(i.height), .diagonal = i.sensor_diagonal },
-            .focal = i.focal,
-            .aperture = if (i.aperture > 0) 2 * @log2(i.aperture) else 0,
-            .distance = if (distance > 0) distance else std.math.inf(f32),
-        });
     }
 
     pub fn autoLevels(d: *Document) !void {

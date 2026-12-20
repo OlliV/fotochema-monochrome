@@ -6,6 +6,7 @@ const c = @import("c");
 const geo = @import("../geometry.zig");
 const ui_mod = @import("../ui.zig");
 const thumbnail = @import("thumbnail.zig");
+const Defaults = @import("../lens/default.zig").Defaults;
 const Listing = @import("listing.zig").Listing;
 const Item = @import("listing.zig").Item;
 const Document = @import("../document.zig").Document;
@@ -154,6 +155,8 @@ pub const Browser = struct {
     anchor: usize = 0,
     /// Path of the open document. Its thumbnail is drawn live.
     live: []u8 = &.{},
+    /// Corrections for pictures without saved edits.
+    lenses: ?*Defaults = null,
     reveal: []u8 = &.{},
     side: Area = .{},
     grid: Area = .{},
@@ -475,9 +478,19 @@ pub const Browser = struct {
         c.fc_wake();
     }
 
+    /// Without saved edits the rendering depends on the lens profiles instead.
+    /// Slow while those are being indexed.
+    pub fn cacheStamp(b: *const Browser, stamp: thumbnail.Stamp) thumbnail.Stamp {
+        var s = stamp;
+        if (s.edits == 0) if (b.lenses) |l| {
+            s.edits = l.currentVersion();
+        };
+        return s;
+    }
+
     fn preview(j: *Job) @FieldType(Tile, "state") {
         const b = j.browser;
-        if (thumbnail.fetch(b.gpa, b.io, b.cache, j.path, j.stamp, j.thumb)) {
+        if (thumbnail.fetch(b.gpa, b.io, b.cache, j.path, b.cacheStamp(j.stamp), j.thumb)) {
             j.cached = true;
             return .ready;
         }
@@ -494,10 +507,10 @@ pub const Browser = struct {
     fn render(j: *Job) @FieldType(Tile, "state") {
         const b = j.browser;
         var err: [256]u8 = undefined;
-        const d = Document.open(b.gpa, b.io, j.path, &err) catch return .failed;
+        const d = Document.open(b.gpa, b.io, j.path, b.lenses, &err) catch return .failed;
         defer d.close();
         thumbnail.fromEdit(j.thumb, &d.proxy, &d.edit);
-        thumbnail.store(b.gpa, b.io, b.cache, j.path, j.stamp, j.thumb) catch {}; // only a cache
+        thumbnail.store(b.gpa, b.io, b.cache, j.path, b.cacheStamp(j.stamp), j.thumb) catch {}; // only a cache
         return .ready;
     }
 

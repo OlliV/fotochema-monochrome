@@ -14,6 +14,7 @@ const lcp = @import("lens/lcp.zig");
 const correction = @import("lens/correction.zig");
 const library = @import("lens/library.zig");
 const panels = @import("panels.zig");
+const lens_default = @import("lens/default.zig");
 const bypass = @import("bypass.zig");
 const Section = panels.Section;
 const browser = @import("browser/browser.zig");
@@ -143,12 +144,14 @@ pub const App = struct {
     lens_match: ?*const library.Item = null,
     lens_profile: ?OpenProfile = null,
     lens_folder: []u8 = &.{},
+    /// What pictures without saved edits start with.
+    lens_defaults: lens_default.Defaults,
     scanner: ?std.Thread = null,
     scanned: std.atomic.Value(bool) = .init(false),
     scan_result: ?*library.Library = null,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io } };
+        return .{ .gpa = gpa, .io = io, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .lens_defaults = .{ .gpa = gpa, .io = io } };
     }
 
     // ---- loading ---------------------------------------------------------
@@ -178,7 +181,7 @@ pub const App = struct {
     }
 
     fn load(a: *App) void {
-        a.load_result = Document.open(a.gpa, a.io, a.load_path.?, &a.message) catch |e| blk: {
+        a.load_result = Document.open(a.gpa, a.io, a.load_path.?, a.browser.lenses, &a.message) catch |e| blk: {
             if (a.message[0] == 0) _ = std.fmt.bufPrint(&a.message, "{s}\x00", .{@errorName(e)}) catch {};
             break :blk null;
         };
@@ -259,12 +262,15 @@ pub const App = struct {
         }
         if (a.scanner != null) return;
         a.scanned.store(false, .release);
-        a.scanner = std.Thread.spawn(.{}, scan, .{a}) catch return;
+        a.browser.lenses = &a.lens_defaults;
+        a.lens_defaults.begin();
+        a.scanner = std.Thread.spawn(.{}, scan, .{a}) catch return a.lens_defaults.finish(null);
     }
 
     fn scan(a: *App) void {
         const home = if (std.c.getenv("HOME")) |h| std.mem.span(h) else "";
         a.scan_result = library.Library.scan(a.gpa, a.io, home, a.lens_folder) catch null;
+        a.lens_defaults.finish(a.scan_result);
         a.scanned.store(true, .release);
         c.fc_wake();
     }
@@ -317,15 +323,13 @@ pub const App = struct {
     fn useProfile(a: *App, path: []const u8) void {
         const d = a.doc orelse return;
         const p = a.profileAt(path) orelse return a.notify("{s} can’t be used as a lens profile", .{std.fs.path.basename(path)});
+        const new = lens_default.settings(p, path, &d.source.info) orelse return;
         const s = &d.edit.lens;
-        const name = if (p.header.name.len > 0) p.header.name else std.fs.path.stem(path);
-        // Cameras rarely record the distance, but a negative is always close.
-        const nearest = p.distances()[0];
         s.enabled = true;
-        s.path = correction.Text(1024).from(path) orelse return;
-        s.name = correction.Text(160).from(name) orelse .{};
-        s.distance = if (std.math.isInf(nearest)) 0 else nearest;
-        s.coefficients = d.resolveLens(p, s.distance);
+        s.path = new.path;
+        s.name = new.name;
+        s.distance = new.distance;
+        s.coefficients = new.coefficients;
     }
 
     /// A choice from a popup menu.
@@ -415,7 +419,7 @@ pub const App = struct {
         // Edits that could not be saved would be filed under the wrong ones.
         if (d.needsSaving()) return;
         const stamp = thumbnail.Stamp.of(d.path, sidecar.summary(a.gpa, a.io, d.path).edits) orelse return;
-        thumbnail.store(a.gpa, a.io, a.browser.cache, d.path, stamp, &a.thumb) catch {}; // only a cache
+        thumbnail.store(a.gpa, a.io, a.browser.cache, d.path, a.browser.cacheStamp(stamp), &a.thumb) catch {}; // only a cache
     }
 
     fn updateThumb(a: *App) void {
@@ -665,7 +669,7 @@ pub const App = struct {
         a.save();
         const paths = a.targets(false) catch return;
         if (paths.len == 0) return a.freePaths(paths);
-        a.batch = Batch.start(a.gpa, a.io, paths, folder, options) catch {
+        a.batch = Batch.start(a.gpa, a.io, paths, folder, options, a.browser.lenses) catch {
             a.freePaths(paths);
             return a.notify("Export could not start", .{});
         };
@@ -705,16 +709,18 @@ pub const App = struct {
         a.stopBatch();
         a.freePaths(a.pending.paths);
         a.waitForScan();
-        a.browser.deinit();
-        a.forgetProfile();
-        if (a.library) |l| l.destroy();
-        a.gpa.free(a.lens_folder);
         while (a.loader != null) {
             a.loader.?.join();
             a.loader = null;
             if (a.load_result) |d| d.close();
             if (a.load_path) |p| a.gpa.free(p);
         }
+        // Only now is nothing opening pictures, and so using the profiles.
+        a.browser.deinit();
+        a.forgetProfile();
+        a.lens_defaults.deinit();
+        if (a.library) |l| l.destroy();
+        a.gpa.free(a.lens_folder);
         if (a.next_path) |p| a.gpa.free(p);
         if (a.doc) |d| d.close();
         a.ui.deinit();
@@ -1692,7 +1698,6 @@ pub const App = struct {
     fn isChanged(a: *const App, s: Section, d: *const Document) bool {
         _ = a;
         return switch (s) {
-            .lens => d.edit.lens.enabled,
             .vignette => d.edit.vignette.amount != 0,
             else => bypass.differs(s, &d.edit, &d.initial),
         };
@@ -1809,7 +1814,7 @@ pub const App = struct {
                     const text = if (power < 0.01) "∞" else std.fmt.bufPrint(&buf, "{d:.2} m", .{1 / power}) catch "";
                     if (u.slider(col.row(24), "Focused at", &power, .{ .min = 1 / range[1], .max = 1 / range[0], .default = 1 / range[0], .text = text })) {
                         s.distance = if (power < 0.01) 0 else 1 / power;
-                        s.coefficients = d.resolveLens(p, s.distance);
+                        s.coefficients = lens_default.resolve(p, &d.source.info, s.distance);
                     }
                 }
             }
