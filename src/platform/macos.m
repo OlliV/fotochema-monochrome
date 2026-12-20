@@ -955,6 +955,9 @@ static void buildMenus(void) {
     addCommand(edit, @"Undo", FC_CMD_UNDO, @"z", cmd);
     addCommand(edit, @"Redo", FC_CMD_REDO, @"z", cmd | shift);
     [edit addItem:NSMenuItem.separatorItem];
+    addCommand(edit, @"Copy Settings…", FC_CMD_COPY, @"c", cmd);
+    addCommand(edit, @"Paste Settings", FC_CMD_PASTE, @"v", cmd);
+    [edit addItem:NSMenuItem.separatorItem];
     addCommand(edit, @"Select All", FC_CMD_SELECT_ALL, @"a", cmd);
 
     NSMenu *image = addMenu(bar, @"Image");

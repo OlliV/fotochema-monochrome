@@ -36,6 +36,20 @@ pub fn same(a: List, b: List) bool {
     return a.len == b.len and (a.len == 0 or a.ptr == b.ptr);
 }
 
+/// A copy for a picture of another size, with the middles matched up.
+pub fn fitted(arena: std.mem.Allocator, list: List, from: Vec, to: Vec) !List {
+    if (list.len == 0) return none;
+    const f: masks.Fit = .init(from, to);
+    const out = try arena.dupe(Spot, list);
+    for (out) |*s| {
+        s.radius *= f.k;
+        s.points = try f.points(arena, s.points);
+        // Even, so that photosites of the same colour replace each other.
+        for (&s.from) |*v| v.* = 2 * @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(v.*)) * f.k / 2)));
+    }
+    return out;
+}
+
 /// A rectangle of whole pixels.
 pub const Area = struct {
     x0: usize = 0,

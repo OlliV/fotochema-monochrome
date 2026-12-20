@@ -101,6 +101,17 @@ pub fn settings(p: *const lcp.Profile, path: []const u8, info: *const c.FcRawInf
     };
 }
 
+/// Make settings from another picture right for this one. If the profile can't
+/// be read any more they keep the values they came with.
+pub fn refit(gpa: std.mem.Allocator, io: std.Io, s: *correction.Settings, info: *const c.FcRawInfo) void {
+    if (s.path.len == 0) return;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, s.path.slice(), gpa, .limited(64 << 20)) catch return;
+    defer gpa.free(bytes);
+    var p = lcp.Profile.parse(gpa, bytes) catch return;
+    defer p.deinit();
+    s.coefficients = resolve(&p, info, s.distance);
+}
+
 /// Work out the coefficients of a profile for one picture.
 pub fn resolve(p: *const lcp.Profile, info: *const c.FcRawInfo, distance: f32) lcp.Coefficients {
     return p.resolve(.{

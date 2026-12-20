@@ -103,6 +103,29 @@ pub const Points = struct {
     }
 };
 
+/// From places in one scan to those in a scan of another size.
+pub const Fit = struct {
+    k: f32,
+    x: f32,
+    y: f32,
+
+    pub fn init(from: Vec, to: Vec) Fit {
+        const k = to.x / from.x;
+        return .{ .k = k, .x = (to.x - from.x * k) / 2, .y = (to.y - from.y * k) / 2 };
+    }
+    fn point(f: Fit, p: Vec) Vec {
+        return .{ .x = p.x * f.k + f.x, .y = p.y * f.k + f.y };
+    }
+    pub fn points(f: Fit, arena: std.mem.Allocator, p: Points) !Points {
+        const xy = try arena.alloc([2]i32, p.xy.len);
+        for (xy, p.xy) |*out, q| {
+            const v = f.point(vec(q));
+            out.* = .{ @intFromFloat(@round(v.x)), @intFromFloat(@round(v.y)) };
+        }
+        return .{ .xy = xy };
+    }
+};
+
 pub const Stroke = struct {
     erase: bool = false,
     radius: f32 = 100,
@@ -199,6 +222,31 @@ pub const List = struct {
         std.mem.copyForwards(Mask, l.items[i .. l.len - 1], l.items[i + 1 .. l.len]);
         l.len -= 1;
         l.items[l.len] = .{};
+    }
+
+    /// A copy for a picture of another size, with the middles matched up.
+    pub fn fitted(l: *const List, arena: std.mem.Allocator, from: Vec, to: Vec) !List {
+        const f: Fit = .init(from, to);
+        var out = l.*;
+        for (out.items[0..out.len]) |*m| {
+            switch (m.shape) {
+                .linear => |*s| s.* = .{ .from = f.point(s.from), .to = f.point(s.to) },
+                .radial => |*s| {
+                    s.center = f.point(s.center);
+                    s.axis = .{ .x = s.axis.x * f.k, .y = s.axis.y * f.k };
+                    s.other *= f.k;
+                },
+                .brush => {},
+            }
+            if (m.strokes.len == 0) continue;
+            const strokes = try arena.dupe(Stroke, m.strokes);
+            for (strokes) |*s| {
+                s.radius *= f.k;
+                s.points = try f.points(arena, s.points);
+            }
+            m.strokes = strokes;
+        }
+        return out;
     }
 
     pub fn jsonStringify(l: *const List, writer: anytype) !void {

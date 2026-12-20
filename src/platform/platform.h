@@ -162,7 +162,7 @@ enum {
     FC_CMD_TRASH, FC_CMD_TRASH_EDITS,
     FC_CMD_CONFIRMED,  // the answer to fc_confirm
     FC_CMD_MASK_LINEAR, FC_CMD_MASK_RADIAL, FC_CMD_MASK_BRUSH, FC_CMD_MASK_OVERLAY,
-    FC_CMD_HEAL,
+    FC_CMD_HEAL, FC_CMD_COPY, FC_CMD_PASTE,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

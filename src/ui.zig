@@ -270,15 +270,27 @@ pub const Ui = struct {
     }
 
     pub fn checkbox(u: *Ui, r: Rect, name: []const u8, on: bool) bool {
-        const who = id(name);
+        return u.tick(r, name, if (on) .on else .off, .body, 0);
+    }
+
+    /// `some` is for a box that stands for several others.
+    pub const Tick = enum { off, some, on };
+
+    /// `salt` tells apart boxes with the same name.
+    pub fn tick(u: *Ui, r: Rect, name: []const u8, state: Tick, font: Font, salt: u64) bool {
+        const who = id(name) +% salt;
         const clicked = u.grab(r, who);
         const b = rect(r.x0, (r.y0 + r.y1) / 2 - 7, 14, 14);
-        u.box(b, if (on) theme.accent else theme.well, 3);
-        if (on) {
-            u.line(.{ .x = b.x0 + 3.5, .y = b.y0 + 7.2 }, .{ .x = b.x0 + 6, .y = b.y0 + 10 }, grey(0.05), 1.8);
-            u.line(.{ .x = b.x0 + 6, .y = b.y0 + 10 }, .{ .x = b.x0 + 10.6, .y = b.y0 + 4.2 }, grey(0.05), 1.8);
-        } else u.border(b, if (u.hot(r, who)) theme.faint else theme.line, 3, 1);
-        u.label(.{ .x0 = r.x0 + 22, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 }, name, .body, theme.text, .left);
+        u.box(b, if (state != .off) theme.accent else theme.well, 3);
+        switch (state) {
+            .on => {
+                u.line(.{ .x = b.x0 + 3.5, .y = b.y0 + 7.2 }, .{ .x = b.x0 + 6, .y = b.y0 + 10 }, grey(0.05), 1.8);
+                u.line(.{ .x = b.x0 + 6, .y = b.y0 + 10 }, .{ .x = b.x0 + 10.6, .y = b.y0 + 4.2 }, grey(0.05), 1.8);
+            },
+            .some => u.line(.{ .x = b.x0 + 4, .y = b.y0 + 7 }, .{ .x = b.x0 + 10, .y = b.y0 + 7 }, grey(0.05), 1.8),
+            .off => u.border(b, if (u.hot(r, who)) theme.faint else theme.line, 3, 1),
+        }
+        u.label(.{ .x0 = r.x0 + 22, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 }, name, font, theme.text, .left);
         return clicked;
     }
 

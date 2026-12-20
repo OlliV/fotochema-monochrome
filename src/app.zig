@@ -18,11 +18,14 @@ const lens_default = @import("lens/default.zig");
 const bypass = @import("bypass.zig");
 const masks = @import("masks.zig");
 const heal = @import("heal.zig");
-const Section = panels.Section;
+const settings = @import("settings.zig");
+const Section = settings.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
 const sidecar = @import("sidecar.zig");
 const Batch = @import("export/batch.zig").Batch;
+const clipboard = @import("clipboard.zig");
+const Paste = @import("paste.zig").Paste;
 
 const Ui = ui_mod.Ui;
 const theme = ui_mod.theme;
@@ -186,6 +189,14 @@ pub const App = struct {
     browser: browser.Browser,
     page: Page = .edit,
     batch: ?*Batch = null,
+    /// The settings being chosen in the copy dialog, while that is open.
+    copying: ?*clipboard.Clip = null,
+    copied: ?*clipboard.Clip = null,
+    /// What the dialog starts with: the last choice.
+    copy_parts: settings.Set = settings.usual,
+    pasting: ?*Paste = null,
+    /// The last paste onto pictures in the grid, to undo it.
+    pasted: ?*Paste = null,
     /// Files to move to the Trash once that is confirmed.
     pending: Pending = .{},
     /// Where scripts put what would go to the Trash.
@@ -250,6 +261,7 @@ pub const App = struct {
     pub fn poll(a: *App) void {
         a.browser.poll();
         if (a.batch) |b| if (b.done.load(.acquire)) a.finishBatch();
+        defer a.advancePaste();
         defer a.syncRating();
         if (a.scanner != null and a.scanned.load(.acquire)) a.finishScan();
         if (a.exporting) |e| if (e.done.load(.acquire)) a.finishExport();
@@ -621,7 +633,7 @@ pub const App = struct {
     /// Ask before moving files to the Trash: RAWs with their sidecars, or only
     /// the sidecars.
     fn askTrash(a: *App, whole: bool) void {
-        if (a.loader != null or a.exporting != null or a.batch != null) return a.notify("Wait until the file has been read or exported", .{});
+        if (a.loader != null or a.exporting != null or a.batch != null or a.pasting != null) return a.notify("Wait until the files have been read or written", .{});
         // So that edits made a moment ago are there to be deleted.
         if (!whole) a.save();
         const paths = a.targets(false) catch return;
@@ -708,7 +720,7 @@ pub const App = struct {
 
     fn showBatch(a: *App) void {
         const n = a.targetCount();
-        if (n == 0 or a.batch != null or a.exporting != null) return;
+        if (n == 0 or a.batch != null or a.exporting != null or a.pasting != null) return;
         var offline: usize = 0;
         for (a.browser.tiles, 0..) |t, i| {
             if (t.state == .offline and a.browser.isTarget(i, a.browser.picked() > 0)) offline += 1;
@@ -725,7 +737,7 @@ pub const App = struct {
     }
 
     pub fn exportAll(a: *App, folder: []const u8, options: exporter.Options) void {
-        if (a.batch != null or a.exporting != null) return;
+        if (a.batch != null or a.exporting != null or a.pasting != null) return;
         a.save();
         const paths = a.targets(false) catch return;
         if (paths.len == 0) return a.freePaths(paths);
@@ -750,6 +762,112 @@ pub const App = struct {
         b.destroy();
     }
 
+    // ---- copy and paste
+
+    /// Choose what to copy from the open picture, or the current one in the grid.
+    fn showCopy(a: *App) void {
+        if (a.copying != null) return;
+        if (a.solo) a.setSolo(false);
+        a.copying = a.gather() catch |e| return switch (e) {
+            error.Opening => a.notify("Wait until the picture has been opened", .{}),
+            error.NoEdits => a.notify("{s} has no saved edits to copy", .{a.browser.selected}),
+            error.OutOfMemory => a.notify("Not enough memory to copy", .{}),
+        };
+    }
+
+    fn gather(a: *App) !*clipboard.Clip {
+        const b = &a.browser;
+        var buf: [4096]u8 = undefined;
+        const path: ?[]const u8 = if (!a.inGrid()) null else if (b.current()) |i| b.pathOf(i, &buf) else return error.NoEdits;
+        if (path == null and a.loader != null) return error.Opening;
+        if (a.doc) |d| if (path == null or std.mem.eql(u8, path.?, d.path)) {
+            return clipboard.Clip.create(a.gpa, &d.edit, std.fs.path.basename(d.path), a.copy_parts, settings.differences(&d.edit, &d.initial));
+        };
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        const saved = sidecar.peek(arena.allocator(), a.io, path orelse return error.NoEdits) orelse return error.NoEdits;
+        // Without opening it there is no telling what was measured.
+        return clipboard.Clip.create(a.gpa, &(saved.edit orelse return error.NoEdits), std.fs.path.basename(path.?), a.copy_parts, null);
+    }
+
+    fn answerCopy(a: *App, answer: clipboard.Answer) void {
+        const clip = a.copying orelse return;
+        if (answer == .copy and clip.parts.count() == 0) return;
+        a.copying = null;
+        if (answer == .cancel) return clip.destroy();
+        if (a.copied) |old| old.destroy();
+        a.copied = clip;
+        a.copy_parts = clip.parts;
+        var text: [512]u8 = undefined;
+        c.fc_set_setting("copy", settings.format(clip.parts, &text).ptr);
+        a.notify("Copied from {s} · Cmd V to paste", .{clip.name});
+    }
+
+    fn paste(a: *App) void {
+        const clip = a.copied orelse return a.notify("Nothing has been copied yet", .{});
+        if (a.inGrid()) return a.pasteAll(clip);
+        // The picture on the screen may already be on its way out.
+        if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
+        const d = a.doc orelse return;
+        const frame = d.edit.geometry;
+        d.paste(a.io, &clip.edit, clip.parts) catch return a.notify("Not enough memory to paste", .{});
+        a.afterReplacing(frame);
+        a.notify("Pasted from {s}", .{clip.name});
+        a.commit();
+    }
+
+    /// The open picture has other settings all at once.
+    fn afterReplacing(a: *App, before: geo.Geometry) void {
+        a.setTool(.view);
+        a.mask = null;
+        a.renaming = null;
+        if (!std.meta.eql(before, a.doc.?.edit.geometry)) a.fit = true;
+    }
+
+    /// Paste onto what is selected in the grid.
+    fn pasteAll(a: *App, clip: *const clipboard.Clip) void {
+        if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+        const paths = a.targets(false) catch return;
+        defer a.freePaths(paths);
+        if (paths.len == 0) return;
+        a.pasting = Paste.create(a.gpa, a.io, clip, paths, a.browser.lenses) catch return a.notify("Not enough memory to paste", .{});
+        a.notice[0] = 0;
+        a.advancePaste();
+    }
+
+    fn advancePaste(a: *App) void {
+        const p = a.pasting orelse return;
+        // A picture being opened may have read its old edits already.
+        if (a.loader != null) return;
+        const at = p.at;
+        const finished = p.advance(a.doc);
+        if (p.at != at) a.browser.refresh();
+        if (!finished) return;
+        a.pasting = null;
+        if (p.failed > 0) {
+            a.notify("Pasted onto {d} of {d}. {d} could not be changed, the first was {s}", .{ p.done.items.len, p.paths.len, p.failed, std.fs.path.basename(p.paths[p.first_failed]) });
+        } else if (p.done.items.len < p.paths.len) {
+            a.notify("Stopped after {d} of {d} · Cmd Z to undo", .{ p.done.items.len, p.paths.len });
+        } else a.notify("Pasted onto {d} {s} · Cmd Z to undo", .{ p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures" });
+        if (p.done.items.len == 0) return p.destroy();
+        if (a.pasted) |old| old.destroy();
+        a.pasted = p;
+    }
+
+    fn undoPaste(a: *App) void {
+        if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
+        const p = a.pasted orelse return;
+        a.pasted = null;
+        defer p.destroy();
+        // Unsaved changes would not be noticed.
+        a.save();
+        const kept = p.undo(a.doc);
+        if (kept > 0) {
+            a.notify("Undid the paste, except on {d} changed since", .{kept});
+        } else a.notify("Undid the paste", .{});
+        a.browser.refresh();
+    }
+
     /// The process is about to end.
     pub fn quit(a: *App) void {
         a.save();
@@ -767,6 +885,10 @@ pub const App = struct {
     pub fn deinit(a: *App) void {
         a.finishExport();
         a.stopBatch();
+        if (a.pasting) |p| p.destroy();
+        if (a.pasted) |p| p.destroy();
+        if (a.copying) |clip| clip.destroy();
+        if (a.copied) |clip| clip.destroy();
         a.freePaths(a.pending.paths);
         a.waitForScan();
         while (a.loader != null) {
@@ -837,6 +959,11 @@ pub const App = struct {
     }
 
     fn key(a: *App, k: u32, shift: bool) void {
+        if (a.copying != null) return switch (k) {
+            c.FC_KEY_ENTER => a.answerCopy(.copy),
+            c.FC_KEY_ESCAPE => a.answerCopy(.cancel),
+            else => {},
+        };
         switch (k) {
             '0'...'5' => return a.rate(null, @intCast(k - '0')),
             'g' => return a.setPage(.grid),
@@ -970,16 +1097,19 @@ pub const App = struct {
     }
 
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
-        if (a.renaming != null) return false;
+        if (a.renaming != null or a.copying != null) return false;
         switch (cmd) {
             c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
             c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_CONFIRMED => return true,
             c.FC_CMD_SELECT_ALL => return a.inGrid(),
+            c.FC_CMD_COPY => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
+            c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
+            c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
             c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => if (a.inGrid()) return true,
-            c.FC_CMD_EXPORT => if (a.inGrid()) return a.targetCount() > 0 and a.batch == null and a.exporting == null,
+            c.FC_CMD_EXPORT => if (a.inGrid()) return a.targetCount() > 0 and a.batch == null and a.exporting == null and a.pasting == null,
             else => {},
         }
         // The rest is about the open picture, which the grid doesn't show.
@@ -994,6 +1124,7 @@ pub const App = struct {
     }
 
     pub fn command(a: *App, cmd: c_int) void {
+        if (a.copying != null) return;
         switch (cmd) { // what needs no open document
             c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
             c.FC_CMD_FOLDER => return a.chooseFolder(),
@@ -1012,12 +1143,15 @@ pub const App = struct {
             c.FC_CMD_TRASH => return a.askTrash(true),
             c.FC_CMD_TRASH_EDITS => return a.askTrash(false),
             c.FC_CMD_CONFIRMED => return a.confirmed(),
+            c.FC_CMD_COPY => return a.showCopy(),
+            c.FC_CMD_PASTE => return a.paste(),
             else => {},
         }
         if (a.inGrid()) return switch (cmd) {
             c.FC_CMD_ZOOM_IN => a.browser.resizeCells(1.25),
             c.FC_CMD_ZOOM_OUT => a.browser.resizeCells(0.8),
             c.FC_CMD_EXPORT => a.showBatch(),
+            c.FC_CMD_UNDO => a.undoPaste(),
             else => {},
         };
         const d = a.doc orelse return;
@@ -1195,7 +1329,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         if (a.seen_edit) |seen| {
             // Using a hidden tool brings it back, or nothing would happen.
-            for (std.enums.values(Section)) |s| if (bypass.differs(s, &seen, &d.edit)) {
+            for (std.enums.values(Section)) |s| if (settings.differs(s, &seen, &d.edit)) {
                 a.hide(s, false);
                 a.thumb_stale = true;
             };
@@ -1309,11 +1443,15 @@ pub const App = struct {
         a.renaming_shown = false;
         // Scrolled or switched away: keep what was typed so far.
         defer if (!a.renaming_shown) c.fc_end_text();
-        u.begin(in);
+        // The dialog has the mouse to itself.
+        const mouse = u.mouse;
+        const choosing = a.copying;
+        if (choosing != null) u.mouse = .{ .x = -1, .y = -1 };
+        u.begin(if (choosing != null) .{} else in);
         a.releaseEye();
         a.browser.tick();
         // A second way to spend every core would only slow opening down.
-        a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.exporting == null;
+        a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.exporting == null and a.pasting == null;
         var action: ?browser.Action = null;
         if (a.inGrid()) {
             action = a.browser.gridPane(u, a.viewer());
@@ -1331,6 +1469,12 @@ pub const App = struct {
         if (a.browser.shown) if (a.browser.pane(u, .{ .x0 = 0, .y0 = toolbar_h, .x1 = browser.width, .y1 = a.size.y }, !a.inGrid(), a.loader != null)) |from_pane| {
             action = from_pane;
         };
+        if (choosing) |clip| {
+            u.mouse = mouse;
+            u.in = in;
+            u.cursor = c.FC_CURSOR_ARROW;
+            if (clipboard.dialog(u, a.size, clip)) |answer| a.answerCopy(answer);
+        }
         u.end();
         if (action) |what| switch (what) {
             .open => |path| a.open(path),
@@ -1383,7 +1527,8 @@ pub const App = struct {
         if (a.inGrid()) return a.gridButtons();
         const d = a.doc orelse return;
 
-        const name = std.fs.path.basename(d.path);
+        var short: [256]u8 = undefined;
+        const name = u.shortened(&short, .strong, std.fs.path.basename(d.path), a.size.x - inspector_w - 372 - 128);
         u.text(.strong, 128, 24, name, theme.text);
         var buf: [256]u8 = undefined;
         const i = d.source.info;
@@ -1402,10 +1547,11 @@ pub const App = struct {
         }) catch "";
         const meta_x = 128 + u.textWidth(.strong, name) + 18;
         const end = a.size.x - inspector_w;
-        if (meta_x + u.textWidth(.body, meta) < end - 250) u.text(.body, meta_x, 24, meta, theme.dim);
+        if (meta_x + u.textWidth(.body, meta) < end - 376) u.text(.body, meta_x, 24, meta, theme.dim);
 
         const zoom = std.fmt.bufPrint(buf[0..32], "{d:.0}%", .{a.zoom * 100}) catch "";
         u.label(rect(end - 234, 8, 54, 24), zoom, .body, theme.dim, .right);
+        a.copyButtons(end - 360, true);
         if (u.button(rect(end - 170, 8, 40, 24), "Fit", .{})) a.command(c.FC_CMD_FIT);
         if (u.button(rect(end - 126, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
         a.exportButton("Export…", true);
@@ -1414,6 +1560,11 @@ pub const App = struct {
         _ = u.button(compare, "Compare", .{ .on = a.compare });
         if (u.in.pressed and u.hovering(compare)) a.compare = true;
         if (u.in.released) a.compare = false;
+    }
+
+    fn copyButtons(a: *App, x: f32, can_paste: bool) void {
+        if (a.ui.button(rect(x, 8, 60, 24), "Copy…", .{})) a.command(c.FC_CMD_COPY);
+        if (a.ui.button(rect(x + 66, 8, 54, 24), "Paste", .{ .enabled = can_paste and a.copied != null })) a.command(c.FC_CMD_PASTE);
     }
 
     fn pageButtons(a: *App) void {
@@ -1428,6 +1579,10 @@ pub const App = struct {
             if (a.ui.button(r, if (stopping) "Stopping…" else "Stop", .{ .enabled = !stopping })) b.cancel.store(true, .release);
             return;
         }
+        if (a.pasting) |p| {
+            if (a.ui.button(r, if (p.cancel) "Stopping…" else "Stop", .{ .enabled = !p.cancel })) p.cancel = true;
+            return;
+        }
         const busy = a.exporting != null;
         if (a.ui.button(r, if (busy) "Exporting…" else name, .{ .enabled = enabled and !busy })) a.command(c.FC_CMD_EXPORT);
     }
@@ -1438,6 +1593,7 @@ pub const App = struct {
         const n = a.targetCount();
         var buf: [64]u8 = undefined;
         const end = a.size.x - inspector_w;
+        a.copyButtons(end - 334, n > 0 and a.pasting == null);
         if (u.button(rect(end - 202, 8, 92, 24), "Delete Edits…", .{ .enabled = n > 0 })) a.askTrash(false);
         if (u.button(rect(end - 104, 8, 92, 24), "Delete…", .{ .enabled = n > 0 })) a.askTrash(true);
         a.exportButton(if (n > 1) std.fmt.bufPrint(&buf, "Export {d}…", .{n}) catch "Export…" else "Export…", n > 0);
@@ -1467,7 +1623,7 @@ pub const App = struct {
         u.box(bar, theme.panel, 0);
         u.box(rect(left, bar.y0, bar.width(), 1), theme.line, 0);
         var progress: [1200]u8 = undefined;
-        const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else null;
+        const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
         if (a.inGrid()) {
             const text = exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else "0–5 to rate · Space to look closer · Shift or Cmd click to select several · pinch to resize";
             return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
@@ -2438,7 +2594,7 @@ pub const App = struct {
         label.x0 += 16;
         u.label(label, s.title(), .strong, if (a.hidden.contains(s)) theme.faint else name_color, .left);
         // A collapsed section still says that it changes the picture.
-        if (!is_open and a.isChanged(s, d)) u.box(rect(eye.x0 - 12, y - 3, 6, 6), theme.accent, 3);
+        if (!is_open and settings.differs(s, &d.edit, &d.initial)) u.box(rect(eye.x0 - 12, y - 3, 6, 6), theme.accent, 3);
     }
 
     /// Click to leave a tool or mask out of the picture, or hold to do so for a moment.
@@ -2470,14 +2626,6 @@ pub const App = struct {
             u.line(.{ .x = m.x - 5, .y = m.y + 5.5 }, .{ .x = m.x + 5, .y = m.y - 5.5 }, behind, 4);
             u.line(.{ .x = m.x - 5, .y = m.y + 5.5 }, .{ .x = m.x + 5, .y = m.y - 5.5 }, ink, 1.2);
         }
-    }
-
-    fn isChanged(a: *const App, s: Section, d: *const Document) bool {
-        _ = a;
-        return switch (s) {
-            .vignette => d.edit.vignette.amount != 0,
-            else => bypass.differs(s, &d.edit, &d.initial),
-        };
     }
 
     /// Show where the held section would go, and put it there on release.

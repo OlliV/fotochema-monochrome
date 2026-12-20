@@ -319,6 +319,37 @@ pub const Geometry = struct {
         g.crop = .lerp(from, reference, g.furthest(from, reference));
     }
 
+    pub const Parts = struct { orientation: bool = false, straighten: bool = false, crop: bool = false };
+
+    /// Take over parts of the frame of another picture. Whatever is left alone
+    /// stays on the same part of this one.
+    pub fn take(g: *Geometry, other: Geometry, parts: Parts) void {
+        var from = other;
+        const k = g.src_w / other.src_w;
+        from.src_w = g.src_w;
+        from.src_h = g.src_h;
+        from.crop = if (!other.isCropped()) from.full() else .{ .x0 = k * other.crop.x0, .y0 = k * other.crop.y0, .x1 = k * other.crop.x1, .y1 = k * other.crop.y1 };
+        if (parts.orientation) g.orientLike(from) else from.orientLike(g.*);
+        if (!parts.straighten and !parts.crop) return;
+
+        const angle = if (parts.straighten) from.angle else g.angle;
+        var want = if (parts.crop) from.crop else g.crop;
+        if (parts.crop and angle != from.angle) {
+            const middle = from.toSource(want.center());
+            g.angle = angle;
+            const c = g.toFrame(middle);
+            const r: Rect = .centered(want.width(), want.height());
+            want = .{ .x0 = r.x0 + c.x, .y0 = r.y0 + c.y, .x1 = r.x1 + c.x, .y1 = r.y1 + c.y };
+        }
+        g.straighten(angle, want);
+        if (g.cropFits(want)) g.crop = want; // without rounding
+    }
+
+    fn orientLike(g: *Geometry, other: Geometry) void {
+        if (g.mirror != other.mirror) g.flipHorizontal();
+        while (g.turns != other.turns) g.rotateClockwise();
+    }
+
     fn furthest(g: Geometry, from: Rect, to: Rect) f32 {
         if (g.cropFits(to)) return 1;
         var lo: f32 = 0;
@@ -382,6 +413,45 @@ test "straightening keeps the crop inside and is reversible" {
     try std.testing.expectApproxEqRel(ref.width() / ref.height(), g.crop.width() / g.crop.height(), 1e-3);
     g.straighten(0, ref);
     try std.testing.expectEqual(ref, g.crop);
+}
+
+test "a frame taken from another picture shows the same part of it" {
+    var from: Geometry = .init(600, 400, 1);
+    from.mirror = true;
+    from.angle = 4;
+    from.crop = .{ .x0 = -60, .y0 = -90, .x1 = 80, .y1 = 100 };
+    const middle = from.toSource(from.crop.center());
+    for (0..8) |start| {
+        var g: Geometry = .init(600, 400, @intCast(start & 3));
+        g.mirror = start & 4 != 0;
+        const was = g;
+
+        var all = g;
+        all.take(from, .{ .orientation = true, .straighten = true, .crop = true });
+        try std.testing.expectEqual(from, all);
+
+        // Upright as it was, yet the same piece of film.
+        var crop = g;
+        crop.take(from, .{ .straighten = true, .crop = true });
+        try std.testing.expect(crop.turns == was.turns and crop.mirror == was.mirror);
+        try expectVec(middle, crop.toSource(crop.crop.center()));
+        var only = g;
+        only.take(from, .{ .crop = true });
+        try std.testing.expectEqual(@as(f32, 0), only.angle);
+        try expectVec(middle, only.toSource(only.crop.center()));
+        try std.testing.expect(only.cropFits(only.crop));
+
+        g.crop = .{ .x0 = -100, .y0 = -20, .x1 = -10, .y1 = 60 };
+        const kept = g.toSource(g.crop.center());
+        g.take(from, .{ .orientation = true });
+        try std.testing.expect(g.turns == 1 and g.mirror and g.angle == 0);
+        try expectVec(kept, g.toSource(g.crop.center()));
+    }
+    // Uncropped stays uncropped, whatever the shape of the sensor.
+    var wide: Geometry = .init(900, 400, 0);
+    wide.crop = .{ .x0 = -10, .y0 = -10, .x1 = 10, .y1 = 10 };
+    wide.take(.init(600, 400, 0), .{ .crop = true });
+    try std.testing.expect(!wide.isCropped());
 }
 
 test "distortion correction fills the frame without empty corners" {

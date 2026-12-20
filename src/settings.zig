@@ -1,0 +1,348 @@
+//! What can be set on a picture: the tools in the side panel, and the parts
+//! each of them consists of.
+//!
+//! `Part.info` is the one place that says which fields of an `Edit` belong
+//! together. Eyes, the dots that mark changes, and copying all go by it. A new
+//! field in `Edit` that no part claims does not compile.
+const std = @import("std");
+const Edit = @import("document.zig").Edit;
+const geo = @import("geometry.zig");
+const masks = @import("masks.zig");
+const heal = @import("heal.zig");
+
+/// The tools, in the default order of the panel.
+pub const Section = enum {
+    source,
+    film,
+    lens,
+    frame,
+    grade,
+    vignette,
+    heal,
+    masks,
+
+    pub fn title(s: Section) []const u8 {
+        return switch (s) {
+            .source => "RAW to monochrome",
+            .film => "Film",
+            .lens => "Lens",
+            .frame => "Frame",
+            .grade => "Grade",
+            .vignette => "Vignette",
+            .heal => "Heal",
+            .masks => "Masks",
+        };
+    }
+
+    pub fn parts(s: Section) Set {
+        var set: Set = .empty;
+        for (std.enums.values(Part)) |p| if (p.info().section == s) set.insert(p);
+        return set;
+    }
+};
+
+/// What can be copied on its own. The names are saved in the app's settings.
+pub const Part = enum {
+    method,
+    white_balance,
+    polarity,
+    levels,
+    lens_profile,
+    lens_strength,
+    orientation,
+    straighten,
+    crop,
+    exposure,
+    contrast,
+    lift_gamma_gain,
+    shadows_highlights,
+    toe_shoulder,
+    vignette,
+    heal,
+    masks,
+
+    pub const Info = struct {
+        section: Section,
+        title: []const u8,
+        /// Paths into `Edit`, each a field or a whole struct.
+        fields: []const []const u8,
+        /// Copied unless the user says otherwise. Not what was measured in, or
+        /// fitted to, one picture.
+        usual: bool = true,
+    };
+
+    pub fn info(p: Part) Info {
+        return switch (p) {
+            .method => .{ .section = .source, .title = "Method and channel mix", .fields = &.{ "source.mode", "source.mix" } },
+            .white_balance => .{ .section = .source, .title = "White balance", .fields = &.{ "source.wb_r", "source.wb_b" } },
+            .polarity => .{ .section = .film, .title = "Negative or positive", .fields = &.{"tone.invert"} },
+            .levels => .{ .section = .film, .title = "Film base and range", .fields = &.{ "tone.base", "tone.range" }, .usual = false },
+            .lens_profile => .{ .section = .lens, .title = "Profile and focus distance", .fields = &.{ "lens.enabled", "lens.path", "lens.name", "lens.distance", "lens.coefficients" } },
+            .lens_strength => .{ .section = .lens, .title = "Amount of correction", .fields = &.{ "lens.distortion", "lens.vignetting", "lens.ca" } },
+            .orientation => .{ .section = .frame, .title = "Orientation", .fields = &.{ "geometry.turns", "geometry.mirror" }, .usual = false },
+            .straighten => .{ .section = .frame, .title = "Straighten", .fields = &.{"geometry.angle"}, .usual = false },
+            .crop => .{ .section = .frame, .title = "Crop", .fields = &.{"geometry.crop"}, .usual = false },
+            .exposure => .{ .section = .grade, .title = "Exposure", .fields = &.{"tone.exposure"} },
+            .contrast => .{ .section = .grade, .title = "Contrast and pivot", .fields = &.{ "tone.contrast", "tone.pivot" } },
+            .lift_gamma_gain => .{ .section = .grade, .title = "Lift, gamma and gain", .fields = &.{ "tone.lift", "tone.gamma", "tone.gain" } },
+            .shadows_highlights => .{ .section = .grade, .title = "Shadows and highlights", .fields = &.{ "tone.shadows", "tone.highlights" } },
+            .toe_shoulder => .{ .section = .grade, .title = "Toe and shoulder", .fields = &.{ "tone.toe", "tone.shoulder" } },
+            .vignette => .{ .section = .vignette, .title = "Vignette", .fields = &.{"vignette"} },
+            .heal => .{ .section = .heal, .title = "Heal", .fields = &.{"heal"}, .usual = false },
+            .masks => .{ .section = .masks, .title = "Masks", .fields = &.{"masks"}, .usual = false },
+        };
+    }
+};
+
+/// Facts about the picture that are kept in `Edit`, but are nobody's to set.
+const facts = [_][]const u8{ "geometry.src_w", "geometry.src_h" };
+
+pub const Set = std.EnumSet(Part);
+
+pub const usual: Set = blk: {
+    var set: Set = .empty;
+    for (std.enums.values(Part)) |p| if (p.info().usual) set.insert(p);
+    break :blk set;
+};
+
+comptime {
+    @setEvalBranchQuota(100_000);
+    claim(Edit, "");
+}
+
+fn claim(comptime T: type, comptime prefix: []const u8) void {
+    for (std.meta.fieldNames(T)) |name| {
+        const path = prefix ++ name;
+        var owners = 0;
+        for (facts) |f| owners += @intFromBool(std.mem.eql(u8, f, path));
+        for (std.enums.values(Part)) |p| for (p.info().fields) |f| {
+            owners += @intFromBool(std.mem.eql(u8, f, path));
+        };
+        if (owners == 1) continue;
+        if (owners > 1) @compileError("Edit." ++ path ++ " belongs to more than one part");
+        const F = @FieldType(T, name);
+        if (@typeInfo(F) != .@"struct") @compileError("Edit." ++ path ++ " belongs to no part; add it to Part.info in settings.zig");
+        claim(F, path ++ ".");
+    }
+}
+
+/// Length of the first name in a path, if more follow.
+fn first(comptime path: []const u8) ?usize {
+    for (path, 0..) |ch, i| if (ch == '.') return i;
+    return null;
+}
+
+fn Field(comptime T: type, comptime path: []const u8) type {
+    const n = first(path) orelse return @FieldType(T, path);
+    return Field(@FieldType(T, path[0..n]), path[n + 1 ..]);
+}
+
+fn at(base: anytype, comptime path: []const u8) *const Field(@TypeOf(base.*), path) {
+    if (comptime first(path)) |n| return at(&@field(base, path[0..n]), path[n + 1 ..]);
+    return &@field(base, path);
+}
+
+fn assign(e: *Edit, from: *const Edit, comptime p: Part) void {
+    inline for (comptime p.info().fields) |path| @constCast(at(e, path)).* = at(from, path).*;
+}
+
+fn sameField(a: anytype, b: @TypeOf(a)) bool {
+    const T = @TypeOf(a.*);
+    if (T == heal.List) return heal.same(a.*, b.*);
+    if (@typeInfo(T) == .@"struct" and @hasDecl(T, "sameLook")) return a.sameLook(b);
+    return std.meta.eql(a.*, b.*);
+}
+
+/// The parts that are different.
+pub fn differences(a: *const Edit, b: *const Edit) Set {
+    var set: Set = .empty;
+    inline for (comptime std.enums.values(Part)) |p| {
+        inline for (comptime p.info().fields) |path| {
+            if (!sameField(at(a, path), at(b, path))) set.insert(p);
+        }
+    }
+    // The whole scan is another rectangle when it is turned.
+    if (std.meta.eql(a.geometry.crop, a.geometry.full()) and std.meta.eql(b.geometry.crop, b.geometry.full())) set.remove(.crop);
+    return set;
+}
+
+/// Whether the settings of one tool are different.
+pub fn differs(s: Section, a: *const Edit, b: *const Edit) bool {
+    return differences(a, b).intersectWith(s.parts()).count() > 0;
+}
+
+/// Make `e` as it would be if a tool had not been used. `initial` is the
+/// untouched starting point of the same picture.
+pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
+    switch (s) {
+        // What is measured or matched at the start is a correction as well.
+        .lens => e.lens.enabled = false,
+        .film => {
+            e.tone.invert = false;
+            e.tone.base = initial.tone.base;
+        },
+        .frame => {
+            // The whole scan, but still the right way up.
+            e.geometry.angle = 0;
+            e.geometry.crop = e.geometry.full();
+        },
+        else => inline for (comptime std.enums.values(Part)) |p| {
+            if (p.info().section == s) assign(e, initial, p);
+        },
+    }
+}
+
+/// Give `e` some parts of `from`, which may be the edit of another picture.
+/// Strokes and repairs are copied into `arena`. A lens profile still has to be
+/// resolved for the picture.
+pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, parts: Set) !void {
+    const there: geo.Vec = .{ .x = from.geometry.src_w, .y = from.geometry.src_h };
+    const here: geo.Vec = .{ .x = e.geometry.src_w, .y = e.geometry.src_h };
+    var out = e.*;
+    inline for (comptime std.enums.values(Part)) |p| if (parts.contains(p)) switch (p) {
+        .orientation, .straighten, .crop => {}, // together, below
+        .heal => out.heal = try heal.fitted(arena, from.heal, there, here),
+        .masks => out.masks = try from.masks.fitted(arena, there, here),
+        // Otherwise it was only measured, and is of no use.
+        .white_balance => if (from.source.mode == .color) assign(&out, from, p),
+        else => assign(&out, from, p),
+    };
+    out.geometry.take(from.geometry, .{
+        .orientation = parts.contains(.orientation),
+        .straighten = parts.contains(.straighten),
+        .crop = parts.contains(.crop),
+    });
+    e.* = out;
+}
+
+/// A copy that shares nothing with the original.
+pub fn dupe(arena: std.mem.Allocator, v: anytype) !@TypeOf(v) {
+    const T = @TypeOf(v);
+    switch (@typeInfo(T)) {
+        .@"struct" => {
+            var out = v;
+            inline for (comptime std.meta.fieldNames(T)) |name| @field(out, name) = try dupe(arena, @field(v, name));
+            return out;
+        },
+        .@"union" => switch (v) {
+            inline else => |x, tag| return @unionInit(T, @tagName(tag), try dupe(arena, x)),
+        },
+        .array => |info| {
+            if (@typeInfo(info.child) != .@"struct") return v;
+            var out = v;
+            for (&out) |*x| x.* = try dupe(arena, x.*);
+            return out;
+        },
+        .pointer => |info| {
+            comptime std.debug.assert(info.size == .slice);
+            // Empty lists are compared by where they are, too.
+            if (v.len == 0) return v;
+            const out = try arena.alloc(info.child, v.len);
+            for (out, v) |*x, y| x.* = try dupe(arena, y);
+            return out;
+        },
+        else => return v,
+    }
+}
+
+/// Such as "method,-crop"; a dash is left out.
+pub fn format(set: Set, buf: []u8) [:0]const u8 {
+    var w: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
+    for (std.enums.values(Part), 0..) |p, i| {
+        w.print("{s}{s}{s}", .{ if (i > 0) "," else "", if (set.contains(p)) "" else "-", @tagName(p) }) catch {};
+    }
+    buf[w.end] = 0;
+    return buf[0..w.end :0];
+}
+
+/// Parts the text does not mention, such as later additions, are as usual.
+pub fn parse(text: []const u8) Set {
+    var set = usual;
+    var it = std.mem.tokenizeScalar(u8, text, ',');
+    while (it.next()) |word| {
+        const off = word[0] == '-';
+        set.setPresent(std.meta.stringToEnum(Part, if (off) word[1..] else word) orelse continue, !off);
+    }
+    return set;
+}
+
+// ---------------------------------------------------------------- tests
+
+/// An edit with every part changed.
+fn changed(initial: Edit) Edit {
+    var e = initial;
+    e.source = .{ .mode = .color, .wb_r = 2, .mix = .{ 1, 0, 0 } };
+    e.tone = .{ .invert = !initial.tone.invert, .base = -0.5, .range = 1.1, .exposure = 1, .contrast = 0.2, .gamma = 0.1, .shadows = 0.3, .toe = 0.4 };
+    e.lens.enabled = true;
+    e.lens.distortion = 0.5;
+    e.vignette.amount = 0.5;
+    _ = e.masks.append(.{ .invert = true, .strokes = &.{.{ .points = .{ .xy = &.{.{ 30, 40 }} } }} });
+    e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};
+    e.geometry.flipHorizontal();
+    e.geometry.angle = 2;
+    e.geometry.crop = .{ .x0 = -30, .y0 = -20, .x1 = 10, .y1 = 40 };
+    return e;
+}
+
+test "each part is copied on its own" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
+    const from = changed(initial);
+    try std.testing.expectEqual(Set.full, differences(&initial, &from));
+    for (std.enums.values(Part)) |p| {
+        var e = initial;
+        try transfer(arena.allocator(), &e, &from, .initOne(p));
+        var want: Set = .initOne(p);
+        // Turning a whole scan makes the crop smaller.
+        if (p == .straighten) want.insert(.crop);
+        try std.testing.expectEqual(want, differences(&initial, &e));
+    }
+    var all = initial;
+    try transfer(arena.allocator(), &all, &from, .full);
+    try std.testing.expectEqualDeep(from, all);
+    try std.testing.expect(all.heal.ptr != from.heal.ptr and all.heal[0].points.xy.ptr != from.heal[0].points.xy.ptr);
+    try std.testing.expect(all.masks.items[0].strokes.ptr != from.masks.items[0].strokes.ptr);
+    const copy = try dupe(arena.allocator(), from);
+    try std.testing.expectEqualDeep(from, copy);
+    try std.testing.expect(copy.masks.items[0].strokes[0].points.xy.ptr != from.masks.items[0].strokes[0].points.xy.ptr);
+}
+
+test "what has no effect in a picture does not count" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const initial: Edit = .{ .geometry = .init(300, 200, 0) };
+    var e = initial;
+    e.geometry.rotateClockwise();
+    e.vignette.midpoint = 0.5;
+    try std.testing.expectEqual(Set.initOne(.orientation), differences(&e, &initial));
+    var from = initial;
+    from.source.wb_r = 3;
+    try transfer(arena.allocator(), &e, &from, .initOne(.white_balance));
+    try std.testing.expectEqual(@as(f32, 1), e.source.wb_r);
+}
+
+test "repairs and masks fit a scan of another size" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var from: Edit = .{ .geometry = .init(300, 200, 0) };
+    from.heal = &.{.{ .radius = 10, .from = .{ 21, -8 }, .points = .{ .xy = &.{.{ 150, 50 }} } }};
+    _ = from.masks.append(.{ .shape = .{ .radial = .{ .center = .{ .x = 150, .y = 100 }, .axis = .{ .x = 30, .y = 0 }, .other = 20 } } });
+    from.geometry.crop = .{ .x0 = -50, .y0 = -40, .x1 = 100, .y1 = 60 };
+    var e: Edit = .{ .geometry = .init(600, 420, 0) };
+    try transfer(arena.allocator(), &e, &from, .full);
+    try std.testing.expectEqual(heal.Spot{ .radius = 20, .from = .{ 42, -16 }, .points = e.heal[0].points }, e.heal[0]);
+    try std.testing.expectEqual([2]i32{ 300, 110 }, e.heal[0].points.xy[0]); // both from the middle
+    try std.testing.expectEqual(masks.Radial{ .center = .{ .x = 300, .y = 210 }, .axis = .{ .x = 60, .y = 0 }, .other = 40 }, e.masks.items[0].shape.radial);
+    try std.testing.expectEqual(geo.Rect{ .x0 = -100, .y0 = -80, .x1 = 200, .y1 = 120 }, e.geometry.crop);
+    try std.testing.expectEqual(420, e.geometry.src_h);
+}
+
+test "the choice of parts survives being saved, and odd text is tolerated" {
+    var buf: [512]u8 = undefined;
+    const set: Set = .initMany(&.{ .crop, .exposure });
+    try std.testing.expectEqual(set, parse(format(set, &buf)));
+    try std.testing.expectEqual(Set.full, parse(format(.full, &buf)));
+    try std.testing.expectEqual(usual, parse("-,future,,"));
+    try std.testing.expect(parse("crop").contains(.crop) and !parse("-exposure").contains(.exposure));
+}

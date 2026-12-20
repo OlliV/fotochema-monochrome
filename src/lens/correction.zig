@@ -77,6 +77,11 @@ pub const Vignette = struct {
     /// Radius where the effect begins, 1 = the corners.
     midpoint: f32 = 0.2,
 
+    /// Whether the picture looks the same with either.
+    pub fn sameLook(a: *const Vignette, b: *const Vignette) bool {
+        return a.amount == b.amount and (a.amount == 0 or a.midpoint == b.midpoint);
+    }
+
     pub fn addTo(v: Vignette, o: *Optics, inverted: bool) void {
         const stops = std.math.clamp(v.amount, -2, 2);
         o.manual = if (inverted) -stops else stops;

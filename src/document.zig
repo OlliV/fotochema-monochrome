@@ -9,6 +9,7 @@ const sidecar = @import("sidecar.zig");
 const lens = @import("lens/correction.zig");
 const masks = @import("masks.zig");
 const heal = @import("heal.zig");
+const settings = @import("settings.zig");
 const lens_default = @import("lens/default.zig");
 
 /// What the pixels depend on.
@@ -272,6 +273,15 @@ pub const Document = struct {
         all[m.strokes.len] = stroke;
         all[m.strokes.len].points.xy = try arena.dupe([2]i32, stroke.points.xy);
         m.strokes = all;
+    }
+
+    /// Take over some settings of another picture.
+    pub fn paste(d: *Document, io: std.Io, from: *const Edit, parts: settings.Set) !void {
+        var e = d.edit;
+        try settings.transfer(d.arena.allocator(), &e, from, parts);
+        // The profile is the same, but not necessarily the aperture.
+        if (parts.contains(.lens_profile)) lens_default.refit(d.gpa, io, &e.lens, &d.source.info);
+        d.edit = e;
     }
 
     pub fn needsSaving(d: *const Document) bool {

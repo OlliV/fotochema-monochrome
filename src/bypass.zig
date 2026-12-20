@@ -2,9 +2,9 @@
 //! edit itself, and so saving and exporting, never goes through here.
 const std = @import("std");
 const Edit = @import("document.zig").Edit;
-const Section = @import("panels.zig").Section;
+const settings = @import("settings.zig");
+const Section = settings.Section;
 const masks = @import("masks.zig");
-const heal = @import("heal.zig");
 
 pub const Set = std.EnumSet(Section);
 /// Single masks, by their place in the list.
@@ -14,21 +14,7 @@ pub const MaskSet = std.bit_set.Integer(masks.max);
 /// is the untouched starting point of the same picture.
 pub fn without(edit: Edit, initial: *const Edit, hidden: Set) Edit {
     var e = edit;
-    if (hidden.contains(.source)) e.source = initial.source;
-    if (hidden.contains(.lens)) e.lens.enabled = false;
-    if (hidden.contains(.vignette)) e.vignette = .{};
-    if (hidden.contains(.masks)) e.masks = .{};
-    if (hidden.contains(.heal)) e.heal = heal.none;
-    if (hidden.contains(.frame)) {
-        // The whole scan, but still the right way up.
-        e.geometry.angle = 0;
-        e.geometry.crop = e.geometry.full();
-    }
-    if (hidden.contains(.grade)) e.tone.resetGrade();
-    if (hidden.contains(.film)) {
-        e.tone.invert = false;
-        e.tone.base = initial.tone.base;
-    }
+    for (std.enums.values(Section)) |s| if (hidden.contains(s)) settings.leaveOut(&e, initial, s);
     return e;
 }
 
@@ -85,26 +71,6 @@ test "hidden masks are followed through the list" {
     try std.testing.expect(added.isSet(0) and added.isSet(2) and !added.isSet(3));
 }
 
-/// Whether the settings of one tool are different.
-pub fn differs(s: Section, a: *const Edit, b: *const Edit) bool {
-    return switch (s) {
-        .source => !std.meta.eql(a.source, b.source),
-        .film => a.tone.invert != b.tone.invert or a.tone.base != b.tone.base or a.tone.range != b.tone.range,
-        .lens => !std.meta.eql(a.lens, b.lens),
-        .frame => !std.meta.eql(a.geometry, b.geometry),
-        .grade => blk: {
-            var t = a.tone;
-            t.invert = b.tone.invert;
-            t.base = b.tone.base;
-            t.range = b.tone.range;
-            break :blk !std.meta.eql(t, b.tone);
-        },
-        .vignette => !std.meta.eql(a.vignette, b.vignette),
-        .heal => !heal.same(a.heal, b.heal),
-        .masks => !a.masks.sameLook(&b.masks),
-    };
-}
-
 test "each tool is left out on its own" {
     const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
     var e = initial;
@@ -121,7 +87,7 @@ test "each tool is left out on its own" {
     try std.testing.expectEqual(e, without(e, &initial, .empty));
     for (std.enums.values(Section)) |hidden| {
         const shown = without(e, &initial, .initOne(hidden));
-        for (std.enums.values(Section)) |s| try std.testing.expectEqual(s == hidden, differs(s, &e, &shown));
+        for (std.enums.values(Section)) |s| try std.testing.expectEqual(s == hidden, settings.differs(s, &e, &shown));
     }
     const whole = without(e, &initial, .initOne(.frame)).geometry;
     try std.testing.expect(whole.mirror and whole.turns == 1 and !whole.isCropped());

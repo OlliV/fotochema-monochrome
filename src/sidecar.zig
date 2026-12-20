@@ -96,6 +96,22 @@ pub fn setRating(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, ratin
     try files.writeAtomic(io, path, try std.json.Stringify.valueAlloc(arena, root, .{ .whitespace = .indent_2 }));
 }
 
+/// Change only the edits, or take them away. The rating stays.
+pub fn setEdit(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, edit: ?Edit) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const path = try pathFor(arena, raw_path);
+    const rating = if (std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_size))) |bytes|
+        (parse(arena, bytes) orelse return error.UnreadableSidecar).rating
+    else |e| switch (e) {
+        error.FileNotFound => if (edit == null) return else 0,
+        else => return e,
+    };
+    if (edit == null and rating == 0) return std.Io.Dir.cwd().deleteFile(io, path);
+    try write(gpa, io, path, .{ .rating = rating, .edit = edit });
+}
+
 /// Settings missing from the file keep their defaults and unknown ones are
 /// ignored, so files survive settings being added later.
 fn parse(arena: std.mem.Allocator, bytes: []const u8) ?Saved {
@@ -252,6 +268,16 @@ test "rating leaves the edits alone, and edits are not needed" {
     try std.testing.expectEqual(before.edits, after.edits);
     try std.testing.expectEqual(example(), peek(gpa, io, raw).?.edit.?);
 
+    try setEdit(gpa, io, raw, null);
+    try std.testing.expectEqual(Summary{ .exists = true, .rating = 5 }, summary(gpa, io, raw));
+    try setEdit(gpa, io, raw, example());
+    try std.testing.expectEqual(after, summary(gpa, io, raw));
+    try setRating(gpa, io, raw, 0);
+    try setEdit(gpa, io, raw, null); // nothing is left to keep
+    try std.testing.expect(!summary(gpa, io, raw).exists);
+    try setEdit(gpa, io, raw, null);
+
     try tmp.dir.writeFile(io, .{ .sub_path = "a.3FR.fcm", .data = "{" });
     try std.testing.expectError(error.UnreadableSidecar, setRating(gpa, io, raw, 1));
+    try std.testing.expectError(error.UnreadableSidecar, setEdit(gpa, io, raw, example()));
 }

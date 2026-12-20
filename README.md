@@ -39,6 +39,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Culling.** *Grid* shows the whole folder, *Loupe* one picture at a time. Both are drawn by the same code as *Edit*: the grid starts with the previews inside the RAWs and replaces them, a fraction of a second each, with renderings of the RAW with its edits. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating. Exporting several never replaces a file; a number is added to the name instead.
 
+**Copy and paste.** *Copy…* lists every tool and its parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. `Cmd Z` in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
+
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
@@ -56,6 +58,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `src/export/` | Full-resolution rendering, ICC profile, JPEG XL |
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
+| `src/settings.zig` | The tools and their parts: which settings belong together |
+| `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and pasting onto several pictures |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
@@ -85,6 +89,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `Cmd B` | Show or hide the file browser |
 | `Cmd Shift O` | Choose a folder to browse |
 | `Cmd F` | Only the picture, in full screen (`Esc` to return) |
+| `Cmd C`, `Cmd V` | Copy settings, paste them |
 | `Cmd E` | Export |
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
@@ -92,6 +97,10 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. *View › Reset Panel Layout* restores the original arrangement.
 
 On sliders, drag anywhere on the row, hold Shift for fine control, and double-click to reset.
+
+## Adding a setting
+
+Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls.
 
 ## Checking the interface without a window
 

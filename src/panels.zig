@@ -3,30 +3,7 @@
 //! settings and not in the edit.
 const std = @import("std");
 
-/// In default order.
-pub const Section = enum {
-    source,
-    film,
-    lens,
-    frame,
-    grade,
-    vignette,
-    heal,
-    masks,
-
-    pub fn title(s: Section) []const u8 {
-        return switch (s) {
-            .source => "RAW to monochrome",
-            .film => "Film",
-            .lens => "Lens",
-            .frame => "Frame",
-            .grade => "Grade",
-            .vignette => "Vignette",
-            .heal => "Heal",
-            .masks => "Masks",
-        };
-    }
-};
+const Section = @import("settings.zig").Section;
 
 pub const count = std.enums.values(Section).len;
 

@@ -2,6 +2,7 @@
 const std = @import("std");
 const c = @import("c");
 const App = @import("app.zig").App;
+const settings = @import("settings.zig");
 const exporter = @import("export/export.zig");
 
 const shaders = @embedFile("platform/shaders.metal");
@@ -60,6 +61,9 @@ pub fn main(init: std.process.Init) !void {
     var layout: [256]u8 = @splat(0);
     c.fc_get_setting("panels", &layout, layout.len);
     app.panels = .parse(std.mem.sliceTo(&layout, 0));
+    var copy: [512]u8 = @splat(0);
+    c.fc_get_setting("copy", &copy, copy.len);
+    app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0));
     var cache: [4096]u8 = @splat(0);
     c.fc_cache_folder(&cache, cache.len);
     app.browser.cache = std.mem.sliceTo(&cache, 0);
@@ -128,7 +132,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             var quiet: usize = 0;
             while (quiet < 2) {
                 _ = c.fc_headless_render("/dev/null", size[0], size[1], 1);
-                quiet = if (app.browser.busy() or app.loader != null or app.batch != null) 0 else quiet + 1;
+                quiet = if (app.browser.busy() or app.loader != null or app.batch != null or app.pasting != null) 0 else quiet + 1;
                 try io.sleep(.fromMilliseconds(5), .awake);
                 app.poll();
             }
@@ -161,7 +165,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "text")) { // text:what was typed into the open text field
             app.finishText(arg);
         } else if (std.mem.eql(u8, verb, "key")) {
-            const k: u32 = if (std.mem.eql(u8, arg, "up")) c.FC_KEY_UP else if (std.mem.eql(u8, arg, "down")) c.FC_KEY_DOWN else if (std.mem.eql(u8, arg, "left")) c.FC_KEY_LEFT else if (std.mem.eql(u8, arg, "right")) c.FC_KEY_RIGHT else arg[0];
+            const k: u32 = if (std.mem.eql(u8, arg, "up")) c.FC_KEY_UP else if (std.mem.eql(u8, arg, "down")) c.FC_KEY_DOWN else if (std.mem.eql(u8, arg, "left")) c.FC_KEY_LEFT else if (std.mem.eql(u8, arg, "right")) c.FC_KEY_RIGHT else if (std.mem.eql(u8, arg, "enter")) c.FC_KEY_ENTER else if (std.mem.eql(u8, arg, "escape")) c.FC_KEY_ESCAPE else arg[0];
             send(.{ .type = c.FC_EVENT_KEY, .key = k, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
         } else if (std.mem.eql(u8, verb, "move")) {
             send(.{ .type = c.FC_EVENT_MOVE, .x = n[0], .y = n[1] });
@@ -201,6 +205,7 @@ test {
     _ = @import("sidecar.zig");
     _ = @import("panels.zig");
     _ = @import("bypass.zig");
+    _ = @import("settings.zig");
     _ = @import("natural.zig");
     _ = @import("browser/thumbnail.zig");
     _ = @import("browser/listing.zig");
