@@ -126,8 +126,15 @@ typedef struct {
     bool enlarge;
     int sharpen, strength;  // low, standard, high
 } FcExportOptions;
+typedef struct {
+    const char *name;
+    FcExportOptions options;
+    bool fixed;      // can't be deleted
+} FcExportPreset;
+// What the dialogs offer, also one that is open. Copied.
+void fc_export_presets(const FcExportPreset *presets, size_t count);
 // Draws the options of the export dialog, without changing what is remembered.
-bool fc_headless_export(const char *png_path);
+bool fc_headless_export(const char *png_path, const char *preset);
 
 // Asks where and how to export; leads to fc_app_export. `name` has no extension.
 void fc_show_export_dialog(const char *directory, const char *name);
@@ -246,6 +253,9 @@ void fc_app_left_fullscreen(void); // by any means
 void fc_app_folder_changed(void);  // the watched folder
 void fc_app_export(const char *path, const FcExportOptions *options);
 void fc_app_export_all(const char *folder, const FcExportOptions *options);
+// Saves a preset, or deletes it if `options` is null. Leads to fc_export_presets.
+// Returns null, or what is wrong.
+const char *fc_app_export_preset(const char *name, const FcExportOptions *options);
 bool fc_app_field(size_t field, const char *value); // false if it makes no sense
 void fc_app_fields_done(bool ok);
 void fc_app_save(void);

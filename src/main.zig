@@ -36,6 +36,9 @@ export fn fc_app_export(path: [*:0]const u8, options: *const c.FcExportOptions) 
 export fn fc_app_export_all(folder: [*:0]const u8, options: *const c.FcExportOptions) void {
     app.exportAll(std.mem.span(folder), .fromC(options.*));
 }
+export fn fc_app_export_preset(name: [*:0]const u8, options: ?*const c.FcExportOptions) ?[*:0]const u8 {
+    return app.changeExportPreset(std.mem.span(name), if (options) |o| .fromC(o.*) else null);
+}
 export fn fc_app_field(field: usize, value: [*:0]const u8) bool {
     return app.fillIn(@fromBackingInt(@intCast(field)), std.mem.span(value));
 }
@@ -139,10 +142,21 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             app.menu(try std.fmt.parseInt(c_int, arg[0..comma], 10), arg[@min(comma + 1, arg.len)..]);
         } else if (std.mem.eql(u8, verb, "trash")) { // trash:folder to move deleted files to
             app.trash_folder = arg;
-        } else if (std.mem.eql(u8, verb, "exportall")) { // exportall:folder, as JPEG
-            app.exportAll(arg, .{ .format = .jpeg });
-        } else if (std.mem.eql(u8, verb, "exportshot")) { // exportshot:out.png of the options
-            if (!c.fc_headless_export(arg.ptr)) return error.RenderFailed;
+        } else if (std.mem.eql(u8, verb, "exportall")) { // exportall:folder[,preset name], as JPEG without one
+            const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
+            app.exportAll(arg[0..comma], app.export_presets.get(arg[@min(comma + 1, arg.len)..]) orelse .{ .format = .jpeg });
+        } else if (std.mem.eql(u8, verb, "exportsave")) { // exportsave:format,resize,size,name saves a preset
+            var it = std.mem.splitScalar(u8, arg, ',');
+            var o: c.FcExportOptions = (exporter.Options{ .format = .tiff }).toC();
+            o.format = try std.fmt.parseInt(c_int, it.first(), 10);
+            o.resize = try std.fmt.parseInt(c_int, it.next() orelse return error.BadStep, 10);
+            o.size = try std.fmt.parseFloat(f32, it.next() orelse return error.BadStep);
+            if (app.changeExportPreset(it.rest(), .fromC(o))) |why| std.debug.print("{s}\n", .{why});
+        } else if (std.mem.eql(u8, verb, "exportshot")) { // exportshot:out.png[,preset name] of the options
+            const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
+            var path: [1024]u8 = undefined;
+            const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
+            if (!c.fc_headless_export(out.ptr, arg[@min(comma + 1, arg.len)..].ptr)) return error.RenderFailed;
         } else if (std.mem.eql(u8, verb, "browse")) { // browse:/folder
             app.browser.shown = true;
             app.browser.go(arg, "");
@@ -179,20 +193,24 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "infoshot")) { // infoshot:out.png of the metadata window
             if (app.info == null) app.command(c.FC_CMD_INFO);
             if (!c.fc_headless_fields(arg.ptr)) return error.RenderFailed;
-        } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength]]]]
+        } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength]]]] or export:out.jpg,preset name
             var it = std.mem.splitScalar(u8, arg, ',');
             const path = it.first();
             const format = exporter.Format.fromPath(path) orelse return error.BadStep;
-            const q = it.next() orelse "90";
-            const lossless = std.mem.eql(u8, q, "lossless");
-            var o: c.FcExportOptions = (exporter.Options{ .format = format, .lossless = lossless }).toC();
-            if (!lossless) o.quality = try std.fmt.parseFloat(f32, q);
-            if (it.next()) |v| o.include = try std.fmt.parseInt(c_int, v, 10);
-            if (it.next()) |v| o.resize = try std.fmt.parseInt(c_int, v, 10);
-            if (it.next()) |v| o.size = try std.fmt.parseFloat(f32, v);
-            if (it.next()) |v| o.sharpen = try std.fmt.parseInt(c_int, v, 10);
-            if (it.next()) |v| o.strength = try std.fmt.parseInt(c_int, v, 10);
-            app.exportTo(path, .fromC(o));
+            if (app.export_presets.get(it.rest())) |preset| {
+                app.exportTo(path, preset);
+            } else {
+                const q = it.next() orelse "90";
+                const lossless = std.mem.eql(u8, q, "lossless");
+                var o: c.FcExportOptions = (exporter.Options{ .format = format, .lossless = lossless }).toC();
+                if (!lossless) o.quality = try std.fmt.parseFloat(f32, q);
+                if (it.next()) |v| o.include = try std.fmt.parseInt(c_int, v, 10);
+                if (it.next()) |v| o.resize = try std.fmt.parseInt(c_int, v, 10);
+                if (it.next()) |v| o.size = try std.fmt.parseFloat(f32, v);
+                if (it.next()) |v| o.sharpen = try std.fmt.parseInt(c_int, v, 10);
+                if (it.next()) |v| o.strength = try std.fmt.parseInt(c_int, v, 10);
+                app.exportTo(path, .fromC(o));
+            }
             while (app.exporting != null) {
                 try io.sleep(.fromMilliseconds(5), .awake);
                 app.poll();
@@ -257,6 +275,7 @@ test {
     _ = @import("recent.zig");
     _ = @import("export/tags.zig");
     _ = @import("export/finish.zig");
+    _ = @import("export/presets.zig");
     _ = @import("natural.zig");
     _ = @import("browser/thumbnail.zig");
     _ = @import("browser/listing.zig");

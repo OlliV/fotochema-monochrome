@@ -12,6 +12,7 @@ const Document = @import("document.zig").Document;
 const Edit = @import("document.zig").Edit;
 const Rendered = @import("document.zig").Rendered;
 const exporter = @import("export/export.zig");
+const ExportPresets = @import("export/presets.zig").ExportPresets;
 const lcp = @import("lens/lcp.zig");
 const correction = @import("lens/correction.zig");
 const library = @import("lens/library.zig");
@@ -238,6 +239,7 @@ pub const App = struct {
     /// The dialog for choosing settings, while that is open.
     form: ?clipboard.Form = null,
     presets: Presets,
+    export_presets: ExportPresets,
     copied: ?*clipboard.Clip = null,
     /// What the dialog starts with: the last choice.
     copy_parts: settings.Set = settings.usual,
@@ -274,7 +276,7 @@ pub const App = struct {
     keep_axis: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .start = .init(gpa, io), .recent = .{ .gpa = gpa } };
+        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .export_presets = .init(gpa, io), .start = .init(gpa, io), .recent = .{ .gpa = gpa } };
     }
 
     /// Once it is where it stays.
@@ -286,6 +288,9 @@ pub const App = struct {
     pub fn setPresetFolder(a: *App, folder: []const u8) void {
         a.presets.folder = folder;
         a.presets.load();
+        a.export_presets.folder = folder;
+        a.export_presets.load();
+        a.export_presets.show();
         a.changeDefault(a.presets.loadDefault());
     }
 
@@ -665,6 +670,29 @@ pub const App = struct {
         a.exporting = null;
         a.gpa.free(e.path);
         a.gpa.destroy(e);
+    }
+
+    /// Save a way of exporting, or delete it. Returns what is wrong, if anything.
+    pub fn changeExportPreset(a: *App, name: []const u8, options: ?exporter.Options) ?[*:0]const u8 {
+        const p = &a.export_presets;
+        defer p.show();
+        const o = options orelse {
+            const file = p.fileOf(name) orelse return null;
+            const gone = if (a.trash_folder.len > 0) blk: {
+                var to: [4096]u8 = undefined;
+                const path = std.fmt.bufPrint(&to, "{s}/{s}", .{ a.trash_folder, std.fs.path.basename(file) }) catch break :blk false;
+                const cwd = std.Io.Dir.cwd();
+                cwd.rename(file, cwd, path, a.io) catch break :blk false;
+                break :blk true;
+            } else c.fc_trash(file.ptr);
+            p.load();
+            return if (gone) null else "The preset could not be moved to the Trash.";
+        };
+        p.add(std.mem.trim(u8, name, " "), o) catch |e| return switch (e) {
+            error.NameTaken => "Choose another name. This one belongs to a preset that can’t be changed.",
+            else => "The preset could not be saved.",
+        };
+        return null;
     }
 
     fn showExport(a: *App) void {
@@ -1366,6 +1394,7 @@ pub const App = struct {
         if (a.next_path) |p| a.gpa.free(p);
         a.raster.deinit();
         a.layers.deinit();
+        a.export_presets.deinit();
         a.stroke.deinit(a.gpa);
         if (a.doc) |d| d.close();
         a.ui.deinit();

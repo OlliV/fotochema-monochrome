@@ -654,16 +654,24 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
 
 // ---- export
 
+// Copied from the app.
+static NSMutableArray<NSString *> *presetNames;
+static NSMutableData *presetOptions;
+static NSMutableIndexSet *presetsFixed;
+
 // The options under the save panel. Remembers the last choice.
 @interface ExportOptions : NSObject
 @property(nonatomic) NSSavePanel *panel;
-@property(nonatomic) NSPopUpButton *format, *resize, *sharpen, *strength;
+@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength;
 @property(nonatomic) NSButton *lossless, *enlarge;
 @property(nonatomic) NSSlider *quality;
 @property(nonatomic) NSTextField *qualityLabel, *size, *unit;
 @property(nonatomic) NSArray<NSButton *> *include; // in the order of the FC_INCLUDE_ bits
+@property(nonatomic) NSString *chosen;             // preset, nil once something was changed
 @property(nonatomic) NSInteger unitShown;
 @end
+
+static __weak ExportOptions *openOptions;
 
 @implementation ExportOptions
 - (NSPopUpButton *)popup:(NSArray<NSString *> *)titles {
@@ -679,6 +687,9 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
     NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
     [saved registerDefaults:@{@"exportFormat" : @(FC_FORMAT_TIFF), @"exportQuality" : @90, @"exportLossless" : @NO, @"exportInclude" : @7,
                               @"exportSize" : @2048, @"exportStrength" : @1}];
+    _preset = [NSPopUpButton new];
+    _preset.target = self;
+    _preset.action = @selector(choosePreset:);
     _format = [self popup:@[ @"TIFF, 16-bit", @"JPEG XL, 16-bit", @"JPEG" ]]; // in FC_FORMAT order
     _lossless = [NSButton checkboxWithTitle:@"Lossless" target:self action:@selector(changed:)];
     _quality = [NSSlider sliderWithValue:90 minValue:30 maxValue:99 target:self action:@selector(changed:)];
@@ -714,6 +725,7 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
         return s;
     };
     NSGridView *grid = [NSGridView gridViewWithViews:@[
+        @[ name(@"Preset:"), _preset ],
         @[ name(@"Format:"), row(@[ _format, _lossless ]) ],
         @[ name(@"Quality:"), row(@[ _quality, _qualityLabel ]) ],
         @[ name(@"Size:"), row(@[ _resize, _size, _unit, _enlarge ]) ],
@@ -747,6 +759,9 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
         .sharpen = (int)[saved integerForKey:@"exportSharpen"],
         .strength = (int)[saved integerForKey:@"exportStrength"],
     }];
+    _chosen = [saved stringForKey:@"exportPreset"];
+    [self listPresets];
+    openOptions = self;
     return self;
 }
 static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX(i, 0), p.numberOfItems - 1)]; }
@@ -780,6 +795,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     };
 }
 - (void)changed:(id)sender {
+    _chosen = nil;
     if (sender == _resize) {
         // Pixels mean nothing as megapixels, so begin with something sensible.
         const NSInteger now = _resize.indexOfSelectedItem;
@@ -788,6 +804,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
         if (now != FC_RESIZE_OFF) _unitShown = now;
     }
     [self update:sender];
+    [self listPresets];
 }
 - (void)update:(id)sender {
     const NSInteger f = _format.indexOfSelectedItem, r = _resize.indexOfSelectedItem;
@@ -804,6 +821,71 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     if ([_panel isKindOfClass:NSOpenPanel.class]) return; // it asks for a folder
     _panel.allowedContentTypes = @[ f == FC_FORMAT_TIFF ? UTTypeTIFF : f == FC_FORMAT_JXL ? jxl : UTTypeJPEG ];
 }
+// ---- presets
+- (void)listPresets {
+    if (_chosen && ![presetNames containsObject:_chosen]) _chosen = nil;
+    NSMenu *menu = [NSMenu new];
+    if (!_chosen) [menu addItemWithTitle:@"Custom" action:nil keyEquivalent:@""];
+    for (NSUInteger i = 0; i < presetNames.count; i++) {
+        if (i > 0 && [presetsFixed containsIndex:i - 1] && ![presetsFixed containsIndex:i]) [menu addItem:NSMenuItem.separatorItem];
+        NSMenuItem *item = [menu addItemWithTitle:presetNames[i] action:nil keyEquivalent:@""];
+        item.tag = i + 1;
+    }
+    [menu addItem:NSMenuItem.separatorItem];
+    [menu addItemWithTitle:@"Save as Preset…" action:nil keyEquivalent:@""].tag = -1;
+    const NSUInteger at = _chosen ? [presetNames indexOfObject:_chosen] : NSNotFound;
+    if (at != NSNotFound && ![presetsFixed containsIndex:at]) {
+        [menu addItemWithTitle:[NSString stringWithFormat:@"Delete “%@”…", _chosen] action:nil keyEquivalent:@""].tag = -2;
+    }
+    _preset.menu = menu;
+    if (_chosen) [_preset selectItemWithTag:at + 1]; else [_preset selectItemAtIndex:0];
+}
+- (void)choosePreset:(id)sender {
+    const NSInteger tag = _preset.selectedItem.tag;
+    if (tag > 0) {
+        _chosen = presetNames[tag - 1];
+        [self show:((const FcExportOptions *)presetOptions.bytes)[tag - 1]];
+    }
+    [self listPresets]; // the menu shows the preset again, rather than the action
+    if (tag == -1) [self savePreset];
+    if (tag == -2) [self deletePreset];
+}
+- (void)savePreset {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Save these export settings as a preset";
+    alert.informativeText = @"One with the same name is replaced.";
+    [alert addButtonWithTitle:@"Save"];
+    [alert addButtonWithTitle:@"Cancel"];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 230, 24)];
+    field.placeholderString = @"Name";
+    const NSUInteger at = _chosen ? [presetNames indexOfObject:_chosen] : NSNotFound;
+    if (at != NSNotFound && ![presetsFixed containsIndex:at]) field.stringValue = _chosen;
+    alert.accessoryView = field;
+    alert.window.initialFirstResponder = field;
+    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    NSString *name = [field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!name.length) return;
+    FcExportOptions o = self.options;
+    const char *why = fc_app_export_preset(name.UTF8String, &o);
+    if (why) return [self complain:@(why)];
+    for (NSString *n in presetNames) if ([n caseInsensitiveCompare:name] == NSOrderedSame) _chosen = n;
+    [self listPresets];
+}
+- (void)deletePreset {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"Delete the preset “%@”?", _chosen];
+    alert.informativeText = @"It is moved to the Trash.";
+    [alert addButtonWithTitle:@"Delete"].hasDestructiveAction = YES;
+    [alert addButtonWithTitle:@"Cancel"];
+    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    const char *why = fc_app_export_preset(_chosen.UTF8String, NULL);
+    if (why) [self complain:@(why)];
+}
+- (void)complain:(NSString *)why {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = why;
+    [alert runModal];
+}
 - (void)remember {
     const FcExportOptions o = self.options;
     NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
@@ -816,16 +898,35 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     [saved setBool:o.enlarge forKey:@"exportEnlarge"];
     [saved setInteger:o.sharpen forKey:@"exportSharpen"];
     [saved setInteger:o.strength forKey:@"exportStrength"];
+    [saved setObject:_chosen forKey:@"exportPreset"];
 }
 @end
 
-bool fc_headless_export(const char *path) {
+void fc_export_presets(const FcExportPreset *presets, size_t count) {
+    presetNames = [NSMutableArray new];
+    presetOptions = [NSMutableData new];
+    presetsFixed = [NSMutableIndexSet new];
+    for (size_t i = 0; i < count; i++) {
+        [presetNames addObject:@(presets[i].name) ?: @"?"];
+        [presetOptions appendBytes:&presets[i].options length:sizeof presets[i].options];
+        if (presets[i].fixed) [presetsFixed addIndex:i];
+    }
+    [openOptions listPresets];
+}
+
+bool fc_headless_export(const char *path, const char *preset) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
         window.releasedWhenClosed = NO;
         window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         ExportOptions *options = [[ExportOptions alloc] initWithPanel:nil];
+        const NSUInteger at = [presetNames indexOfObject:@(preset)];
+        if (at != NSNotFound) {
+            options.chosen = presetNames[at];
+            [options show:((const FcExportOptions *)presetOptions.bytes)[at]];
+            [options listPresets];
+        }
         NSView *content = options.format.superview;
         while (content.superview) content = content.superview;
         window.contentView = content;
