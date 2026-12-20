@@ -9,8 +9,8 @@ const shaders = @embedFile("platform/shaders.metal");
 
 var app: App = undefined;
 
-export fn fc_app_text(text: ?[*:0]const u8) void {
-    app.finishText(if (text) |t| std.mem.span(t) else null);
+export fn fc_app_text(text: ?[*:0]const u8, entered: bool) void {
+    app.finishText(if (text) |t| std.mem.span(t) else null, entered);
 }
 export fn fc_app_event(e: *const c.FcEvent) void {
     app.event(e.*);
@@ -55,6 +55,7 @@ export fn fc_app_quit() void {
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     app = .init(init.gpa, init.io);
+    app.begin();
     defer app.deinit();
     if (args.len > 2 and std.mem.eql(u8, args[1], "--script")) return script(init.io, args[2..]);
     c.fc_keep_settings();
@@ -63,7 +64,10 @@ pub fn main(init: std.process.Init) !void {
     app.panels = .parse(std.mem.sliceTo(&layout, 0));
     var copy: [512]u8 = @splat(0);
     c.fc_get_setting("copy", &copy, copy.len);
-    app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0));
+    app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0), settings.usual);
+    var presets: [4096]u8 = @splat(0);
+    c.fc_preset_folder(&presets, presets.len);
+    app.setPresetFolder(std.mem.sliceTo(&presets, 0));
     var cache: [4096]u8 = @splat(0);
     c.fc_cache_folder(&cache, cache.len);
     app.browser.cache = std.mem.sliceTo(&cache, 0);
@@ -99,7 +103,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "trash") and !std.mem.eql(u8, verb, "exportall")) {
+        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.eql(u8, verb, "exportall")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -121,6 +125,11 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             if (std.mem.eql(u8, arg, "auto")) app.menu(c.FC_CMD_LENS_AUTO, "") else app.menu(c.FC_CMD_LENS_PROFILE, arg);
         } else if (std.mem.eql(u8, verb, "cache")) { // cache:folder for thumbnails
             app.browser.cache = arg;
+        } else if (std.mem.eql(u8, verb, "presets")) { // presets:folder to keep presets in
+            app.setPresetFolder(arg);
+        } else if (std.mem.eql(u8, verb, "menu")) { // menu:command,value as if chosen from a popup menu
+            const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
+            app.menu(try std.fmt.parseInt(c_int, arg[0..comma], 10), arg[@min(comma + 1, arg.len)..]);
         } else if (std.mem.eql(u8, verb, "trash")) { // trash:folder to move deleted files to
             app.trash_folder = arg;
         } else if (std.mem.eql(u8, verb, "exportall")) { // exportall:folder, as JPEG
@@ -163,7 +172,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "cmd")) {
             app.command(@intFromFloat(n[0]));
         } else if (std.mem.eql(u8, verb, "text")) { // text:what was typed into the open text field
-            app.finishText(arg);
+            app.finishText(arg, true);
         } else if (std.mem.eql(u8, verb, "key")) {
             const k: u32 = if (std.mem.eql(u8, arg, "up")) c.FC_KEY_UP else if (std.mem.eql(u8, arg, "down")) c.FC_KEY_DOWN else if (std.mem.eql(u8, arg, "left")) c.FC_KEY_LEFT else if (std.mem.eql(u8, arg, "right")) c.FC_KEY_RIGHT else if (std.mem.eql(u8, arg, "enter")) c.FC_KEY_ENTER else if (std.mem.eql(u8, arg, "escape")) c.FC_KEY_ESCAPE else arg[0];
             send(.{ .type = c.FC_EVENT_KEY, .key = k, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
@@ -206,6 +215,7 @@ test {
     _ = @import("panels.zig");
     _ = @import("bypass.zig");
     _ = @import("settings.zig");
+    _ = @import("presets.zig");
     _ = @import("natural.zig");
     _ = @import("browser/thumbnail.zig");
     _ = @import("browser/listing.zig");

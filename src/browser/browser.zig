@@ -6,7 +6,7 @@ const c = @import("c");
 const geo = @import("../geometry.zig");
 const ui_mod = @import("../ui.zig");
 const thumbnail = @import("thumbnail.zig");
-const Defaults = @import("../lens/default.zig").Defaults;
+const Start = @import("../start.zig").Start;
 const Listing = @import("listing.zig").Listing;
 const Item = @import("listing.zig").Item;
 const Document = @import("../document.zig").Document;
@@ -126,6 +126,7 @@ const Job = struct {
     thumb: *Thumb,
     /// Draw it with the editor's renderer, which takes much longer.
     real: bool,
+    generation: usize,
     /// It was in the cache, which only holds real ones.
     cached: bool = false,
     result: @FieldType(Tile, "state") = .failed,
@@ -155,8 +156,10 @@ pub const Browser = struct {
     anchor: usize = 0,
     /// Path of the open document. Its thumbnail is drawn live.
     live: []u8 = &.{},
-    /// Corrections for pictures without saved edits.
-    lenses: ?*Defaults = null,
+    /// The look of pictures without saved edits.
+    first: ?*Start = null,
+    /// Counts changes to that, to tell which thumbnails are out of date.
+    generation: usize = 0,
     reveal: []u8 = &.{},
     side: Area = .{},
     grid: Area = .{},
@@ -457,7 +460,7 @@ pub const Browser = struct {
         const j = b.gpa.create(Job) catch return;
         var buf: [4096]u8 = undefined;
         const path = b.pathOf(i, &buf) orelse return b.gpa.destroy(j);
-        j.* = .{ .thread = undefined, .browser = b, .path = undefined, .stamp = b.listing.?.items[i].stamp, .thumb = undefined, .real = real };
+        j.* = .{ .thread = undefined, .browser = b, .path = undefined, .stamp = b.listing.?.items[i].stamp, .thumb = undefined, .real = real, .generation = b.generation };
         j.thumb = b.gpa.create(Thumb) catch return b.gpa.destroy(j);
         j.path = b.gpa.dupeSentinel(u8, path, 0) catch {
             b.gpa.destroy(j.thumb);
@@ -478,12 +481,24 @@ pub const Browser = struct {
         c.fc_wake();
     }
 
-    /// Without saved edits the rendering depends on the lens profiles instead.
+    /// Pictures without saved edits look different from now on.
+    pub fn startChanged(b: *Browser) void {
+        b.generation += 1;
+        const l = b.listing orelse return;
+        for (b.tiles, l.items) |*t, item| if (!item.folder and item.stamp.edits == 0 and !b.isLive(l, item.name)) {
+            b.release(t);
+            if (t.thumb) |thumb| b.gpa.destroy(thumb);
+            t.* = .{ .picked = t.picked };
+        };
+    }
+
+    /// Without saved edits the rendering depends on the lens profiles and the
+    /// default preset instead.
     /// Slow while those are being indexed.
     pub fn cacheStamp(b: *const Browser, stamp: thumbnail.Stamp) thumbnail.Stamp {
         var s = stamp;
-        if (s.edits == 0) if (b.lenses) |l| {
-            s.edits = l.currentVersion();
+        if (s.edits == 0) if (b.first) |f| {
+            s.edits = f.stamp();
         };
         return s;
     }
@@ -500,17 +515,19 @@ pub const Browser = struct {
         var size: u64 = 0;
         if (!c.fc_file_info(j.path.ptr, &modified, &size, &offline)) return .failed;
         if (offline) return .offline;
-        thumbnail.fromPreview(b.gpa, b.io, j.path, j.thumb) catch return .failed;
+        thumbnail.fromPreview(b.gpa, b.io, j.path, b.first, j.thumb) catch return .failed;
         return .ready;
     }
 
     fn render(j: *Job) @FieldType(Tile, "state") {
         const b = j.browser;
         var err: [256]u8 = undefined;
-        const d = Document.open(b.gpa, b.io, j.path, b.lenses, &err) catch return .failed;
+        // Before opening it, as the default preset may change meanwhile.
+        const stamp = b.cacheStamp(j.stamp);
+        const d = Document.open(b.gpa, b.io, j.path, b.first, &err) catch return .failed;
         defer d.close();
         thumbnail.fromEdit(b.gpa, j.thumb, &d.proxy, &d.edit, null) catch return .failed;
-        thumbnail.store(b.gpa, b.io, b.cache, j.path, b.cacheStamp(j.stamp), j.thumb) catch {}; // only a cache
+        thumbnail.store(b.gpa, b.io, b.cache, j.path, stamp, j.thumb) catch {}; // only a cache
         return .ready;
     }
 
@@ -522,8 +539,9 @@ pub const Browser = struct {
         }
         if (b.tileAt(j.path)) |i| {
             const tile = &b.tiles[i];
+            const valid = j.stamp.edits != 0 or j.generation == b.generation;
             // The listing may have been read again, or the file opened, since.
-            if (!tile.real and std.meta.eql(j.stamp, b.listing.?.items[i].stamp)) {
+            if (valid and !tile.real and std.meta.eql(j.stamp, b.listing.?.items[i].stamp)) {
                 if (j.result == .ready) {
                     if (tile.thumb) |old| b.gpa.destroy(old);
                     b.release(tile);
@@ -821,6 +839,14 @@ pub const Browser = struct {
         if (now and opening) {
             u.box(frame, .{ 0, 0, 0, 0.55 }, 4);
             u.label(frame, "Opening…", .body, theme.text, .center);
+        }
+        if (item.versions > 1) {
+            var number: [16]u8 = undefined;
+            const text = std.fmt.bufPrint(&number, "v{d}", .{item.version}) catch "";
+            const w = u.textWidth(.body, text) + 10;
+            const chip = rect(frame.x1 - w - 4, frame.y1 - 20, w, 16);
+            u.box(chip, .{ 0, 0, 0, 0.65 }, 4);
+            u.label(chip, text, .body, theme.text, .center);
         }
         if (now) u.border(if (marked) r else frame, theme.accent, 4, if (in_grid) 2 else 1.5);
         var buf: [1100]u8 = undefined;

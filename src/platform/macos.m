@@ -394,7 +394,7 @@ static TextField *textField;
 - (void)controlTextDidEndEditing:(NSNotification *)n {
     if (textField != self) return;
     textField = nil;
-    fc_app_text(self.cancelled ? NULL : self.stringValue.UTF8String);
+    fc_app_text(self.cancelled ? NULL : self.stringValue.UTF8String, [n.userInfo[@"NSTextMovement"] integerValue] == NSTextMovementReturn);
     view.dirty = YES;
     // Not while the window is still busy changing what has the keyboard.
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -544,6 +544,11 @@ void fc_cache_folder(char *out, size_t size) {
     NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
     NSString *app = NSBundle.mainBundle.bundleIdentifier ?: @"fotochema-monochrome";
     if (![[caches URLByAppendingPathComponent:[app stringByAppendingPathComponent:@"thumbnails"]] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
+}
+
+void fc_preset_folder(char *out, size_t size) {
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    if (![[support URLByAppendingPathComponent:@"Fotochema Monochrome/Presets"] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
 }
 
 // ---- lens profiles
@@ -961,6 +966,12 @@ static void buildMenus(void) {
     addCommand(edit, @"Select All", FC_CMD_SELECT_ALL, @"a", cmd);
 
     NSMenu *image = addMenu(bar, @"Image");
+    addCommand(image, @"New Version", FC_CMD_VERSION_NEW, @"'", cmd);
+    addCommand(image, @"Delete Version…", FC_CMD_VERSION_DELETE, @"", 0);
+    addCommand(image, @"Save Preset…", FC_CMD_PRESET_SAVE, @"n", cmd | shift);
+    addCommand(image, @"Save as Default…", FC_CMD_DEFAULT_SAVE, @"", 0);
+    addCommand(image, @"Reset Default to Factory Settings…", FC_CMD_DEFAULT_RESET, @"", 0);
+    [image addItem:NSMenuItem.separatorItem];
     addCommand(image, @"Invert Negative", FC_CMD_INVERT, @"i", cmd);
     addCommand(image, @"Auto Levels", FC_CMD_AUTO, @"u", cmd);
     addCommand(image, @"Reset Grade", FC_CMD_RESET_GRADE, @"r", cmd | shift);

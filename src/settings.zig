@@ -105,6 +105,14 @@ pub const usual: Set = blk: {
     break :blk set;
 };
 
+/// What a preset is made of unless the user says otherwise. The lens profile
+/// is found by itself.
+pub const look = usual.differenceWith(.initOne(.lens_profile));
+
+/// What belongs to the piece of film rather than to how it is graded. A fresh
+/// start on the same picture keeps it.
+pub const film: Set = .initMany(&.{ .levels, .orientation, .straighten, .crop, .heal });
+
 comptime {
     @setEvalBranchQuota(100_000);
     claim(Edit, "");
@@ -144,6 +152,11 @@ fn at(base: anytype, comptime path: []const u8) *const Field(@TypeOf(base.*), pa
 
 fn assign(e: *Edit, from: *const Edit, comptime p: Part) void {
     inline for (comptime p.info().fields) |path| @constCast(at(e, path)).* = at(from, path).*;
+}
+
+/// Take parts from another edit of the same picture.
+pub fn keep(e: *Edit, from: *const Edit, parts: Set) void {
+    inline for (comptime std.enums.values(Part)) |p| if (parts.contains(p)) assign(e, from, p);
 }
 
 fn sameField(a: anytype, b: @TypeOf(a)) bool {
@@ -255,9 +268,9 @@ pub fn format(set: Set, buf: []u8) [:0]const u8 {
     return buf[0..w.end :0];
 }
 
-/// Parts the text does not mention, such as later additions, are as usual.
-pub fn parse(text: []const u8) Set {
-    var set = usual;
+/// Parts the text does not mention, such as later additions, are as in `rest`.
+pub fn parse(text: []const u8, rest: Set) Set {
+    var set = rest;
     var it = std.mem.tokenizeScalar(u8, text, ',');
     while (it.next()) |word| {
         const off = word[0] == '-';
@@ -341,8 +354,8 @@ test "repairs and masks fit a scan of another size" {
 test "the choice of parts survives being saved, and odd text is tolerated" {
     var buf: [512]u8 = undefined;
     const set: Set = .initMany(&.{ .crop, .exposure });
-    try std.testing.expectEqual(set, parse(format(set, &buf)));
-    try std.testing.expectEqual(Set.full, parse(format(.full, &buf)));
-    try std.testing.expectEqual(usual, parse("-,future,,"));
-    try std.testing.expect(parse("crop").contains(.crop) and !parse("-exposure").contains(.exposure));
+    try std.testing.expectEqual(set, parse(format(set, &buf), usual));
+    try std.testing.expectEqual(Set.full, parse(format(.full, &buf), .empty));
+    try std.testing.expectEqual(usual, parse("-,future,,", usual));
+    try std.testing.expect(parse("crop", .empty).contains(.crop) and !parse("-exposure", usual).contains(.exposure));
 }

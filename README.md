@@ -41,6 +41,10 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Copy and paste.** *Copy…* lists every tool and its parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. `Cmd Z` in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
 
+**Presets.** The *Presets* menu, above the tools and in the grid's toolbar, saves chosen parts of the current edit under a name and applies them to the open picture or to everything selected in the grid. Applying copies the settings, so later edits don't touch the preset, and changing or deleting a preset doesn't touch pictures. *Save as Default…* sets what every picture without saved edits starts with; nothing is written next to those until you edit them. *Reset Default to Factory Settings…* removes it again. Applying *Default* gives a picture that look back, but keeps its film base and range, frame and repairs. Presets are files in `~/Library/Application Support/Fotochema Monochrome/Presets`.
+
+**Versions.** A picture can have several numbered versions, each a complete edit of its own with its own undo history. The *Version* menu switches between them, and starts a new one from the version in use or from a preset. One started from a preset begins with the default look and keeps the film base and range, frame and repairs. In the grid, `Cmd '` starts a new version of every selected picture, to which a preset can then be applied. The grid, pasting and exports use the version chosen last; thumbnails and exported files say which one if there are several. The rating belongs to the picture. All versions are in the sidecar. Versions of the app from before this feature can't read a sidecar with several.
+
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
@@ -59,7 +63,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
 | `src/settings.zig` | The tools and their parts: which settings belong together |
-| `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and pasting onto several pictures |
+| `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and changing several pictures at once |
+| `src/presets.zig`, `src/start.zig` | Saved presets, and what pictures without edits start with |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
@@ -90,6 +95,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `Cmd Shift O` | Choose a folder to browse |
 | `Cmd F` | Only the picture, in full screen (`Esc` to return) |
 | `Cmd C`, `Cmd V` | Copy settings, paste them |
+| `Cmd '` | New version from the one in use, for all selected in the grid |
+| `Cmd Shift N` | Save a preset |
 | `Cmd E` | Export |
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
@@ -108,7 +115,7 @@ Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
+Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
 
 ## Licence
 

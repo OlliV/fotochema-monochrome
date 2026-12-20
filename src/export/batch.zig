@@ -2,7 +2,7 @@
 const std = @import("std");
 const c = @import("c");
 const exporter = @import("export.zig");
-const Defaults = @import("../lens/default.zig").Defaults;
+const Start = @import("../start.zig").Start;
 const Document = @import("../document.zig").Document;
 
 pub const Batch = struct {
@@ -13,7 +13,7 @@ pub const Batch = struct {
     paths: [][:0]u8,
     folder: []u8,
     options: exporter.Options,
-    lenses: ?*Defaults,
+    first: ?*Start,
 
     /// The one being worked on.
     at: std.atomic.Value(usize) = .init(0),
@@ -24,12 +24,12 @@ pub const Batch = struct {
     failed: usize = 0,
     first_failed: usize = 0,
 
-    pub fn start(gpa: std.mem.Allocator, io: std.Io, paths: [][:0]u8, folder: []const u8, options: exporter.Options, lenses: ?*Defaults) !*Batch {
+    pub fn start(gpa: std.mem.Allocator, io: std.Io, paths: [][:0]u8, folder: []const u8, options: exporter.Options, first: ?*Start) !*Batch {
         const b = try gpa.create(Batch);
         errdefer gpa.destroy(b);
         const copy = try gpa.dupe(u8, folder);
         errdefer gpa.free(copy);
-        b.* = .{ .gpa = gpa, .io = io, .thread = undefined, .paths = paths, .folder = copy, .options = options, .lenses = lenses };
+        b.* = .{ .gpa = gpa, .io = io, .thread = undefined, .paths = paths, .folder = copy, .options = options, .first = first };
         b.thread = try std.Thread.spawn(.{}, run, .{b});
         return b;
     }
@@ -60,15 +60,24 @@ pub const Batch = struct {
 
     fn one(b: *Batch, path: []const u8) !void {
         var err: [256]u8 = undefined;
-        const d = try Document.open(b.gpa, b.io, path, b.lenses, &err);
+        const d = try Document.open(b.gpa, b.io, path, b.first, &err);
         defer d.close();
         // Better to stop here than to export a picture without its edits.
         if (d.foreign_sidecar) return error.UnreadableSidecar;
         var buf: [4096]u8 = undefined;
-        const to = try freeName(&buf, b.folder, std.fs.path.stem(path), b.options.format.extension());
+        var name: [1100]u8 = undefined;
+        const to = try freeName(&buf, b.folder, try exportName(&name, d), b.options.format.extension());
         _ = try exporter.run(b.gpa, b.io, &d.source, d.edit, to, b.options);
     }
 };
+
+/// What to call an exported picture, without the extension. Says which version
+/// it is if there are several.
+pub fn exportName(buf: []u8, d: *const Document) ![:0]const u8 {
+    const stem = std.fs.path.stem(d.path);
+    if (d.versions.items.len == 1) return std.fmt.bufPrintSentinel(buf, "{s}", .{stem}, 0);
+    return std.fmt.bufPrintSentinel(buf, "{s}-v{d}", .{ stem, d.version().number }, 0);
+}
 
 /// A name in `folder` that isn't taken, numbered if need be.
 pub fn freeName(buf: []u8, folder: []const u8, stem: []const u8, extension: []const u8) ![:0]const u8 {

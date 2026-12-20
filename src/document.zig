@@ -11,6 +11,8 @@ const masks = @import("masks.zig");
 const heal = @import("heal.zig");
 const settings = @import("settings.zig");
 const lens_default = @import("lens/default.zig");
+const Start = @import("start.zig").Start;
+const Name = masks.Name;
 
 /// What the pixels depend on.
 pub const Rendered = struct { source: mono.Settings, optics: lens.Optics, heal: heal.List };
@@ -43,6 +45,29 @@ pub const Edit = struct {
     }
 };
 
+/// A version of an open picture. Each has its own undo history.
+pub const Version = struct {
+    number: u32 = 1,
+    name: Name = .{},
+    /// Out of date for the version being used; that is `Document.edit`.
+    edit: Edit,
+    history: std.ArrayList(Edit) = .empty,
+    position: usize = 0,
+};
+
+/// Something to do to a picture in one go.
+pub const Change = struct {
+    /// What it starts from: the edit as it is, or the picture as if it was
+    /// opened for the first time, but framed and repaired as it is now.
+    base: enum { current, fresh } = .current,
+    /// Then settings of another picture, or of a preset.
+    from: ?*const Edit = null,
+    parts: settings.Set = .empty,
+    /// In a new version, rather than to the one being used.
+    add: bool = false,
+    name: Name = .{},
+};
+
 pub const Document = struct {
     gpa: std.mem.Allocator,
     path: [:0]u8,
@@ -58,23 +83,31 @@ pub const Document = struct {
     changed: heal.Area = .{},
     proxy: mono.Proxy,
     edit: Edit,
-    /// The untouched starting point, with the measured film values.
+    /// The factory settings, with the measured film values.
     initial: Edit,
-    /// What the sidecar holds (or `initial` while there is none).
+    /// `initial` with the user's default preset.
+    start: Edit,
+    start_info: Start.Applied = .{},
+    versions: std.ArrayList(Version) = .empty,
+    /// Which of them is being used.
+    current: usize = 0,
+    /// What the sidecar holds for it (or `start` while there is none).
     saved: Edit,
+    /// Versions came, went or were switched since saving.
+    versions_changed: bool = false,
+    /// The sidecar holds edits.
+    has_edits: bool = false,
     /// 0 to 5 stars. Kept in the sidecar, but no part of the edit or its undo.
     rating: u8 = 0,
     /// A sidecar exists that could not be read.
     foreign_sidecar: bool = false,
     /// Holds the brush strokes of every edit in the history.
     arena: std.heap.ArenaAllocator,
-    history: std.ArrayList(Edit) = .empty,
-    position: usize = 0,
 
     /// Decodes and prepares a scan. Slow; runs on a worker thread. On failure
-    /// the reason is written to `err`. Without `lenses` no lens is corrected
-    /// unless the saved edits say so.
-    pub fn open(gpa: std.mem.Allocator, io: std.Io, path: []const u8, lenses: ?*lens_default.Defaults, err: *[256]u8) !*Document {
+    /// the reason is written to `err`. Without `start` no lens is corrected
+    /// and no default preset used unless the saved edits say so.
+    pub fn open(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8) !*Document {
         @memset(err, 0);
         const owned = try gpa.dupeSentinel(u8, path, 0);
         errdefer gpa.free(owned);
@@ -95,7 +128,7 @@ pub const Document = struct {
         const start: Edit = .{
             .source = .{ .wb_r = source.gain_r, .wb_b = source.gain_b },
             .geometry = geometry,
-            .lens = if (lenses) |l| l.settingsFor(&source.info) else .{},
+            .lens = if (first) |f| f.lenses.settingsFor(&source.info) else .{},
         };
         const d = try gpa.create(Document);
         errdefer gpa.destroy(d);
@@ -110,30 +143,55 @@ pub const Document = struct {
             .proxy = proxy,
             .edit = start,
             .initial = start,
+            .start = start,
             .saved = start,
         };
         d.renderSource();
         try d.autoLevels();
         d.initial = d.edit;
+        try d.findStart(first);
+        errdefer d.freeVersions();
+        var has_edits = false;
         switch (try sidecar.load(d.arena.allocator(), io, path, geometry.src_w, geometry.src_h)) {
             .none => {},
             .saved => |loaded| {
                 d.rating = loaded.rating;
-                var e = loaded.edit orelse d.edit;
-                e.lens.coefficients = e.lens.coefficients.sane();
-                d.edit = e;
-                d.renderSource();
+                has_edits = loaded.versions.len > 0;
+                try d.restore(loaded);
             },
             .unreadable => d.foreign_sidecar = true,
         }
-        d.saved = d.edit;
-        try d.history.append(gpa, d.edit);
+        if (d.versions.items.len == 0) try d.restore(.{});
+        d.markSaved(has_edits);
+        d.renderSource();
         return d;
+    }
+
+    /// Work out what the picture looks like without edits.
+    fn findStart(d: *Document, first: ?*Start) !void {
+        d.start = d.initial;
+        if (first) |f| d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source.info);
+    }
+
+    /// The default preset may have changed. Returns whether the picture did.
+    pub fn restart(d: *Document, first: *Start) bool {
+        if (d.start_info.version == first.version) return false;
+        d.findStart(first) catch return false;
+        if (d.has_edits or d.foreign_sidecar or d.needsSaving()) return false;
+        const rating = d.rating;
+        d.forgetEdits();
+        d.rating = rating;
+        return true;
+    }
+
+    fn freeVersions(d: *Document) void {
+        for (d.versions.items) |*v| v.history.deinit(d.gpa);
+        d.versions.deinit(d.gpa);
     }
 
     pub fn close(d: *Document) void {
         const gpa = d.gpa;
-        d.history.deinit(gpa);
+        d.freeVersions();
         d.dropPatches(0);
         d.patches.deinit(gpa);
         d.arena.deinit();
@@ -275,59 +333,163 @@ pub const Document = struct {
         m.strokes = all;
     }
 
-    /// Take over some settings of another picture.
-    pub fn paste(d: *Document, io: std.Io, from: *const Edit, parts: settings.Set) !void {
-        var e = d.edit;
-        try settings.transfer(d.arena.allocator(), &e, from, parts);
-        // The profile is the same, but not necessarily the aperture.
-        if (parts.contains(.lens_profile)) lens_default.refit(d.gpa, io, &e.lens, &d.source.info);
-        d.edit = e;
+    // ---- versions
+
+    pub fn version(d: *const Document) *Version {
+        return &d.versions.items[d.current];
     }
 
+    /// Do something to the version being used, or in a new one.
+    pub fn apply(d: *Document, io: std.Io, change: Change) !void {
+        var e = d.edit;
+        if (change.base == .fresh) {
+            e = d.start;
+            settings.keep(&e, &d.edit, settings.film.differenceWith(d.start_info.parts));
+        }
+        if (change.from) |from| {
+            try settings.transfer(d.arena.allocator(), &e, from, change.parts);
+            // The profile is the same, but not necessarily the aperture.
+            if (change.parts.contains(.lens_profile)) lens_default.refit(d.gpa, io, &e.lens, &d.source.info);
+        }
+        if (change.add) {
+            var number: u32 = 0;
+            for (d.versions.items) |v| number = @max(number, v.number);
+            try d.versions.ensureUnusedCapacity(d.gpa, 1);
+            var new: Version = .{ .number = number + 1, .name = change.name, .edit = e };
+            try new.history.append(d.gpa, e);
+            d.versions.appendAssumeCapacity(new);
+            d.use(d.versions.items.len - 1);
+        } else d.edit = e;
+    }
+
+    /// Go on with another version.
+    pub fn use(d: *Document, i: usize) void {
+        if (i == d.current) return;
+        d.commit();
+        d.version().edit = d.edit;
+        d.current = i;
+        d.edit = d.version().edit;
+        d.versions_changed = true;
+    }
+
+    /// Remove the version being used, and go on with the one before it.
+    pub fn removeVersion(d: *Document) void {
+        if (d.versions.items.len == 1) return;
+        var old = d.versions.orderedRemove(d.current);
+        old.history.deinit(d.gpa);
+        d.current -|= 1;
+        d.edit = d.version().edit;
+        d.versions_changed = true;
+    }
+
+    /// All versions, for saving. The list is made in `arena`.
+    pub fn snapshot(d: *const Document, arena: std.mem.Allocator) !sidecar.Saved {
+        const list = try arena.alloc(sidecar.Version, d.versions.items.len);
+        for (list, d.versions.items, 0..) |*to, v, i| to.* = .{ .number = v.number, .name = v.name, .edit = if (i == d.current) d.edit else v.edit };
+        return .{ .rating = d.rating, .current = d.version().number, .versions = list };
+    }
+
+    /// Have the versions in `saved`, or an untouched one if it has none.
+    /// Those that are there already can still undo what they could before.
+    pub fn restore(d: *Document, saved: sidecar.Saved) !void {
+        const arena = d.arena.allocator();
+        const wanted: []const sidecar.Version = if (saved.versions.len > 0) saved.versions else &.{.{ .number = saved.current, .edit = d.start }};
+        if (d.versions.items.len > 0) {
+            d.commit();
+            d.version().edit = d.edit;
+        }
+        var list: std.ArrayList(Version) = .empty;
+        errdefer {
+            for (list.items) |*v| v.history.deinit(d.gpa);
+            list.deinit(d.gpa);
+        }
+        var current: usize = 0;
+        for (wanted, 0..) |w, i| {
+            if (w.number == saved.current) current = i;
+            var v: Version = .{ .number = w.number, .name = w.name, .edit = try settings.dupe(arena, w.edit) };
+            v.edit.lens.coefficients = v.edit.lens.coefficients.sane();
+            for (d.versions.items) |old| if (old.number == w.number) {
+                try v.history.appendSlice(d.gpa, old.history.items[0 .. old.position + 1]);
+            };
+            try list.ensureUnusedCapacity(d.gpa, 1);
+            v.history.append(d.gpa, v.edit) catch |e| {
+                v.history.deinit(d.gpa);
+                return e;
+            };
+            v.position = v.history.items.len - 1;
+            list.appendAssumeCapacity(v);
+        }
+        d.freeVersions();
+        d.versions = list;
+        d.current = current;
+        d.edit = d.version().edit;
+        d.versions_changed = true;
+    }
+
+    // ---- saving
+
     pub fn needsSaving(d: *const Document) bool {
-        return !std.meta.eql(d.edit, d.saved);
+        return d.versions_changed or !std.meta.eql(d.edit, d.saved);
+    }
+
+    /// `has_edits`: whether there is a sidecar with edits now.
+    pub fn markSaved(d: *Document, has_edits: bool) void {
+        d.saved = d.edit;
+        d.versions_changed = false;
+        d.has_edits = has_edits;
     }
 
     pub fn save(d: *Document, io: std.Io) !void {
         if (!d.needsSaving()) return;
         if (d.foreign_sidecar) try sidecar.setAside(d.gpa, io, d.path);
         d.foreign_sidecar = false;
-        try sidecar.save(d.gpa, io, d.path, .{ .rating = d.rating, .edit = d.edit });
-        d.saved = d.edit;
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        try sidecar.save(d.gpa, io, d.path, try d.snapshot(arena.allocator()));
+        d.markSaved(true);
     }
 
     /// The sidecar was deleted; start over.
     pub fn forgetEdits(d: *Document) void {
-        d.edit = d.initial;
-        d.saved = d.initial;
+        for (d.versions.items[1..]) |*v| v.history.deinit(d.gpa);
+        d.versions.items.len = 1;
+        const v = &d.versions.items[0];
+        v.* = .{ .edit = d.start, .history = v.history };
+        v.history.items.len = 1;
+        v.history.items[0] = d.start;
+        d.current = 0;
+        d.edit = d.start;
         d.rating = 0;
         d.foreign_sidecar = false;
-        d.history.items.len = 1;
-        d.history.items[0] = d.initial;
-        d.position = 0;
+        d.markSaved(false);
     }
+
+    // ---- undo
 
     /// Record the current edit as an undo step, if it changed.
     pub fn commit(d: *Document) void {
-        if (std.meta.eql(d.edit, d.history.items[d.position])) return;
-        d.history.shrinkRetainingCapacity(d.position + 1);
-        d.history.append(d.gpa, d.edit) catch return;
-        d.position += 1;
+        const v = d.version();
+        if (std.meta.eql(d.edit, v.history.items[v.position])) return;
+        v.history.shrinkRetainingCapacity(v.position + 1);
+        v.history.append(d.gpa, d.edit) catch return;
+        v.position += 1;
     }
     pub fn canUndo(d: *const Document) bool {
-        return d.position > 0;
+        return d.version().position > 0;
     }
     pub fn canRedo(d: *const Document) bool {
-        return d.position + 1 < d.history.items.len;
+        return d.version().position + 1 < d.version().history.items.len;
     }
     pub fn undo(d: *Document) void {
         if (!d.canUndo()) return;
-        d.position -= 1;
-        d.edit = d.history.items[d.position];
+        const v = d.version();
+        v.position -= 1;
+        d.edit = v.history.items[v.position];
     }
     pub fn redo(d: *Document) void {
         if (!d.canRedo()) return;
-        d.position += 1;
-        d.edit = d.history.items[d.position];
+        const v = d.version();
+        v.position += 1;
+        d.edit = v.history.items[v.position];
     }
 };

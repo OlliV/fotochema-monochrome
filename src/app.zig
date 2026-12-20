@@ -23,9 +23,13 @@ const Section = settings.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
 const sidecar = @import("sidecar.zig");
-const Batch = @import("export/batch.zig").Batch;
+const batch = @import("export/batch.zig");
+const Batch = batch.Batch;
 const clipboard = @import("clipboard.zig");
 const Paste = @import("paste.zig").Paste;
+const Change = @import("document.zig").Change;
+const Presets = @import("presets.zig").Presets;
+const Start = @import("start.zig").Start;
 
 const Ui = ui_mod.Ui;
 const theme = ui_mod.theme;
@@ -47,7 +51,12 @@ const long_press = 300;
 pub const Page = enum { grid, loupe, edit };
 
 /// What is waiting for an answer.
-const Pending = struct { paths: [][:0]u8 = &.{}, whole: bool = false };
+const Pending = struct {
+    paths: [][:0]u8 = &.{},
+    whole: bool = false,
+    /// Instead of files: something by its name, or a version by its number.
+    other: union(enum) { none, preset: masks.Name, default, version: u32 } = .none,
+};
 
 const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, heal };
 
@@ -189,8 +198,9 @@ pub const App = struct {
     browser: browser.Browser,
     page: Page = .edit,
     batch: ?*Batch = null,
-    /// The settings being chosen in the copy dialog, while that is open.
-    copying: ?*clipboard.Clip = null,
+    /// The dialog for choosing settings, while that is open.
+    form: ?clipboard.Form = null,
+    presets: Presets,
     copied: ?*clipboard.Clip = null,
     /// What the dialog starts with: the last choice.
     copy_parts: settings.Set = settings.usual,
@@ -213,13 +223,25 @@ pub const App = struct {
     lens_profile: ?OpenProfile = null,
     lens_folder: []u8 = &.{},
     /// What pictures without saved edits start with.
-    lens_defaults: lens_default.Defaults,
+    start: Start,
     scanner: ?std.Thread = null,
     scanned: std.atomic.Value(bool) = .init(false),
     scan_result: ?*library.Library = null,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .lens_defaults = .{ .gpa = gpa, .io = io } };
+        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .start = .init(gpa, io) };
+    }
+
+    /// Once it is where it stays.
+    pub fn begin(a: *App) void {
+        a.browser.first = &a.start;
+    }
+
+    /// Read the presets in `folder`.
+    pub fn setPresetFolder(a: *App, folder: []const u8) void {
+        a.presets.folder = folder;
+        a.presets.load();
+        a.changeDefault(a.presets.loadDefault());
     }
 
     // ---- loading ---------------------------------------------------------
@@ -249,7 +271,7 @@ pub const App = struct {
     }
 
     fn load(a: *App) void {
-        a.load_result = Document.open(a.gpa, a.io, a.load_path.?, a.browser.lenses, &a.message) catch |e| blk: {
+        a.load_result = Document.open(a.gpa, a.io, a.load_path.?, &a.start, &a.message) catch |e| blk: {
             if (a.message[0] == 0) _ = std.fmt.bufPrint(&a.message, "{s}\x00", .{@errorName(e)}) catch {};
             break :blk null;
         };
@@ -278,6 +300,7 @@ pub const App = struct {
             a.storeThumb();
             if (a.doc) |old| old.close();
             a.doc = doc;
+            _ = doc.restart(&a.start); // if the default changed meanwhile
             a.showAll();
             a.forgetMasks();
             a.raster = .init(a.gpa, doc.source.info.width, doc.source.info.height, masks.Raster.detail);
@@ -333,15 +356,14 @@ pub const App = struct {
         }
         if (a.scanner != null) return;
         a.scanned.store(false, .release);
-        a.browser.lenses = &a.lens_defaults;
-        a.lens_defaults.begin();
-        a.scanner = std.Thread.spawn(.{}, scan, .{a}) catch return a.lens_defaults.finish(null);
+        a.start.lenses.begin();
+        a.scanner = std.Thread.spawn(.{}, scan, .{a}) catch return a.start.lenses.finish(null);
     }
 
     fn scan(a: *App) void {
         const home = if (std.c.getenv("HOME")) |h| std.mem.span(h) else "";
         a.scan_result = library.Library.scan(a.gpa, a.io, home, a.lens_folder) catch null;
-        a.lens_defaults.finish(a.scan_result);
+        a.start.lenses.finish(a.scan_result);
         a.scanned.store(true, .release);
         c.fc_wake();
     }
@@ -405,6 +427,7 @@ pub const App = struct {
 
     /// A choice from a popup menu.
     pub fn menu(a: *App, cmd: c_int, value: []const u8) void {
+        if (a.form != null) return;
         a.notice[0] = 0;
         switch (cmd) {
             c.FC_CMD_LENS_AUTO => if (a.lens_match) |m| a.useProfile(m.path),
@@ -414,6 +437,12 @@ pub const App = struct {
             c.FC_CMD_FOLDER => if (value.len > 0) a.browser.go(value, "") else a.chooseFolder(),
             c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
             c.FC_CMD_LENS_RELOAD => a.setLensFolder(a.lens_folder),
+            c.FC_CMD_PRESET_APPLY => a.applyPreset(value, false),
+            c.FC_CMD_PRESET_VERSION => a.applyPreset(value, true),
+            c.FC_CMD_PRESET_SAVE => a.showForm(.preset, value),
+            c.FC_CMD_PRESET_DELETE => a.askPreset(value),
+            c.FC_CMD_DEFAULT_SAVE, c.FC_CMD_DEFAULT_RESET, c.FC_CMD_VERSION_NEW, c.FC_CMD_VERSION_DELETE => a.command(cmd),
+            c.FC_CMD_VERSION_USE => a.useVersion(std.fmt.parseInt(u32, value, 10) catch return),
             else => {},
         }
         a.commit();
@@ -541,8 +570,9 @@ pub const App = struct {
         if (a.exporting != null) return;
         var dir: [4096]u8 = undefined;
         var name: [1024]u8 = undefined;
+        var stem: [1024]u8 = undefined;
         const dir_z = std.fmt.bufPrintSentinel(&dir, "{s}", .{std.fs.path.dirname(d.path) orelse "."}, 0) catch return;
-        const name_z = std.fmt.bufPrintSentinel(&name, "{s}", .{std.fs.path.stem(d.path)}, 0) catch return;
+        const name_z = std.fmt.bufPrintSentinel(&name, "{s}", .{batch.exportName(&stem, d) catch return}, 0) catch return;
         c.fc_show_export_dialog(dir_z.ptr, name_z.ptr);
     }
 
@@ -666,6 +696,19 @@ pub const App = struct {
         const p = a.pending;
         a.pending = .{};
         defer a.freePaths(p.paths);
+        switch (p.other) {
+            .none => {},
+            .preset => |name| return a.deletePreset(name.slice()),
+            .default => return a.resetDefault(),
+            .version => |number| {
+                const d = a.doc orelse return;
+                if (p.paths.len != 1 or !std.mem.eql(u8, p.paths[0], d.path) or d.version().number != number) return;
+                const frame = d.edit.geometry;
+                d.removeVersion();
+                a.afterReplacing(frame);
+                return a.commit();
+            },
+        }
         const b = &a.browser;
         const next = if (p.whole) b.survivor(p.paths) else null;
         var failed: usize = 0;
@@ -741,7 +784,7 @@ pub const App = struct {
         a.save();
         const paths = a.targets(false) catch return;
         if (paths.len == 0) return a.freePaths(paths);
-        a.batch = Batch.start(a.gpa, a.io, paths, folder, options, a.browser.lenses) catch {
+        a.batch = Batch.start(a.gpa, a.io, paths, folder, options, &a.start) catch {
             a.freePaths(paths);
             return a.notify("Export could not start", .{});
         };
@@ -764,56 +807,249 @@ pub const App = struct {
 
     // ---- copy and paste
 
-    /// Choose what to copy from the open picture, or the current one in the grid.
-    fn showCopy(a: *App) void {
-        if (a.copying != null) return;
+    /// Choose which settings of the open picture, or the current one in the grid,
+    /// to copy or to save. `preset` is the one to replace, if any.
+    fn showForm(a: *App, purpose: @FieldType(clipboard.Form, "purpose"), preset: []const u8) void {
+        if (a.form != null) return;
         if (a.solo) a.setSolo(false);
-        a.copying = a.gather() catch |e| return switch (e) {
-            error.Opening => a.notify("Wait until the picture has been opened", .{}),
-            error.NoEdits => a.notify("{s} has no saved edits to copy", .{a.browser.selected}),
-            error.OutOfMemory => a.notify("Not enough memory to copy", .{}),
+        const old: ?*clipboard.Clip = switch (purpose) {
+            .copy => null,
+            .preset => if (a.presets.find(preset)) |i| a.presets.list.items[i] else null,
+            .default => a.start.preset,
         };
+        const parts = if (old) |o| o.parts else if (purpose == .copy) a.copy_parts else settings.look;
+        const clip = a.gather(parts) catch |e| return switch (e) {
+            error.Opening => a.notify("Wait until the picture has been opened", .{}),
+            error.NoEdits => a.notify("{s} has no saved edits to take settings from", .{a.browser.selected}),
+            error.OutOfMemory => a.notify("Not enough memory", .{}),
+        };
+        a.form = .{ .clip = clip, .purpose = purpose, .name = .of(preset), .taken = preset.len > 0 and old != null, .typing = purpose == .preset and preset.len == 0 };
     }
 
-    fn gather(a: *App) !*clipboard.Clip {
+    fn gather(a: *App, parts: settings.Set) !*clipboard.Clip {
         const b = &a.browser;
         var buf: [4096]u8 = undefined;
         const path: ?[]const u8 = if (!a.inGrid()) null else if (b.current()) |i| b.pathOf(i, &buf) else return error.NoEdits;
         if (path == null and a.loader != null) return error.Opening;
         if (a.doc) |d| if (path == null or std.mem.eql(u8, path.?, d.path)) {
-            return clipboard.Clip.create(a.gpa, &d.edit, std.fs.path.basename(d.path), a.copy_parts, settings.differences(&d.edit, &d.initial));
+            return clipboard.Clip.create(a.gpa, &d.edit, std.fs.path.basename(d.path), parts, settings.differences(&d.edit, &d.initial));
         };
         var arena: std.heap.ArenaAllocator = .init(a.gpa);
         defer arena.deinit();
         const saved = sidecar.peek(arena.allocator(), a.io, path orelse return error.NoEdits) orelse return error.NoEdits;
         // Without opening it there is no telling what was measured.
-        return clipboard.Clip.create(a.gpa, &(saved.edit orelse return error.NoEdits), std.fs.path.basename(path.?), a.copy_parts, null);
+        return clipboard.Clip.create(a.gpa, saved.edit() orelse return error.NoEdits, std.fs.path.basename(path.?), parts, null);
     }
 
-    fn answerCopy(a: *App, answer: clipboard.Answer) void {
-        const clip = a.copying orelse return;
-        if (answer == .copy and clip.parts.count() == 0) return;
-        a.copying = null;
+    fn answerForm(a: *App, answer: clipboard.Answer) void {
+        const form = a.form orelse return;
+        if (answer == .yes and form.unseen) {
+            a.form.?.unseen = false;
+            return;
+        }
+        if (answer == .yes and !form.isReady()) return;
+        a.form = null;
+        const clip = form.clip;
         if (answer == .cancel) return clip.destroy();
-        if (a.copied) |old| old.destroy();
-        a.copied = clip;
-        a.copy_parts = clip.parts;
-        var text: [512]u8 = undefined;
-        c.fc_set_setting("copy", settings.format(clip.parts, &text).ptr);
-        a.notify("Copied from {s} · Cmd V to paste", .{clip.name});
+        switch (form.purpose) {
+            .copy => {
+                if (a.copied) |old| old.destroy();
+                a.copied = clip;
+                a.copy_parts = clip.parts;
+                var text: [512]u8 = undefined;
+                c.fc_set_setting("copy", settings.format(clip.parts, &text).ptr);
+                a.notify("Copied from {s} · Cmd V to paste", .{clip.name});
+            },
+            .preset => {
+                a.savePreset(clip, form.name) catch |e| {
+                    clip.destroy();
+                    return a.notify("The preset could not be saved ({s})", .{@errorName(e)});
+                };
+                a.notify("Saved the preset {s}", .{form.name.slice()});
+            },
+            .default => {
+                a.presets.storeDefault(clip) catch |e| {
+                    clip.destroy();
+                    return a.notify("The default could not be saved ({s})", .{@errorName(e)});
+                };
+                a.changeDefault(clip);
+                a.notify("Pictures without saved edits now start with these settings", .{});
+            },
+        }
     }
 
     fn paste(a: *App) void {
         const clip = a.copied orelse return a.notify("Nothing has been copied yet", .{});
-        if (a.inGrid()) return a.pasteAll(clip);
+        a.change(.{ .from = &clip.edit, .parts = clip.parts }, clip.name, true);
+    }
+
+    /// Do something to the open picture, or to what is selected in the grid.
+    fn change(a: *App, what: Change, name: []const u8, pasted: bool) void {
+        if (a.inGrid()) return a.changeAll(what, name, pasted);
         // The picture on the screen may already be on its way out.
         if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
         const d = a.doc orelse return;
         const frame = d.edit.geometry;
-        d.paste(a.io, &clip.edit, clip.parts) catch return a.notify("Not enough memory to paste", .{});
+        d.apply(a.io, what) catch return a.notify("Not enough memory", .{});
         a.afterReplacing(frame);
-        a.notify("Pasted from {s}", .{clip.name});
+        if (what.add) {
+            a.notify("This is version {d} now", .{d.version().number});
+        } else if (pasted) a.notify("Pasted from {s}", .{name}) else a.notify("Applied {s}", .{name});
         a.commit();
+    }
+
+    // ---- presets and versions
+
+    fn savePreset(a: *App, clip: *clipboard.Clip, name: masks.Name) !void {
+        clip.name = try clip.arena.allocator().dupe(u8, name.slice());
+        try a.presets.add(clip);
+    }
+
+    /// Have the preset of this name applied, or the default one without a name.
+    fn applyPreset(a: *App, name: []const u8, new: bool) void {
+        if (name.len == 0) return a.change(.{ .base = .fresh, .add = new, .name = if (new) .of("Default") else .{} }, "Default", false);
+        const clip = a.presets.list.items[a.presets.find(name) orelse return];
+        a.change(.{ .base = if (new) .fresh else .current, .from = &clip.edit, .parts = clip.parts, .add = new, .name = .of(clip.name) }, clip.name, false);
+    }
+
+    /// Pictures without saved edits look like this from now on, the open one
+    /// included. Null for the factory settings.
+    fn changeDefault(a: *App, clip: ?*clipboard.Clip) void {
+        a.start.setPreset(clip, if (clip) |p| Presets.stamp(p) else 0);
+        a.browser.startChanged();
+        const d = a.doc orelse return;
+        const frame = d.edit.geometry;
+        if (d.restart(&a.start)) a.afterReplacing(frame);
+        a.thumb_stale = true;
+    }
+
+    fn askPreset(a: *App, name: []const u8) void {
+        var title: [200]u8 = undefined;
+        const t = std.fmt.bufPrintSentinel(&title, "Delete the preset {s}?", .{name}, 0) catch return;
+        a.freePaths(a.pending.paths);
+        a.pending = .{ .other = .{ .preset = .of(name) } };
+        c.fc_confirm(t.ptr, "Pictures it was used on keep their edits.", "Delete Preset");
+    }
+
+    fn deletePreset(a: *App, name: []const u8) void {
+        const i = a.presets.find(name) orelse return;
+        if (!a.trash(a.presets.list.items[i].file)) return a.notify("The preset could not be deleted", .{});
+        a.notify("Deleted the preset {s}", .{name});
+        a.presets.drop(i);
+    }
+
+    fn askDefault(a: *App) void {
+        a.freePaths(a.pending.paths);
+        a.pending = .{ .other = .default };
+        c.fc_confirm("Reset the default to factory settings?", "Every picture without saved edits goes back to them. Pictures with saved edits stay as they are.", "Reset Default");
+    }
+
+    fn resetDefault(a: *App) void {
+        const clip = a.start.preset orelse return;
+        if (!a.trash(clip.file)) return a.notify("The default could not be reset", .{});
+        a.changeDefault(null);
+        a.notify("Pictures without saved edits now start with the factory settings", .{});
+    }
+
+    fn useVersion(a: *App, number: u32) void {
+        const d = a.doc orelse return;
+        const frame = d.edit.geometry;
+        for (d.versions.items, 0..) |v, i| if (v.number == number) {
+            d.use(i);
+            return a.afterReplacing(frame);
+        };
+    }
+
+    fn askVersion(a: *App) void {
+        const d = a.doc orelse return;
+        if (d.versions.items.len == 1) return;
+        var title: [64]u8 = undefined;
+        const t = std.fmt.bufPrintSentinel(&title, "Delete version {d}?", .{d.version().number}, 0) catch return;
+        const paths = a.gpa.alloc([:0]u8, 1) catch return;
+        paths[0] = a.gpa.dupeSentinel(u8, d.path, 0) catch return a.gpa.free(paths);
+        a.freePaths(a.pending.paths);
+        a.pending = .{ .paths = paths, .other = .{ .version = d.version().number } };
+        c.fc_confirm(t.ptr, "This can’t be undone. The other versions stay.", "Delete Version");
+    }
+
+    const Menu = struct {
+        arena: std.mem.Allocator,
+        items: std.ArrayList(c.FcMenuItem) = .empty,
+
+        fn add(m: *Menu, title: []const u8, cmd: c_int, value: []const u8, group: ?[*:0]const u8, checked: bool) !void {
+            try m.items.append(m.arena, .{
+                .title = (try m.arena.dupeSentinel(u8, title, 0)).ptr,
+                .value = (try m.arena.dupeSentinel(u8, value, 0)).ptr,
+                .command = cmd,
+                .group = group,
+                .checked = checked,
+            });
+        }
+        fn separator(m: *Menu) !void {
+            try m.items.append(m.arena, std.mem.zeroes(c.FcMenuItem));
+        }
+        /// Every preset, after the default one if `default`.
+        fn presets(m: *Menu, a: *const App, cmd: c_int, group: ?[*:0]const u8, default: bool) !void {
+            if (default) try m.add("Default", cmd, "", group, false);
+            for (a.presets.list.items) |clip| try m.add(clip.name, cmd, clip.name, group, false);
+        }
+        fn show(m: *const Menu, at: Rect) void {
+            c.fc_popup_menu(m.items.items.ptr, m.items.items.len, at.x0, at.y1 + 4);
+        }
+    };
+
+    fn showPresetMenu(a: *App, at: Rect) void {
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        a.buildPresetMenu(arena.allocator(), at) catch a.notify("Not enough memory for the menu", .{});
+    }
+
+    fn buildPresetMenu(a: *App, arena: std.mem.Allocator, at: Rect) !void {
+        var m: Menu = .{ .arena = arena };
+        try m.presets(a, c.FC_CMD_PRESET_APPLY, null, true);
+        try m.separator();
+        try m.add("Save Preset…", c.FC_CMD_PRESET_SAVE, "", null, false);
+        if (a.presets.list.items.len > 0) {
+            try m.presets(a, c.FC_CMD_PRESET_SAVE, "Replace", false);
+            try m.presets(a, c.FC_CMD_PRESET_DELETE, "Delete", false);
+        }
+        try m.separator();
+        try m.add("Save as Default…", c.FC_CMD_DEFAULT_SAVE, "", null, false);
+        if (a.start.preset != null) try m.add("Reset Default to Factory Settings…", c.FC_CMD_DEFAULT_RESET, "", null, false);
+        m.show(at);
+    }
+
+    fn showVersionMenu(a: *App, at: Rect) void {
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        a.buildVersionMenu(arena.allocator(), at) catch a.notify("Not enough memory for the menu", .{});
+    }
+
+    fn buildVersionMenu(a: *App, arena: std.mem.Allocator, at: Rect) !void {
+        const d = a.doc orelse return;
+        var m: Menu = .{ .arena = arena };
+        for (d.versions.items, 0..) |*v, i| {
+            const name = v.name.slice();
+            const title = try std.fmt.allocPrint(arena, "Version {d}{s}{s}", .{ v.number, if (name.len > 0) " · " else "", name });
+            try m.add(title, c.FC_CMD_VERSION_USE, try std.fmt.allocPrint(arena, "{d}", .{v.number}), null, i == d.current);
+        }
+        try m.separator();
+        try m.add("New Version from This One", c.FC_CMD_VERSION_NEW, "", null, false);
+        try m.presets(a, c.FC_CMD_PRESET_VERSION, "New Version from Preset", true);
+        if (d.versions.items.len > 1) {
+            try m.separator();
+            try m.add(try std.fmt.allocPrint(arena, "Delete Version {d}…", .{d.version().number}), c.FC_CMD_VERSION_DELETE, "", null, false);
+        }
+        m.show(at);
+    }
+
+    /// Which version is used, and the presets.
+    fn versionButtons(a: *App, r: Rect) void {
+        const d = a.doc orelse return;
+        const cells = Column.cells(r, 2);
+        var buf: [32]u8 = undefined;
+        if (a.ui.button(cells[0], std.fmt.bufPrint(&buf, "Version {d} ▾", .{d.version().number}) catch "Version ▾", .{})) a.showVersionMenu(cells[0]);
+        if (a.ui.button(cells[1], "Presets ▾", .{})) a.showPresetMenu(cells[1]);
     }
 
     /// The open picture has other settings all at once.
@@ -824,13 +1060,12 @@ pub const App = struct {
         if (!std.meta.eql(before, a.doc.?.edit.geometry)) a.fit = true;
     }
 
-    /// Paste onto what is selected in the grid.
-    fn pasteAll(a: *App, clip: *const clipboard.Clip) void {
+    fn changeAll(a: *App, what: Change, name: []const u8, pasted: bool) void {
         if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
         const paths = a.targets(false) catch return;
         defer a.freePaths(paths);
         if (paths.len == 0) return;
-        a.pasting = Paste.create(a.gpa, a.io, clip, paths, a.browser.lenses) catch return a.notify("Not enough memory to paste", .{});
+        a.pasting = Paste.create(a.gpa, a.io, what, name, pasted, paths, &a.start) catch return a.notify("Not enough memory", .{});
         a.notice[0] = 0;
         a.advancePaste();
     }
@@ -845,10 +1080,12 @@ pub const App = struct {
         if (!finished) return;
         a.pasting = null;
         if (p.failed > 0) {
-            a.notify("Pasted onto {d} of {d}. {d} could not be changed, the first was {s}", .{ p.done.items.len, p.paths.len, p.failed, std.fs.path.basename(p.paths[p.first_failed]) });
+            a.notify("Changed {d} of {d}. {d} could not be changed, the first was {s}", .{ p.done.items.len, p.paths.len, p.failed, std.fs.path.basename(p.paths[p.first_failed]) });
         } else if (p.done.items.len < p.paths.len) {
             a.notify("Stopped after {d} of {d} · Cmd Z to undo", .{ p.done.items.len, p.paths.len });
-        } else a.notify("Pasted onto {d} {s} · Cmd Z to undo", .{ p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures" });
+        } else if (p.change.add) {
+            a.notify("Started a new version of {d} {s} · Cmd Z to undo", .{ p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures" });
+        } else a.notify("{s} {s} to {d} {s} · Cmd Z to undo", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures" });
         if (p.done.items.len == 0) return p.destroy();
         if (a.pasted) |old| old.destroy();
         a.pasted = p;
@@ -863,8 +1100,8 @@ pub const App = struct {
         a.save();
         const kept = p.undo(a.doc);
         if (kept > 0) {
-            a.notify("Undid the paste, except on {d} changed since", .{kept});
-        } else a.notify("Undid the paste", .{});
+            a.notify("Undone, except on {d} changed since", .{kept});
+        } else a.notify("Undone", .{});
         a.browser.refresh();
     }
 
@@ -887,7 +1124,7 @@ pub const App = struct {
         a.stopBatch();
         if (a.pasting) |p| p.destroy();
         if (a.pasted) |p| p.destroy();
-        if (a.copying) |clip| clip.destroy();
+        if (a.form) |f| f.clip.destroy();
         if (a.copied) |clip| clip.destroy();
         a.freePaths(a.pending.paths);
         a.waitForScan();
@@ -900,7 +1137,8 @@ pub const App = struct {
         // Only now is nothing opening pictures, and so using the profiles.
         a.browser.deinit();
         a.forgetProfile();
-        a.lens_defaults.deinit();
+        a.start.deinit();
+        a.presets.deinit();
         if (a.library) |l| l.destroy();
         a.gpa.free(a.lens_folder);
         if (a.next_path) |p| a.gpa.free(p);
@@ -959,9 +1197,9 @@ pub const App = struct {
     }
 
     fn key(a: *App, k: u32, shift: bool) void {
-        if (a.copying != null) return switch (k) {
-            c.FC_KEY_ENTER => a.answerCopy(.copy),
-            c.FC_KEY_ESCAPE => a.answerCopy(.cancel),
+        if (a.form != null) return switch (k) {
+            c.FC_KEY_ENTER => a.answerForm(.yes),
+            c.FC_KEY_ESCAPE => a.answerForm(.cancel),
             else => {},
         };
         switch (k) {
@@ -1097,14 +1335,16 @@ pub const App = struct {
     }
 
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
-        if (a.renaming != null or a.copying != null) return false;
+        if (a.renaming != null or a.form != null) return false;
         switch (cmd) {
             c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
             c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_CONFIRMED => return true,
             c.FC_CMD_SELECT_ALL => return a.inGrid(),
-            c.FC_CMD_COPY => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
+            c.FC_CMD_DEFAULT_RESET => return a.start.preset != null,
+            c.FC_CMD_COPY, c.FC_CMD_PRESET_SAVE, c.FC_CMD_DEFAULT_SAVE => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
+            c.FC_CMD_VERSION_NEW => return if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
@@ -1118,13 +1358,14 @@ pub const App = struct {
         return switch (cmd) {
             c.FC_CMD_UNDO => d.canUndo(),
             c.FC_CMD_REDO => d.canRedo(),
+            c.FC_CMD_VERSION_DELETE => d.versions.items.len > 1,
             c.FC_CMD_EXPORT => a.exporting == null and a.batch == null,
             else => true,
         };
     }
 
     pub fn command(a: *App, cmd: c_int) void {
-        if (a.copying != null) return;
+        if (a.form != null) return;
         switch (cmd) { // what needs no open document
             c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
             c.FC_CMD_FOLDER => return a.chooseFolder(),
@@ -1143,8 +1384,12 @@ pub const App = struct {
             c.FC_CMD_TRASH => return a.askTrash(true),
             c.FC_CMD_TRASH_EDITS => return a.askTrash(false),
             c.FC_CMD_CONFIRMED => return a.confirmed(),
-            c.FC_CMD_COPY => return a.showCopy(),
+            c.FC_CMD_COPY => return a.showForm(.copy, ""),
+            c.FC_CMD_PRESET_SAVE => return a.showForm(.preset, ""),
+            c.FC_CMD_DEFAULT_SAVE => return a.showForm(.default, ""),
+            c.FC_CMD_DEFAULT_RESET => return a.askDefault(),
             c.FC_CMD_PASTE => return a.paste(),
+            c.FC_CMD_VERSION_NEW => return a.change(.{ .add = true }, "", false),
             else => {},
         }
         if (a.inGrid()) return switch (cmd) {
@@ -1184,6 +1429,7 @@ pub const App = struct {
             c.FC_CMD_AUTO => d.autoLevels() catch {},
             c.FC_CMD_RESET_GRADE => d.edit.tone.resetGrade(),
             c.FC_CMD_EXPORT => a.showExport(),
+            c.FC_CMD_VERSION_DELETE => return a.askVersion(),
             else => {},
         }
         a.commit();
@@ -1445,7 +1691,7 @@ pub const App = struct {
         defer if (!a.renaming_shown) c.fc_end_text();
         // The dialog has the mouse to itself.
         const mouse = u.mouse;
-        const choosing = a.copying;
+        const choosing: ?*clipboard.Form = if (a.form) |*f| f else null;
         if (choosing != null) u.mouse = .{ .x = -1, .y = -1 };
         u.begin(if (choosing != null) .{} else in);
         a.releaseEye();
@@ -1469,11 +1715,16 @@ pub const App = struct {
         if (a.browser.shown) if (a.browser.pane(u, .{ .x0 = 0, .y0 = toolbar_h, .x1 = browser.width, .y1 = a.size.y }, !a.inGrid(), a.loader != null)) |from_pane| {
             action = from_pane;
         };
-        if (choosing) |clip| {
+        if (choosing) |form| {
             u.mouse = mouse;
             u.in = in;
             u.cursor = c.FC_CURSOR_ARROW;
-            if (clipboard.dialog(u, a.size, clip)) |answer| a.answerCopy(answer);
+            const answer = clipboard.dialog(u, a.size, form);
+            a.renaming_shown = form.typing;
+            if (answer) |yes| {
+                a.renaming_shown = false;
+                a.answerForm(yes);
+            }
         }
         u.end();
         if (action) |what| switch (what) {
@@ -1594,6 +1845,8 @@ pub const App = struct {
         var buf: [64]u8 = undefined;
         const end = a.size.x - inspector_w;
         a.copyButtons(end - 334, n > 0 and a.pasting == null);
+        const presets = rect(end - 424, 8, 84, 24);
+        if (u.button(presets, "Presets ▾", .{ .enabled = n > 0 and a.pasting == null })) a.showPresetMenu(presets);
         if (u.button(rect(end - 202, 8, 92, 24), "Delete Edits…", .{ .enabled = n > 0 })) a.askTrash(false);
         if (u.button(rect(end - 104, 8, 92, 24), "Delete…", .{ .enabled = n > 0 })) a.askTrash(true);
         a.exportButton(if (n > 1) std.fmt.bufPrint(&buf, "Export {d}…", .{n}) catch "Export…" else "Export…", n > 0);
@@ -1606,8 +1859,10 @@ pub const App = struct {
             std.fmt.bufPrint(&text, "{d} of {d} pictures", .{ b.visible.items.len, pictures }) catch ""
         else
             std.fmt.bufPrint(&text, "{d} {s}", .{ pictures, if (pictures == 1) "picture" else "pictures" }) catch "";
+        const all_end = 128 + u.textWidth(.strong, all);
+        if (all_end > presets.x0 - 8) return;
         u.text(.strong, 128, 24, all, theme.text);
-        if (picked > 0) u.text(.body, 128 + u.textWidth(.strong, all) + 18, 24, std.fmt.bufPrint(&buf, "{d} selected", .{picked}) catch "", theme.dim);
+        if (picked > 0 and all_end + 100 < presets.x0) u.text(.body, 128 + u.textWidth(.strong, all) + 18, 24, std.fmt.bufPrint(&buf, "{d} selected", .{picked}) catch "", theme.dim);
     }
 
     /// The current picture's rating.
@@ -1631,6 +1886,7 @@ pub const App = struct {
         const stars_x = bar.x1 - 12 - Ui.stars_width(12);
         if (a.currentRating()) |now| if (u.stars(stars_x, (bar.y0 + bar.y1) / 2, 12, now, ui_mod.id("rating"), true)) |n| a.rate(null, n);
         const d = a.doc orelse return;
+        if (a.page == .loupe) a.versionButtons(rect(stars_x - 226, bar.y0 + 3, 210, 20));
         const hint = exporting orelse if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else switch (a.tool) {
             .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit) "Hidden tools are only hidden here · exports still use them" else "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
             .crop => "Drag a handle to resize · drag outside to rotate · Enter when done",
@@ -1640,7 +1896,9 @@ pub const App = struct {
             .mask => a.maskHint(),
             .heal => if (a.selectedHeal() == null) "Click a speck or paint along a hair · , and . change the size · click a repair to select it · Enter when done" else "Drag the dashed outline to copy from elsewhere · N for other film · Delete removes the repair",
         };
-        u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, hint, .body, theme.dim, .left);
+        const room = (if (a.page == .loupe) stars_x - 226 else stars_x) - left - 24;
+        var short: [1200]u8 = undefined;
+        u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, u.shortened(&short, .body, hint, room), .body, theme.dim, .left);
 
         // Densitometer under the pointer.
         if (!a.viewer().contains(u.mouse)) return;
@@ -2084,7 +2342,16 @@ pub const App = struct {
 
     /// The text field is done. Without a name, or with the usual one, a mask
     /// goes by its kind and number.
-    pub fn finishText(a: *App, text: ?[]const u8) void {
+    pub fn finishText(a: *App, text: ?[]const u8, entered: bool) void {
+        if (a.form) |*f| {
+            f.typing = false;
+            f.name = .of(text orelse return);
+            const taken = a.presets.find(f.name.slice()) != null;
+            f.unseen = taken and !f.taken;
+            f.taken = taken;
+            if (entered) a.answerForm(.yes);
+            return;
+        }
         const i = a.renaming orelse return;
         a.renaming = null;
         const d = a.doc orelse return;
@@ -2506,6 +2773,10 @@ pub const App = struct {
         u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
 
         const d = a.doc orelse return;
+        top.y += 9;
+        a.versionButtons(top.row(24));
+        top.y += 8;
+        u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
         // The scopes stay put; the controls scroll if the window is short.
         const body: Rect = .{ .x0 = x, .y0 = top.y + 1, .x1 = a.size.x, .y1 = a.size.y };
         u.clip = body;

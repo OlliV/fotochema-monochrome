@@ -14,6 +14,9 @@ pub const Item = struct {
     rating: u8 = 0,
     /// It has a sidecar, though perhaps only with a rating.
     sidecar: bool = false,
+    /// How many versions it has, and the number of the one in use.
+    versions: usize = 0,
+    version: u32 = 1,
 };
 
 pub const Listing = struct {
@@ -53,6 +56,8 @@ pub const Listing = struct {
                 const s = sidecar.summary(gpa, io, full);
                 item.rating = s.rating;
                 item.sidecar = s.exists;
+                item.versions = s.versions;
+                item.version = s.current;
                 item.stamp = thumbnail.Stamp.of(full, s.edits) orelse continue;
             }
             try items.append(arena, item);

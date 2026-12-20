@@ -131,6 +131,8 @@ void fc_display_name(const char *name, char *out, size_t size);
 void fc_watch_folder(const char *path);
 // The app's own folder for files that can be made again, or "".
 void fc_cache_folder(char *out, size_t size);
+// Where the user's presets are kept, or "".
+void fc_preset_folder(char *out, size_t size);
 
 void fc_upload_waveform(const uint8_t *values, uint32_t width, uint32_t height);
 
@@ -163,15 +165,19 @@ enum {
     FC_CMD_CONFIRMED,  // the answer to fc_confirm
     FC_CMD_MASK_LINEAR, FC_CMD_MASK_RADIAL, FC_CMD_MASK_BRUSH, FC_CMD_MASK_OVERLAY,
     FC_CMD_HEAL, FC_CMD_COPY, FC_CMD_PASTE,
+    // The value of these is the name of a preset, empty for the default one.
+    FC_CMD_PRESET_APPLY, FC_CMD_PRESET_VERSION, FC_CMD_PRESET_SAVE, FC_CMD_PRESET_DELETE,
+    FC_CMD_DEFAULT_SAVE, FC_CMD_DEFAULT_RESET,
+    FC_CMD_VERSION_NEW, FC_CMD_VERSION_USE, FC_CMD_VERSION_DELETE,
 };
 
 // A text field over the interface, for as long as it is asked for: the first
 // call opens it with `text` selected, the next ones move it. However it ends,
-// fc_app_text is told, with NULL if the user gave up.
+// fc_app_text is told, with NULL if the user gave up. `entered`: with Return.
 void fc_edit_text(const char *text, float x, float y, float w, float h);
 void fc_end_text(void);
 
-void fc_app_text(const char *text);
+void fc_app_text(const char *text, bool entered);
 void fc_app_event(const FcEvent *event);
 void fc_app_render(float width, float height, float scale);
 void fc_app_open(const char *path);

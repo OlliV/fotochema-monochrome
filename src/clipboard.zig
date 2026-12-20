@@ -1,5 +1,8 @@
-//! Settings copied from a picture, and the dialog to choose them in.
+//! Settings taken from a picture, to paste or as a preset, and the dialog to
+//! choose them in.
 const std = @import("std");
+const c = @import("c");
+const Name = @import("masks.zig").Name;
 const settings = @import("settings.zig");
 const Edit = @import("document.zig").Edit;
 const geo = @import("geometry.zig");
@@ -12,8 +15,10 @@ pub const Clip = struct {
     /// Holds all of it.
     arena: std.heap.ArenaAllocator,
     edit: Edit,
-    /// File name of the picture.
+    /// File name of the picture, or the name of the preset.
     name: []const u8,
+    /// Where a preset is saved.
+    file: [:0]const u8 = "",
     /// What to paste.
     parts: settings.Set,
     /// What was done to the picture, if known.
@@ -22,6 +27,7 @@ pub const Clip = struct {
     pub fn create(gpa: std.mem.Allocator, edit: *const Edit, name: []const u8, parts: settings.Set, changed: ?settings.Set) !*Clip {
         const clip = try gpa.create(Clip);
         clip.arena = .init(gpa);
+        clip.file = "";
         errdefer clip.destroy();
         const arena = clip.arena.allocator();
         clip.edit = try settings.dupe(arena, edit.*);
@@ -44,11 +50,34 @@ const width = 580;
 const title_h = 76;
 const footer_h = 92;
 
-pub const Answer = enum { copy, cancel };
+pub const Answer = enum { yes, cancel };
+
+/// The dialog, while it is open.
+pub const Form = struct {
+    clip: *Clip,
+    purpose: enum { copy, preset, default },
+    /// For a preset.
+    name: Name = .{},
+    /// There is a preset with this name.
+    taken: bool = false,
+    /// That has just turned out; the user should see it before replacing it.
+    unseen: bool = false,
+    /// The name is being typed.
+    typing: bool = false,
+
+    pub fn isReady(f: *const Form) bool {
+        return f.clip.parts.count() > 0 and (f.purpose != .preset or f.name.slice().len > 0 and !f.isReserved());
+    }
+    /// The menus call the default preset this.
+    fn isReserved(f: *const Form) bool {
+        return std.ascii.eqlIgnoreCase(f.name.slice(), "default");
+    }
+};
 
 /// Draws the dialog over everything else. It belongs to the tools in
 /// settings.zig only as far as their titles go, so new ones just appear.
-pub fn dialog(u: *Ui, size: geo.Vec, clip: *Clip) ?Answer {
+pub fn dialog(u: *Ui, size: geo.Vec, form: *Form) ?Answer {
+    const clip = form.clip;
     const sections = std.enums.values(settings.Section);
     var rows: usize = 0;
     for (sections) |s| rows += height(s);
@@ -68,28 +97,46 @@ pub fn dialog(u: *Ui, size: geo.Vec, clip: *Clip) ?Answer {
     }
 
     u.box(rect(0, 0, size.x, size.y), .{ 0, 0, 0, 0.5 }, 0);
-    const h = title_h + longest + footer_h;
+    const head: f32 = title_h + @as(f32, if (form.purpose == .preset) 36 else 0);
+    const h = head + longest + footer_h;
     const card = rect(@round((size.x - width) / 2), @round(@max(8, (size.y - h) / 2)), width, h);
     u.box(card, theme.panel, 8);
     u.border(card, theme.line, 8, 1);
     var buf: [256]u8 = undefined;
     var title: [300]u8 = undefined;
-    const name = u.shortened(&buf, .title, clip.name, width - 2 * pad - 130);
+    const name = u.shortened(&buf, .title, clip.name, width - 2 * pad - 250);
     const line: geo.Rect = rect(card.x0 + pad, card.y0 + 18, width - 2 * pad, 26);
-    u.label(line, std.fmt.bufPrint(&title, "Copy from {s}", .{name}) catch "Copy", .title, theme.text, .left);
+    u.label(line, (switch (form.purpose) {
+        .copy => std.fmt.bufPrint(&title, "Copy from {s}", .{name}),
+        .preset => std.fmt.bufPrint(&title, "Save preset from {s}", .{name}),
+        .default => std.fmt.bufPrint(&title, "New default from {s}", .{name}),
+    }) catch "", .title, theme.text, .left);
     const under = rect(line.x0, line.y1, line.width(), 18);
     if (clip.changed != null) {
         u.box(rect(under.x0 + 1, under.y0 + 6, 6, 6), theme.accent, 3);
         u.label(.{ .x0 = under.x0 + 14, .y0 = under.y0, .x1 = under.x1, .y1 = under.y1 }, "changed in this picture", .body, theme.dim, .left);
     }
 
+    if (form.purpose == .preset) {
+        const field = rect(line.x0, card.y0 + title_h - 4, line.width(), 26);
+        u.box(field, theme.well, 4);
+        u.border(field, theme.line, 4, 1);
+        if (u.grab(field, ui_mod.id("preset name"))) form.typing = true;
+        if (form.typing) {
+            c.fc_edit_text(@ptrCast(&(form.name.bytes ++ [_]u8{0})), field.x0 + 5, field.y0 + 5, field.width() - 10, field.height() - 8);
+        } else {
+            const empty = form.name.slice().len == 0;
+            u.label(.{ .x0 = field.x0 + 8, .y0 = field.y0, .x1 = field.x1, .y1 = field.y1 }, if (empty) "Name" else form.name.slice(), .body, if (empty) theme.faint else theme.text, .left);
+        }
+    }
+
     const column = (width - 3 * pad) / 2;
     var x = line.x0;
-    y = card.y0 + title_h;
+    y = card.y0 + head;
     for (sections, 0..) |s, i| {
         if (i == second) {
             x += column + pad;
-            y = card.y0 + title_h;
+            y = card.y0 + head;
         }
         const all = s.parts();
         const ticked = all.intersectWith(clip.parts).count();
@@ -110,13 +157,21 @@ pub fn dialog(u: *Ui, size: geo.Vec, clip: *Clip) ?Answer {
     }
 
     const foot = card.y1 - footer_h;
-    u.label(rect(line.x0, foot + 4, line.width(), 20), "Pasted masks and repairs replace those the other picture has.", .body, theme.dim, .left);
+    u.label(rect(line.x0, foot + 4, line.width(), 20), switch (form.purpose) {
+        .copy => "Pasted masks and repairs replace those the other picture has.",
+        .default => "Every picture without saved edits will start with this.",
+        .preset => if (form.isReserved()) "Default is taken. Use Save as Default in the menu to change it." //
+        else if (form.taken) "This replaces the preset with the same name." //
+        else "Pictures keep their edits if the preset is changed later.",
+    }, .body, theme.dim, .left);
     const by = card.y1 - pad - 26;
     if (u.button(rect(line.x0, by, 56, 26), "All", .{})) clip.parts = .full;
     if (u.button(rect(line.x0 + 62, by, 56, 26), "None", .{})) clip.parts = .empty;
     if (u.button(rect(line.x0 + 124, by, 76, 26), "Changed", .{ .enabled = clip.changed != null })) clip.parts = clip.changed.?;
     if (u.button(rect(line.x1 - 178, by, 86, 26), "Cancel", .{})) return .cancel;
-    if (u.button(rect(line.x1 - 86, by, 86, 26), "Copy", .{ .on = clip.parts.count() > 0, .enabled = clip.parts.count() > 0 })) return .copy;
+    // What is being typed is not known until the field is left.
+    const ready = form.isReady() or (form.typing and clip.parts.count() > 0);
+    if (u.button(rect(line.x1 - 86, by, 86, 26), if (form.purpose == .copy) "Copy" else if (form.taken) "Replace" else "Save", .{ .on = ready, .enabled = ready })) return .yes;
     return null;
 }
 
@@ -127,7 +182,7 @@ fn height(s: settings.Section) usize {
 }
 
 fn isChanged(clip: *const Clip, parts: settings.Set) bool {
-    return if (clip.changed) |c| c.intersectWith(parts).count() > 0 else false;
+    return if (clip.changed) |set| set.intersectWith(parts).count() > 0 else false;
 }
 
 fn dot(u: *Ui, x: f32, y: f32) void {

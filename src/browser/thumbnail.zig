@@ -12,6 +12,7 @@ const analysis = @import("../analysis.zig");
 const sidecar = @import("../sidecar.zig");
 const files = @import("../files.zig");
 const Edit = @import("../document.zig").Edit;
+const Start = @import("../start.zig").Start;
 
 pub const side: u32 = c.FC_THUMB_SIZE;
 
@@ -85,7 +86,7 @@ fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: 
     draw(out, proxy, edit, curves, &own, scale);
 }
 
-pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, out: *Thumb) !void {
+pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first: ?*Start, out: *Thumb) !void {
     const max = 512;
     const data = try gpa.alloc(f32, max * max);
     defer gpa.free(data);
@@ -102,9 +103,10 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, out: 
     const film = try analysis.measureFilm(gpa, &proxy, edit.view());
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    if (sidecar.peek(arena.allocator(), io, path)) |saved| if (saved.edit) |e| {
-        edit = e;
-    };
+    const saved = sidecar.peek(arena.allocator(), io, path) orelse sidecar.Saved{};
+    if (saved.edit()) |e| {
+        edit = e.*;
+    } else if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
     // The camera's preview has its own tone curve, so film values measured in
     // the RAW don't apply to it.
     if (film) |f| {
