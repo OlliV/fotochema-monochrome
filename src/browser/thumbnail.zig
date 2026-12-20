@@ -1,0 +1,195 @@
+//! Small pictures for the file browser.
+//!
+//! An opened scan is drawn from its own pixels with its own edit, and that is
+//! cached. Others are made from the preview inside the RAW, put through the
+//! same inversion and crop, which is quick but only approximately right in tone.
+const std = @import("std");
+const c = @import("c");
+const mono = @import("../mono.zig");
+const tone = @import("../tone.zig");
+const geo = @import("../geometry.zig");
+const analysis = @import("../analysis.zig");
+const sidecar = @import("../sidecar.zig");
+const files = @import("../files.zig");
+const Edit = @import("../document.zig").Edit;
+
+pub const side: u32 = c.FC_THUMB_SIZE;
+
+pub const Thumb = struct {
+    w: u32,
+    h: u32,
+    /// Display-encoded grey, `w` by `h`, packed.
+    pixels: [side * side]u8,
+};
+
+/// Identifies a version of a RAW and its edits.
+pub const Stamp = extern struct {
+    modified: i64 = 0,
+    size: u64 = 0,
+    /// Of the sidecar, 0 if there is none.
+    edited: i64 = 0,
+
+    pub fn of(path: [:0]const u8) ?Stamp {
+        var s: Stamp = .{};
+        if (!c.fc_file_info(path.ptr, &s.modified, &s.size, null)) return null;
+        var buf: [4096]u8 = undefined;
+        const side_path = std.fmt.bufPrintSentinel(&buf, "{s}" ++ sidecar.extension, .{path}, 0) catch return s;
+        var ignored: u64 = 0;
+        _ = c.fc_file_info(side_path.ptr, &s.edited, &ignored, null);
+        return s;
+    }
+};
+
+/// `scale` converts the edit's source pixels to the proxy's.
+fn draw(out: *Thumb, proxy: *const mono.Proxy, lut: *const tone.Lut, view: geo.View, scale: geo.Vec) void {
+    const crop = view.geometry.crop;
+    const limit: f32 = side;
+    const k = limit / @max(crop.width(), crop.height());
+    out.w = @intFromFloat(std.math.clamp(@round(crop.width() * k), 1, limit));
+    out.h = @intFromFloat(std.math.clamp(@round(crop.height() * k), 1, limit));
+    const m = view.mapping();
+    const n = 4; // samples each way
+    for (0..out.h) |y| for (0..out.w) |x| {
+        var sum: f32 = 0;
+        var hits: f32 = 0;
+        for (0..n) |j| for (0..n) |i| {
+            const p = m.apply(.{
+                .x = std.math.lerp(crop.x0, crop.x1, at(x * n + i, out.w * n)),
+                .y = std.math.lerp(crop.y0, crop.y1, at(y * n + j, out.h * n)),
+            });
+            if (proxy.sample(p.x * scale.x, p.y * scale.y)) |v| {
+                sum += v;
+                hits += 1;
+            }
+        };
+        const v = if (hits > 0) lut.eval(sum / hits) else 0;
+        out.pixels[y * out.w + x] = @intFromFloat(std.math.clamp(v, 0, 1) * 255 + 0.5);
+    };
+}
+fn at(i: usize, n: usize) f32 {
+    return (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(n));
+}
+
+pub fn fromEdit(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit) void {
+    var lut: tone.Lut = .{};
+    lut.bake(edit.tone);
+    draw(out, proxy, &lut, edit.view(), .{ .x = 1, .y = 1 });
+}
+
+pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, out: *Thumb) !void {
+    const max = 512;
+    const data = try gpa.alloc(f32, max * max);
+    defer gpa.free(data);
+    var w: u32 = 0;
+    var h: u32 = 0;
+    var turns: c_int = 0;
+    if (!c.fc_load_preview(path.ptr, data.ptr, max, &w, &h, &turns)) return error.NoPreview;
+    const proxy: mono.Proxy = .{ .w = w, .h = h, .data = data[0 .. @as(usize, w) * h] };
+
+    // The preview stands in for a scan `Proxy.factor` times its size.
+    const full: geo.Vec = .{ .x = @floatFromInt(w * mono.Proxy.factor), .y = @floatFromInt(h * mono.Proxy.factor) };
+    var edit: Edit = .{ .geometry = .init(full.x, full.y, @intCast(turns & 3)) };
+    edit.geometry.mirror = true;
+    const film = try analysis.measureFilm(gpa, &proxy, edit.view());
+    if (sidecar.peek(gpa, io, path)) |saved| edit = saved;
+    // The camera's preview has its own tone curve, so film values measured in
+    // the RAW don't apply to it.
+    if (film) |f| {
+        edit.tone.base = f.base;
+        edit.tone.range = f.range;
+    }
+    var lut: tone.Lut = .{};
+    lut.bake(edit.tone);
+    draw(out, &proxy, &lut, edit.view(), .{ .x = full.x / edit.geometry.src_w, .y = full.y / edit.geometry.src_h });
+}
+
+// ---- cache: one file per RAW, named after a hash of its path
+
+const Header = extern struct {
+    magic: [4]u8 = "FCMT".*,
+    version: u32 = 1,
+    stamp: Stamp,
+    w: u32,
+    h: u32,
+};
+
+fn cachePath(buf: []u8, dir: []const u8, path: []const u8) ![]const u8 {
+    var hash: [32]u8 = undefined;
+    std.crypto.hash.Blake3.hash(path, &hash, .{});
+    return std.fmt.bufPrint(buf, "{s}/{x}.thumb", .{ dir, hash[0..16] });
+}
+
+pub fn store(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, path: []const u8, stamp: Stamp, t: *const Thumb) !void {
+    if (dir.len == 0) return;
+    try std.Io.Dir.cwd().createDirPath(io, dir);
+    const n = t.w * t.h;
+    const bytes = try gpa.alloc(u8, @sizeOf(Header) + n);
+    defer gpa.free(bytes);
+    const header: Header = .{ .stamp = stamp, .w = t.w, .h = t.h };
+    @memcpy(bytes[0..@sizeOf(Header)], std.mem.asBytes(&header));
+    @memcpy(bytes[@sizeOf(Header)..], t.pixels[0..n]);
+    var buf: [4096]u8 = undefined;
+    try files.writeAtomic(io, try cachePath(&buf, dir, path), bytes);
+}
+
+pub fn fetch(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, path: []const u8, stamp: Stamp, out: *Thumb) bool {
+    if (dir.len == 0) return false;
+    var buf: [4096]u8 = undefined;
+    const name = cachePath(&buf, dir, path) catch return false;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, name, gpa, .limited(@sizeOf(Header) + side * side + 1)) catch return false;
+    defer gpa.free(bytes);
+    if (bytes.len < @sizeOf(Header)) return false;
+    var header: Header = undefined;
+    @memcpy(std.mem.asBytes(&header), bytes[0..@sizeOf(Header)]);
+    const want: Header = .{ .stamp = stamp, .w = header.w, .h = header.h };
+    if (!std.meta.eql(header, want) or header.w > side or header.h > side) return false;
+    const n = header.w * header.h;
+    if (n == 0 or bytes.len != @sizeOf(Header) + n) return false;
+    out.w = header.w;
+    out.h = header.h;
+    @memcpy(out.pixels[0..n], bytes[@sizeOf(Header)..]);
+    return true;
+}
+
+// ---------------------------------------------------------------- tests
+
+test "thumbnail shows the crop, mirrored and inverted" {
+    const gpa = std.testing.allocator;
+    var proxy: mono.Proxy = try .init(gpa, 800, 600);
+    defer proxy.deinit(gpa);
+    // Dense film on the left of the scan, clear on the right.
+    for (0..proxy.h) |y| for (0..proxy.w) |x| {
+        proxy.data[y * proxy.w + x] = if (x < proxy.w / 2) 0.01 else 1;
+    };
+    var edit: Edit = .{ .geometry = .init(800, 600, 0) };
+    edit.geometry.mirror = true;
+    edit.geometry.crop = .{ .x0 = -400, .x1 = 400, .y0 = -200, .y1 = 200 };
+    var t: Thumb = undefined;
+    fromEdit(&t, &proxy, &edit);
+    try std.testing.expectEqual(side, t.w);
+    try std.testing.expectEqual(side / 2, t.h);
+    const row = t.pixels[t.w * 60 ..][0..t.w];
+    try std.testing.expect(row[20] < 20); // clear film is black, now on the left
+    try std.testing.expect(row[t.w - 20] > 200);
+}
+
+test "cached thumbnails are only used for the same version of a file" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [256]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/thumbs", .{tmp.sub_path});
+    const t = try gpa.create(Thumb);
+    defer gpa.destroy(t);
+    t.* = .{ .w = 3, .h = 2, .pixels = @splat(7) };
+    const stamp: Stamp = .{ .modified = 5, .size = 6, .edited = 7 };
+    try store(gpa, io, dir, "/a/b.3FR", stamp, t);
+    const got = try gpa.create(Thumb);
+    defer gpa.destroy(got);
+    try std.testing.expect(fetch(gpa, io, dir, "/a/b.3FR", stamp, got));
+    try std.testing.expectEqual(3, got.w);
+    try std.testing.expectEqualSlices(u8, t.pixels[0..6], got.pixels[0..6]);
+    try std.testing.expect(!fetch(gpa, io, dir, "/a/b.3FR", .{ .modified = 5, .size = 6, .edited = 8 }, got));
+    try std.testing.expect(!fetch(gpa, io, dir, "/a/c.3FR", stamp, got));
+}

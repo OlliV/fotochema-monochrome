@@ -42,6 +42,16 @@ pub fn load(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, width: f32
     return .{ .edit = edit };
 }
 
+/// The saved edits, if there are any that can be read, whichever picture they
+/// were made for.
+pub fn peek(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8) ?Edit {
+    const path = pathFor(gpa, raw_path) catch return null;
+    defer gpa.free(path);
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 20)) catch return null;
+    defer gpa.free(bytes);
+    return parse(gpa, bytes);
+}
+
 /// Settings missing from the file keep their defaults and unknown ones are
 /// ignored, so files survive settings being added later.
 fn parse(gpa: std.mem.Allocator, bytes: []const u8) ?Edit {

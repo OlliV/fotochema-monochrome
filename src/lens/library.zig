@@ -1,6 +1,7 @@
 //! Index of the lens profiles on this Mac, and matching them to a RAW.
 const std = @import("std");
 const lcp = @import("lcp.zig");
+const natural = @import("../natural.zig");
 
 pub const Origin = enum { custom, user, builtin };
 
@@ -53,7 +54,7 @@ pub const Library = struct {
             .gt => return false,
             .eq => {},
         };
-        return naturalLess(a.title(), b.title());
+        return natural.less(a.title(), b.title());
     }
 
     fn addFolder(arena: std.mem.Allocator, io: std.Io, items: *std.ArrayList(Item), folder: []const u8, origin: Origin) !bool {
@@ -136,31 +137,6 @@ fn key(buf: *[128]u8, make: []const u8, name: []const u8) []const u8 {
     return buf[0..n];
 }
 
-/// Orders "f5.6" before "f16".
-fn naturalLess(a: []const u8, b: []const u8) bool {
-    var i: usize = 0;
-    var j: usize = 0;
-    while (i < a.len and j < b.len) {
-        if (std.ascii.isDigit(a[i]) and std.ascii.isDigit(b[j])) {
-            const x = digits(a, &i);
-            const y = digits(b, &j);
-            if (x != y) return x < y;
-            continue;
-        }
-        const x = std.ascii.toLower(a[i]);
-        const y = std.ascii.toLower(b[j]);
-        if (x != y) return x < y;
-        i += 1;
-        j += 1;
-    }
-    return a.len - i < b.len - j;
-}
-fn digits(s: []const u8, i: *usize) u64 {
-    var v: u64 = 0;
-    while (i.* < s.len and std.ascii.isDigit(s[i.*])) : (i.* += 1) v = v *% 10 +% (s[i.*] - '0');
-    return v;
-}
-
 // ---------------------------------------------------------------- tests
 
 test "spellings of a lens reduce to one" {
@@ -192,9 +168,4 @@ test "own profiles win, then the newest version" {
     try std.testing.expectEqualStrings("1", l.match("Hasselblad", "XCD 45").?.path);
     try std.testing.expectEqual(null, l.match("Hasselblad", "XCD 90"));
     try std.testing.expectEqual(null, l.match("Hasselblad", ""));
-}
-
-test "profile names sort by number" {
-    try std.testing.expect(naturalLess("CF 80 f5.6", "CF 80 f16"));
-    try std.testing.expect(!naturalLess("CF 80 f16", "CF 80 f5.6"));
 }

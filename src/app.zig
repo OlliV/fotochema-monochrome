@@ -15,6 +15,8 @@ const correction = @import("lens/correction.zig");
 const library = @import("lens/library.zig");
 const panels = @import("panels.zig");
 const Section = panels.Section;
+const browser = @import("browser/browser.zig");
+const thumbnail = @import("browser/thumbnail.zig");
 
 const Ui = ui_mod.Ui;
 const theme = ui_mod.theme;
@@ -104,6 +106,13 @@ pub const App = struct {
     exporting: ?*Export = null,
     notice: [256]u8 = @splat(0), // status line, until the next action
 
+    browser: browser.Browser,
+    /// Only the picture, in full screen.
+    solo: bool = false,
+    /// The open document's own thumbnail, and whether it must be drawn again.
+    thumb: thumbnail.Thumb = undefined,
+    thumb_stale: bool = true,
+
     library: ?*library.Library = null,
     /// The profile for the lens named in the open RAW.
     lens_match: ?*const library.Item = null,
@@ -114,13 +123,14 @@ pub const App = struct {
     scan_result: ?*library.Library = null,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .ui = .{ .gpa = gpa } };
+        return .{ .gpa = gpa, .io = io, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io } };
     }
 
     // ---- loading ---------------------------------------------------------
 
     pub fn open(a: *App, path: []const u8) void {
         const copy = a.gpa.dupe(u8, path) catch return;
+        a.browser.select(copy);
         if (a.loader != null) { // finish the current one, then take the latest
             if (a.next_path) |p| a.gpa.free(p);
             a.next_path = copy;
@@ -147,6 +157,7 @@ pub const App = struct {
 
     /// Adopt finished background work. Called on the main thread.
     pub fn poll(a: *App) void {
+        a.browser.poll();
         if (a.scanner != null and a.scanned.load(.acquire)) a.finishScan();
         if (a.exporting) |e| if (e.done.load(.acquire)) a.finishExport();
         // An export reads from the open document, so let it finish first.
@@ -159,8 +170,10 @@ pub const App = struct {
             a.notice[0] = 0;
             if (doc.foreign_sidecar) a.notify("The saved edits could not be read, so this starts fresh. The old file will be kept as .bak", .{});
             a.save();
+            a.storeThumb();
             if (a.doc) |old| old.close();
             a.doc = doc;
+            a.thumb_stale = true;
             a.matchLens();
             a.load_result = null;
             a.shown_source = null;
@@ -275,7 +288,9 @@ pub const App = struct {
         switch (cmd) {
             c.FC_CMD_LENS_AUTO => if (a.lens_match) |m| a.useProfile(m.path),
             c.FC_CMD_LENS_PROFILE => a.useProfile(value),
-            c.FC_CMD_LENS_FOLDER => c.fc_choose_lens_folder(),
+            // Once without a folder to ask for one, then with the answer.
+            c.FC_CMD_LENS_FOLDER => if (value.len > 0) a.setLensFolder(value) else a.chooseLensFolder(),
+            c.FC_CMD_FOLDER => if (value.len > 0) a.browser.go(value, "") else a.chooseFolder(),
             c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
             c.FC_CMD_LENS_RELOAD => a.setLensFolder(a.lens_folder),
             else => {},
@@ -345,6 +360,22 @@ pub const App = struct {
         };
     }
 
+    /// Keep the open document's thumbnail for when it is no longer open.
+    fn storeThumb(a: *App) void {
+        const d = a.doc orelse return;
+        a.updateThumb();
+        const stamp = thumbnail.Stamp.of(d.path) orelse return;
+        thumbnail.store(a.gpa, a.io, a.browser.cache, d.path, stamp, &a.thumb) catch {}; // only a cache
+    }
+
+    fn updateThumb(a: *App) void {
+        const d = a.doc orelse return;
+        if (!a.thumb_stale) return;
+        thumbnail.fromEdit(&a.thumb, &d.proxy, &d.edit);
+        a.browser.update(d.path, &a.thumb);
+        a.thumb_stale = !a.browser.has(d.path);
+    }
+
     pub fn exportTo(a: *App, path: []const u8, options: exporter.Options) void {
         const d = a.doc orelse return;
         if (a.exporting != null) return;
@@ -393,12 +424,14 @@ pub const App = struct {
     /// The process is about to end.
     pub fn quit(a: *App) void {
         a.save();
+        a.storeThumb();
         a.finishExport();
     }
 
     pub fn deinit(a: *App) void {
         a.finishExport();
         a.waitForScan();
+        a.browser.deinit();
         a.forgetProfile();
         if (a.library) |l| l.destroy();
         a.gpa.free(a.lens_folder);
@@ -471,15 +504,69 @@ pub const App = struct {
             'z' => a.command(if (a.fit) c.FC_CMD_ACTUAL else c.FC_CMD_FIT),
             'b' => a.setTool(.pick_base),
             'w' => a.setTool(.pick_white),
+            c.FC_KEY_LEFT => a.step(-1),
+            c.FC_KEY_RIGHT => a.step(1),
+            c.FC_KEY_UP => a.step(-browser.columns),
+            c.FC_KEY_DOWN => a.step(browser.columns),
             c.FC_KEY_ENTER, c.FC_KEY_ESCAPE => {
-                if (a.held_section != null) a.held_section = null else a.setTool(.view);
+                if (a.held_section != null) a.held_section = null else if (a.solo) a.setSolo(false) else a.setTool(.view);
             },
             else => {},
         }
     }
 
+    /// Open another picture in the same folder.
+    fn step(a: *App, by: isize) void {
+        var buf: [4096]u8 = undefined;
+        if (a.browser.neighbour(by, &buf)) |path| a.open(path);
+    }
+
+    fn chooseFolder(a: *App) void {
+        const z = a.gpa.dupeSentinel(u8, a.browser.folder, 0) catch return;
+        defer a.gpa.free(z);
+        c.fc_choose_folder(c.FC_CMD_FOLDER, "Choose a folder of scans to browse.", z.ptr);
+    }
+
+    fn chooseLensFolder(a: *App) void {
+        const z = a.gpa.dupeSentinel(u8, a.lens_folder, 0) catch return;
+        defer a.gpa.free(z);
+        c.fc_choose_folder(c.FC_CMD_LENS_FOLDER, "Choose a folder with lens profiles (.lcp). Folders inside it are included.", z.ptr);
+    }
+
+    fn toggleBrowser(a: *App) void {
+        a.browser.shown = !a.browser.shown;
+        c.fc_set_setting("browser", if (a.browser.shown) "1" else "0");
+    }
+
+    /// The folders above the one being browsed, nearest first.
+    fn showFolderMenu(a: *App, at: Rect) void {
+        var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        var items: std.ArrayList(c.FcMenuItem) = .empty;
+        var path: ?[]const u8 = a.browser.folder;
+        while (path) |p| : (path = std.fs.path.dirname(p)) {
+            const z = arena.dupeSentinel(u8, p, 0) catch return;
+            const name = std.fs.path.basename(p);
+            items.append(arena, .{
+                .title = (arena.dupeSentinel(u8, if (name.len > 0) name else "/", 0) catch return).ptr,
+                .value = z.ptr,
+                .command = c.FC_CMD_FOLDER,
+                .checked = p.len == a.browser.folder.len,
+            }) catch return;
+        }
+        items.append(arena, std.mem.zeroes(c.FcMenuItem)) catch return;
+        items.append(arena, .{ .title = "Choose Folder…", .command = c.FC_CMD_FOLDER }) catch return;
+        c.fc_popup_menu(items.items.ptr, items.items.len, at.x0, at.y1 + 4);
+    }
+
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
-        if (cmd == c.FC_CMD_LENS_FOLDER or cmd == c.FC_CMD_RESET_PANELS) return true;
+        switch (cmd) {
+            c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER => return true,
+            c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
+            c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
+            else => {},
+        }
         const d = a.doc orelse return false;
         return switch (cmd) {
             c.FC_CMD_UNDO => d.canUndo(),
@@ -490,16 +577,24 @@ pub const App = struct {
     }
 
     pub fn command(a: *App, cmd: c_int) void {
-        if (cmd == c.FC_CMD_LENS_FOLDER) return c.fc_choose_lens_folder();
-        if (cmd == c.FC_CMD_RESET_PANELS) {
-            a.panels = .{};
-            return a.savePanels();
+        switch (cmd) { // what needs no open document
+            c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
+            c.FC_CMD_FOLDER => return a.chooseFolder(),
+            c.FC_CMD_BROWSER => return a.toggleBrowser(),
+            c.FC_CMD_NEXT => return a.step(1),
+            c.FC_CMD_PREVIOUS => return a.step(-1),
+            c.FC_CMD_RESET_PANELS => {
+                a.panels = .{};
+                return a.savePanels();
+            },
+            else => {},
         }
         const d = a.doc orelse return;
         const g = &d.edit.geometry;
         switch (cmd) {
             c.FC_CMD_UNDO => d.undo(),
             c.FC_CMD_REDO => d.redo(),
+            c.FC_CMD_FULLSCREEN => a.setSolo(!a.solo),
             c.FC_CMD_FIT => a.fit = true,
             c.FC_CMD_ACTUAL => a.zoomTo(1, a.viewer().center()),
             c.FC_CMD_ZOOM_IN => a.zoomTo(a.zoom * 1.5, a.viewer().center()),
@@ -520,9 +615,25 @@ pub const App = struct {
 
     fn setTool(a: *App, tool: Tool) void {
         if (a.doc == null) return;
+        // Tools need the panels around the picture.
+        if (a.solo and tool != .view) a.setSolo(false);
         // The crop tool shows the whole scan, so refit when entering or leaving.
         if ((a.tool == .crop) != (tool == .crop)) a.fit = true;
         a.tool = tool;
+    }
+
+    fn setSolo(a: *App, on: bool) void {
+        if (on == a.solo) return;
+        if (on) a.setTool(.view);
+        a.solo = on;
+        a.fit = true;
+        c.fc_set_fullscreen(on);
+    }
+
+    /// The window left full screen some other way.
+    pub fn leftFullscreen(a: *App) void {
+        if (a.solo) a.fit = true;
+        a.solo = false;
     }
 
     fn setInvert(a: *App, invert: bool) void {
@@ -532,7 +643,8 @@ pub const App = struct {
     // ---- view transform ------------------------------------------------------
 
     fn viewer(a: *const App) Rect {
-        return .{ .x0 = 0, .y0 = toolbar_h, .x1 = a.size.x - inspector_w, .y1 = a.size.y - status_h };
+        if (a.solo) return .{ .x0 = 0, .y0 = 0, .x1 = a.size.x, .y1 = a.size.y };
+        return .{ .x0 = if (a.browser.shown) browser.width else 0, .y0 = toolbar_h, .x1 = a.size.x - inspector_w, .y1 = a.size.y - status_h };
     }
 
     fn updateFit(a: *App) void {
@@ -540,7 +652,7 @@ pub const App = struct {
         if (!a.fit) return;
         const g = d.edit.geometry;
         const target = if (a.tool == .crop) g.bounds() else g.crop;
-        const v = inset(a.viewer(), if (a.tool == .crop) 36 else 20);
+        const v = inset(a.viewer(), if (a.solo) 0 else if (a.tool == .crop) 36 else 20);
         a.zoom = @max(1e-4, @min(v.width() / target.width(), v.height() / target.height()) * a.scale);
         a.center = target.center();
     }
@@ -577,6 +689,7 @@ pub const App = struct {
         a.scale = scale;
         a.ui.ensureFonts(scale);
         a.refresh();
+        if (a.browser.shown and !a.ui.down) a.updateThumb();
         a.layout(.{});
 
         var frame = std.mem.zeroes(c.FcFrame);
@@ -597,7 +710,7 @@ pub const App = struct {
                 .to_source_x = .{ t.a / g.src_w, t.b / g.src_w, t.tx / g.src_w, 0 },
                 .to_source_y = .{ t.c / g.src_h, t.d / g.src_h, t.ty / g.src_h, 0 },
                 .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
-                .background = theme.viewer,
+                .background = if (a.solo) .{ 0, 0, 0, 1 } else theme.viewer,
                 .outside = if (a.tool == .crop) 0.3 else 0,
                 .nearest = if (a.zoom >= 2) 1 else 0,
                 .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
@@ -633,6 +746,7 @@ pub const App = struct {
             stale = true;
         }
         if (stale) {
+            a.thumb_stale = true;
             a.scopes.update(&d.proxy, &a.lut, view);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
@@ -649,10 +763,30 @@ pub const App = struct {
         u.begin(in);
         a.updateFit();
         if (a.doc != null) a.viewerPane() else a.emptyState();
+        if (a.solo) {
+            a.soloStatus();
+            return u.end();
+        }
         a.toolbar();
         a.statusBar();
         a.inspector();
+        const action = if (a.browser.shown) a.browser.pane(u, .{ .x0 = 0, .y0 = toolbar_h, .x1 = browser.width, .y1 = a.size.y }, a.loader != null) else null;
         u.end();
+        if (action) |what| switch (what) {
+            .open => |path| a.open(path),
+            .choose_folder => a.chooseFolder(),
+            .folder_menu => |at| a.showFolderMenu(at),
+        };
+    }
+
+    /// What can't wait until the status bar is back.
+    fn soloStatus(a: *App) void {
+        const u = &a.ui;
+        const text = if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else return;
+        const w = u.textWidth(.body, text) + 28;
+        const r = rect((a.size.x - w) / 2, a.size.y - 52, w, 28);
+        u.box(r, .{ 0, 0, 0, 0.7 }, 14);
+        u.label(r, text, .body, theme.text, .center);
     }
 
     fn emptyState(a: *App) void {
@@ -673,11 +807,17 @@ pub const App = struct {
         const bar = rect(0, 0, a.size.x, toolbar_h);
         u.box(bar, theme.panel, 0);
         u.box(rect(0, toolbar_h - 1, a.size.x, 1), theme.line, 0);
-        if (u.button(rect(12, 8, 64, 24), "Open…", .{})) c.fc_show_open_dialog();
+        const toggle = rect(12, 8, 30, 24);
+        if (u.button(toggle, "", .{})) a.toggleBrowser();
+        const icon = inset(toggle, 6);
+        const ink = if (a.browser.shown) theme.text else theme.dim;
+        u.border(.{ .x0 = icon.x0, .x1 = icon.x1, .y0 = icon.y0 - 0.5, .y1 = icon.y1 + 0.5 }, ink, 2, 1);
+        u.box(rect(icon.x0 + 1, icon.y0, 5, icon.height()), if (a.browser.shown) ink else alpha(ink, 0.35), 0);
+        if (u.button(rect(48, 8, 64, 24), "Open…", .{})) c.fc_show_open_dialog();
         const d = a.doc orelse return;
 
         const name = std.fs.path.basename(d.path);
-        u.text(.strong, 92, 24, name, theme.text);
+        u.text(.strong, 128, 24, name, theme.text);
         var buf: [256]u8 = undefined;
         const i = d.source.info;
         const lens = std.mem.sliceTo(&i.lens, 0);
@@ -693,7 +833,7 @@ pub const App = struct {
             i.aperture,
             i.iso,
         }) catch "";
-        const meta_x = 92 + u.textWidth(.strong, name) + 18;
+        const meta_x = 128 + u.textWidth(.strong, name) + 18;
         const right = a.size.x - inspector_w;
         if (meta_x + u.textWidth(.body, meta) < right - 250) u.text(.body, meta_x, 24, meta, theme.dim);
 
@@ -712,9 +852,10 @@ pub const App = struct {
 
     fn statusBar(a: *App) void {
         const u = &a.ui;
-        const bar = rect(0, a.size.y - status_h, a.size.x - inspector_w, status_h);
+        const left = a.viewer().x0;
+        const bar = rect(left, a.size.y - status_h, a.size.x - inspector_w - left, status_h);
         u.box(bar, theme.panel, 0);
-        u.box(rect(0, bar.y0, bar.width(), 1), theme.line, 0);
+        u.box(rect(left, bar.y0, bar.width(), 1), theme.line, 0);
         const d = a.doc orelse return;
         const hint = if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else switch (a.tool) {
             .view => "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
@@ -723,7 +864,7 @@ pub const App = struct {
             .pick_white => "Click the densest highlight",
             .pick_wb => "Click something that should be neutral",
         };
-        u.label(.{ .x0 = 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, hint, .body, theme.dim, .left);
+        u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, hint, .body, theme.dim, .left);
 
         // Densitometer under the pointer.
         if (!a.viewer().contains(u.mouse)) return;

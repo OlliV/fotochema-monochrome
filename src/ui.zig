@@ -32,10 +32,15 @@ pub const theme = struct {
 
 pub const Font = enum(u8) { body = c.FC_FONT_BODY, strong = c.FC_FONT_STRONG, title = c.FC_FONT_TITLE };
 
+const symbols = [_]u32{ '−', '→', '…', '–', '↺', '↻', '▾', '∞', '’' };
+/// Basic Latin, then the accented letters of Latin-1 and Latin Extended-A for
+/// file names, then symbols.
 const codepoints = blk: {
-    var list: [95 + 14]u32 = undefined;
+    @setEvalBranchQuota(2000);
+    var list: [95 + 224 + symbols.len]u32 = undefined;
     for (0..95) |i| list[i] = 32 + i;
-    for ([_]u32{ '°', '×', '±', '−', '→', '…', '·', '–', '↺', '↻', '%', '▾', '∞', '’' }, 95..) |cp, i| list[i] = cp;
+    for (0..224) |i| list[95 + i] = 0xa0 + i;
+    for (symbols, 95 + 224..) |cp, i| list[i] = cp;
     break :blk list;
 };
 
@@ -146,6 +151,11 @@ pub const Ui = struct {
     }
     pub fn waveform(u: *Ui, r: Rect, color: Color) void {
         u.push(c.FC_KIND_WAVEFORM, r, .{ 0, 0, 1, 1 }, color, 0, 0);
+    }
+
+    /// `uv` is in the thumbnail atlas.
+    pub fn thumbnail(u: *Ui, r: Rect, uv: [4]f32) void {
+        u.push(c.FC_KIND_THUMB, r, uv, .{ 1, 1, 1, 1 }, 0, 0);
     }
 
     fn glyph(u: *const Ui, font: Font, cp: u32) c.FcGlyph {

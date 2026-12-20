@@ -4,6 +4,8 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <fcntl.h>
+#import <sys/stat.h>
 #import "platform.h"
 
 typedef struct { float size[2]; float scale; float pad; } Screen;
@@ -15,7 +17,7 @@ static const MTLPixelFormat kFormat = MTLPixelFormatRGBA16Float;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
-static id<MTLTexture> imageTexture, glyphTexture, waveTexture;
+static id<MTLTexture> imageTexture, glyphTexture, waveTexture, thumbTexture;
 static id<MTLBuffer> curveBuffer;
 
 // State of the frame being drawn; set only while fc_app_render runs.
@@ -62,6 +64,7 @@ static bool gpuInit(const char *shaders) {
     uiPipeline = newPipeline(lib, @"ui", true);
     const uint8_t zero = 0;
     fc_upload_waveform(&zero, 1, 1);
+    thumbTexture = newTexture(MTLPixelFormatR8Unorm, FC_THUMB_SIZE * FC_THUMB_ACROSS, FC_THUMB_SIZE * FC_THUMB_ACROSS, false, MTLTextureUsageShaderRead);
     return imagePipeline && uiPipeline;
 }
 
@@ -98,6 +101,7 @@ void fc_submit(const FcFrame *f) {
     [encoder setFragmentBytes:&screen length:sizeof screen atIndex:1];
     [encoder setFragmentTexture:glyphTexture atIndex:0];
     [encoder setFragmentTexture:waveTexture atIndex:1];
+    [encoder setFragmentTexture:thumbTexture atIndex:2];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
 }
 
@@ -124,8 +128,13 @@ void fc_upload_waveform(const uint8_t *values, uint32_t w, uint32_t h) {
     [waveTexture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:values bytesPerRow:w];
 }
 
+void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t w, uint32_t h) {
+    const NSUInteger x = slot % FC_THUMB_ACROSS, y = slot / FC_THUMB_ACROSS;
+    [thumbTexture replaceRegion:MTLRegionMake2D(x * FC_THUMB_SIZE, y * FC_THUMB_SIZE, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w];
+}
+
 void fc_load_fonts(float scale, const uint32_t *codepoints, size_t count, FcGlyph *out) {
-    const size_t size = 1024;
+    const size_t size = 2048;
     uint8_t *pixels = calloc(size * size, 1);
     CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
     CGContextRef ctx = CGBitmapContextCreate(pixels, size, size, 8, size, gray, kCGImageAlphaNone);
@@ -355,22 +364,102 @@ void fc_show_open_dialog(void) {
     });
 }
 
+// ---- file browser
+
+bool fc_load_preview(const char *path, float *pixels, uint32_t max, uint32_t *width, uint32_t *height, int *turns) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+        if (!source) return false;
+        NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+        switch ([info[(id)kCGImagePropertyOrientation] intValue]) {
+        case 3: *turns = 2; break;
+        case 6: *turns = 1; break;
+        case 8: *turns = 3; break;
+        default: *turns = 0;
+        }
+        NSDictionary *options = @{
+            (id)kCGImageSourceCreateThumbnailFromImageIfAbsent : @YES, // rare, and slower
+            (id)kCGImageSourceThumbnailMaxPixelSize : @(max),
+            (id)kCGImageSourceCreateThumbnailWithTransform : @NO,
+            (id)kCGImageSourceShouldCache : @NO,
+        };
+        CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+        CFRelease(source);
+        if (!image) return false;
+        const size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+        bool ok = w > 0 && h > 0 && w <= max && h <= max;
+        if (ok) {
+            CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceLinearGray);
+            CGContextRef ctx = CGBitmapContextCreate(pixels, w, h, 32, w * 4, linear, (CGBitmapInfo)kCGImageAlphaNone | kCGBitmapFloatComponents | kCGBitmapByteOrder32Little);
+            CGColorSpaceRelease(linear);
+            ok = ctx != NULL;
+            if (ok) {
+                CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
+                CGContextRelease(ctx);
+            }
+        }
+        CGImageRelease(image);
+        *width = (uint32_t)w;
+        *height = (uint32_t)h;
+        return ok;
+    }
+}
+
+bool fc_file_info(const char *path, int64_t *modified, uint64_t *size, bool *offline) {
+    struct stat s;
+    if (stat(path, &s) != 0) return false;
+    *modified = (int64_t)s.st_mtimespec.tv_sec * 1000000000 + s.st_mtimespec.tv_nsec;
+    *size = (uint64_t)s.st_size;
+    if (offline) *offline = (s.st_flags & SF_DATALESS) != 0;
+    return true;
+}
+
+void fc_display_name(const char *name, char *out, size_t size) {
+    @autoreleasepool {
+        NSString *s = [NSFileManager.defaultManager stringWithFileSystemRepresentation:name length:strlen(name)];
+        if (![s.precomposedStringWithCanonicalMapping getCString:out maxLength:size encoding:NSUTF8StringEncoding]) out[0] = 0;
+    }
+}
+
+void fc_watch_folder(const char *path) {
+    static dispatch_source_t watch;
+    if (watch) dispatch_source_cancel(watch);
+    watch = nil;
+    const int fd = open(path, O_EVTONLY);
+    if (fd < 0) return;
+    watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, DISPATCH_VNODE_WRITE, dispatch_get_main_queue());
+    dispatch_source_set_cancel_handler(watch, ^{ close(fd); });
+    dispatch_source_set_event_handler(watch, ^{
+        // Changes tend to come in bursts; wait for the last.
+        static NSTimer *timer;
+        [timer invalidate];
+        timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:NO block:^(NSTimer *t) { fc_app_folder_changed(); }];
+    });
+    dispatch_resume(watch);
+}
+
+void fc_cache_folder(char *out, size_t size) {
+    NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString *app = NSBundle.mainBundle.bundleIdentifier ?: @"fotochema-monochrome";
+    if (![[caches URLByAppendingPathComponent:[app stringByAppendingPathComponent:@"thumbnails"]] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
+}
+
 // ---- lens profiles
 
-void fc_choose_lens_folder(void) {
+void fc_choose_folder(int command, const char *message, const char *start) {
     if (!view) return;
+    NSString *text = @(message), *from = @(start);
     dispatch_async(dispatch_get_main_queue(), ^{
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.canChooseDirectories = YES;
         panel.canChooseFiles = NO;
-        panel.message = @"Choose a folder with lens profiles (.lcp). Folders inside it are included.";
+        panel.message = text;
         panel.prompt = @"Use Folder";
-        char current[4096];
-        fc_get_lens_folder(current, sizeof current);
-        if (current[0]) panel.directoryURL = [NSURL fileURLWithPath:@(current) isDirectory:YES];
+        if (from.length) panel.directoryURL = [NSURL fileURLWithPath:from isDirectory:YES];
         [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
-            fc_app_lens_folder(panel.URL.fileSystemRepresentation);
+            fc_app_menu(command, panel.URL.fileSystemRepresentation);
             view.dirty = YES;
         }];
     });
@@ -392,8 +481,11 @@ void fc_get_setting(const char *key, char *out, size_t size) {
     if (![value getCString:out maxLength:size encoding:NSUTF8StringEncoding]) out[0] = 0;
 }
 
+static bool keeps_settings;
+void fc_keep_settings(void) { keeps_settings = true; }
+
 void fc_set_setting(const char *key, const char *value) {
-    if (!view) return; // as above
+    if (!keeps_settings) return;
     [NSUserDefaults.standardUserDefaults setObject:@(value) forKey:@(key)];
 }
 
@@ -605,7 +697,27 @@ void fc_set_cursor(int cursor) {
 
 // ---- application ------------------------------------------------------------
 
-@interface AppDelegate : NSObject <NSApplicationDelegate, NSMenuItemValidation>
+// ---- full screen. The window can't be asked to change while it is animating, so
+// what is wanted is kept and applied when the animation ends.
+
+static bool wantsFull, wasFull, changingFull;
+
+static void applyFullscreen(void) {
+    if (!view || changingFull) return;
+    if (wantsFull != ((view.window.styleMask & NSWindowStyleMaskFullScreen) != 0)) [view.window toggleFullScreen:nil];
+}
+
+void fc_set_fullscreen(bool on) {
+    if (!view) return;
+    if (on) {
+        wasFull = !changingFull && (view.window.styleMask & NSWindowStyleMaskFullScreen);
+        [NSCursor setHiddenUntilMouseMoves:YES];
+    }
+    wantsFull = on || wasFull;
+    applyFullscreen();
+}
+
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
 @end
 
 @implementation AppDelegate
@@ -618,6 +730,18 @@ void fc_set_cursor(int cursor) {
 - (void)open:(id)sender { fc_show_open_dialog(); }
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action != @selector(command:) || fc_app_command_enabled((int)item.tag); }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
+- (void)applicationDidBecomeActive:(NSNotification *)n { fc_app_folder_changed(); }
+- (void)windowWillEnterFullScreen:(NSNotification *)n { changingFull = wantsFull = true; }
+- (void)windowWillExitFullScreen:(NSNotification *)n {
+    changingFull = true;
+    wantsFull = false;
+    fc_app_left_fullscreen();
+    view.dirty = YES;
+}
+- (void)windowDidEnterFullScreen:(NSNotification *)n { changingFull = false; applyFullscreen(); }
+- (void)windowDidExitFullScreen:(NSNotification *)n { changingFull = false; applyFullscreen(); }
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)w { changingFull = wantsFull = false; fc_app_left_fullscreen(); view.dirty = YES; }
+- (void)windowDidFailToExitFullScreen:(NSWindow *)w { changingFull = false; wantsFull = true; }
 - (void)applicationWillTerminate:(NSNotification *)n { fc_app_quit(); }
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app { return YES; }
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
@@ -657,7 +781,11 @@ static void buildMenus(void) {
 
     NSMenu *file = addMenu(bar, @"File");
     [file addItemWithTitle:@"Open…" action:@selector(open:) keyEquivalent:@"o"];
+    addCommand(file, @"Browse Folder…", FC_CMD_FOLDER, @"o", cmd | shift);
     addCommand(file, @"Export…", FC_CMD_EXPORT, @"e", cmd);
+    [file addItem:NSMenuItem.separatorItem];
+    addCommand(file, @"Next Picture", FC_CMD_NEXT, @"", 0);
+    addCommand(file, @"Previous Picture", FC_CMD_PREVIOUS, @"", 0);
     [file addItem:NSMenuItem.separatorItem];
     [file addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
 
@@ -682,6 +810,8 @@ static void buildMenus(void) {
     addCommand(viewMenu, @"Zoom In", FC_CMD_ZOOM_IN, @"=", cmd);
     addCommand(viewMenu, @"Zoom Out", FC_CMD_ZOOM_OUT, @"-", cmd);
     [viewMenu addItem:NSMenuItem.separatorItem];
+    addCommand(viewMenu, @"Picture in Full Screen", FC_CMD_FULLSCREEN, @"f", cmd);
+    addCommand(viewMenu, @"File Browser", FC_CMD_BROWSER, @"b", cmd);
     addCommand(viewMenu, @"Reset Panel Layout", FC_CMD_RESET_PANELS, @"", 0);
 
     NSMenu *window = addMenu(bar, @"Window");
@@ -720,6 +850,7 @@ void fc_run(const char *shaders) {
         window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
         view = [[EditorView alloc] initWithFrame:window.contentLayoutRect];
         window.contentView = view;
+        window.delegate = delegate;
         [window center];
         window.frameAutosaveName = @"editor";
         [window makeKeyAndOrderFront:nil];

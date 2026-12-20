@@ -32,8 +32,11 @@ export fn fc_app_export(path: [*:0]const u8, format: c_int, quality: f32, lossle
 export fn fc_app_menu(cmd: c_int, value: ?[*:0]const u8) void {
     app.menu(cmd, if (value) |v| std.mem.span(v) else "");
 }
-export fn fc_app_lens_folder(path: [*:0]const u8) void {
-    app.setLensFolder(std.mem.span(path));
+export fn fc_app_left_fullscreen() void {
+    app.leftFullscreen();
+}
+export fn fc_app_folder_changed() void {
+    app.browser.refresh();
 }
 export fn fc_app_save() void {
     app.save();
@@ -47,14 +50,29 @@ pub fn main(init: std.process.Init) !void {
     app = .init(init.gpa, init.io);
     defer app.deinit();
     if (args.len > 2 and std.mem.eql(u8, args[1], "--script")) return script(init.io, args[2..]);
+    c.fc_keep_settings();
     var layout: [256]u8 = @splat(0);
     c.fc_get_setting("panels", &layout, layout.len);
     app.panels = .parse(std.mem.sliceTo(&layout, 0));
+    var cache: [4096]u8 = @splat(0);
+    c.fc_cache_folder(&cache, cache.len);
+    app.browser.cache = std.mem.sliceTo(&cache, 0);
+    var shown: [8]u8 = @splat(0);
+    c.fc_get_setting("browser", &shown, shown.len);
+    app.browser.shown = shown[0] != '0';
+    var last_folder: [4096]u8 = @splat(0);
+    c.fc_get_setting("folder", &last_folder, last_folder.len);
+    var last_file: [1024]u8 = @splat(0);
+    c.fc_get_setting("file", &last_file, last_file.len);
+    app.browser.restore(std.mem.sliceTo(&last_folder, 0), std.mem.sliceTo(&last_file, 0));
     var folder: [4096]u8 = @splat(0);
     c.fc_get_lens_folder(&folder, folder.len);
     app.setLensFolder(std.mem.sliceTo(&folder, 0));
     // Options starting with a dash are for AppKit, such as -AppleLanguages.
-    if (args.len > 1 and !std.mem.startsWith(u8, args[1], "-")) app.open(args[1]);
+    if (args.len > 1 and !std.mem.startsWith(u8, args[1], "-")) {
+        var full: [std.c.PATH_MAX]u8 = undefined;
+        app.open(if (std.c.realpath(args[1].ptr, &full)) |p| std.mem.span(p) else args[1]);
+    }
     c.fc_run(shaders);
 }
 
@@ -68,7 +86,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels")) {
+        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -88,6 +106,19 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             std.debug.print("{d} lens profiles, match: {s}\n", .{ app.library.?.items.len, if (app.lens_match) |m| m.title() else "none" });
         } else if (std.mem.eql(u8, verb, "lens")) { // lens:profile.lcp, or lens:auto
             if (std.mem.eql(u8, arg, "auto")) app.menu(c.FC_CMD_LENS_AUTO, "") else app.menu(c.FC_CMD_LENS_PROFILE, arg);
+        } else if (std.mem.eql(u8, verb, "cache")) { // cache:folder for thumbnails
+            app.browser.cache = arg;
+        } else if (std.mem.eql(u8, verb, "browse")) { // browse:/folder
+            app.browser.shown = true;
+            app.browser.go(arg, "");
+        } else if (std.mem.eql(u8, verb, "settle")) { // settle:0 waits for all background work
+            var quiet: usize = 0;
+            while (quiet < 2) {
+                _ = c.fc_headless_render("/dev/null", size[0], size[1], 1);
+                quiet = if (app.browser.busy() or app.loader != null) 0 else quiet + 1;
+                try io.sleep(.fromMilliseconds(5), .awake);
+                app.poll();
+            }
         } else if (std.mem.eql(u8, verb, "panels")) { // panels:source,-film,… or nothing to print it
             var buf: [256]u8 = undefined;
             if (arg.len > 0) app.panels = .parse(arg) else std.debug.print("{s}\n", .{app.panels.format(&buf)});
@@ -115,7 +146,8 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "cmd")) {
             app.command(@intFromFloat(n[0]));
         } else if (std.mem.eql(u8, verb, "key")) {
-            send(.{ .type = c.FC_EVENT_KEY, .key = arg[0], .x = app.ui.mouse.x, .y = app.ui.mouse.y });
+            const k: u32 = if (std.mem.eql(u8, arg, "up")) c.FC_KEY_UP else if (std.mem.eql(u8, arg, "down")) c.FC_KEY_DOWN else if (std.mem.eql(u8, arg, "left")) c.FC_KEY_LEFT else if (std.mem.eql(u8, arg, "right")) c.FC_KEY_RIGHT else arg[0];
+            send(.{ .type = c.FC_EVENT_KEY, .key = k, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
         } else if (std.mem.eql(u8, verb, "move")) {
             send(.{ .type = c.FC_EVENT_MOVE, .x = n[0], .y = n[1] });
         } else if (std.mem.eql(u8, verb, "scroll")) {
@@ -147,6 +179,9 @@ test {
     _ = @import("ui.zig");
     _ = @import("sidecar.zig");
     _ = @import("panels.zig");
+    _ = @import("natural.zig");
+    _ = @import("browser/thumbnail.zig");
+    _ = @import("browser/listing.zig");
     _ = @import("lens/lcp.zig");
     _ = @import("lens/library.zig");
     _ = @import("lens/correction.zig");

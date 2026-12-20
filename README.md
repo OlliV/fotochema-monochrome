@@ -29,6 +29,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Saved edits.** Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) and come back when you reopen it. The RAW is never written to. A sidecar that can't be read is kept as `.fcm.bak`. Undo history is not saved.
 
+**File browser.** The panel on the left shows one folder: its subfolders, then its RAW files in number order. It follows whatever file you open, notices files being added, and returns to the last folder at the next launch. Thumbnails come from the preview inside the RAW, inverted and cropped, so their tones are approximate until you have opened the file. A red dot by a name means there are saved edits. Files that are only in the cloud are marked and not downloaded until you open them.
+
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
@@ -40,6 +42,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `src/geometry.zig` | Orientation, straighten, crop |
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
 | `src/sidecar.zig` | Saved edits |
+| `src/browser/` | File browser, folder listing, thumbnails |
 | `src/export/` | Full-resolution rendering, ICC profile, JPEG XL |
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
@@ -55,6 +58,10 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `I` | Negative / positive |
 | `B`, `W` | Pick film base, pick highlight |
 | `Z`, `F` | Toggle 1:1, fit |
+| `←` `→` `↑` `↓` | Open the neighbouring picture in the browser |
+| `Cmd B` | Show or hide the file browser |
+| `Cmd Shift O` | Choose a folder to browse |
+| `Cmd F` | Only the picture, in full screen (`Esc` to return) |
 | `Cmd E` | Export |
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
@@ -69,7 +76,7 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
+Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
 
 ## Licence
 

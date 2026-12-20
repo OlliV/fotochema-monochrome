@@ -71,7 +71,7 @@ vertex UiOut ui_vertex(uint id [[vertex_id]], uint index [[instance_id]],
     constant Instance &i = list[index];
     float2 corner = float2(id & 1, id >> 1);
     // Room for antialiasing, except where the quad maps exactly onto texels.
-    float grow = (i.kind == 2 || i.kind == 4) ? 0 : 1;
+    float grow = (i.kind == 2 || i.kind == 4 || i.kind == 5) ? 0 : 1;
     UiOut o;
     o.point = mix(i.rect.xy - grow, i.rect.zw + grow, corner);
     o.uv = mix(i.uv.xy, i.uv.zw, corner);
@@ -87,10 +87,12 @@ static float box(float2 p, float4 rect, float radius) {
 }
 
 fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buffer(0)]], constant Screen &s [[buffer(1)]],
-                            texture2d<float> glyphs [[texture(0)]], texture2d<float> waveform [[texture(1)]]) {
+                            texture2d<float> glyphs [[texture(0)]], texture2d<float> waveform [[texture(1)]],
+                            texture2d<float> thumbs [[texture(2)]]) {
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     constant Instance &i = list[in.id];
     float glyph = glyphs.sample(smooth, in.uv).r;
+    float thumb = thumbs.sample(smooth, in.uv).r;
     float wave = waveform.sample(smooth, in.uv).r;
     if (any(in.point < i.clip.xy) || any(in.point > i.clip.zw)) discard_fragment();
     float alpha = 0;
@@ -105,6 +107,7 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
         break;
     }
     case 4: alpha = wave; break;
+    case 5: return float4(float3(thumb), 1);
     }
     alpha *= i.color.a;
     return float4(i.color.rgb * alpha, alpha);

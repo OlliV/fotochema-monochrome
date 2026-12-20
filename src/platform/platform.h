@@ -7,7 +7,7 @@
 
 // ---- drawing ---------------------------------------------------------------
 
-enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4 };
+enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4, FC_KIND_THUMB = 5 };
 
 // One UI primitive. Coordinates are in points; colours are display-encoded.
 typedef struct {
@@ -57,13 +57,17 @@ void fc_submit(const FcFrame *frame);  // only valid inside fc_app_render
 void fc_request_redraw(void);          // main thread
 void fc_wake(void);                    // any thread; leads to fc_app_wake
 void fc_show_open_dialog(void);
-// Asks for a folder; leads to fc_app_lens_folder.
-void fc_choose_lens_folder(void);
+// Turning it off returns the window to how it was before.
+void fc_set_fullscreen(bool on);
+// Asks for a folder; leads to fc_app_menu(command, path). `start` may be "".
+void fc_choose_folder(int command, const char *message, const char *start);
 // The folder remembered from the last fc_set_lens_folder, or "".
 void fc_get_lens_folder(char *out, size_t size);
 void fc_set_lens_folder(const char *path);
 // Small strings remembered between launches. "" if never set.
 void fc_get_setting(const char *key, char *out, size_t size);
+// Nothing is saved until this is called, so that scripts leave no trace.
+void fc_keep_settings(void);
 void fc_set_setting(const char *key, const char *value);
 // Pops up a menu at a point of the window; a choice leads to fc_app_menu.
 // Items with a group go into that submenu, and into `subgroup` within it.
@@ -94,13 +98,33 @@ uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height
 
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 void fc_upload_curve(const float *values, size_t count);
+// Thumbnails share one texture, divided into square slots. `pixels` are 8-bit
+// grey, packed, at most FC_THUMB_SIZE either way.
+enum { FC_THUMB_SIZE = 256, FC_THUMB_ACROSS = 10, FC_THUMB_SLOTS = 100 };
+void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t width, uint32_t height);
+
+// The preview stored in a RAW as linear grey, at most `max` pixels either way,
+// and the clockwise quarter turns that make it upright. Any thread.
+bool fc_load_preview(const char *path, float *pixels, uint32_t max, uint32_t *width, uint32_t *height, int *turns);
+// False if there is no such file. `offline` (may be null): reading it would
+// download it first. Any thread.
+bool fc_file_info(const char *path, int64_t *modified_ns, uint64_t *size, bool *offline);
+// A file name as it should be shown, with accented letters composed. Any thread.
+void fc_display_name(const char *name, char *out, size_t size);
+// Calls fc_app_folder_changed when something is added or removed, until the
+// next call. Also when the app comes to the front.
+void fc_watch_folder(const char *path);
+// The app's own folder for files that can be made again, or "".
+void fc_cache_folder(char *out, size_t size);
+
 void fc_upload_waveform(const uint8_t *values, uint32_t width, uint32_t height);
 
 // ---- application entry points, implemented in Zig --------------------------
 
 enum { FC_EVENT_MOVE, FC_EVENT_DOWN, FC_EVENT_UP, FC_EVENT_SCROLL, FC_EVENT_MAGNIFY, FC_EVENT_KEY, FC_EVENT_KEY_UP, FC_EVENT_LEAVE };
 enum { FC_MOD_SHIFT = 1, FC_MOD_CMD = 2, FC_MOD_ALT = 4 };
-enum { FC_KEY_ENTER = 13, FC_KEY_ESCAPE = 27, FC_KEY_SPACE = 32 };
+enum { FC_KEY_ENTER = 13, FC_KEY_ESCAPE = 27, FC_KEY_SPACE = 32,
+       FC_KEY_UP = 0xF700, FC_KEY_DOWN, FC_KEY_LEFT, FC_KEY_RIGHT };
 
 typedef struct {
     int type;
@@ -117,7 +141,8 @@ enum {
     FC_CMD_CROP, FC_CMD_INVERT, FC_CMD_FLIP_H, FC_CMD_FLIP_V, FC_CMD_ROTATE_CW, FC_CMD_ROTATE_CCW,
     FC_CMD_AUTO, FC_CMD_RESET_GRADE, FC_CMD_EXPORT,
     FC_CMD_LENS_AUTO, FC_CMD_LENS_PROFILE, FC_CMD_LENS_FOLDER, FC_CMD_LENS_NO_FOLDER, FC_CMD_LENS_RELOAD,
-    FC_CMD_RESET_PANELS,
+    FC_CMD_RESET_PANELS, FC_CMD_BROWSER, FC_CMD_FOLDER, FC_CMD_NEXT, FC_CMD_PREVIOUS,
+    FC_CMD_FULLSCREEN,
 };
 
 void fc_app_event(const FcEvent *event);
@@ -127,7 +152,8 @@ void fc_app_command(int command);
 bool fc_app_command_enabled(int command);
 void fc_app_wake(void);
 void fc_app_menu(int command, const char *value);
-void fc_app_lens_folder(const char *path);
+void fc_app_left_fullscreen(void); // by any means
+void fc_app_folder_changed(void);  // the watched folder
 void fc_app_export(const char *path, int format, float quality, bool lossless);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export
