@@ -4,6 +4,7 @@ const c = @import("c");
 const mono = @import("mono.zig");
 const tone = @import("tone.zig");
 const detail = @import("detail.zig");
+const curve = @import("curve.zig");
 const geo = @import("geometry.zig");
 const analysis = @import("analysis.zig");
 const ui_mod = @import("ui.zig");
@@ -172,6 +173,8 @@ pub const App = struct {
     /// Sources the selected repair has had.
     heal_tried: [32][2]i32 = undefined,
     heal_tries: usize = 0,
+    /// The point of the curve being dragged.
+    curve_point: ?usize = null,
     /// Points of the stroke being painted, while it is.
     stroke: std.ArrayList([2]i32) = .empty,
     painting: bool = false,
@@ -2263,11 +2266,11 @@ pub const App = struct {
         const t = a.sampleAt(u.mouse) orelse return;
         // It measures the edited picture.
         if (a.splitArea()) |r| if (u.mouse.x < std.math.lerp(a.viewer().x0, a.viewer().x1, a.splitIn(r))) return;
-        var buf: [96]u8 = undefined;
+        var buf: [128]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
         const coarse = a.layers.coarse();
         const value = a.curves.eval(&a.raster, &coarse, t, a.sourceAt(u.mouse));
-        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%", .{ density, value * 100 }) catch return;
+        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%   Zone {s}", .{ density, value * 100, curve.zoneName(value) }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
     }
 
@@ -3168,6 +3171,7 @@ pub const App = struct {
                     .original => a.originalSection(&col, d),
                     .frame => a.frameSection(&col, d),
                     .grade => a.gradeSection(&col, d),
+                    .curve => a.curveSection(&col, d),
                     .presence => a.presenceSection(&col, d),
                     .detail => a.detailSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
@@ -3592,6 +3596,91 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Blur", &v.blur, pct);
         _ = u.slider(col.row(24), "Radius", &v.blur_radius, .{ .min = 0.5, .max = 60, .default = usual.blur_radius, .decimals = 1, .unit = " px", .salt = 2 });
         _ = u.slider(col.row(24), "Keep edges", &v.keep_edges, pct);
+    }
+
+    /// Click to add a point, drag it, and double-click it or drag it away to
+    /// remove it.
+    fn curveSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const k = &d.edit.tone.curve;
+        const r = col.row(210);
+        u.box(r, theme.well, 4);
+        const p: Rect = .{ .x0 = r.x0 + 12, .y0 = r.y0 + 12, .x1 = r.x1 - 12, .y1 = r.y1 - 20 };
+        const on = struct {
+            fn at(b: Rect, q: [2]f32) Vec {
+                return .{ .x = std.math.lerp(b.x0, b.x1, q[0]), .y = std.math.lerp(b.y1, b.y0, q[1]) };
+            }
+        }.at;
+        const here: [2]f32 = .{ (u.mouse.x - p.x0) / p.width(), (p.y1 - u.mouse.y) / p.height() };
+
+        const who = ui_mod.id("point curve");
+        var near: ?usize = null;
+        for (k.slice(), 0..) |q, i| {
+            const s = on(p, q);
+            const off = @abs(s.x - u.mouse.x);
+            if (off < 4 or off < 9 and @abs(s.y - u.mouse.y) < 9) near = i;
+        }
+        if (u.grab(r, who)) {
+            a.curve_point = null;
+            if (near != null and u.in.clicks == 2) {
+                k.remove(near.?);
+                near = null;
+            } else if (near) |i| {
+                if (k.len > 0 or i == 0 or i == 1) a.curve_point = i;
+            } else if (here[0] > 0 and here[0] < 1) {
+                a.curve_point = k.insert(.{ here[0], std.math.clamp(here[1], 0, 1) });
+                if (a.curve_point == null) a.notify("{d} points is the most a curve can have", .{curve.max});
+            }
+        } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) if (a.curve_point) |i| {
+            if (k.len == 0) k.start();
+            const away = 40;
+            if (i > 0 and i + 1 < k.len and !inset(r, -away).contains(u.mouse)) {
+                k.remove(i);
+                a.curve_point = null;
+            } else k.move(i, here);
+        };
+        if (u.active != who) a.curve_point = null;
+        if (u.hot(r, who)) u.cursor = if (near != null) c.FC_CURSOR_HAND else c.FC_CURSOR_CROSSHAIR;
+
+        // Zones, across and up.
+        for (curve.zones, 0..) |name, i| {
+            const s = on(p, @splat(curve.toneOfZone(@floatFromInt(i))));
+            const shade = grey(if (i == 5) 0.24 else 0.14);
+            u.box(rect(s.x - 0.5, p.y0, 1, p.height()), shade, 0);
+            u.box(rect(p.x0, s.y - 0.5, p.width(), 1), shade, 0);
+            u.label(rect(s.x - 14, p.y1 + 4, 28, 12), name, .body, theme.faint, .center);
+        }
+        u.line(on(p, .{ 0, 0 }), on(p, .{ 1, 1 }), grey(0.28), 1);
+        // The tone under the pointer, before the curve.
+        if (a.viewer().contains(u.mouse)) if (a.sampleAt(u.mouse)) |t| {
+            var plain = d.edit.tone;
+            plain.curve = .{};
+            const x = tone.apply(plain, t);
+            u.box(rect(on(p, .{ x, 0 }).x - 0.5, p.y0, 1, p.height()), alpha(theme.accent, 0.8), 0);
+        };
+        const steps = 96;
+        var last = on(p, .{ 0, k.eval(0) });
+        for (1..steps + 1) |i| {
+            const x = @as(f32, @floatFromInt(i)) / steps;
+            const next = on(p, .{ x, std.math.clamp(k.eval(x), 0, 1) });
+            u.line(last, next, grey(0.9), 1.5);
+            last = next;
+        }
+        for (k.slice(), 0..) |q, i| {
+            const s = on(p, q);
+            const chosen = a.curve_point == i or a.curve_point == null and near == i and u.hovering(r);
+            u.box(rect(s.x - 4, s.y - 4, 8, 8), grey(0.05), 4);
+            u.box(rect(s.x - 3, s.y - 3, 6, 6), if (chosen) theme.accent else grey(0.97), 3);
+        }
+        col.y += 6;
+        const row = col.row(24);
+        if (u.button(rect(row.x1 - 54, row.y0, 54, 24), "Reset", .{ .enabled = k.len > 0 })) k.* = .{};
+        var buf: [64]u8 = undefined;
+        const text = if (u.hovering(r) and here[0] >= 0 and here[0] <= 1)
+            std.fmt.bufPrint(&buf, "Zone {s} becomes {s}", .{ curve.zoneName(here[0]), curve.zoneName(k.eval(here[0])) }) catch ""
+        else
+            "Click to add a point";
+        u.label(row, text, .body, theme.dim, .left);
     }
 
     // ---- scopes ------------------------------------------------------------------------

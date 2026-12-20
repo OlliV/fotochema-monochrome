@@ -18,6 +18,7 @@ pub const Section = enum {
     original,
     frame,
     grade,
+    curve,
     presence,
     detail,
     vignette,
@@ -39,6 +40,7 @@ pub const Section = enum {
             .original => "Taking lens",
             .frame => "Frame",
             .grade => "Grade",
+            .curve => "Point curve",
             .presence => "Presence",
             .detail => "Detail",
             .vignette => "Vignette",
@@ -74,6 +76,7 @@ pub const Part = enum {
     lift_gamma_gain,
     shadows_highlights,
     toe_shoulder,
+    curve,
     texture_clarity,
     dehaze,
     sharpening,
@@ -119,6 +122,7 @@ pub const Part = enum {
             .lift_gamma_gain => .{ .section = .grade, .title = "Lift, gamma and gain", .fields = &.{ "tone.lift", "tone.gamma", "tone.gain" } },
             .shadows_highlights => .{ .section = .grade, .title = "Shadows and highlights", .fields = &.{ "tone.shadows", "tone.highlights" } },
             .toe_shoulder => .{ .section = .grade, .title = "Toe and shoulder", .fields = &.{ "tone.toe", "tone.shoulder" } },
+            .curve => .{ .section = .curve, .title = "Point curve", .fields = &.{"tone.curve"} },
             .texture_clarity => .{ .section = .presence, .title = "Texture and clarity", .fields = &.{ "presence.texture", "presence.clarity" } },
             .dehaze => .{ .section = .presence, .title = "Dehaze", .fields = &.{"presence.dehaze"} },
             .sharpening => .{ .section = .detail, .title = "Sharpening", .fields = &.{ "detail.sharpen", "detail.radius", "detail.masking" } },
@@ -353,6 +357,7 @@ fn changed(initial: Edit) Edit {
     e.lens.enabled = true;
     e.lens.distortion = 0.5;
     e.original = .{ .enabled = true, .bend = 0.02, .offset = .{ 1, -2 }, .format = .f6x6 };
+    _ = e.tone.curve.insert(.{ 0.4, 0.5 });
     e.presence = .{ .texture = 0.1, .clarity = 0.2, .dehaze = 0.3 };
     e.detail = .{ .sharpen = 0.5, .blur = 0.1 };
     e.vignette.amount = 0.5;

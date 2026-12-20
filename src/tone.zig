@@ -8,6 +8,7 @@
 //! "exposure up" always means a brighter picture and "shadows" always means the
 //! dark parts of the picture.
 const std = @import("std");
+const Curve = @import("curve.zig").Curve;
 
 pub const Params = struct {
     invert: bool = true,
@@ -26,10 +27,12 @@ pub const Params = struct {
     highlights: f32 = 0,
     toe: f32 = 0.1, // 0..1 softness
     shoulder: f32 = 0.1,
+    /// Drawn through points, on top of it all.
+    curve: Curve = .{},
 
-    /// Keeps the measured film values, clears the creative part.
+    /// Keeps the measured film values and the curve, clears the sliders.
     pub fn resetGrade(p: *Params) void {
-        p.* = .{ .invert = p.invert, .base = p.base, .range = p.range };
+        p.* = .{ .invert = p.invert, .base = p.base, .range = p.range, .curve = p.curve };
     }
 };
 
@@ -73,7 +76,7 @@ fn grade(p: Params, in: f32) f32 {
     }
     x = 1 - softFloor(1 - x, p.shoulder * 0.5);
     x = softFloor(x, p.toe * 0.5);
-    return std.math.clamp(x, 0, 1);
+    return std.math.clamp(p.curve.eval(std.math.clamp(x, 0, 1)), 0, 1);
 }
 
 /// Identity above `w`, easing exponentially towards 0 below it.

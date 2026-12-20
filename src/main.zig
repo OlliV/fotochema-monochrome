@@ -247,6 +247,7 @@ test {
     _ = @import("geometry.zig");
     _ = @import("analysis.zig");
     _ = @import("detail.zig");
+    _ = @import("curve.zig");
     _ = @import("ui.zig");
     _ = @import("sidecar.zig");
     _ = @import("panels.zig");

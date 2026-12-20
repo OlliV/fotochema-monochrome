@@ -79,6 +79,7 @@ test "each tool is left out on its own" {
     e.tone.exposure = 1;
     e.lens.enabled = true;
     e.original.enabled = true;
+    _ = e.tone.curve.insert(.{ 0.4, 0.5 });
     e.presence.clarity = 0.5;
     e.detail.sharpen = 0.5;
     e.vignette.amount = 0.5;

@@ -31,6 +31,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Frame.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once. *Crop to film* straightens the picture by the edges of the film holder, which may be out of focus, then finds the film inside it and trims it to the nearest of the listed ratios, or leaves the shape alone if none is close. The angle stays as it was if fewer than two edges of the holder can be seen. Like in an enlarger, this levels the carrier, not the horizon; *Straighten* does the rest.
 
+**Point curve.** A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
+
 **Presence and detail.** *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
 
 **Saved edits.** Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) and come back when you reopen it. The RAW is never written to. A sidecar that can't be read is kept as `.fcm.bak`. Undo history is not saved.
@@ -63,6 +65,7 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 | `src/mono.zig` | Bayer data to linear transmittance |
 | `src/lens/` | Lens profile parser, index and matching, corrections |
 | `src/tone.zig` | Inversion and grading curve |
+| `src/curve.zig` | Point curve and paper zones |
 | `src/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
 | `src/heal.zig` | Dust and scratch repairs |
 | `src/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
