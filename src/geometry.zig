@@ -270,7 +270,8 @@ pub const Geometry = struct {
     pub fn flipHorizontal(g: *Geometry) void {
         g.mirror = !g.mirror;
         g.angle = -g.angle;
-        g.crop = .{ .x0 = -g.crop.x1, .x1 = -g.crop.x0, .y0 = g.crop.y0, .y1 = g.crop.y1 };
+        const r = g.crop; // fields are written one by one, so not from itself
+        g.crop = .{ .x0 = -r.x1, .x1 = -r.x0, .y0 = r.y0, .y1 = r.y1 };
     }
 
     pub fn flipVertical(g: *Geometry) void {
@@ -359,6 +360,7 @@ test "orientation edits do what they look like on screen" {
         var h = g;
         h.flipHorizontal();
         try expectVec(before, h.toSource(.{ .x = -p.x, .y = p.y }));
+        try std.testing.expectEqual(Rect{ .x0 = -90, .y0 = -80, .x1 = 50, .y1 = 30 }, h.crop);
         var v = g;
         v.flipVertical();
         try expectVec(before, v.toSource(.{ .x = p.x, .y = -p.y }));
