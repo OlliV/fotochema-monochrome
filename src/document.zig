@@ -1,0 +1,191 @@
+//! An open scan: the pixels, the edit applied to them, and its undo history.
+const std = @import("std");
+const c = @import("c");
+const mono = @import("mono.zig");
+const tone = @import("tone.zig");
+const geo = @import("geometry.zig");
+const analysis = @import("analysis.zig");
+const sidecar = @import("sidecar.zig");
+const lens = @import("lens/correction.zig");
+const lcp = @import("lens/lcp.zig");
+
+/// What the pixels depend on.
+pub const Rendered = struct { source: mono.Settings, optics: lens.Optics };
+
+/// Everything the user can change. Plain data, so undo is a list of copies.
+pub const Edit = struct {
+    source: mono.Settings = .{},
+    tone: tone.Params = .{},
+    geometry: geo.Geometry = .{},
+    lens: lens.Settings = .{},
+    vignette: lens.Vignette = .{},
+
+    /// Everything done to the light before tone.
+    pub fn optics(e: *const Edit) lens.Optics {
+        var o = e.lens.optics();
+        e.vignette.addTo(&o, e.tone.invert);
+        return o;
+    }
+
+    pub fn rendered(e: *const Edit) Rendered {
+        return .{ .source = e.source, .optics = e.optics() };
+    }
+
+    pub fn view(e: *const Edit) geo.View {
+        return .{ .geometry = e.geometry, .warp = e.lens.warp(e.geometry.src_w, e.geometry.src_h) };
+    }
+};
+
+pub const Document = struct {
+    gpa: std.mem.Allocator,
+    path: [:0]u8,
+    source: mono.Source,
+    pixels: []f16,
+    /// The settings `pixels` was made with.
+    rendered: Rendered,
+    proxy: mono.Proxy,
+    edit: Edit,
+    /// The untouched starting point, with the measured film values.
+    initial: Edit,
+    /// What the sidecar holds (or `initial` while there is none).
+    saved: Edit,
+    /// A sidecar exists that could not be read.
+    foreign_sidecar: bool = false,
+    history: std.ArrayList(Edit) = .empty,
+    position: usize = 0,
+
+    /// Decodes and prepares a scan. Slow; runs on a worker thread. On failure
+    /// the reason is written to `err`.
+    pub fn open(gpa: std.mem.Allocator, io: std.Io, path: []const u8, err: *[256]u8) !*Document {
+        @memset(err, 0);
+        const owned = try gpa.dupeSentinel(u8, path, 0);
+        errdefer gpa.free(owned);
+        var raw: ?*c.FcRaw = null;
+        var info: c.FcRawInfo = undefined;
+        if (c.fc_raw_open(owned.ptr, &raw, &info, err, err.len) != 0) return error.Unreadable;
+        var source: mono.Source = .init(info, raw);
+        errdefer source.deinit();
+
+        const pixels = try gpa.alloc(f16, @as(usize, info.width) * info.height);
+        errdefer gpa.free(pixels);
+        var proxy: mono.Proxy = try .init(gpa, info.width, info.height);
+        errdefer proxy.deinit(gpa);
+
+        var geometry: geo.Geometry = .init(@floatFromInt(info.width), @floatFromInt(info.height), @intCast(info.orientation & 3));
+        // Negatives are normally copied emulsion side up, which mirrors them.
+        geometry.mirror = true;
+        const start: Edit = .{
+            .source = .{ .wb_r = source.gain_r, .wb_b = source.gain_b },
+            .geometry = geometry,
+        };
+        const d = try gpa.create(Document);
+        errdefer gpa.destroy(d);
+        d.* = .{
+            .gpa = gpa,
+            .path = owned,
+            .source = source,
+            .pixels = pixels,
+            .rendered = start.rendered(),
+            .proxy = proxy,
+            .edit = start,
+            .initial = start,
+            .saved = start,
+        };
+        d.renderSource();
+        try d.autoLevels();
+        d.initial = d.edit;
+        switch (try sidecar.load(gpa, io, path, geometry.src_w, geometry.src_h)) {
+            .none => {},
+            .edit => |loaded| {
+                var e = loaded;
+                e.lens.coefficients = e.lens.coefficients.sane();
+                d.edit = e;
+                if (!std.meta.eql(d.rendered, e.rendered())) d.renderSource();
+            },
+            .unreadable => d.foreign_sidecar = true,
+        }
+        d.saved = d.edit;
+        try d.history.append(gpa, d.edit);
+        return d;
+    }
+
+    pub fn close(d: *Document) void {
+        const gpa = d.gpa;
+        d.history.deinit(gpa);
+        d.proxy.deinit(gpa);
+        gpa.free(d.pixels);
+        d.source.deinit();
+        gpa.free(d.path);
+        gpa.destroy(d);
+    }
+
+    pub fn renderSource(d: *Document) void {
+        const optics = d.edit.optics();
+        d.source.render(d.gpa, d.edit.source, optics, d.pixels) catch {
+            // Only CA correction needs memory of its own; go on without it.
+            var rest = optics;
+            rest.ca = false;
+            d.source.render(d.gpa, d.edit.source, rest, d.pixels) catch unreachable;
+        };
+        d.rendered = d.edit.rendered();
+        d.proxy.update(d.pixels, d.source.info.width);
+    }
+
+    /// Work out the coefficients of `profile` for this picture.
+    pub fn resolveLens(d: *const Document, profile: *const lcp.Profile, distance: f32) lcp.Coefficients {
+        const i = d.source.info;
+        return profile.resolve(.{
+            .sensor = .{ .w = @floatFromInt(i.width), .h = @floatFromInt(i.height), .diagonal = i.sensor_diagonal },
+            .focal = i.focal,
+            .aperture = if (i.aperture > 0) 2 * @log2(i.aperture) else 0,
+            .distance = if (distance > 0) distance else std.math.inf(f32),
+        });
+    }
+
+    pub fn autoLevels(d: *Document) !void {
+        const film = try analysis.measureFilm(d.gpa, &d.proxy, d.edit.view()) orelse return;
+        d.edit.tone.base = film.base;
+        d.edit.tone.range = film.range;
+    }
+
+    pub fn cropToFilm(d: *Document) !void {
+        const film = try analysis.measureFilm(d.gpa, &d.proxy, d.edit.view()) orelse return;
+        if (film.frame.width() > 64 and film.frame.height() > 64) d.edit.geometry.crop = film.frame;
+    }
+
+    pub fn needsSaving(d: *const Document) bool {
+        return !std.meta.eql(d.edit, d.saved);
+    }
+
+    pub fn save(d: *Document, io: std.Io) !void {
+        if (!d.needsSaving()) return;
+        if (d.foreign_sidecar) try sidecar.setAside(d.gpa, io, d.path);
+        d.foreign_sidecar = false;
+        try sidecar.save(d.gpa, io, d.path, d.edit);
+        d.saved = d.edit;
+    }
+
+    /// Record the current edit as an undo step, if it changed.
+    pub fn commit(d: *Document) void {
+        if (std.meta.eql(d.edit, d.history.items[d.position])) return;
+        d.history.shrinkRetainingCapacity(d.position + 1);
+        d.history.append(d.gpa, d.edit) catch return;
+        d.position += 1;
+    }
+    pub fn canUndo(d: *const Document) bool {
+        return d.position > 0;
+    }
+    pub fn canRedo(d: *const Document) bool {
+        return d.position + 1 < d.history.items.len;
+    }
+    pub fn undo(d: *Document) void {
+        if (!d.canUndo()) return;
+        d.position -= 1;
+        d.edit = d.history.items[d.position];
+    }
+    pub fn redo(d: *Document) void {
+        if (!d.canRedo()) return;
+        d.position += 1;
+        d.edit = d.history.items[d.position];
+    }
+};

@@ -1,0 +1,146 @@
+//! Entry point and the C callbacks the platform layer drives us with.
+const std = @import("std");
+const c = @import("c");
+const App = @import("app.zig").App;
+const exporter = @import("export/export.zig");
+
+const shaders = @embedFile("platform/shaders.metal");
+
+var app: App = undefined;
+
+export fn fc_app_event(e: *const c.FcEvent) void {
+    app.event(e.*);
+}
+export fn fc_app_render(w: f32, h: f32, scale: f32) void {
+    app.render(w, h, scale);
+}
+export fn fc_app_open(path: [*:0]const u8) void {
+    app.open(std.mem.span(path));
+}
+export fn fc_app_command(cmd: c_int) void {
+    app.command(cmd);
+}
+export fn fc_app_command_enabled(cmd: c_int) bool {
+    return app.commandEnabled(cmd);
+}
+export fn fc_app_wake() void {
+    app.poll();
+}
+export fn fc_app_export(path: [*:0]const u8, format: c_int, quality: f32, lossless: bool) void {
+    app.exportTo(std.mem.span(path), .{ .format = @fromBackingInt(@intCast(format)), .quality = quality, .lossless = lossless });
+}
+export fn fc_app_menu(cmd: c_int, value: ?[*:0]const u8) void {
+    app.menu(cmd, if (value) |v| std.mem.span(v) else "");
+}
+export fn fc_app_lens_folder(path: [*:0]const u8) void {
+    app.setLensFolder(std.mem.span(path));
+}
+export fn fc_app_save() void {
+    app.save();
+}
+export fn fc_app_quit() void {
+    app.quit();
+}
+
+pub fn main(init: std.process.Init) !void {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    app = .init(init.gpa, init.io);
+    defer app.deinit();
+    if (args.len > 2 and std.mem.eql(u8, args[1], "--script")) return script(init.io, args[2..]);
+    var folder: [4096]u8 = @splat(0);
+    c.fc_get_lens_folder(&folder, folder.len);
+    app.setLensFolder(std.mem.sliceTo(&folder, 0));
+    if (args.len > 1) app.open(args[1]);
+    c.fc_run(shaders);
+}
+
+/// Drives the real interface without a window, for automated checks:
+///   --script open:a.3fr click:100,200 drag:100,200,150,200 key:c shot:out.png
+fn script(io: std.Io, steps: []const [:0]const u8) !void {
+    if (!c.fc_headless_init(shaders)) return error.NoGpu;
+    var size = [3]f32{ 1440, 900, 2 };
+    for (steps) |step| {
+        const colon = std.mem.findScalar(u8, step, ':') orelse return error.BadStep;
+        const verb = step[0..colon];
+        const arg = step[colon + 1 ..];
+        var n: [4]f32 = @splat(0);
+        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens")) {
+            var it = std.mem.splitScalar(u8, arg, ',');
+            for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
+        }
+        if (std.mem.eql(u8, verb, "open")) {
+            app.open(arg);
+            while (app.loader != null) {
+                try io.sleep(.fromMilliseconds(5), .awake);
+                app.poll();
+            }
+            if (app.message[0] != 0) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.message, 0)});
+        } else if (std.mem.eql(u8, verb, "lenses")) { // lenses:[extra folder]
+            app.setLensFolder(arg);
+            while (app.scanner != null) {
+                try io.sleep(.fromMilliseconds(5), .awake);
+                app.poll();
+            }
+            std.debug.print("{d} lens profiles, match: {s}\n", .{ app.library.?.items.len, if (app.lens_match) |m| m.title() else "none" });
+        } else if (std.mem.eql(u8, verb, "lens")) { // lens:profile.lcp, or lens:auto
+            if (std.mem.eql(u8, arg, "auto")) app.menu(c.FC_CMD_LENS_AUTO, "") else app.menu(c.FC_CMD_LENS_PROFILE, arg);
+        } else if (std.mem.eql(u8, verb, "save")) {
+            app.save();
+        } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless]
+            var it = std.mem.splitScalar(u8, arg, ',');
+            const path = it.first();
+            const q = it.next() orelse "90";
+            const lossless = std.mem.eql(u8, q, "lossless");
+            app.exportTo(path, .{
+                .format = exporter.Format.fromPath(path) orelse return error.BadStep,
+                .lossless = lossless,
+                .quality = if (lossless) 99 else try std.fmt.parseFloat(f32, q),
+            });
+            while (app.exporting != null) {
+                try io.sleep(.fromMilliseconds(5), .awake);
+                app.poll();
+            }
+            std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
+        } else if (std.mem.eql(u8, verb, "size")) {
+            size = n[0..3].*;
+        } else if (std.mem.eql(u8, verb, "shot")) {
+            if (!c.fc_headless_render(arg.ptr, size[0], size[1], size[2])) return error.RenderFailed;
+        } else if (std.mem.eql(u8, verb, "cmd")) {
+            app.command(@intFromFloat(n[0]));
+        } else if (std.mem.eql(u8, verb, "key")) {
+            send(.{ .type = c.FC_EVENT_KEY, .key = arg[0], .x = app.ui.mouse.x, .y = app.ui.mouse.y });
+        } else if (std.mem.eql(u8, verb, "move")) {
+            send(.{ .type = c.FC_EVENT_MOVE, .x = n[0], .y = n[1] });
+        } else if (std.mem.eql(u8, verb, "scroll")) {
+            send(.{ .type = c.FC_EVENT_SCROLL, .x = n[0], .y = n[1], .dx = n[2], .dy = n[3] });
+        } else if (std.mem.eql(u8, verb, "click") or std.mem.eql(u8, verb, "double")) {
+            const clicks: c_int = if (verb[0] == 'd') 2 else 1;
+            send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = clicks });
+            send(.{ .type = c.FC_EVENT_UP, .x = n[0], .y = n[1] });
+        } else if (std.mem.eql(u8, verb, "drag")) {
+            send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = 1 });
+            for (1..9) |i| {
+                const t = @as(f32, @floatFromInt(i)) / 8;
+                send(.{ .type = c.FC_EVENT_MOVE, .x = std.math.lerp(n[0], n[2], t), .y = std.math.lerp(n[1], n[3], t) });
+            }
+            send(.{ .type = c.FC_EVENT_UP, .x = n[2], .y = n[3] });
+        } else return error.BadStep;
+    }
+}
+
+fn send(e: c.FcEvent) void {
+    app.event(e);
+}
+
+test {
+    _ = @import("mono.zig");
+    _ = @import("tone.zig");
+    _ = @import("geometry.zig");
+    _ = @import("analysis.zig");
+    _ = @import("ui.zig");
+    _ = @import("sidecar.zig");
+    _ = @import("lens/lcp.zig");
+    _ = @import("lens/library.zig");
+    _ = @import("lens/correction.zig");
+    _ = @import("export/export.zig");
+}

@@ -1,0 +1,200 @@
+//! Index of the lens profiles on this Mac, and matching them to a RAW.
+const std = @import("std");
+const lcp = @import("lcp.zig");
+
+pub const Origin = enum { custom, user, builtin };
+
+pub const Item = struct {
+    path: []const u8,
+    origin: Origin,
+    header: lcp.Header,
+
+    pub fn title(i: *const Item) []const u8 {
+        return if (i.header.name.len > 0) i.header.name else std.fs.path.stem(i.path);
+    }
+};
+
+const adobe = "/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0";
+/// Used when Camera Raw's shared folder is missing; it has the same contents.
+const lightroom = "/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app/Contents/Resources/LensProfiles/1.0";
+
+pub const Library = struct {
+    arena: std.heap.ArenaAllocator,
+    items: []Item = &.{},
+    /// The custom folder was set but could not be opened.
+    custom_missing: bool = false,
+
+    /// Reads the start of every profile. Takes a moment; runs on a worker.
+    pub fn scan(gpa: std.mem.Allocator, io: std.Io, home: []const u8, custom: []const u8) !*Library {
+        const l = try gpa.create(Library);
+        l.* = .{ .arena = .init(gpa) };
+        errdefer l.destroy();
+        const arena = l.arena.allocator();
+        var items: std.ArrayList(Item) = .empty;
+        if (custom.len > 0) l.custom_missing = !try addFolder(arena, io, &items, custom, .custom);
+        _ = try addFolder(arena, io, &items, try std.mem.concat(arena, u8, &.{ home, adobe }), .user);
+        if (!try addFolder(arena, io, &items, adobe, .builtin)) _ = try addFolder(arena, io, &items, lightroom, .builtin);
+        std.mem.sort(Item, items.items, {}, before);
+        l.items = items.items;
+        return l;
+    }
+
+    pub fn destroy(l: *Library) void {
+        const gpa = l.arena.child_allocator;
+        l.arena.deinit();
+        gpa.destroy(l);
+    }
+
+    /// Own profiles first, then by make and name.
+    fn before(_: void, a: Item, b: Item) bool {
+        if ((a.origin == .builtin) != (b.origin == .builtin)) return b.origin == .builtin;
+        if (a.origin == .builtin) switch (std.ascii.orderIgnoreCase(a.header.make, b.header.make)) {
+            .lt => return true,
+            .gt => return false,
+            .eq => {},
+        };
+        return naturalLess(a.title(), b.title());
+    }
+
+    fn addFolder(arena: std.mem.Allocator, io: std.Io, items: *std.ArrayList(Item), folder: []const u8, origin: Origin) !bool {
+        var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return false;
+        defer dir.close(io);
+        var walker = try dir.walk(arena);
+        defer walker.deinit();
+        const buffer = try arena.alloc(u8, 16 * 1024);
+        while (walker.next(io) catch null) |entry| {
+            if (!std.ascii.endsWithIgnoreCase(entry.basename, ".lcp") or entry.basename[0] == '.') continue;
+            const start = entry.dir.readFile(io, entry.basename, buffer) catch continue;
+            const header = lcp.readHeader(arena, start) catch continue;
+            if (!header.raw or header.fisheye) continue;
+            try items.append(arena, .{
+                .path = try std.fs.path.join(arena, &.{ folder, entry.path }),
+                .origin = origin,
+                .header = header,
+            });
+        }
+        return true;
+    }
+
+    /// The profile for the lens a RAW names, or null. The user's own profiles
+    /// win over Adobe's, and of several versions the last one wins.
+    pub fn match(l: *const Library, make: []const u8, lens: []const u8) ?*const Item {
+        var buf: [128]u8 = undefined;
+        const want = key(&buf, make, lens);
+        if (want.len < 3) return null;
+        var best: ?*const Item = null;
+        for (l.items) |*item| {
+            if (!sameMake(item.header.make, make) or !names(item, make, want)) continue;
+            if (best) |b| if (@backingInt(item.origin) > @backingInt(b.origin)) continue;
+            best = item;
+        }
+        return best;
+    }
+
+    fn names(item: *const Item, make: []const u8, want: []const u8) bool {
+        var buf: [128]u8 = undefined;
+        if (std.mem.eql(u8, want, key(&buf, make, item.header.lens))) return true;
+        if (std.mem.eql(u8, want, key(&buf, make, item.header.pretty))) return true;
+        for (item.header.alternates) |name| if (std.mem.eql(u8, want, key(&buf, make, name))) return true;
+        return false;
+    }
+
+    /// "NIKON CORPORATION" and "Nikon" are the same make.
+    fn sameMake(a: []const u8, b: []const u8) bool {
+        return std.ascii.eqlIgnoreCase(firstWord(a), firstWord(b));
+    }
+    fn firstWord(s: []const u8) []const u8 {
+        return s[0 .. std.mem.findScalar(u8, s, ' ') orelse s.len];
+    }
+};
+
+/// Reduces the spellings of a lens name to one: "XCD 45P" in a RAW is
+/// "Hasselblad XCD 4/45P" in Adobe's profile. Drops the make, the maximum
+/// aperture in front of a slash, "mm", case and punctuation.
+fn key(buf: *[128]u8, make: []const u8, name: []const u8) []const u8 {
+    var s = std.mem.trim(u8, name, " ");
+    const brand = Library.firstWord(make);
+    if (brand.len > 0 and std.ascii.startsWithIgnoreCase(s, brand)) s = s[brand.len..];
+    var n: usize = 0;
+    var number_start: usize = 0; // where the current run like "3,5-4,5" began
+    for (s, 0..) |ch, i| {
+        const numeric = std.ascii.isDigit(ch) or ((ch == '.' or ch == ',' or ch == '-') and n > number_start);
+        if (ch == '/') {
+            if (i > 0 and std.ascii.isDigit(s[i - 1])) n = number_start;
+            continue;
+        }
+        if (!numeric) number_start = n;
+        const unit = (ch == 'm' or ch == 'M') and i > 0 and
+            (std.ascii.isDigit(s[i - 1]) and i + 1 < s.len and (s[i + 1] | 32) == 'm' or
+                i > 1 and (s[i - 1] | 32) == 'm' and std.ascii.isDigit(s[i - 2]));
+        if (unit or !(std.ascii.isAlphanumeric(ch) or ch == '+' or ch == '-')) continue;
+        if (n == buf.len) break;
+        buf[n] = std.ascii.toLower(ch);
+        n += 1;
+        if (!numeric) number_start = n;
+    }
+    return buf[0..n];
+}
+
+/// Orders "f5.6" before "f16".
+fn naturalLess(a: []const u8, b: []const u8) bool {
+    var i: usize = 0;
+    var j: usize = 0;
+    while (i < a.len and j < b.len) {
+        if (std.ascii.isDigit(a[i]) and std.ascii.isDigit(b[j])) {
+            const x = digits(a, &i);
+            const y = digits(b, &j);
+            if (x != y) return x < y;
+            continue;
+        }
+        const x = std.ascii.toLower(a[i]);
+        const y = std.ascii.toLower(b[j]);
+        if (x != y) return x < y;
+        i += 1;
+        j += 1;
+    }
+    return a.len - i < b.len - j;
+}
+fn digits(s: []const u8, i: *usize) u64 {
+    var v: u64 = 0;
+    while (i.* < s.len and std.ascii.isDigit(s[i.*])) : (i.* += 1) v = v *% 10 +% (s[i.*] - '0');
+    return v;
+}
+
+// ---------------------------------------------------------------- tests
+
+test "spellings of a lens reduce to one" {
+    var a: [128]u8 = undefined;
+    const hb = "Hasselblad";
+    const cases = [_][2][]const u8{
+        .{ "XCD 45P", "Hasselblad XCD 4/45P" },
+        .{ "XCD 45", "Hasselblad XCD 3,5/45mm" },
+        .{ "XCD 35-75", "Hasselblad XCD 3,5-4,5/35-75mm" },
+        .{ "HC 80+0.8x", "Hasselblad HC 2,8/80 + 0,8x" },
+    };
+    for (cases) |pair| {
+        var b: [128]u8 = undefined;
+        try std.testing.expectEqualStrings(key(&a, hb, pair[0]), key(&b, hb, pair[1]));
+    }
+    var b: [128]u8 = undefined;
+    try std.testing.expect(!std.mem.eql(u8, key(&a, hb, "XCD 45P"), key(&b, hb, "XCD 45")));
+}
+
+test "own profiles win, then the newest version" {
+    var items = [_]Item{
+        .{ .path = "1", .origin = .builtin, .header = .{ .make = "Hasselblad", .lens = "XCD 45", .name = "a" } },
+        .{ .path = "2", .origin = .builtin, .header = .{ .make = "Hasselblad", .lens = "XCD 45", .name = "a v2" } },
+        .{ .path = "3", .origin = .builtin, .header = .{ .make = "Canon", .lens = "XCD 45" } },
+    };
+    var l: Library = .{ .arena = .init(std.testing.allocator), .items = &items };
+    try std.testing.expectEqualStrings("2", l.match("Hasselblad", "XCD 45").?.path);
+    items[0].origin = .user;
+    try std.testing.expectEqualStrings("1", l.match("Hasselblad", "XCD 45").?.path);
+    try std.testing.expectEqual(null, l.match("Hasselblad", "XCD 90"));
+    try std.testing.expectEqual(null, l.match("Hasselblad", ""));
+}
+
+test "profile names sort by number" {
+    try std.testing.expect(naturalLess("CF 80 f5.6", "CF 80 f16"));
+    try std.testing.expect(!naturalLess("CF 80 f16", "CF 80 f5.6"));
+}

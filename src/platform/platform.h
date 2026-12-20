@@ -1,0 +1,129 @@
+// The boundary between the portable Zig application and the host platform.
+// The platform owns the window, GPU, fonts and menus; it contains no editor logic.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// ---- drawing ---------------------------------------------------------------
+
+enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4 };
+
+// One UI primitive. Coordinates are in points; colours are display-encoded.
+typedef struct {
+    float rect[4];   // x0 y0 x1 y1
+    float uv[4];     // texture rect, or line end points
+    float color[4];
+    float clip[4];   // x0 y0 x1 y1
+    float kind, radius, width, pad;
+} FcInstance;
+
+typedef struct {
+    float view[4];        // viewer area in points
+    float to_source_x[4]; // source.x = dot(xyz, (px, py, 1)), normalised to 0..1
+    float to_source_y[4];
+    float crop[4];        // visible crop in points
+    float background[4];
+    float lens_center[4]; // lens centre x y and image size, source pixels
+    float lens_k[4];      // k1 k2 k3 and fill scale
+    float outside;        // brightness of the picture outside the crop, 0 hides it
+    float nearest;        // 1 = show real pixels when magnified
+    float undistort;      // 1 = apply lens_center and lens_k
+    float pad;
+} FcImageView;
+
+typedef struct {
+    const FcInstance *instances;
+    size_t count;
+    FcImageView image;
+    bool has_image;
+} FcFrame;
+
+typedef struct {
+    float u0, v0, u1, v1;  // atlas position
+    float x, y, w, h;      // offset from the pen on the baseline, points
+    float advance;
+} FcGlyph;
+
+enum { FC_FONT_BODY = 0, FC_FONT_STRONG = 1, FC_FONT_TITLE = 2, FC_FONT_COUNT = 3 };
+
+// ---- platform services, called by the application --------------------------
+
+void fc_run(const char *shaders);
+bool fc_headless_init(const char *shaders);
+bool fc_headless_render(const char *png_path, float width, float height, float scale);
+
+void fc_submit(const FcFrame *frame);  // only valid inside fc_app_render
+void fc_request_redraw(void);          // main thread
+void fc_wake(void);                    // any thread; leads to fc_app_wake
+void fc_show_open_dialog(void);
+// Asks for a folder; leads to fc_app_lens_folder.
+void fc_choose_lens_folder(void);
+// The folder remembered from the last fc_set_lens_folder, or "".
+void fc_get_lens_folder(char *out, size_t size);
+void fc_set_lens_folder(const char *path);
+// Pops up a menu at a point of the window; a choice leads to fc_app_menu.
+// Items with a group go into that submenu, and into `subgroup` within it.
+// An item without a title is a separator. Everything is copied.
+typedef struct {
+    const char *title, *group, *subgroup;  // the last two may be null
+    const char *value;                     // passed back, may be null
+    int command;
+    bool checked;
+} FcMenuItem;
+void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y);
+// Asks where and how to export; leads to fc_app_export. `name` has no extension.
+void fc_show_export_dialog(const char *directory, const char *name);
+// Calls fc_app_save after a pause, restarting the wait if already pending.
+void fc_save_soon(void);
+void fc_set_title(const char *title, const char *path);
+enum { FC_CURSOR_ARROW, FC_CURSOR_CROSSHAIR, FC_CURSOR_HAND, FC_CURSOR_GRAB, FC_CURSOR_EW, FC_CURSOR_NS, FC_CURSOR_NWSE, FC_CURSOR_NESW, FC_CURSOR_ROTATE };
+void fc_set_cursor(int cursor);
+
+// Rasterises `count` codepoints for every font into the atlas; out[font * count + i].
+void fc_load_fonts(float scale, const uint32_t *codepoints, size_t count, FcGlyph *out);
+
+enum { FC_FORMAT_TIFF, FC_FORMAT_JXL, FC_FORMAT_JPEG };
+// Encodes 16-bit grey as TIFF (16-bit) or JPEG (8-bit) with the given ICC
+// profile. Any thread. Returns a malloc'd buffer, or null.
+uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height, int format, float quality,
+                         const uint8_t *icc, size_t icc_len, size_t *out_len);
+
+bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
+void fc_upload_curve(const float *values, size_t count);
+void fc_upload_waveform(const uint8_t *values, uint32_t width, uint32_t height);
+
+// ---- application entry points, implemented in Zig --------------------------
+
+enum { FC_EVENT_MOVE, FC_EVENT_DOWN, FC_EVENT_UP, FC_EVENT_SCROLL, FC_EVENT_MAGNIFY, FC_EVENT_KEY, FC_EVENT_KEY_UP, FC_EVENT_LEAVE };
+enum { FC_MOD_SHIFT = 1, FC_MOD_CMD = 2, FC_MOD_ALT = 4 };
+enum { FC_KEY_ENTER = 13, FC_KEY_ESCAPE = 27, FC_KEY_SPACE = 32 };
+
+typedef struct {
+    int type;
+    float x, y;       // pointer, points, origin top left
+    float dx, dy;     // scroll, points
+    float magnify;    // pinch, relative change
+    int clicks;
+    uint32_t key;     // lower-case character
+    uint32_t mods;
+} FcEvent;
+
+enum {
+    FC_CMD_UNDO, FC_CMD_REDO, FC_CMD_FIT, FC_CMD_ACTUAL, FC_CMD_ZOOM_IN, FC_CMD_ZOOM_OUT,
+    FC_CMD_CROP, FC_CMD_INVERT, FC_CMD_FLIP_H, FC_CMD_FLIP_V, FC_CMD_ROTATE_CW, FC_CMD_ROTATE_CCW,
+    FC_CMD_AUTO, FC_CMD_RESET_GRADE, FC_CMD_EXPORT,
+    FC_CMD_LENS_AUTO, FC_CMD_LENS_PROFILE, FC_CMD_LENS_FOLDER, FC_CMD_LENS_NO_FOLDER, FC_CMD_LENS_RELOAD,
+};
+
+void fc_app_event(const FcEvent *event);
+void fc_app_render(float width, float height, float scale);
+void fc_app_open(const char *path);
+void fc_app_command(int command);
+bool fc_app_command_enabled(int command);
+void fc_app_wake(void);
+void fc_app_menu(int command, const char *value);
+void fc_app_lens_folder(const char *path);
+void fc_app_export(const char *path, int format, float quality, bool lossless);
+void fc_app_save(void);
+void fc_app_quit(void);  // last call: save and finish any export

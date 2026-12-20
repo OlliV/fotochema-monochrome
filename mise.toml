@@ -1,0 +1,18 @@
+[tools]
+zig = "0.17.1"
+
+[tasks.run]
+description = "Build and launch the editor (pass a RAW path to open it)"
+run = "zig build run -Doptimize=ReleaseFast --"
+
+[tasks.build]
+description = "Optimised build into zig-out/"
+run = "zig build -Doptimize=ReleaseFast"
+
+[tasks.test]
+description = "Run the unit tests"
+run = "zig build test"
+
+[tasks.fmt]
+description = "Format the Zig sources"
+run = "zig fmt build.zig src"

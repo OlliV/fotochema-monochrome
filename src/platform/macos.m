@@ -1,0 +1,752 @@
+#import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "platform.h"
+
+typedef struct { float size[2]; float scale; float pad; } Screen;
+
+// 16-bit float all the way to the compositor: smooth grey gradients are the
+// whole point of this program, and 8 bits visibly band.
+static const MTLPixelFormat kFormat = MTLPixelFormatRGBA16Float;
+
+static id<MTLDevice> device;
+static id<MTLCommandQueue> queue;
+static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
+static id<MTLTexture> imageTexture, glyphTexture, waveTexture;
+static id<MTLBuffer> curveBuffer;
+
+// State of the frame being drawn; set only while fc_app_render runs.
+static id<MTLRenderCommandEncoder> encoder;
+static Screen screen;
+
+// ---- GPU --------------------------------------------------------------------
+
+static id<MTLTexture> newTexture(MTLPixelFormat format, NSUInteger w, NSUInteger h, bool mips, MTLTextureUsage usage) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:mips];
+    d.storageMode = MTLStorageModeShared;
+    d.usage = usage;
+    return [device newTextureWithDescriptor:d];
+}
+
+static id<MTLRenderPipelineState> newPipeline(id<MTLLibrary> lib, NSString *name, bool blend) {
+    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = [lib newFunctionWithName:[name stringByAppendingString:@"_vertex"]];
+    d.fragmentFunction = [lib newFunctionWithName:[name stringByAppendingString:@"_fragment"]];
+    MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[0];
+    c.pixelFormat = kFormat;
+    if (blend) {
+        c.blendingEnabled = YES;
+        c.sourceRGBBlendFactor = c.sourceAlphaBlendFactor = MTLBlendFactorOne;
+        c.destinationRGBBlendFactor = c.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    }
+    NSError *error = nil;
+    id<MTLRenderPipelineState> p = [device newRenderPipelineStateWithDescriptor:d error:&error];
+    if (!p) NSLog(@"Pipeline %@: %@", name, error);
+    return p;
+}
+
+static bool gpuInit(const char *shaders) {
+    device = MTLCreateSystemDefaultDevice();
+    if (!device) return false;
+    queue = [device newCommandQueue];
+    NSError *error = nil;
+    id<MTLLibrary> lib = [device newLibraryWithSource:@(shaders) options:nil error:&error];
+    if (!lib) {
+        NSLog(@"Shaders: %@", error);
+        return false;
+    }
+    imagePipeline = newPipeline(lib, @"image", false);
+    uiPipeline = newPipeline(lib, @"ui", true);
+    const uint8_t zero = 0;
+    fc_upload_waveform(&zero, 1, 1);
+    return imagePipeline && uiPipeline;
+}
+
+static void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, float w, float h, float scale) {
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = target;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    encoder = [commands renderCommandEncoderWithDescriptor:pass];
+    screen = (Screen){{w, h}, scale, 0};
+    fc_app_render(w, h, scale);
+    [encoder endEncoding];
+    encoder = nil;
+}
+
+void fc_submit(const FcFrame *f) {
+    if (!encoder) return;
+    if (f->has_image && imageTexture && curveBuffer) {
+        [encoder setRenderPipelineState:imagePipeline];
+        [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
+        [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
+        [encoder setFragmentBytes:&f->image length:sizeof f->image atIndex:0];
+        [encoder setFragmentBuffer:curveBuffer offset:0 atIndex:2];
+        [encoder setFragmentTexture:imageTexture atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    }
+    if (!f->count || !glyphTexture) return;
+    id<MTLBuffer> list = [device newBufferWithBytes:f->instances length:f->count * sizeof(FcInstance) options:MTLResourceStorageModeShared];
+    [encoder setRenderPipelineState:uiPipeline];
+    [encoder setVertexBuffer:list offset:0 atIndex:0];
+    [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
+    [encoder setFragmentBuffer:list offset:0 atIndex:0];
+    [encoder setFragmentBytes:&screen length:sizeof screen atIndex:1];
+    [encoder setFragmentTexture:glyphTexture atIndex:0];
+    [encoder setFragmentTexture:waveTexture atIndex:1];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
+}
+
+bool fc_upload_image(const void *pixels, uint32_t w, uint32_t h) {
+    // A new texture each time: the GPU may still be reading the previous one.
+    id<MTLTexture> t = newTexture(MTLPixelFormatR16Float, w, h, true, MTLTextureUsageShaderRead);
+    if (!t) return false;
+    [t replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w * 2];
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    [blit generateMipmapsForTexture:t];
+    [blit endEncoding];
+    [commands commit];
+    imageTexture = t;
+    return true;
+}
+
+void fc_upload_curve(const float *values, size_t count) {
+    curveBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+void fc_upload_waveform(const uint8_t *values, uint32_t w, uint32_t h) {
+    waveTexture = newTexture(MTLPixelFormatR8Unorm, w, h, false, MTLTextureUsageShaderRead);
+    [waveTexture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:values bytesPerRow:w];
+}
+
+void fc_load_fonts(float scale, const uint32_t *codepoints, size_t count, FcGlyph *out) {
+    const size_t size = 1024;
+    uint8_t *pixels = calloc(size * size, 1);
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef ctx = CGBitmapContextCreate(pixels, size, size, 8, size, gray, kCGImageAlphaNone);
+    CGColorSpaceRelease(gray);
+    CGContextSetGrayFillColor(ctx, 1, 1);
+    CGContextSetShouldSmoothFonts(ctx, false);
+    NSFont *fonts[FC_FONT_COUNT] = {
+        [NSFont monospacedDigitSystemFontOfSize:11.5 * scale weight:NSFontWeightRegular],
+        [NSFont monospacedDigitSystemFontOfSize:11 * scale weight:NSFontWeightSemibold],
+        [NSFont systemFontOfSize:22 * scale weight:NSFontWeightLight],
+    };
+    CGFloat x = 1, y = 1, row = 0;
+    for (size_t f = 0; f < FC_FONT_COUNT; f++) {
+        CTFontRef font = (__bridge CTFontRef)fonts[f];
+        for (size_t i = 0; i < count; i++) {
+            FcGlyph *g = &out[f * count + i];
+            *g = (FcGlyph){0};
+            unichar ch = (unichar)codepoints[i];
+            CGGlyph glyph;
+            if (!CTFontGetGlyphsForCharacters(font, &ch, &glyph, 1)) continue;
+            CGSize advance;
+            CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, &glyph, &advance, 1);
+            CGRect b = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &glyph, NULL, 1);
+            g->advance = advance.width / scale;
+            if (CGRectIsEmpty(b)) continue;
+            CGFloat left = floor(b.origin.x) - 1, bottom = floor(b.origin.y) - 1;
+            CGFloat w = ceil(CGRectGetMaxX(b)) + 1 - left, h = ceil(CGRectGetMaxY(b)) + 1 - bottom;
+            if (x + w + 1 > size) { x = 1; y += row + 1; row = 0; }
+            if (y + h + 1 > size) break;
+            row = MAX(row, h);
+            // The bitmap is stored top row first; CoreGraphics counts from the bottom.
+            CGPoint pen = CGPointMake(x - left, size - y - h - bottom);
+            CTFontDrawGlyphs(font, &glyph, &pen, 1, ctx);
+            g->u0 = x / size; g->v0 = y / size; g->u1 = (x + w) / size; g->v1 = (y + h) / size;
+            g->x = left / scale; g->y = -(bottom + h) / scale; g->w = w / scale; g->h = h / scale;
+            x += w + 1;
+        }
+    }
+    CGContextRelease(ctx);
+    glyphTexture = newTexture(MTLPixelFormatR8Unorm, size, size, false, MTLTextureUsageShaderRead);
+    [glyphTexture replaceRegion:MTLRegionMake2D(0, 0, size, size) mipmapLevel:0 withBytes:pixels bytesPerRow:size];
+    free(pixels);
+}
+
+// ---- view -------------------------------------------------------------------
+
+@interface EditorView : NSView <CALayerDelegate>
+@property(nonatomic) BOOL dirty;
+@property(nonatomic) NSCursor *cursor;
+@end
+
+static EditorView *view;
+
+@implementation EditorView {
+    CAMetalLayer *_metal;
+    CADisplayLink *_link;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    _cursor = NSCursor.arrowCursor;
+    self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+    [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect | NSTrackingCursorUpdate
+        owner:self userInfo:nil]];
+    return self;
+}
+
+- (CALayer *)makeBackingLayer {
+    _metal = [CAMetalLayer layer];
+    _metal.device = device;
+    _metal.pixelFormat = kFormat;
+    _metal.delegate = self;
+    // Tell the compositor what our values mean; it converts to the display profile.
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    _metal.colorspace = space;
+    CGColorSpaceRelease(space);
+    return _metal;
+}
+
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [_link invalidate];
+    _link = [self displayLinkWithTarget:self selector:@selector(tick)];
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidChangeOcclusionStateNotification object:nil];
+    if (self.window)
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(visibilityChanged) name:NSWindowDidChangeOcclusionStateNotification object:self.window];
+    [self resized];
+}
+
+- (void)visibilityChanged { self.dirty = YES; }
+
+- (void)setDirty:(BOOL)dirty {
+    _dirty = dirty;
+    if (dirty) _link.paused = NO;
+}
+
+- (void)tick {
+    if (_dirty) [self drawNow:NO];
+    else _link.paused = YES; // nothing to do: let the CPU and GPU sleep
+}
+
+- (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; [self resized]; }
+- (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; [self resized]; }
+
+- (void)resized {
+    if (!self.window) return;
+    CGFloat scale = self.window.backingScaleFactor;
+    _metal.contentsScale = scale;
+    _metal.drawableSize = CGSizeMake(self.bounds.size.width * scale, self.bounds.size.height * scale);
+    // While the user resizes, draw in step with the window edge so nothing
+    // stretches. Otherwise wait for the display link: a frame presented in the
+    // transaction that creates the window is silently lost.
+    if (self.inLiveResize) [self drawNow:YES];
+    else self.dirty = YES;
+}
+
+- (void)displayLayer:(CALayer *)layer { self.dirty = YES; }
+
+- (void)drawNow:(BOOL)synchronous {
+    if (_metal.drawableSize.width < 1 || _metal.drawableSize.height < 1) return;
+    @autoreleasepool {
+        _metal.presentsWithTransaction = synchronous;
+        id<CAMetalDrawable> drawable = [_metal nextDrawable];
+        if (!drawable) return;
+        _dirty = NO;
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        drawInto(drawable.texture, commands, self.bounds.size.width, self.bounds.size.height, _metal.contentsScale);
+        if (synchronous) {
+            [commands commit];
+            [commands waitUntilScheduled];
+            [drawable present];
+        } else {
+            [commands presentDrawable:drawable];
+            [commands commit];
+        }
+    }
+}
+
+// ---- input
+
+static uint32_t modifiers(NSEvent *e) {
+    NSEventModifierFlags m = e.modifierFlags;
+    return (m & NSEventModifierFlagShift ? FC_MOD_SHIFT : 0) | (m & NSEventModifierFlagCommand ? FC_MOD_CMD : 0) |
+           (m & NSEventModifierFlagOption ? FC_MOD_ALT : 0);
+}
+
+- (void)send:(int)type event:(NSEvent *)e fill:(void (^)(FcEvent *))fill {
+    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+    FcEvent out = {.type = type, .x = p.x, .y = p.y, .mods = modifiers(e)};
+    if (fill) fill(&out);
+    fc_app_event(&out);
+    self.dirty = YES;
+}
+
+- (void)mouseMoved:(NSEvent *)e { [self send:FC_EVENT_MOVE event:e fill:nil]; }
+- (void)mouseDragged:(NSEvent *)e { [self send:FC_EVENT_MOVE event:e fill:nil]; }
+- (void)mouseExited:(NSEvent *)e { [self send:FC_EVENT_LEAVE event:e fill:nil]; }
+- (void)mouseDown:(NSEvent *)e { [self send:FC_EVENT_DOWN event:e fill:^(FcEvent *o) { o->clicks = (int)e.clickCount; }]; }
+- (void)mouseUp:(NSEvent *)e { [self send:FC_EVENT_UP event:e fill:nil]; }
+- (void)magnifyWithEvent:(NSEvent *)e { [self send:FC_EVENT_MAGNIFY event:e fill:^(FcEvent *o) { o->magnify = e.magnification; }]; }
+- (void)scrollWheel:(NSEvent *)e {
+    CGFloat k = e.hasPreciseScrollingDeltas ? 1 : 12;
+    [self send:FC_EVENT_SCROLL event:e fill:^(FcEvent *o) { o->dx = e.scrollingDeltaX * k; o->dy = e.scrollingDeltaY * k; }];
+}
+- (void)sendKey:(NSEvent *)e type:(int)type {
+    NSString *s = e.charactersIgnoringModifiers.lowercaseString;
+    if (!s.length) return;
+    uint32_t key = [s characterAtIndex:0];
+    if (key == 3) key = FC_KEY_ENTER; // keypad
+    // Keyboard events carry no useful pointer position of their own.
+    NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    [self send:type event:e fill:^(FcEvent *o) { o->key = key; o->x = p.x; o->y = p.y; }];
+}
+- (void)keyDown:(NSEvent *)e { if (!e.isARepeat) [self sendKey:e type:FC_EVENT_KEY]; }
+- (void)keyUp:(NSEvent *)e { [self sendKey:e type:FC_EVENT_KEY_UP]; }
+- (void)cursorUpdate:(NSEvent *)e { [_cursor set]; }
+
+// ---- drag and drop
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { return NSDragOperationCopy; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    NSURL *url = [NSURL URLFromPasteboard:info.draggingPasteboard];
+    if (!url.isFileURL) return NO;
+    fc_app_open(url.fileSystemRepresentation);
+    self.dirty = YES;
+    return YES;
+}
+@end
+
+// ---- services ---------------------------------------------------------------
+
+void fc_request_redraw(void) { view.dirty = YES; }
+
+void fc_wake(void) {
+    if (!view) return; // headless runs poll instead
+    dispatch_async(dispatch_get_main_queue(), ^{
+        fc_app_wake();
+        view.dirty = YES;
+    });
+}
+
+void fc_show_open_dialog(void) {
+    if (!view) return;
+    // Leave the current event handler before running the panel.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeRAWImage];
+        for (NSString *ext in @[ @"3fr", @"fff", @"dng" ]) {
+            UTType *t = [UTType typeWithFilenameExtension:ext];
+            if (t) [types addObject:t];
+        }
+        panel.allowedContentTypes = types;
+        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            if (r != NSModalResponseOK) return;
+            fc_app_open(panel.URL.fileSystemRepresentation);
+            view.dirty = YES;
+        }];
+    });
+}
+
+// ---- lens profiles
+
+void fc_choose_lens_folder(void) {
+    if (!view) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.canChooseDirectories = YES;
+        panel.canChooseFiles = NO;
+        panel.message = @"Choose a folder with lens profiles (.lcp). Folders inside it are included.";
+        panel.prompt = @"Use Folder";
+        char current[4096];
+        fc_get_lens_folder(current, sizeof current);
+        if (current[0]) panel.directoryURL = [NSURL fileURLWithPath:@(current) isDirectory:YES];
+        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            if (r != NSModalResponseOK) return;
+            fc_app_lens_folder(panel.URL.fileSystemRepresentation);
+            view.dirty = YES;
+        }];
+    });
+}
+
+void fc_get_lens_folder(char *out, size_t size) {
+    NSString *path = [NSUserDefaults.standardUserDefaults stringForKey:@"lensProfileFolder"] ?: @"";
+    if (![path getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
+}
+
+void fc_set_lens_folder(const char *path) {
+    if (!view) return; // headless runs leave the user's settings alone
+    [NSUserDefaults.standardUserDefaults setObject:[NSFileManager.defaultManager stringWithFileSystemRepresentation:path length:strlen(path)]
+                                            forKey:@"lensProfileFolder"];
+}
+
+static NSMenu *submenu(NSMenu *menu, NSMutableDictionary<NSString *, NSMenu *> *known, NSString *key, const char *title) {
+    NSMenu *found = known[key];
+    if (found) return found;
+    NSString *name = @(title) ?: @"?";
+    NSMenuItem *holder = [menu addItemWithTitle:name action:nil keyEquivalent:@""];
+    found = [[NSMenu alloc] initWithTitle:name];
+    holder.submenu = found;
+    known[key] = found;
+    return found;
+}
+
+void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
+    if (!view) return;
+    NSMenu *menu = [NSMenu new];
+    NSMutableDictionary<NSString *, NSMenu *> *known = [NSMutableDictionary new];
+    for (size_t i = 0; i < count; i++) {
+        const FcMenuItem it = items[i];
+        if (!it.title) { [menu addItem:NSMenuItem.separatorItem]; continue; }
+        NSMenu *target = menu;
+        if (it.group) {
+            NSString *key = [NSString stringWithFormat:@"%s", it.group];
+            target = submenu(menu, known, key, it.group);
+            if (it.subgroup) target = submenu(target, known, [key stringByAppendingFormat:@"\n%s", it.subgroup], it.subgroup);
+        }
+        NSMenuItem *item = [target addItemWithTitle:@(it.title) ?: @"?" action:@selector(menuChoice:) keyEquivalent:@""];
+        item.target = NSApp.delegate;
+        item.tag = it.command;
+        item.state = it.checked;
+        if (it.value) item.representedObject = [NSData dataWithBytes:it.value length:strlen(it.value) + 1];
+    }
+    // Leave the current event handler before the menu takes over.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSPoint p = NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y);
+        [menu popUpMenuPositioningItem:nil atLocation:p inView:view];
+    });
+}
+
+// ---- export
+
+// The options under the save panel. Remembers the last choice.
+@interface ExportOptions : NSObject
+@property(nonatomic) NSSavePanel *panel;
+@property(nonatomic) NSPopUpButton *format;
+@property(nonatomic) NSButton *lossless;
+@property(nonatomic) NSSlider *quality;
+@property(nonatomic) NSTextField *qualityLabel;
+@end
+
+@implementation ExportOptions
+- (instancetype)initWithPanel:(NSSavePanel *)panel {
+    self = [super init];
+    _panel = panel;
+    NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
+    [saved registerDefaults:@{@"exportFormat" : @(FC_FORMAT_TIFF), @"exportQuality" : @90, @"exportLossless" : @NO}];
+    _format = [NSPopUpButton new];
+    [_format addItemsWithTitles:@[ @"TIFF, 16-bit", @"JPEG XL, 16-bit", @"JPEG" ]]; // in FC_FORMAT order
+    [_format selectItemAtIndex:MIN(MAX([saved integerForKey:@"exportFormat"], 0), 2)];
+    _lossless = [NSButton checkboxWithTitle:@"Lossless" target:self action:@selector(changed:)];
+    _lossless.state = [saved boolForKey:@"exportLossless"];
+    _quality = [NSSlider sliderWithValue:[saved doubleForKey:@"exportQuality"] minValue:30 maxValue:99 target:self action:@selector(changed:)];
+    [_quality.widthAnchor constraintEqualToConstant:170].active = YES;
+    _qualityLabel = [NSTextField labelWithString:@"99"];
+    [_qualityLabel.widthAnchor constraintEqualToConstant:24].active = YES;
+    _format.target = self;
+    _format.action = @selector(changed:);
+
+    NSGridView *grid = [NSGridView gridViewWithViews:@[
+        @[ [NSTextField labelWithString:@"Format:"], _format, _lossless ],
+        @[ [NSTextField labelWithString:@"Quality:"], _quality, _qualityLabel ],
+    ]];
+    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+    grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
+    grid.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *box = [NSView new];
+    [box addSubview:grid];
+    [NSLayoutConstraint activateConstraints:@[
+        [grid.topAnchor constraintEqualToAnchor:box.topAnchor constant:14],
+        [grid.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-14],
+        [grid.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
+        [grid.leadingAnchor constraintGreaterThanOrEqualToAnchor:box.leadingAnchor constant:20],
+    ]];
+    box.frame = NSMakeRect(0, 0, 400, box.fittingSize.height);
+    panel.accessoryView = box;
+    [self changed:nil];
+    return self;
+}
+- (void)changed:(id)sender {
+    const NSInteger f = _format.indexOfSelectedItem;
+    _lossless.hidden = f != FC_FORMAT_JXL;
+    _quality.enabled = f == FC_FORMAT_JPEG || (f == FC_FORMAT_JXL && !_lossless.state);
+    _qualityLabel.stringValue = _quality.enabled ? [NSString stringWithFormat:@"%.0f", _quality.doubleValue] : @"–";
+    if (sender == _quality) return;
+    UTType *jxl = [UTType typeWithFilenameExtension:@"jxl"];
+    _panel.allowedContentTypes = @[ f == FC_FORMAT_TIFF ? UTTypeTIFF : f == FC_FORMAT_JXL ? jxl : UTTypeJPEG ];
+}
+- (void)remember {
+    NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
+    [saved setInteger:_format.indexOfSelectedItem forKey:@"exportFormat"];
+    [saved setDouble:_quality.doubleValue forKey:@"exportQuality"];
+    [saved setBool:_lossless.state forKey:@"exportLossless"];
+}
+@end
+
+void fc_show_export_dialog(const char *directory, const char *name) {
+    if (!view) return;
+    NSString *dir = @(directory), *file = @(name);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static NSURL *last; // this session's choice wins over the RAW's folder
+        NSSavePanel *panel = [NSSavePanel savePanel];
+        panel.directoryURL = last ?: [NSURL fileURLWithPath:dir isDirectory:YES];
+        panel.nameFieldStringValue = file;
+        panel.prompt = @"Export";
+        panel.canCreateDirectories = YES;
+        ExportOptions *options = [[ExportOptions alloc] initWithPanel:panel];
+        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            if (r != NSModalResponseOK) return; // `options` stays alive through this block
+            [options remember];
+            last = panel.URL.URLByDeletingLastPathComponent;
+            fc_app_export(panel.URL.fileSystemRepresentation, (int)options.format.indexOfSelectedItem,
+                          options.quality.doubleValue, options.lossless.state == NSControlStateValueOn);
+            view.dirty = YES;
+        }];
+    });
+}
+
+uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t w, uint32_t h, int format, float quality,
+                         const uint8_t *icc, size_t icc_len, size_t *out_len) {
+    @autoreleasepool {
+        const size_t count = (size_t)w * h;
+        const bool jpeg = format == FC_FORMAT_JPEG;
+        NSData *samples;
+        if (jpeg) {
+            NSMutableData *bytes = [NSMutableData dataWithLength:count];
+            uint8_t *dst = bytes.mutableBytes;
+            for (size_t i = 0; i < count; i++) dst[i] = (uint8_t)((pixels[i] * 255u + 32767u) / 65535u);
+            samples = bytes;
+        } else {
+            samples = [NSData dataWithBytesNoCopy:(void *)pixels length:count * 2 freeWhenDone:NO];
+        }
+        CGColorSpaceRef space = CGColorSpaceCreateWithICCData((__bridge CFDataRef)[NSData dataWithBytes:icc length:icc_len]);
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)samples);
+        const size_t depth = jpeg ? 8 : 16;
+        const CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaNone | (jpeg ? kCGBitmapByteOrderDefault : kCGBitmapByteOrder16Little);
+        CGImageRef image = space ? CGImageCreate(w, h, depth, depth, w * depth / 8, space, info, provider, NULL, false, kCGRenderingIntentDefault) : NULL;
+        NSMutableData *out = [NSMutableData data];
+        CGImageDestinationRef file = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out,
+            (__bridge CFStringRef)(jpeg ? UTTypeJPEG : UTTypeTIFF).identifier, 1, NULL);
+        bool ok = false;
+        if (image && file) {
+            NSDictionary *properties = jpeg ? @{(id)kCGImageDestinationLossyCompressionQuality : @(quality / 100)} : @{};
+            CGImageDestinationAddImage(file, image, (__bridge CFDictionaryRef)properties);
+            ok = CGImageDestinationFinalize(file);
+        }
+        if (file) CFRelease(file);
+        CGImageRelease(image);
+        CGDataProviderRelease(provider);
+        CGColorSpaceRelease(space);
+        uint8_t *result = ok ? malloc(out.length) : NULL;
+        if (!result) return NULL;
+        memcpy(result, out.bytes, out.length);
+        *out_len = out.length;
+        return result;
+    }
+}
+
+void fc_save_soon(void) {
+    if (!view) return; // headless runs save only when told to
+    static NSTimer *timer;
+    [timer invalidate];
+    timer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(NSTimer *t) { fc_app_save(); }];
+}
+
+void fc_set_title(const char *title, const char *path) {
+    view.window.title = @(title);
+    view.window.representedURL = path ? [NSURL fileURLWithPath:@(path)] : nil;
+}
+
+void fc_set_cursor(int cursor) {
+    if (!view) return;
+    NSCursor *c;
+    NSCursorFrameResizeDirections all = NSCursorFrameResizeDirectionsAll;
+    switch (cursor) {
+    case FC_CURSOR_CROSSHAIR: c = NSCursor.crosshairCursor; break;
+    case FC_CURSOR_HAND: c = NSCursor.openHandCursor; break;
+    case FC_CURSOR_GRAB: c = NSCursor.closedHandCursor; break;
+    case FC_CURSOR_EW: c = [NSCursor frameResizeCursorFromPosition:NSCursorFrameResizePositionRight inDirections:all]; break;
+    case FC_CURSOR_NS: c = [NSCursor frameResizeCursorFromPosition:NSCursorFrameResizePositionTop inDirections:all]; break;
+    case FC_CURSOR_NWSE: c = [NSCursor frameResizeCursorFromPosition:NSCursorFrameResizePositionTopLeft inDirections:all]; break;
+    case FC_CURSOR_NESW: c = [NSCursor frameResizeCursorFromPosition:NSCursorFrameResizePositionTopRight inDirections:all]; break;
+    case FC_CURSOR_ROTATE: {
+        static NSCursor *rotate;
+        if (!rotate) {
+            NSImage *symbol = [NSImage imageWithSystemSymbolName:@"arrow.triangle.2.circlepath" accessibilityDescription:nil];
+            symbol = [symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[ NSColor.whiteColor ]]];
+            rotate = [[NSCursor alloc] initWithImage:symbol hotSpot:NSMakePoint(symbol.size.width / 2, symbol.size.height / 2)];
+        }
+        c = rotate;
+        break;
+    }
+    default: c = NSCursor.arrowCursor;
+    }
+    if (view.cursor == c) return;
+    view.cursor = c;
+    [c set];
+}
+
+// ---- application ------------------------------------------------------------
+
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSMenuItemValidation>
+@end
+
+@implementation AppDelegate
+- (void)command:(NSMenuItem *)item { fc_app_command((int)item.tag); view.dirty = YES; }
+- (void)menuChoice:(NSMenuItem *)item {
+    NSData *value = item.representedObject;
+    fc_app_menu((int)item.tag, value.bytes);
+    view.dirty = YES;
+}
+- (void)open:(id)sender { fc_show_open_dialog(); }
+- (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action != @selector(command:) || fc_app_command_enabled((int)item.tag); }
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
+- (void)applicationWillTerminate:(NSNotification *)n { fc_app_quit(); }
+- (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app { return YES; }
+- (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
+    if (!urls.firstObject.isFileURL) return;
+    fc_app_open(urls.firstObject.fileSystemRepresentation);
+    view.dirty = YES;
+}
+@end
+
+static NSMenu *addMenu(NSMenu *bar, NSString *title) {
+    NSMenuItem *holder = [bar addItemWithTitle:title action:nil keyEquivalent:@""];
+    holder.submenu = [[NSMenu alloc] initWithTitle:title];
+    return holder.submenu;
+}
+
+static void addCommand(NSMenu *menu, NSString *title, int command, NSString *key, NSEventModifierFlags mods) {
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(command:) keyEquivalent:key];
+    item.keyEquivalentModifierMask = mods;
+    item.tag = command;
+}
+
+static void buildMenus(void) {
+    const NSEventModifierFlags cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift;
+    NSMenu *bar = [NSMenu new];
+    NSMenu *app = addMenu(bar, @"Fotochema");
+    [app addItemWithTitle:@"About Fotochema Monochrome" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [app addItem:NSMenuItem.separatorItem];
+    addCommand(app, @"Lens Profile Folder…", FC_CMD_LENS_FOLDER, @"", 0);
+    [app addItem:NSMenuItem.separatorItem];
+    [app addItemWithTitle:@"Hide Fotochema" action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"Quit Fotochema" action:@selector(terminate:) keyEquivalent:@"q"];
+
+    NSMenu *file = addMenu(bar, @"File");
+    [file addItemWithTitle:@"Open…" action:@selector(open:) keyEquivalent:@"o"];
+    addCommand(file, @"Export…", FC_CMD_EXPORT, @"e", cmd);
+    [file addItem:NSMenuItem.separatorItem];
+    [file addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+
+    NSMenu *edit = addMenu(bar, @"Edit");
+    addCommand(edit, @"Undo", FC_CMD_UNDO, @"z", cmd);
+    addCommand(edit, @"Redo", FC_CMD_REDO, @"z", cmd | shift);
+
+    NSMenu *image = addMenu(bar, @"Image");
+    addCommand(image, @"Invert Negative", FC_CMD_INVERT, @"i", cmd);
+    addCommand(image, @"Auto Levels", FC_CMD_AUTO, @"u", cmd);
+    addCommand(image, @"Reset Grade", FC_CMD_RESET_GRADE, @"r", cmd | shift);
+    [image addItem:NSMenuItem.separatorItem];
+    addCommand(image, @"Crop", FC_CMD_CROP, @"k", cmd);
+    addCommand(image, @"Flip Horizontal", FC_CMD_FLIP_H, @"h", cmd | shift);
+    addCommand(image, @"Flip Vertical", FC_CMD_FLIP_V, @"v", cmd | shift);
+    addCommand(image, @"Rotate Clockwise", FC_CMD_ROTATE_CW, @"]", cmd);
+    addCommand(image, @"Rotate Counterclockwise", FC_CMD_ROTATE_CCW, @"[", cmd);
+
+    NSMenu *viewMenu = addMenu(bar, @"View");
+    addCommand(viewMenu, @"Zoom to Fit", FC_CMD_FIT, @"0", cmd);
+    addCommand(viewMenu, @"Actual Pixels", FC_CMD_ACTUAL, @"1", cmd);
+    addCommand(viewMenu, @"Zoom In", FC_CMD_ZOOM_IN, @"=", cmd);
+    addCommand(viewMenu, @"Zoom Out", FC_CMD_ZOOM_OUT, @"-", cmd);
+
+    NSMenu *window = addMenu(bar, @"Window");
+    [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+    NSApp.windowsMenu = window;
+    NSApp.mainMenu = bar;
+}
+
+void fc_run(const char *shaders) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+        static AppDelegate *delegate;
+        delegate = [AppDelegate new];
+        NSApp.delegate = delegate;
+        NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        if (!gpuInit(shaders)) {
+            NSAlert *alert = [NSAlert new];
+            alert.messageText = @"Fotochema needs a Metal-capable GPU";
+            [alert runModal];
+            return;
+        }
+        buildMenus();
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)
+            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+            backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        window.title = @"Fotochema Monochrome";
+        window.titlebarAppearsTransparent = YES;
+        window.backgroundColor = [NSColor colorWithSRGBRed:0.11 green:0.11 blue:0.11 alpha:1];
+        window.contentMinSize = NSMakeSize(900, 560);
+        window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+        view = [[EditorView alloc] initWithFrame:window.contentLayoutRect];
+        window.contentView = view;
+        [window center];
+        window.frameAutosaveName = @"editor";
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:view];
+        [NSApp activate];
+        // A file given on the command line may have finished loading before the
+        // view existed to be told about it.
+        fc_app_wake();
+        view.dirty = YES;
+        [NSApp run];
+    }
+}
+
+// ---- headless rendering, for automated checks --------------------------------
+
+bool fc_headless_init(const char *shaders) { return gpuInit(shaders); }
+
+bool fc_headless_render(const char *path, float w, float h, float scale) {
+    @autoreleasepool {
+        const size_t pw = w * scale, ph = h * scale;
+        id<MTLTexture> target = newTexture(kFormat, pw, ph, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        drawInto(target, commands, w, h, scale);
+        [commands commit];
+        [commands waitUntilCompleted];
+        if (commands.error) { NSLog(@"%@", commands.error); return false; }
+
+        NSMutableData *half = [NSMutableData dataWithLength:pw * ph * 8];
+        [target getBytes:half.mutableBytes bytesPerRow:pw * 8 fromRegion:MTLRegionMake2D(0, 0, pw, ph) mipmapLevel:0];
+        NSMutableData *rgba = [NSMutableData dataWithLength:pw * ph * 4];
+        const __fp16 *src = half.bytes;
+        uint8_t *dst = rgba.mutableBytes;
+        for (size_t i = 0; i < pw * ph * 4; i++) dst[i] = (uint8_t)(MIN(MAX((float)src[i], 0), 1) * 255 + 0.5f);
+
+        CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRef image = CGImageCreate(pw, ph, 8, 32, pw * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, data, NULL, false, kCGRenderingIntentDefault);
+        CGImageDestinationRef file = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:@(path)], (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+        bool ok = false;
+        if (file) {
+            CGImageDestinationAddImage(file, image, NULL);
+            ok = CGImageDestinationFinalize(file);
+            CFRelease(file);
+        }
+        CGImageRelease(image);
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(data);
+        return ok;
+    }
+}

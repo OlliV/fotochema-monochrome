@@ -1,0 +1,189 @@
+//! Full-resolution output. Uses the same tone table as the viewer and the
+//! scopes, so the file is what was on screen.
+const std = @import("std");
+const c = @import("c");
+const mono = @import("../mono.zig");
+const tone = @import("../tone.zig");
+const geo = @import("../geometry.zig");
+const parallel = @import("../parallel.zig");
+const files = @import("../files.zig");
+const Edit = @import("../document.zig").Edit;
+
+pub const Format = enum(c_int) {
+    tiff = c.FC_FORMAT_TIFF,
+    jxl = c.FC_FORMAT_JXL,
+    jpeg = c.FC_FORMAT_JPEG,
+
+    pub fn fromPath(path: []const u8) ?Format {
+        const ext = std.fs.path.extension(path);
+        inline for (.{ .{ ".tif", .tiff }, .{ ".tiff", .tiff }, .{ ".jxl", .jxl }, .{ ".jpg", .jpeg }, .{ ".jpeg", .jpeg } }) |e| {
+            if (std.ascii.eqlIgnoreCase(ext, e[0])) return e[1];
+        }
+        return null;
+    }
+};
+
+pub const Options = struct {
+    format: Format,
+    quality: f32 = 90, // 1..100, ignored for TIFF
+    lossless: bool = false, // JPEG XL only
+};
+
+pub const Image = struct {
+    w: u32,
+    h: u32,
+    /// 16-bit grey, sRGB tone curve.
+    data: []u16,
+};
+
+/// Render the cropped picture. `source` is only read, so this is safe on a
+/// worker thread while the edit goes on.
+pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !Image {
+    const pixels = try gpa.alloc(f16, @as(usize, source.info.width) * source.info.height);
+    defer gpa.free(pixels);
+    try source.render(gpa, edit.source, edit.optics(), pixels);
+    return develop(gpa, pixels, source.info.width, source.info.height, edit);
+}
+
+/// Tone-map and reframe linear transmittance.
+fn develop(gpa: std.mem.Allocator, pixels: []f16, src_w: usize, src_h: usize, edit: Edit) !Image {
+    const lut = try gpa.create(tone.Lut);
+    defer gpa.destroy(lut);
+    lut.bake(edit.tone);
+
+    const view = edit.view();
+    const g = edit.geometry;
+    const w: u32 = @intFromFloat(@max(1, @round(g.crop.width())));
+    const h: u32 = @intFromFloat(@max(1, @round(g.crop.height())));
+    const out = try gpa.alloc(u16, @as(usize, w) * h);
+    errdefer gpa.free(out);
+
+    // Develop first, reframe second: interpolating finished tones cannot
+    // produce the halos that interpolating transmittance does in dense areas.
+    parallel.rows(src_h, Develop{ .lut = lut, .pixels = pixels, .w = src_w }, Develop.run);
+    parallel.rows(h, Reframe{
+        .src = pixels,
+        .src_w = src_w,
+        .src_h = src_h,
+        .out = out,
+        .w = w,
+        .crop = g.crop,
+        .map = view.mapping(),
+        .exact = g.angle == 0 and !view.warp.active,
+    }, Reframe.run);
+    return .{ .w = w, .h = h, .data = out };
+}
+
+const Develop = struct {
+    lut: *const tone.Lut,
+    pixels: []f16,
+    w: usize,
+
+    fn run(d: Develop, y0: usize, y1: usize) void {
+        for (d.pixels[y0 * d.w .. y1 * d.w]) |*p| p.* = @floatCast(d.lut.eval(p.*));
+    }
+};
+
+const Reframe = struct {
+    src: []const f16,
+    src_w: usize,
+    src_h: usize,
+    out: []u16,
+    w: usize,
+    crop: geo.Rect,
+    map: geo.Mapping,
+    /// With nothing to straighten or undistort, pixels are copied rather than interpolated.
+    exact: bool,
+
+    fn run(r: Reframe, y0: usize, y1: usize) void {
+        for (y0..y1) |y| for (0..r.w) |x| {
+            const p = r.map.apply(.{
+                .x = r.crop.x0 + @as(f32, @floatFromInt(x)) + 0.5,
+                .y = r.crop.y0 + @as(f32, @floatFromInt(y)) + 0.5,
+            });
+            const v = if (r.exact) r.at(@floor(p.x), @floor(p.y)) else r.bicubic(p.x - 0.5, p.y - 0.5);
+            r.out[y * r.w + x] = @intFromFloat(std.math.clamp(v, 0, 1) * 65535 + 0.5);
+        };
+    }
+
+    inline fn at(r: Reframe, x: f32, y: f32) f32 {
+        const ix: usize = @intFromFloat(std.math.clamp(x, 0, @as(f32, @floatFromInt(r.src_w - 1))));
+        const iy: usize = @intFromFloat(std.math.clamp(y, 0, @as(f32, @floatFromInt(r.src_h - 1))));
+        return r.src[iy * r.src_w + ix];
+    }
+
+    inline fn bicubic(r: Reframe, x: f32, y: f32) f32 {
+        const fx = @floor(x);
+        const fy = @floor(y);
+        const wx = mono.catmullRom(x - fx);
+        const wy = mono.catmullRom(y - fy);
+        var sum: f32 = 0;
+        inline for (0..4) |j| {
+            var row: f32 = 0;
+            inline for (0..4) |i| row += wx[i] * r.at(fx + @as(f32, i) - 1, fy + @as(f32, j) - 1);
+            sum += wy[j] * row;
+        }
+        return sum;
+    }
+};
+
+/// Render, encode and write. Returns the size of the file.
+pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
+    const image = try render(gpa, source, edit);
+    defer gpa.free(image.data);
+    var len: usize = 0;
+    const icc = &@import("icc.zig").grey_srgb;
+    const encoded = switch (options.format) {
+        .jxl => c.fc_jxl_encode(image.data.ptr, image.w, image.h, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, &len),
+        .tiff, .jpeg => c.fc_encode_image(image.data.ptr, image.w, image.h, @backingInt(options.format), options.quality, icc, icc.len, &len),
+    };
+    if (encoded == null) return error.EncodingFailed;
+    defer std.c.free(encoded);
+    try files.writeAtomic(io, path, encoded[0..len]);
+    return len;
+}
+
+// ---------------------------------------------------------------- tests
+
+test "unrotated export copies pixels exactly, oriented and cropped" {
+    const gpa = std.testing.allocator;
+    const w = 12;
+    const h = 8;
+    var pixels: [w * h]f16 = undefined;
+    for (&pixels, 0..) |*p, i| p.* = 0.02 + 0.008 * @as(f16, @floatFromInt(i));
+    const before = pixels;
+    var edit: Edit = .{ .geometry = .init(w, h, 0) };
+    edit.geometry.flipHorizontal();
+    edit.geometry.rotateClockwise();
+    edit.geometry.crop = .{ .x0 = -3, .y0 = -4, .x1 = 2, .y1 = 6 };
+    const image = try develop(gpa, &pixels, w, h, edit);
+    defer gpa.free(image.data);
+    try std.testing.expectEqual(@as(u32, 5), image.w);
+    try std.testing.expectEqual(@as(u32, 10), image.h);
+    for (0..image.h) |y| for (0..image.w) |x| {
+        const p = edit.geometry.toSource(.{ .x = -3 + @as(f32, @floatFromInt(x)) + 0.5, .y = -4 + @as(f32, @floatFromInt(y)) + 0.5 });
+        const t = before[@as(usize, @intFromFloat(p.y)) * w + @as(usize, @intFromFloat(p.x))];
+        const want = tone.apply(edit.tone, t) * 65535;
+        try std.testing.expectApproxEqAbs(want, @as(f32, @floatFromInt(image.data[y * image.w + x])), 100);
+    };
+}
+
+test "straightened export reproduces a smooth ramp" {
+    const gpa = std.testing.allocator;
+    const n = 64;
+    const pixels = try gpa.alloc(f16, n * n);
+    defer gpa.free(pixels);
+    for (pixels, 0..) |*p, i| p.* = @floatCast(std.math.pow(f32, 10, -0.2 - 0.02 * @as(f32, @floatFromInt(i % n))));
+    var edit: Edit = .{ .geometry = .init(n, n, 0), .tone = .{ .toe = 0, .shoulder = 0 } };
+    edit.geometry.straighten(10, edit.geometry.crop);
+    const image = try develop(gpa, pixels, n, n, edit);
+    defer gpa.free(image.data);
+    for (4..image.h - 4) |y| for (4..image.w - 4) |x| {
+        const p = edit.geometry.toSource(.{
+            .x = edit.geometry.crop.x0 + @as(f32, @floatFromInt(x)) + 0.5,
+            .y = edit.geometry.crop.y0 + @as(f32, @floatFromInt(y)) + 0.5,
+        });
+        const want = (0.2 + 0.02 * (p.x - 0.5)) / 1.6;
+        try std.testing.expectApproxEqAbs(want, @as(f32, @floatFromInt(image.data[y * image.w + x])) / 65535, 2e-3);
+    };
+}

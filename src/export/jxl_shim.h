@@ -1,0 +1,17 @@
+// Minimal C ABI over libjxl: one greyscale image in, one .jxl file image out.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// `pixels` is tightly packed 16-bit grey with the sRGB transfer curve.
+// `quality` is 1..99 on the JPEG-like scale, ignored if `lossless`. On success returns a malloc'd buffer to free(); on failure null.
+uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32_t height, float quality,
+                       bool lossless, size_t *out_len);
+
+#ifdef __cplusplus
+}
+#endif

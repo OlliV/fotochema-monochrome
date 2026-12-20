@@ -1,0 +1,356 @@
+//! Orientation, straightening and crop.
+//!
+//! Three coordinate spaces, all in full-resolution pixels:
+//!   source   the sensor, origin top left
+//!   oriented after quarter turns and mirroring, origin at the image centre
+//!   frame    oriented, rotated by the straighten angle; the crop rectangle is
+//!            axis-aligned here, and so is the screen
+const std = @import("std");
+
+pub const Vec = struct {
+    x: f32,
+    y: f32,
+    pub fn lerp(a: Vec, b: Vec, t: f32) Vec {
+        return .{ .x = a.x + (b.x - a.x) * t, .y = a.y + (b.y - a.y) * t };
+    }
+};
+
+pub const Rect = struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+
+    pub fn width(r: Rect) f32 {
+        return r.x1 - r.x0;
+    }
+    pub fn height(r: Rect) f32 {
+        return r.y1 - r.y0;
+    }
+    pub fn center(r: Rect) Vec {
+        return .{ .x = (r.x0 + r.x1) / 2, .y = (r.y0 + r.y1) / 2 };
+    }
+    pub fn centered(w: f32, h: f32) Rect {
+        return .{ .x0 = -w / 2, .y0 = -h / 2, .x1 = w / 2, .y1 = h / 2 };
+    }
+    pub fn contains(r: Rect, p: Vec) bool {
+        return p.x >= r.x0 and p.x < r.x1 and p.y >= r.y0 and p.y < r.y1;
+    }
+    pub fn lerp(a: Rect, b: Rect, t: f32) Rect {
+        const l = std.math.lerp;
+        return .{ .x0 = l(a.x0, b.x0, t), .y0 = l(a.y0, b.y0, t), .x1 = l(a.x1, b.x1, t), .y1 = l(a.y1, b.y1, t) };
+    }
+};
+
+/// p' = (a*x + b*y + tx, c*x + d*y + ty)
+pub const Affine = struct {
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    tx: f32,
+    ty: f32,
+
+    pub fn apply(m: Affine, p: Vec) Vec {
+        return .{ .x = m.a * p.x + m.b * p.y + m.tx, .y = m.c * p.x + m.d * p.y + m.ty };
+    }
+    /// The map that applies `first`, then `m`.
+    pub fn after(m: Affine, first: Affine) Affine {
+        const o = m.apply(.{ .x = first.tx, .y = first.ty });
+        return .{
+            .a = m.a * first.a + m.b * first.c,
+            .b = m.a * first.b + m.b * first.d,
+            .c = m.c * first.a + m.d * first.c,
+            .d = m.c * first.b + m.d * first.d,
+            .tx = o.x,
+            .ty = o.y,
+        };
+    }
+};
+
+/// Lens distortion in source pixels: maps where a point would be without
+/// distortion to where the lens actually put it.
+pub const Warp = struct {
+    active: bool = false,
+    middle: Vec = .{ .x = 0, .y = 0 }, // of the image
+    center: Vec = .{ .x = 0, .y = 0 }, // of the lens
+    /// Enlargement that makes the corrected picture just fill the frame, so
+    /// correction never brings in empty corners.
+    fill: f32 = 1,
+    k: [3]f32 = @splat(0), // for radii in half diagonals
+    inv_r2: f32 = 0,
+
+    pub fn fit(w: f32, h: f32, center: [2]f32, k: [3]f32) Warp {
+        var m: Warp = .{
+            .active = true,
+            .middle = .{ .x = w / 2, .y = h / 2 },
+            .center = .{ .x = w * center[0], .y = h * center[1] },
+            .k = k,
+            .inv_r2 = 4 / (w * w + h * h),
+        };
+        var lo: f32 = 0.7;
+        var hi: f32 = 1.4;
+        for (0..20) |_| {
+            m.fill = (lo + hi) / 2;
+            if (m.fills(w, h)) lo = m.fill else hi = m.fill;
+        }
+        m.fill = lo;
+        return m;
+    }
+
+    /// Does every point on the border come from inside the image?
+    fn fills(m: Warp, w: f32, h: f32) bool {
+        const n = 24;
+        for (0..n + 1) |i| {
+            const t = @as(f32, @floatFromInt(i)) / n;
+            for ([_]Vec{ .{ .x = w * t, .y = 0 }, .{ .x = w * t, .y = h }, .{ .x = 0, .y = h * t }, .{ .x = w, .y = h * t } }) |p| {
+                const q = m.apply(p);
+                if (q.x < 0 or q.y < 0 or q.x > w or q.y > h) return false;
+            }
+        }
+        return true;
+    }
+
+    pub inline fn apply(m: Warp, p: Vec) Vec {
+        if (!m.active) return p;
+        const x = (p.x - m.middle.x) * m.fill + m.middle.x - m.center.x;
+        const y = (p.y - m.middle.y) * m.fill + m.middle.y - m.center.y;
+        const r2 = (x * x + y * y) * m.inv_r2;
+        const f = 1 + r2 * (m.k[0] + r2 * (m.k[1] + r2 * m.k[2]));
+        return .{ .x = m.center.x + x * f, .y = m.center.y + y * f };
+    }
+};
+
+/// Everything between the picture on screen and the sensor.
+pub const View = struct {
+    geometry: Geometry,
+    warp: Warp = .{},
+
+    pub fn mapping(v: View) Mapping {
+        return .{ .affine = v.geometry.frameToSource(), .warp = v.warp };
+    }
+    pub fn toSource(v: View, p: Vec) Vec {
+        return v.warp.apply(v.geometry.toSource(p));
+    }
+};
+
+pub const Mapping = struct {
+    affine: Affine,
+    warp: Warp,
+
+    pub inline fn apply(m: Mapping, p: Vec) Vec {
+        return m.warp.apply(m.affine.apply(p));
+    }
+};
+
+pub const Geometry = struct {
+    src_w: f32 = 1,
+    src_h: f32 = 1,
+    /// Clockwise quarter turns, applied first.
+    turns: u2 = 0,
+    /// Left-right mirror, applied after the turns.
+    mirror: bool = false,
+    /// Straighten angle in degrees; positive turns the picture clockwise.
+    angle: f32 = 0,
+    crop: Rect = .centered(1, 1),
+
+    pub fn init(w: f32, h: f32, turns: u2) Geometry {
+        var g: Geometry = .{ .src_w = w, .src_h = h, .turns = turns };
+        g.crop = g.full();
+        return g;
+    }
+
+    pub fn orientedSize(g: Geometry) Vec {
+        return if (g.turns & 1 == 1) .{ .x = g.src_h, .y = g.src_w } else .{ .x = g.src_w, .y = g.src_h };
+    }
+
+    pub fn full(g: Geometry) Rect {
+        const s = g.orientedSize();
+        return .centered(s.x, s.y);
+    }
+
+    pub fn isCropped(g: Geometry) bool {
+        return g.angle != 0 or !std.meta.eql(g.crop, g.full());
+    }
+
+    /// Bounding box of the whole rotated image in frame space.
+    pub fn bounds(g: Geometry) Rect {
+        const s = g.orientedSize();
+        const r = std.math.degreesToRadians(g.angle);
+        const co = @abs(@cos(r));
+        const si = @abs(@sin(r));
+        return .centered(s.x * co + s.y * si, s.x * si + s.y * co);
+    }
+
+    fn frameToOriented(g: Geometry, p: Vec) Vec {
+        const r = std.math.degreesToRadians(g.angle);
+        const co = @cos(r);
+        const si = @sin(r);
+        return .{ .x = co * p.x + si * p.y, .y = -si * p.x + co * p.y };
+    }
+
+    fn orientedToSource(g: Geometry, q: Vec) Vec {
+        const p: Vec = .{ .x = if (g.mirror) -q.x else q.x, .y = q.y };
+        const u: Vec = switch (g.turns) {
+            0 => p,
+            1 => .{ .x = p.y, .y = -p.x },
+            2 => .{ .x = -p.x, .y = -p.y },
+            3 => .{ .x = -p.y, .y = p.x },
+        };
+        return .{ .x = u.x + g.src_w / 2, .y = u.y + g.src_h / 2 };
+    }
+
+    pub fn toSource(g: Geometry, p: Vec) Vec {
+        return g.orientedToSource(g.frameToOriented(p));
+    }
+
+    pub fn frameToSource(g: Geometry) Affine {
+        const o = g.toSource(.{ .x = 0, .y = 0 });
+        const x = g.toSource(.{ .x = 1, .y = 0 });
+        const y = g.toSource(.{ .x = 0, .y = 1 });
+        return .{ .a = x.x - o.x, .b = y.x - o.x, .c = x.y - o.y, .d = y.y - o.y, .tx = o.x, .ty = o.y };
+    }
+
+    // Orientation edits are expressed as what the user sees, and carry the
+    // crop along so the same part of the picture stays selected.
+
+    pub fn flipHorizontal(g: *Geometry) void {
+        g.mirror = !g.mirror;
+        g.angle = -g.angle;
+        g.crop = .{ .x0 = -g.crop.x1, .x1 = -g.crop.x0, .y0 = g.crop.y0, .y1 = g.crop.y1 };
+    }
+
+    pub fn flipVertical(g: *Geometry) void {
+        g.flipHorizontal();
+        g.rotateClockwise();
+        g.rotateClockwise();
+    }
+
+    pub fn rotateClockwise(g: *Geometry) void {
+        // A turn on screen happens after the mirror, which reverses its sense.
+        g.turns = if (g.mirror) g.turns -% 1 else g.turns +% 1;
+        const r = g.crop;
+        g.crop = .{ .x0 = -r.y1, .x1 = -r.y0, .y0 = r.x0, .y1 = r.x1 };
+    }
+
+    pub fn rotateCounterClockwise(g: *Geometry) void {
+        for (0..3) |_| g.rotateClockwise();
+    }
+
+    pub fn cropFits(g: Geometry, r: Rect) bool {
+        const s = g.orientedSize();
+        const eps = 0.05;
+        for ([_]Vec{ .{ .x = r.x0, .y = r.y0 }, .{ .x = r.x1, .y = r.y0 }, .{ .x = r.x0, .y = r.y1 }, .{ .x = r.x1, .y = r.y1 } }) |corner| {
+            const p = g.frameToOriented(corner);
+            if (@abs(p.x) > s.x / 2 + eps or @abs(p.y) > s.y / 2 + eps) return false;
+        }
+        return true;
+    }
+
+    /// Move the crop towards `want`, stopping at the edge of the image.
+    pub fn dragCrop(g: *Geometry, want: Rect) void {
+        // The image is convex, so the valid part of the path is one interval.
+        g.crop = .lerp(g.crop, want, g.furthest(g.crop, want));
+    }
+
+    /// Set the angle, shrinking `reference` only as much as needed to keep
+    /// empty corners out. Passing the same reference throughout a drag lets
+    /// the crop grow back when the angle returns.
+    pub fn straighten(g: *Geometry, angle: f32, reference: Rect) void {
+        g.angle = angle;
+        const c = reference.center();
+        const point: Rect = .{ .x0 = c.x, .x1 = c.x, .y0 = c.y, .y1 = c.y };
+        // If even the centre fell outside, pull towards the image centre.
+        const from: Rect = if (g.cropFits(point)) point else .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 };
+        g.crop = .lerp(from, reference, g.furthest(from, reference));
+    }
+
+    fn furthest(g: Geometry, from: Rect, to: Rect) f32 {
+        if (g.cropFits(to)) return 1;
+        var lo: f32 = 0;
+        var hi: f32 = 1;
+        for (0..24) |_| {
+            const mid = (lo + hi) / 2;
+            if (g.cropFits(.lerp(from, to, mid))) lo = mid else hi = mid;
+        }
+        return lo;
+    }
+
+    /// Largest rectangle of the given aspect (w/h) inside the current crop.
+    pub fn setAspect(g: *Geometry, aspect: f32) void {
+        const c = g.crop.center();
+        const w = @min(g.crop.width(), g.crop.height() * aspect);
+        const h = w / aspect;
+        g.crop = .{ .x0 = c.x - w / 2, .x1 = c.x + w / 2, .y0 = c.y - h / 2, .y1 = c.y + h / 2 };
+    }
+};
+
+// ---------------------------------------------------------------- tests
+
+fn expectVec(want: Vec, got: Vec) !void {
+    try std.testing.expectApproxEqAbs(want.x, got.x, 0.02);
+    try std.testing.expectApproxEqAbs(want.y, got.y, 0.02);
+}
+
+test "orientation edits do what they look like on screen" {
+    // Exhaustive: every starting orientation, with a straighten angle and an
+    // off-centre crop, must keep showing the same picture content.
+    for (0..8) |start| {
+        var g: Geometry = .init(600, 400, @intCast(start & 3));
+        g.mirror = start & 4 != 0;
+        g.angle = 7;
+        g.crop = .{ .x0 = -50, .y0 = -80, .x1 = 90, .y1 = 30 };
+        const p: Vec = .{ .x = 33, .y = -21 };
+        const before = g.toSource(p);
+
+        var h = g;
+        h.flipHorizontal();
+        try expectVec(before, h.toSource(.{ .x = -p.x, .y = p.y }));
+        var v = g;
+        v.flipVertical();
+        try expectVec(before, v.toSource(.{ .x = p.x, .y = -p.y }));
+        try std.testing.expectEqual(@as(f32, 80), v.crop.y1);
+        var r = g;
+        r.rotateClockwise();
+        try expectVec(before, r.toSource(.{ .x = -p.y, .y = p.x }));
+        r.rotateCounterClockwise();
+        try std.testing.expectEqual(g, r);
+    }
+}
+
+test "straightening keeps the crop inside and is reversible" {
+    var g: Geometry = .init(800, 600, 0);
+    const ref = g.crop;
+    g.straighten(12, ref);
+    try std.testing.expect(g.cropFits(g.crop));
+    try std.testing.expect(g.crop.width() < ref.width());
+    try std.testing.expectApproxEqRel(ref.width() / ref.height(), g.crop.width() / g.crop.height(), 1e-3);
+    g.straighten(0, ref);
+    try std.testing.expectEqual(ref, g.crop);
+}
+
+test "distortion correction fills the frame without empty corners" {
+    const w = 800;
+    const h = 600;
+    for ([_][3]f32{ .{ -0.08, 0, 0 }, .{ 0.06, 0, 0 }, .{ 0.1, -0.15, 0.02 } }) |k| {
+        const m: Warp = .fit(w, h, .{ 0.5, 0.5 }, k);
+        try std.testing.expect(m.fills(w, h));
+        var more = m;
+        more.fill *= 1.002; // any larger and it would not
+        try std.testing.expect(!more.fills(w, h));
+        try expectVec(.{ .x = 400, .y = 300 }, m.apply(.{ .x = 400, .y = 300 }));
+    }
+    // Along the diagonal, the radius follows the polynomial.
+    const m: Warp = .fit(w, h, .{ 0.5, 0.5 }, .{ -0.08, 0, 0 });
+    const r = m.fill * 0.5;
+    const got = m.apply(.{ .x = 600, .y = 450 });
+    try std.testing.expectApproxEqAbs(400 + 400 * r * (1 - 0.08 * r * r), got.x, 0.01);
+}
+
+test "affine matches the direct mapping" {
+    var g: Geometry = .init(800, 600, 1);
+    g.mirror = true;
+    g.angle = -3.5;
+    const m = g.frameToSource();
+    try expectVec(g.toSource(.{ .x = 120, .y = -75 }), m.apply(.{ .x = 120, .y = -75 }));
+}

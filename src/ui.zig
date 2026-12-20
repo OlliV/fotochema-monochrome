@@ -1,0 +1,322 @@
+//! Small immediate-mode UI. Each input event runs the layout once; each redraw
+//! runs it once more with no new input. Widgets emit instances as they go.
+//!
+//! The palette is strictly neutral grey apart from one safelight-red accent:
+//! any tint around the picture would bias how its greys are judged.
+const std = @import("std");
+const c = @import("c");
+const geo = @import("geometry.zig");
+const Rect = geo.Rect;
+const Vec = geo.Vec;
+
+pub const Color = [4]f32;
+pub fn grey(v: f32) Color {
+    return .{ v, v, v, 1 };
+}
+pub fn alpha(color: Color, a: f32) Color {
+    return .{ color[0], color[1], color[2], a };
+}
+
+pub const theme = struct {
+    pub const viewer = grey(0.075);
+    pub const panel = grey(0.118);
+    pub const well = grey(0.07);
+    pub const line = grey(0.2);
+    pub const control = grey(0.19);
+    pub const control_hot = grey(0.25);
+    pub const text = grey(0.86);
+    pub const dim = grey(0.58);
+    pub const faint = grey(0.4);
+    pub const accent: Color = .{ 0.93, 0.36, 0.25, 1 };
+};
+
+pub const Font = enum(u8) { body = c.FC_FONT_BODY, strong = c.FC_FONT_STRONG, title = c.FC_FONT_TITLE };
+
+const codepoints = blk: {
+    var list: [95 + 14]u32 = undefined;
+    for (0..95) |i| list[i] = 32 + i;
+    for ([_]u32{ '°', '×', '±', '−', '→', '…', '·', '–', '↺', '↻', '%', '▾', '∞', '’' }, 95..) |cp, i| list[i] = cp;
+    break :blk list;
+};
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) Rect {
+    return .{ .x0 = x, .y0 = y, .x1 = x + w, .y1 = y + h };
+}
+pub fn inset(r: Rect, d: f32) Rect {
+    return .{ .x0 = r.x0 + d, .y0 = r.y0 + d, .x1 = r.x1 - d, .y1 = r.y1 - d };
+}
+
+pub const Input = struct {
+    pressed: bool = false,
+    released: bool = false,
+    clicks: i32 = 0,
+    delta: Vec = .{ .x = 0, .y = 0 },
+    scroll: Vec = .{ .x = 0, .y = 0 },
+    magnify: f32 = 0,
+    shift: bool = false,
+    cmd: bool = false,
+    alt: bool = false,
+};
+
+pub const Id = u64;
+pub fn id(name: []const u8) Id {
+    return std.hash.Wyhash.hash(1, name);
+}
+
+pub const Ui = struct {
+    gpa: std.mem.Allocator,
+    list: std.ArrayList(c.FcInstance) = .empty,
+    glyphs: [c.FC_FONT_COUNT * codepoints.len]c.FcGlyph = undefined,
+    font_scale: f32 = 0,
+    clip: Rect = .{ .x0 = -1e6, .y0 = -1e6, .x1 = 1e6, .y1 = 1e6 },
+
+    in: Input = .{},
+    mouse: Vec = .{ .x = -1, .y = -1 },
+    down: bool = false,
+    /// Widget that owns the mouse until it is released.
+    active: Id = 0,
+    cursor: c_int = c.FC_CURSOR_ARROW,
+
+    pub fn deinit(u: *Ui) void {
+        u.list.deinit(u.gpa);
+    }
+
+    pub fn ensureFonts(u: *Ui, scale: f32) void {
+        if (u.font_scale == scale) return;
+        c.fc_load_fonts(scale, &codepoints, codepoints.len, &u.glyphs);
+        u.font_scale = scale;
+    }
+
+    pub fn begin(u: *Ui, in: Input) void {
+        u.list.clearRetainingCapacity();
+        u.in = in;
+        u.cursor = c.FC_CURSOR_ARROW;
+    }
+
+    pub fn end(u: *Ui) void {
+        if (!u.down) u.active = 0;
+        u.in = .{};
+        c.fc_set_cursor(u.cursor);
+    }
+
+    // ---- input helpers
+
+    pub fn hovering(u: *const Ui, r: Rect) bool {
+        return r.contains(u.mouse) and u.clip.contains(u.mouse);
+    }
+    /// True if the pointer is over `r` and no other widget is being dragged.
+    pub fn hot(u: *const Ui, r: Rect, who: Id) bool {
+        return u.hovering(r) and (u.active == 0 or u.active == who);
+    }
+    /// Claim the mouse if it was pressed inside `r`.
+    pub fn grab(u: *Ui, r: Rect, who: Id) bool {
+        if (!u.in.pressed or u.active != 0 or !u.hovering(r)) return false;
+        u.active = who;
+        return true;
+    }
+
+    // ---- primitives
+
+    fn push(u: *Ui, kind: c_int, r: Rect, uv: [4]f32, color: Color, radius: f32, width: f32) void {
+        u.list.append(u.gpa, .{
+            .rect = .{ r.x0, r.y0, r.x1, r.y1 },
+            .uv = uv,
+            .color = color,
+            .clip = .{ u.clip.x0, u.clip.y0, u.clip.x1, u.clip.y1 },
+            .kind = @floatFromInt(kind),
+            .radius = radius,
+            .width = width,
+            .pad = 0,
+        }) catch {}; // out of memory: skip drawing rather than lose the edit
+    }
+    pub fn box(u: *Ui, r: Rect, color: Color, radius: f32) void {
+        u.push(c.FC_KIND_BOX, r, @splat(0), color, radius, 0);
+    }
+    pub fn border(u: *Ui, r: Rect, color: Color, radius: f32, width: f32) void {
+        u.push(c.FC_KIND_BORDER, r, @splat(0), color, radius, width);
+    }
+    pub fn line(u: *Ui, a: Vec, b: Vec, color: Color, width: f32) void {
+        const r: Rect = .{
+            .x0 = @min(a.x, b.x) - width,
+            .y0 = @min(a.y, b.y) - width,
+            .x1 = @max(a.x, b.x) + width,
+            .y1 = @max(a.y, b.y) + width,
+        };
+        u.push(c.FC_KIND_LINE, r, .{ a.x, a.y, b.x, b.y }, color, 0, width);
+    }
+    pub fn waveform(u: *Ui, r: Rect, color: Color) void {
+        u.push(c.FC_KIND_WAVEFORM, r, .{ 0, 0, 1, 1 }, color, 0, 0);
+    }
+
+    fn glyph(u: *const Ui, font: Font, cp: u32) c.FcGlyph {
+        const i: usize = if (cp >= 32 and cp < 127) cp - 32 else std.mem.findScalar(u32, &codepoints, cp) orelse '?' - 32;
+        return u.glyphs[@backingInt(font) * codepoints.len + i];
+    }
+
+    pub fn textWidth(u: *const Ui, font: Font, s: []const u8) f32 {
+        var w: f32 = 0;
+        var it: std.unicode.Utf8Iterator = .{ .bytes = s, .i = 0 };
+        if (!std.unicode.utf8ValidateSlice(s)) return 0;
+        while (it.nextCodepoint()) |cp| w += u.glyph(font, cp).advance;
+        return w;
+    }
+
+    /// `y` is the baseline.
+    pub fn text(u: *Ui, font: Font, x: f32, y: f32, s: []const u8, color: Color) void {
+        if (!std.unicode.utf8ValidateSlice(s)) return;
+        const scale = @max(1, u.font_scale);
+        var pen = x;
+        const base = @round(y * scale) / scale;
+        var it: std.unicode.Utf8Iterator = .{ .bytes = s, .i = 0 };
+        while (it.nextCodepoint()) |cp| {
+            const g = u.glyph(font, cp);
+            if (g.w > 0) {
+                const px = @round(pen * scale) / scale;
+                u.push(c.FC_KIND_GLYPH, rect(px + g.x, base + g.y, g.w, g.h), .{ g.u0, g.v0, g.u1, g.v1 }, color, 0, 0);
+            }
+            pen += g.advance;
+        }
+    }
+
+    pub const Align = enum { left, center, right };
+    /// Vertically centred in `r`.
+    pub fn label(u: *Ui, r: Rect, s: []const u8, font: Font, color: Color, al: Align) void {
+        const w = u.textWidth(font, s);
+        const x = switch (al) {
+            .left => r.x0,
+            .center => (r.x0 + r.x1 - w) / 2,
+            .right => r.x1 - w,
+        };
+        u.text(font, x, (r.y0 + r.y1) / 2 + @as(f32, if (font == .title) 8 else 4), s, color);
+    }
+
+    /// `s` shortened to fit `width`, with an ellipsis in the middle so that both
+    /// the lens and the aperture at the end of a profile name stay readable.
+    pub fn shortened(u: *const Ui, buf: []u8, font: Font, s: []const u8, width: f32) []const u8 {
+        if (u.textWidth(font, s) <= width) return s;
+        var keep = s.len;
+        while (keep > 2) {
+            keep -= 1;
+            var head = keep - keep / 3;
+            var tail = s.len - keep / 3;
+            while (head > 0 and s[head] & 0xc0 == 0x80) head -= 1;
+            while (tail < s.len and s[tail] & 0xc0 == 0x80) tail += 1;
+            const out = std.fmt.bufPrint(buf, "{s}…{s}", .{ s[0..head], s[tail..] }) catch continue;
+            if (u.textWidth(font, out) <= width) return out;
+        }
+        return "…";
+    }
+
+    // ---- widgets
+
+    pub const ButtonState = struct { on: bool = false, enabled: bool = true };
+
+    pub fn button(u: *Ui, r: Rect, name: []const u8, state: ButtonState) bool {
+        const who = id(name) ^ @as(u32, @bitCast(r.x0)) ^ (@as(u64, @as(u32, @bitCast(r.y0))) << 32);
+        const over = state.enabled and u.hot(r, who);
+        if (state.enabled) _ = u.grab(r, who);
+        const held = u.active == who and over;
+        const fill = if (state.on) theme.accent else if (held) theme.line else if (over) theme.control_hot else theme.control;
+        u.box(r, alpha(fill, if (state.enabled) 1 else 0.5), 4);
+        u.label(r, name, .body, if (state.on) grey(0.05) else if (state.enabled) theme.text else theme.faint, .center);
+        return u.active == who and u.in.released and over;
+    }
+
+    /// Mutually exclusive choice. Returns the clicked index.
+    pub fn segmented(u: *Ui, r: Rect, names: []const []const u8, selected: usize) ?usize {
+        u.box(r, theme.well, 5);
+        const w = r.width() / @as(f32, @floatFromInt(names.len));
+        var result: ?usize = null;
+        for (names, 0..) |name, i| {
+            const cell = inset(rect(r.x0 + w * @as(f32, @floatFromInt(i)), r.y0, w, r.height()), 2);
+            const who = id(name) ^ @as(u32, @bitCast(cell.y0));
+            if (u.grab(cell, who)) result = i;
+            const on = i == selected;
+            if (on) u.box(cell, theme.control_hot, 4);
+            u.label(cell, name, .body, if (on) theme.text else if (u.hot(cell, who)) theme.text else theme.dim, .center);
+        }
+        return result;
+    }
+
+    pub fn checkbox(u: *Ui, r: Rect, name: []const u8, on: bool) bool {
+        const who = id(name);
+        const clicked = u.grab(r, who);
+        const b = rect(r.x0, (r.y0 + r.y1) / 2 - 7, 14, 14);
+        u.box(b, if (on) theme.accent else theme.well, 3);
+        if (on) {
+            u.line(.{ .x = b.x0 + 3.5, .y = b.y0 + 7.2 }, .{ .x = b.x0 + 6, .y = b.y0 + 10 }, grey(0.05), 1.8);
+            u.line(.{ .x = b.x0 + 6, .y = b.y0 + 10 }, .{ .x = b.x0 + 10.6, .y = b.y0 + 4.2 }, grey(0.05), 1.8);
+        } else u.border(b, if (u.hot(r, who)) theme.faint else theme.line, 3, 1);
+        u.label(.{ .x0 = r.x0 + 22, .y0 = r.y0, .x1 = r.x1, .y1 = r.y1 }, name, .body, theme.text, .left);
+        return clicked;
+    }
+
+    pub const Slider = struct {
+        min: f32,
+        max: f32,
+        default: f32,
+        /// Value shown = value * scale.
+        scale: f32 = 1,
+        decimals: u8 = 2,
+        signed: bool = false,
+        unit: []const u8 = "",
+        /// Shown instead of the number.
+        text: ?[]const u8 = null,
+    };
+
+    /// Relative drag anywhere on the row, so grabbing never makes the value
+    /// jump. Shift is fine control, double-click resets.
+    pub fn slider(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider) bool {
+        const who = id(name);
+        const before = v.*;
+        const track: Rect = .{ .x0 = r.x0 + 84, .x1 = r.x1 - 54, .y0 = (r.y0 + r.y1) / 2 - 1.5, .y1 = (r.y0 + r.y1) / 2 + 1.5 };
+        if (u.grab(r, who) and u.in.clicks == 2) {
+            v.* = s.default;
+        } else if (u.active == who) {
+            const speed: f32 = if (u.in.shift) 0.1 else 1;
+            v.* = std.math.clamp(v.* + u.in.delta.x / track.width() * (s.max - s.min) * speed, s.min, s.max);
+        }
+        const hot_now = u.hot(r, who);
+        if (hot_now or u.active == who) u.cursor = c.FC_CURSOR_EW;
+
+        const pos = struct {
+            fn at(t: Rect, sl: Slider, value: f32) f32 {
+                return t.x0 + t.width() * std.math.clamp((value - sl.min) / (sl.max - sl.min), 0, 1);
+            }
+        };
+        const x = pos.at(track, s, v.*);
+        const origin = pos.at(track, s, if (s.signed) 0 else s.default);
+        const changed = @abs(v.* - s.default) > (s.max - s.min) * 0.0005;
+        u.label(r, name, .body, if (changed) theme.text else theme.dim, .left);
+        u.box(track, theme.control_hot, 1.5);
+        if (changed) u.box(.{ .x0 = @min(x, origin), .x1 = @max(x, origin), .y0 = track.y0, .y1 = track.y1 }, theme.accent, 1.5);
+        const knob: f32 = if (u.active == who) 6 else 5;
+        const cy = (r.y0 + r.y1) / 2;
+        u.box(.{ .x0 = x - knob, .x1 = x + knob, .y0 = cy - knob, .y1 = cy + knob }, if (hot_now or u.active == who) grey(0.95) else grey(0.72), knob);
+
+        var buf: [32]u8 = undefined;
+        u.label(r, s.text orelse formatValue(&buf, v.*, s), .body, if (changed) theme.text else theme.dim, .right);
+        return v.* != before;
+    }
+};
+
+fn formatValue(buf: []u8, value: f32, s: Ui.Slider) []const u8 {
+    const unit: f32 = std.math.pow(f32, 10, @floatFromInt(s.decimals));
+    // Round first so that tiny negatives don't print as "-0.00".
+    const shown = @round(value * s.scale * unit) / unit + 0.0;
+    const sign = if (shown < 0) "−" else if (s.signed and shown > 0) "+" else "";
+    const m = @abs(shown);
+    return (switch (s.decimals) {
+        0 => std.fmt.bufPrint(buf, "{s}{d:.0}{s}", .{ sign, m, s.unit }),
+        1 => std.fmt.bufPrint(buf, "{s}{d:.1}{s}", .{ sign, m, s.unit }),
+        else => std.fmt.bufPrint(buf, "{s}{d:.2}{s}", .{ sign, m, s.unit }),
+    }) catch "";
+}
+
+test "slider values are formatted without negative zero" {
+    var buf: [32]u8 = undefined;
+    const s: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .signed = true };
+    try std.testing.expectEqualStrings("0.00", formatValue(&buf, -0.001, s));
+    try std.testing.expectEqualStrings("−0.25", formatValue(&buf, -0.25, s));
+    try std.testing.expectEqualStrings("+0.25", formatValue(&buf, 0.25, s));
+}

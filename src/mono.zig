@@ -1,0 +1,540 @@
+//! Bayer mosaic -> single-channel linear transmittance.
+//!
+//! A silver negative on a light panel is colourless: every photosite, whatever
+//! its filter, measures the same film density up to a constant channel gain.
+//! So in `neutral` mode there is nothing to demosaic. We equalise the channel
+//! gains and use every photosite as a true luminance sample, at full sensor
+//! resolution and with no interpolation or colour artefacts.
+//!
+//! The gains are measured from the scan itself. They vary by about a percent
+//! across the frame (lens and panel colour cast), so they are fitted as a
+//! coarse grid rather than as one global white balance.
+//!
+//! `color` mode is for film that is NOT neutral (pyro stain, tinted base): a
+//! real demosaic followed by white balance and a channel mix.
+const std = @import("std");
+const c = @import("c");
+const parallel = @import("parallel.zig");
+const Optics = @import("lens/correction.zig").Optics;
+
+pub const Mode = enum { neutral, color };
+
+pub const Settings = struct {
+    mode: Mode = .neutral,
+    /// White balance multipliers relative to green (colour mode).
+    wb_r: f32 = 1,
+    wb_b: f32 = 1,
+    /// Channel mix (colour mode), normalised by its sum.
+    mix: [3]f32 = .{ 0.3, 0.5, 0.2 },
+};
+
+const tiles_x = 16;
+const tiles_y = 12;
+const Grid = [tiles_y][tiles_x][2]f32;
+
+pub const Source = struct {
+    info: c.FcRawInfo,
+    raw: ?*c.FcRaw = null,
+    /// Equalisation gains {R, B} relative to green, on a coarse grid.
+    gains: Grid = @splat(@splat(.{ 1, 1 })),
+    /// Average of the above; a good starting white balance.
+    gain_r: f32 = 1,
+    gain_b: f32 = 1,
+
+    pub fn init(info: c.FcRawInfo, raw: ?*c.FcRaw) Source {
+        var s: Source = .{ .info = info, .raw = raw };
+        s.fitGains();
+        return s;
+    }
+
+    pub fn deinit(s: *Source) void {
+        if (s.raw) |r| c.fc_raw_close(r);
+        s.raw = null;
+    }
+
+    inline fn value(s: *const Source, x: usize, y: usize) f32 {
+        const i = (y & 1) * 2 + (x & 1);
+        return @as(f32, @floatFromInt(s.info.data[y * s.info.stride + x])) - s.info.black[i];
+    }
+
+    inline fn color(s: *const Source, x: usize, y: usize) u8 {
+        return s.info.cfa[(y & 1) * 2 + (x & 1)];
+    }
+
+    /// Scale that maps black-subtracted values to 0..1.
+    fn scale(s: *const Source) f32 {
+        return 1 / @max(1, s.info.white - s.info.black[0]);
+    }
+
+    /// Sum of each channel over well-exposed 2x2 cells in a region.
+    const Sums = struct { rgb: [3]f64 = @splat(0), cells: usize = 0 };
+
+    fn sumRegion(s: *const Source, x0: usize, y0: usize, x1: usize, y1: usize, step: usize) Sums {
+        // Very dark cells are the film holder or flare and carry their own
+        // colour; clipped cells have lost theirs.
+        const range = s.info.white - s.info.black[0];
+        const lo = range * 0.004;
+        const hi = range * 0.95;
+        var out: Sums = .{};
+        var y = y0 & ~@as(usize, 1);
+        while (y + 1 < y1) : (y += step) {
+            var x = x0 & ~@as(usize, 1);
+            while (x + 1 < x1) : (x += step) {
+                var rgb: [3]f32 = @splat(0);
+                var peak: f32 = 0;
+                for (0..4) |i| {
+                    const v = s.value(x + (i & 1), y + (i >> 1));
+                    const k = s.info.cfa[i];
+                    rgb[k] += if (k == 1) v * 0.5 else v;
+                    peak = @max(peak, v);
+                }
+                if (rgb[1] < lo or peak > hi) continue;
+                for (&out.rgb, rgb) |*o, v| o.* += v;
+                out.cells += 1;
+            }
+        }
+        return out;
+    }
+
+    fn fitGains(s: *Source) void {
+        const w: usize = s.info.width;
+        const h: usize = s.info.height;
+        var total: Sums = .{};
+        var valid: [tiles_y][tiles_x]bool = @splat(@splat(false));
+        for (0..tiles_y) |ty| for (0..tiles_x) |tx| {
+            const sums = s.sumRegion(w * tx / tiles_x, h * ty / tiles_y, w * (tx + 1) / tiles_x, h * (ty + 1) / tiles_y, 4);
+            for (&total.rgb, sums.rgb) |*t, v| t.* += v;
+            total.cells += sums.cells;
+            if (sums.cells < 200 or sums.rgb[0] <= 0 or sums.rgb[2] <= 0) continue;
+            valid[ty][tx] = true;
+            s.gains[ty][tx] = .{ @floatCast(sums.rgb[1] / sums.rgb[0]), @floatCast(sums.rgb[1] / sums.rgb[2]) };
+        };
+        if (total.rgb[0] > 0 and total.rgb[2] > 0) {
+            s.gain_r = @floatCast(total.rgb[1] / total.rgb[0]);
+            s.gain_b = @floatCast(total.rgb[1] / total.rgb[2]);
+        } else {
+            s.gain_r = s.info.as_shot[0];
+            s.gain_b = s.info.as_shot[2];
+        }
+        for (&s.gains, valid) |*row, vrow| for (row, vrow) |*g, ok| {
+            const global: [2]f32 = .{ s.gain_r, s.gain_b };
+            for (g, global) |*v, ref| {
+                // A tile that disagrees strongly is seeing something that
+                // isn't film, so don't let it bend the field.
+                v.* = if (ok) std.math.clamp(v.*, ref * 0.94, ref * 1.06) else ref;
+            }
+        };
+        for (0..2) |_| s.gains = smooth(s.gains);
+    }
+
+    fn smooth(g: Grid) Grid {
+        var out = g;
+        for (0..tiles_y) |y| for (0..tiles_x) |x| for (0..2) |k| {
+            var sum: f32 = 0;
+            var n: f32 = 0;
+            for (y -| 1..@min(tiles_y, y + 2)) |yy| for (x -| 1..@min(tiles_x, x + 2)) |xx| {
+                sum += g[yy][xx][k];
+                n += 1;
+            };
+            out[y][x][k] = sum / n;
+        };
+        return out;
+    }
+
+    /// White balance that makes a patch neutral, from photosites around a
+    /// point given in source pixels. Null if the patch is unusable.
+    pub fn pickWhiteBalance(s: *const Source, x: f32, y: f32) ?[2]f32 {
+        const w: f32 = @floatFromInt(s.info.width);
+        const h: f32 = @floatFromInt(s.info.height);
+        if (x < 0 or y < 0 or x >= w or y >= h) return null;
+        const r = 24;
+        const sums = s.sumRegion(
+            @intFromFloat(@max(0, x - r)),
+            @intFromFloat(@max(0, y - r)),
+            @intFromFloat(@min(w, x + r)),
+            @intFromFloat(@min(h, y + r)),
+            2,
+        );
+        if (sums.cells < 16 or sums.rgb[0] <= 0 or sums.rgb[2] <= 0) return null;
+        return .{ @floatCast(sums.rgb[1] / sums.rgb[0]), @floatCast(sums.rgb[1] / sums.rgb[2]) };
+    }
+
+    /// Render to full-resolution linear transmittance (1 = sensor saturation),
+    /// with light falloff and lateral colour error corrected.
+    pub fn render(s: *const Source, gpa: std.mem.Allocator, settings: Settings, optics: Optics, out: []f16) !void {
+        std.debug.assert(out.len == @as(usize, s.info.width) * s.info.height);
+        if (optics.ca) {
+            // Realign the red and blue photosites first; everything after that
+            // works on the mosaic as if the lens had no colour error.
+            const aligned = try gpa.alloc(u16, out.len);
+            defer gpa.free(aligned);
+            parallel.rows(s.info.height, Align{ .src = s, .optics = optics, .out = aligned }, Align.run);
+            var copy = s.*;
+            copy.info.data = aligned.ptr;
+            copy.info.stride = s.info.width;
+            copy.convert(settings, out);
+        } else s.convert(settings, out);
+        if (optics.vignetting != 0 or optics.manual != 0) parallel.rows(s.info.height, Falloff.init(optics, s.info.width, s.info.height, out), Falloff.run);
+    }
+
+    fn convert(s: *const Source, settings: Settings, out: []f16) void {
+        const job: Job = .{ .src = s, .set = settings, .out = out };
+        switch (settings.mode) {
+            .neutral => parallel.rows(s.info.height, job, Job.neutral),
+            .color => parallel.rows(s.info.height, job, Job.color),
+        }
+    }
+};
+
+/// Position relative to the lens centre, in half diagonals.
+const Radius = struct {
+    cx: f32,
+    cy: f32,
+    inv_r2: f32,
+
+    fn init(o: Optics, w: usize, h: usize) Radius {
+        const fw: f32 = @floatFromInt(w);
+        const fh: f32 = @floatFromInt(h);
+        return .{ .cx = o.center[0] * fw, .cy = o.center[1] * fh, .inv_r2 = 4 / (fw * fw + fh * fh) };
+    }
+};
+
+const Falloff = struct {
+    radius: Radius,
+    w: usize,
+    out: []f16,
+    /// Gain over the squared radius, so that each pixel is only a lookup.
+    table: [@as(usize, size) + 2]f32,
+
+    const size = 2048.0;
+    const reach = 1.5; // squared; past the corners for an off-centre lens
+
+    fn init(o: Optics, w: usize, h: usize, out: []f16) Falloff {
+        var f: Falloff = .{ .radius = .init(o, w, h), .w = w, .out = out, .table = undefined };
+        for (&f.table, 0..) |*t, i| t.* = o.gain(@as(f32, @floatFromInt(i)) * reach / size);
+        return f;
+    }
+
+    fn run(f: Falloff, y0: usize, y1: usize) void {
+        for (y0..y1) |y| {
+            const dy = @as(f32, @floatFromInt(y)) + 0.5 - f.radius.cy;
+            for (f.out[y * f.w ..][0..f.w], 0..) |*v, x| {
+                const dx = @as(f32, @floatFromInt(x)) + 0.5 - f.radius.cx;
+                const at = @min(size, (dx * dx + dy * dy) * f.radius.inv_r2 * (size / reach));
+                const i: usize = @intFromFloat(at);
+                const gain = std.math.lerp(f.table[i], f.table[i + 1], at - @as(f32, @floatFromInt(i)));
+                v.* = @floatCast(v.* * gain);
+            }
+        }
+    }
+};
+
+/// Lateral CA: the lens images red and blue at a slightly different size than
+/// green. Each red and blue photosite is replaced by what its own colour shows
+/// at the place where green would have been.
+const Align = struct {
+    src: *const Source,
+    optics: Optics,
+    out: []u16,
+
+    fn run(a: Align, y0: usize, y1: usize) void {
+        const s = a.src;
+        const w: usize = s.info.width;
+        const c0: Radius = .init(a.optics, w, s.info.height);
+        for (y0..y1) |y| for (0..w) |x| {
+            const raw = s.info.data[y * s.info.stride + x];
+            const ch = s.color(x, y);
+            a.out[y * w + x] = raw;
+            if (ch == 1) continue;
+            const dx = @as(f32, @floatFromInt(x)) + 0.5 - c0.cx;
+            const dy = @as(f32, @floatFromInt(y)) + 0.5 - c0.cy;
+            const r2 = (dx * dx + dy * dy) * c0.inv_r2;
+            const move = Optics.channelScale(if (ch == 0) a.optics.red else a.optics.blue, r2) - 1;
+            // Below a fiftieth of a pixel, keep the photosite as it is.
+            if (@abs(dx * move) < 0.02 and @abs(dy * move) < 0.02) continue;
+            a.out[y * w + x] = @intFromFloat(std.math.clamp(a.sample(x, y, dx * move / 2, dy * move / 2), 0, 65535));
+        };
+    }
+
+    /// Bicubic over the photosites of one colour, which are two pixels apart.
+    /// The offset is in that lattice's steps.
+    fn sample(a: Align, x: usize, y: usize, ox: f32, oy: f32) f32 {
+        const fx = @floor(ox);
+        const fy = @floor(oy);
+        const wx = catmullRom(ox - fx);
+        const wy = catmullRom(oy - fy);
+        const ix = @as(isize, @intCast(x)) + 2 * @as(isize, @intFromFloat(fx));
+        const iy = @as(isize, @intCast(y)) + 2 * @as(isize, @intFromFloat(fy));
+        var sum: f32 = 0;
+        inline for (0..4) |j| {
+            const row = lattice(iy + 2 * (@as(isize, j) - 1), a.src.info.height) * a.src.info.stride;
+            var line: f32 = 0;
+            inline for (0..4) |i| {
+                const col = lattice(ix + 2 * (@as(isize, i) - 1), a.src.info.width);
+                line += wx[i] * @as(f32, @floatFromInt(a.src.info.data[row + col]));
+            }
+            sum += wy[j] * line;
+        }
+        return sum + 0.5;
+    }
+
+    /// Clamp to the image in steps of two, to stay on the same colour.
+    inline fn lattice(p: isize, size: usize) usize {
+        const parity = p & 1;
+        const last = @as(isize, @intCast(size)) - 1;
+        const top = last - ((last - parity) & 1);
+        return @intCast(std.math.clamp(p, parity, top));
+    }
+};
+
+/// Interpolation weights for the samples at -1, 0, 1 and 2.
+pub inline fn catmullRom(t: f32) [4]f32 {
+    return .{
+        ((-0.5 * t + 1) * t - 0.5) * t,
+        (1.5 * t - 2.5) * t * t + 1,
+        ((-1.5 * t + 2) * t + 0.5) * t,
+        (0.5 * t - 0.5) * t * t,
+    };
+}
+
+const Job = struct {
+    src: *const Source,
+    set: Settings,
+    out: []f16,
+
+    fn neutral(j: Job, y0: usize, y1: usize) void {
+        const s = j.src;
+        const w: usize = s.info.width;
+        const k = s.scale();
+        for (y0..y1) |y| {
+            // Bilinear gain field: interpolate in y once per row, then in x.
+            const fy = gridPos(y, s.info.height, tiles_y);
+            var row: [tiles_x][2]f32 = undefined;
+            for (&row, 0..) |*r, tx| for (r, 0..) |*v, ch| {
+                v.* = std.math.lerp(s.gains[fy.i][tx][ch], s.gains[fy.i + 1][tx][ch], fy.t);
+            };
+            const line = j.out[y * w ..][0..w];
+            for (0..2) |phase| {
+                const ch = s.color(phase, y);
+                var x = phase;
+                while (x < w) : (x += 2) {
+                    var v = s.value(x, y) * k;
+                    if (ch != 1) {
+                        const fx = gridPos(x, w, tiles_x);
+                        const i: usize = if (ch == 0) 0 else 1;
+                        v *= std.math.lerp(row[fx.i][i], row[fx.i + 1][i], fx.t);
+                    }
+                    line[x] = @floatCast(v);
+                }
+            }
+        }
+    }
+
+    const GridPos = struct { i: usize, t: f32 };
+    inline fn gridPos(p: usize, size: usize, comptime n: usize) GridPos {
+        const f = (@as(f32, @floatFromInt(p)) + 0.5) / @as(f32, @floatFromInt(size)) * n - 0.5;
+        const g = std.math.clamp(f, 0, @as(f32, n) - 1.0001);
+        const i: usize = @intFromFloat(g);
+        return .{ .i = i, .t = g - @as(f32, @floatFromInt(i)) };
+    }
+
+    /// Malvar-He-Cutler gradient-corrected demosaic, mixed on the fly.
+    fn color(j: Job, y0: usize, y1: usize) void {
+        const s = j.src;
+        const w: usize = s.info.width;
+        const mix = j.set.mix;
+        const total = mix[0] + mix[1] + mix[2];
+        const norm = s.scale() / (if (@abs(total) < 0.05) 0.05 else total);
+        const weight = [3]f32{ mix[0] * j.set.wb_r * norm, mix[1] * norm, mix[2] * j.set.wb_b * norm };
+        for (y0..y1) |y| for (0..w) |x| {
+            const rgb = j.demosaic(x, y);
+            j.out[y * w + x] = @floatCast(@max(0, rgb[0] * weight[0] + rgb[1] * weight[1] + rgb[2] * weight[2]));
+        };
+    }
+
+    inline fn at(j: Job, x: usize, y: usize, comptime dx: isize, comptime dy: isize) f32 {
+        return j.src.value(mirror(x, dx, j.src.info.width), mirror(y, dy, j.src.info.height));
+    }
+
+    /// Reflect at the borders; reflection preserves Bayer parity.
+    inline fn mirror(p: usize, comptime d: isize, size: usize) usize {
+        const q = @as(isize, @intCast(p)) + d;
+        const last = @as(isize, @intCast(size)) - 1;
+        return @intCast(if (q < 0) -q else if (q > last) 2 * last - q else q);
+    }
+
+    inline fn demosaic(j: Job, x: usize, y: usize) [3]f32 {
+        const o = j.at(x, y, 0, 0);
+        const n1 = j.at(x, y, 0, -1) + j.at(x, y, 0, 1);
+        const e1 = j.at(x, y, -1, 0) + j.at(x, y, 1, 0);
+        const n2 = j.at(x, y, 0, -2) + j.at(x, y, 0, 2);
+        const e2 = j.at(x, y, -2, 0) + j.at(x, y, 2, 0);
+        const diag = j.at(x, y, -1, -1) + j.at(x, y, 1, -1) + j.at(x, y, -1, 1) + j.at(x, y, 1, 1);
+        const here = j.src.color(x, y);
+        var rgb: [3]f32 = undefined;
+        rgb[here] = o;
+        if (here == 1) {
+            const horizontal = (5 * o + 4 * e1 - diag - e2 + 0.5 * n2) / 8;
+            const vertical = (5 * o + 4 * n1 - diag - n2 + 0.5 * e2) / 8;
+            const side = j.src.color(x ^ 1, y);
+            rgb[side] = horizontal;
+            rgb[2 - side] = vertical;
+        } else {
+            rgb[1] = (4 * o + 2 * (n1 + e1) - (n2 + e2)) / 8;
+            rgb[2 - here] = (6 * o + 2 * diag - 1.5 * (n2 + e2)) / 8;
+        }
+        return rgb;
+    }
+};
+
+/// Box-averaged small copy used by the scopes and automatic analysis.
+pub const Proxy = struct {
+    pub const factor = 8;
+    w: usize,
+    h: usize,
+    data: []f32,
+
+    pub fn init(gpa: std.mem.Allocator, width: usize, height: usize) !Proxy {
+        const w = @max(1, width / factor);
+        const h = @max(1, height / factor);
+        return .{ .w = w, .h = h, .data = try gpa.alloc(f32, w * h) };
+    }
+
+    pub fn deinit(p: *Proxy, gpa: std.mem.Allocator) void {
+        gpa.free(p.data);
+    }
+
+    pub fn update(p: *Proxy, full: []const f16, width: usize) void {
+        const Ctx = struct {
+            p: *Proxy,
+            full: []const f16,
+            width: usize,
+            fn run(ctx: @This(), y0: usize, y1: usize) void {
+                for (y0..y1) |y| for (0..ctx.p.w) |x| {
+                    var sum: f32 = 0;
+                    for (0..factor) |dy| {
+                        const line = ctx.full[(y * factor + dy) * ctx.width + x * factor ..][0..factor];
+                        const v: @Vector(factor, f16) = line.*;
+                        sum += @reduce(.Add, @as(@Vector(factor, f32), @floatCast(v)));
+                    }
+                    ctx.p.data[y * ctx.p.w + x] = sum / (factor * factor);
+                };
+            }
+        };
+        parallel.rows(p.h, Ctx{ .p = p, .full = full, .width = width }, Ctx.run);
+    }
+
+    /// Nearest sample at a position in full-resolution source pixels.
+    pub fn sample(p: *const Proxy, x: f32, y: f32) ?f32 {
+        const i = p.index(x, y) orelse return null;
+        return p.data[i];
+    }
+
+    pub fn index(p: *const Proxy, x: f32, y: f32) ?usize {
+        if (x < 0 or y < 0) return null;
+        const ix: usize = @intFromFloat(x / factor);
+        const iy: usize = @intFromFloat(y / factor);
+        if (ix >= p.w or iy >= p.h) return null;
+        return iy * p.w + ix;
+    }
+};
+
+// ---------------------------------------------------------------- tests
+
+const TestScan = struct {
+    const w = 256;
+    const h = 192;
+    data: [w * h]u16 = undefined,
+
+    /// `tint` is the R and B sensitivity relative to green.
+    fn fill(t: *TestScan, tint: [2]f32) c.FcRawInfo {
+        var info = std.mem.zeroes(c.FcRawInfo);
+        info.width = w;
+        info.height = h;
+        info.stride = w;
+        info.data = &t.data;
+        info.cfa = .{ 0, 1, 1, 2 };
+        info.black = @splat(256);
+        info.white = 65535;
+        info.as_shot = .{ 1, 1, 1 };
+        for (0..h) |y| for (0..w) |x| {
+            const gain = switch (info.cfa[(y & 1) * 2 + (x & 1)]) {
+                0 => tint[0],
+                2 => tint[1],
+                else => 1,
+            };
+            t.data[y * w + x] = @intFromFloat(@round(256 + gain * 65279 * truth(x, y)));
+        };
+        return info;
+    }
+
+    fn truth(x: usize, y: usize) f32 {
+        return 0.1 + 0.3 * @as(f32, @floatFromInt(x)) / w + 0.2 * @as(f32, @floatFromInt(y)) / h;
+    }
+};
+
+test "neutral mode recovers density at every photosite" {
+    var scan: TestScan = .{};
+    const src: Source = .init(scan.fill(.{ 0.325, 0.67 }), null);
+    try std.testing.expectApproxEqRel(@as(f32, 1.0 / 0.325), src.gain_r, 0.01);
+    var out: [TestScan.w * TestScan.h]f16 = undefined;
+    try src.render(std.testing.allocator, .{}, .{}, &out);
+    for (0..TestScan.h) |y| for (0..TestScan.w) |x|
+        try std.testing.expectApproxEqRel(TestScan.truth(x, y), @as(f32, out[y * TestScan.w + x]), 0.01);
+}
+
+test "colour mode with matching white balance agrees on neutral film" {
+    var scan: TestScan = .{};
+    const src: Source = .init(scan.fill(.{ 0.5, 0.8 }), null);
+    var out: [TestScan.w * TestScan.h]f16 = undefined;
+    try src.render(std.testing.allocator, .{ .mode = .color, .wb_r = 2, .wb_b = 1.25 }, .{}, &out);
+    for (2..TestScan.h - 2) |y| for (2..TestScan.w - 2) |x|
+        try std.testing.expectApproxEqRel(TestScan.truth(x, y), @as(f32, out[y * TestScan.w + x]), 0.01);
+    const wb = src.pickWhiteBalance(100, 100).?;
+    try std.testing.expectApproxEqRel(@as(f32, 2), wb[0], 0.02);
+    try std.testing.expectApproxEqRel(@as(f32, 1.25), wb[1], 0.02);
+}
+
+test "lateral CA is realigned and falloff undone" {
+    const w = TestScan.w;
+    const h = TestScan.h;
+    // Red magnified by 1%, blue shrunk by 1%, over a pattern fine enough to
+    // show it, with the light falling off towards the corners.
+    const optics: Optics = .{ .ca = true, .red = .{ 1.01, 0, 0, 0 }, .blue = .{ 0.99, 0, 0, 0 }, .vignette = .{ -0.4, 0, 0 }, .vignetting = 1 };
+    const scene = struct {
+        fn at(x: f32, y: f32) f32 {
+            return 0.4 + 0.1 * @sin(x / 9) * @cos(y / 11);
+        }
+    };
+    var scan: TestScan = .{};
+    var info = scan.fill(.{ 1, 1 });
+    for (0..h) |y| for (0..w) |x| {
+        const scales = [3]f32{ 1.01, 1, 0.99 };
+        const scale = scales[info.cfa[(y & 1) * 2 + (x & 1)]];
+        const dx = (@as(f32, @floatFromInt(x)) + 0.5 - w / 2) / scale;
+        const dy = (@as(f32, @floatFromInt(y)) + 0.5 - h / 2) / scale;
+        // Falloff goes by the ray, as in the profiles: it is measured in green.
+        const r2 = (dx * dx + dy * dy) * 4 / (w * w + h * h);
+        scan.data[y * w + x] = @intFromFloat(256 + 65279 * (1 - 0.4 * r2) * scene.at(dx, dy));
+    };
+    info.data = &scan.data;
+    var src: Source = .init(info, null);
+    src.gains = @splat(@splat(.{ 1, 1 }));
+    var out: [w * h]f16 = undefined;
+    const worst = struct {
+        fn of(pixels: []const f16) f32 {
+            var e: f32 = 0;
+            for (4..h - 4) |y| for (4..w - 4) |x| {
+                const want = scene.at(@as(f32, @floatFromInt(x)) + 0.5 - w / 2, @as(f32, @floatFromInt(y)) + 0.5 - h / 2);
+                e = @max(e, @abs(pixels[y * w + x] / want - 1));
+            };
+            return e;
+        }
+    };
+    try src.render(std.testing.allocator, .{}, optics, &out);
+    try std.testing.expect(worst.of(&out) < 0.006);
+    var without = optics;
+    without.ca = false;
+    try src.render(std.testing.allocator, .{}, without, &out);
+    try std.testing.expect(worst.of(&out) > 0.02);
+}

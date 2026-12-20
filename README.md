@@ -1,0 +1,66 @@
+# Fotochema Monochrome
+
+A photo editor for black-and-white negatives scanned with a camera. macOS, written in Zig.
+
+## Running
+
+Needs [mise](https://mise.jdx.dev) and the Xcode command line tools. LibRaw and libjxl are fetched and compiled by the build; the first one takes a couple of minutes.
+
+```bash
+mise install
+mise run run path/to/scan.3FR
+```
+
+`mise run test` runs the unit tests and `mise run build` builds into `zig-out/`.
+
+## How it works
+
+**RAW to monochrome.** Silver film on a light panel has no colour, so red, green and blue photosites all measure the same density apart from a channel gain. *Every photosite* measures those gains from the scan (as a coarse grid, to absorb lens and panel colour cast) and uses each photosite directly: no demosaic, and no white balance to set. *Channel mix* does a normal demosaic with white balance and a mixer, for stained or tinted film.
+
+**Lens profiles.** Reads Adobe's `.lcp` files: the ones installed with Lightroom or Camera Raw, your own in `~/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0`, and those in one extra folder (app menu › *Lens Profile Folder…*). The lens named in the RAW is matched automatically; any other is picked by hand. Correction is off until you tick it. Vignetting and colour fringing are corrected on the photosites and distortion when drawing. The focus distance starts at the closest the profile was measured at, since negatives are copied close up. The computed values are stored with the edit, so it looks the same if the profile later disappears. Fisheye profiles, and those made for JPEGs, are left out.
+
+**Vignette.** *Edges* lightens or darkens towards the corners by hand, for an uneven light panel or a lens without a profile. *Midpoint* sets how far out it begins. It is centred on the scan rather than the crop, and plus always means lighter edges in the finished picture.
+
+**Tone.** The scan is converted to density above film base and inverted first. Every control after that works on the positive. The whole chain is one 1D curve (`src/tone.zig`), baked into a table that both the GPU viewer and the scopes read.
+
+**Frame.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once.
+
+**Saved edits.** Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) and come back when you reopen it. The RAW is never written to. A sidecar that can't be read is kept as `.fcm.bak`. Undo history is not saved.
+
+**Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
+
+| Path | Contents |
+|---|---|
+| `src/raw/` | C wrapper around LibRaw |
+| `src/mono.zig` | Bayer data to linear transmittance |
+| `src/lens/` | Lens profile parser, index and matching, corrections |
+| `src/tone.zig` | Inversion and grading curve |
+| `src/geometry.zig` | Orientation, straighten, crop |
+| `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
+| `src/sidecar.zig` | Saved edits |
+| `src/export/` | Full-resolution rendering, ICC profile, JPEG XL |
+| `src/document.zig` | Open file, current edit, undo history |
+| `src/app.zig`, `src/ui.zig` | Editor and its widgets |
+| `src/platform/` | AppKit window, Metal drawing, fonts, menus |
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `C` | Crop (`Enter` when done) |
+| `I` | Negative / positive |
+| `B`, `W` | Pick film base, pick highlight |
+| `Z`, `F` | Toggle 1:1, fit |
+| `Cmd E` | Export |
+| `\` (hold) | Show the untouched scan |
+| `Space` (hold) | Pan with any tool |
+
+On sliders, drag anywhere on the row, hold Shift for fine control, and double-click to reset.
+
+## Checking the interface without a window
+
+```bash
+zig-out/bin/fotochema-monochrome --script open:scan.3FR click:1187,631 shot:out.png
+```
+
+Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.

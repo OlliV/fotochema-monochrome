@@ -1,0 +1,29 @@
+.{
+    .name = .fotochema_monochrome,
+    .version = "0.1.0",
+    .fingerprint = 0x282055ad3af0a68b,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .libraw = .{
+            .url = "https://github.com/LibRaw/LibRaw/archive/refs/tags/0.22.3.tar.gz",
+            .hash = "N-V-__8AAAbeLAC5VX737LqhT6jolQrhgEwJE9FiE_poi0ku",
+        },
+        .libjxl = .{
+            .url = "https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz",
+            .hash = "N-V-__8AABLhZgAIs57NSpPgvFgglWeyUGBHyqgdt1LG-aIF",
+        },
+        .highway = .{
+            .url = "https://github.com/google/highway/archive/457c891775a7397bdb0376bb1031e6e027af1c48.tar.gz",
+            .hash = "N-V-__8AAODLaQBqNvEIfh_2K_DEv5Ivn1EgOsrbhetLQpvS",
+        },
+        .brotli = .{
+            .url = "https://github.com/google/brotli/archive/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d.tar.gz",
+            .hash = "N-V-__8AAHajKgD1oXsbBWLJka_y0ZSKZnQaTc6L-KURx6-j",
+        },
+        .skcms = .{
+            .url = "https://github.com/google/skcms/archive/96d9171c94b937a1b5f0293de7309ac16311b722.tar.gz",
+            .hash = "N-V-__8AAMdC4ACP-Vg1vuqud-dvBe7V9K41yJpvjhzlICXu",
+        },
+    },
+    .paths = .{ "build.zig", "build_libjxl.zig", "build.zig.zon", "mise.toml", "src" },
+}
