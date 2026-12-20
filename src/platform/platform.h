@@ -32,7 +32,7 @@ typedef struct {
     float overlay;        // which mask to show in red, counting from 1
     float mask_scale[2];  // from a position in the picture to one in the masks
     float mask_count;
-    float pad;
+    float split;          // left of this, in points, is the picture before editing
 } FcImageView;
 
 typedef struct {
@@ -40,6 +40,7 @@ typedef struct {
     size_t count;
     FcImageView image;
     bool has_image;
+    bool own_before;  // what is left of the split has pixels of its own
 } FcFrame;
 
 typedef struct {
@@ -110,6 +111,9 @@ bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 void fc_upload_curve(const float *values, size_t count);
+// The same for the picture before editing. Null pixels free the memory.
+bool fc_upload_before(const void *half_floats, uint32_t width, uint32_t height);
+void fc_upload_before_curve(const float *values, size_t count);
 enum { FC_MASKS = 8 };
 // How much mask `index` covers, all of one size.
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t width, uint32_t height);
@@ -169,6 +173,7 @@ enum {
     FC_CMD_PRESET_APPLY, FC_CMD_PRESET_VERSION, FC_CMD_PRESET_SAVE, FC_CMD_PRESET_DELETE,
     FC_CMD_DEFAULT_SAVE, FC_CMD_DEFAULT_RESET,
     FC_CMD_VERSION_NEW, FC_CMD_VERSION_USE, FC_CMD_VERSION_DELETE,
+    FC_CMD_SPLIT,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

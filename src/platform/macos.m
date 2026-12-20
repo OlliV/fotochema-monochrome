@@ -17,8 +17,8 @@ static const MTLPixelFormat kFormat = MTLPixelFormatRGBA16Float;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
-static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture;
-static id<MTLBuffer> curveBuffer;
+static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, beforeTexture;
+static id<MTLBuffer> curveBuffer, beforeCurve;
 
 // State of the frame being drawn; set only while fc_app_render runs.
 static id<MTLRenderCommandEncoder> encoder;
@@ -90,7 +90,9 @@ void fc_submit(const FcFrame *f) {
         [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
         [encoder setFragmentBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setFragmentBuffer:curveBuffer offset:0 atIndex:2];
+        [encoder setFragmentBuffer:beforeCurve ?: curveBuffer offset:0 atIndex:3];
         [encoder setFragmentTexture:imageTexture atIndex:0];
+        [encoder setFragmentTexture:f->own_before && beforeTexture ? beforeTexture : imageTexture atIndex:2];
         [encoder setFragmentTexture:maskTexture atIndex:1];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     }
@@ -107,18 +109,29 @@ void fc_submit(const FcFrame *f) {
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
 }
 
-bool fc_upload_image(const void *pixels, uint32_t w, uint32_t h) {
-    // A new texture each time: the GPU may still be reading the previous one.
+static id<MTLTexture> newImage(const void *pixels, uint32_t w, uint32_t h) {
     id<MTLTexture> t = newTexture(MTLPixelFormatR16Float, w, h, true, MTLTextureUsageShaderRead);
-    if (!t) return false;
+    if (!t) return nil;
     [t replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w * 2];
     id<MTLCommandBuffer> commands = [queue commandBuffer];
     id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
     [blit generateMipmapsForTexture:t];
     [blit endEncoding];
     [commands commit];
-    imageTexture = t;
-    return true;
+    return t;
+}
+
+bool fc_upload_image(const void *pixels, uint32_t w, uint32_t h) {
+    // A new texture each time: the GPU may still be reading the previous one.
+    id<MTLTexture> t = newImage(pixels, w, h);
+    if (t) imageTexture = t;
+    return t != nil;
+}
+
+bool fc_upload_before(const void *pixels, uint32_t w, uint32_t h) {
+    beforeTexture = nil;
+    if (pixels) beforeTexture = newImage(pixels, w, h);
+    return beforeTexture != nil;
 }
 
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
@@ -134,6 +147,10 @@ void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uin
 
 void fc_upload_curve(const float *values, size_t count) {
     curveBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+void fc_upload_before_curve(const float *values, size_t count) {
+    beforeCurve = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t w, uint32_t h) {
@@ -998,6 +1015,7 @@ static void buildMenus(void) {
     addCommand(viewMenu, @"Zoom In", FC_CMD_ZOOM_IN, @"=", cmd);
     addCommand(viewMenu, @"Zoom Out", FC_CMD_ZOOM_OUT, @"-", cmd);
     [viewMenu addItem:NSMenuItem.separatorItem];
+    addCommand(viewMenu, @"Before and After  (key Y)", FC_CMD_SPLIT, @"", 0);
     addCommand(viewMenu, @"Picture in Full Screen", FC_CMD_FULLSCREEN, @"f", cmd);
     addCommand(viewMenu, @"File Browser", FC_CMD_BROWSER, @"b", cmd);
     addCommand(viewMenu, @"Reset Panel Layout", FC_CMD_RESET_PANELS, @"", 0);

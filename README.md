@@ -45,6 +45,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Versions.** A picture can have several numbered versions, each a complete edit of its own with its own undo history. The *Version* menu switches between them, and starts a new one from the version in use or from a preset. One started from a preset begins with the default look and keeps the film base and range, frame and repairs. In the grid, `Cmd '` starts a new version of every selected picture, to which a preset can then be applied. The grid, pasting and exports use the version chosen last; thumbnails and exported files say which one if there are several. The rating belongs to the picture. All versions are in the sidecar. Versions of the app from before this feature can't read a sidecar with several.
 
+**Before and after.** *Compare* (`Y`) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity and lens profile. Before has none of the rest: grade, vignette, repairs and masks are off, and the film base and range are as first measured. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
+
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
@@ -98,6 +100,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `Cmd '` | New version from the one in use, for all selected in the grid |
 | `Cmd Shift N` | Save a preset |
 | `Cmd E` | Export |
+| `Y` | Before and after, side by side |
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
 

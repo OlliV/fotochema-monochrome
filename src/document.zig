@@ -211,18 +211,23 @@ pub const Document = struct {
         if (std.meta.eql(d.rendered, want) and d.drawn) return;
         if (!d.drawn or !std.meta.eql(d.rendered.source, want.source) or !std.meta.eql(d.rendered.optics, want.optics)) {
             d.dropPatches(0);
-            d.source.render(d.gpa, want.source, want.optics, d.pixels) catch {
-                // Only CA correction needs memory of its own; go on without it.
-                var rest = want.optics;
-                rest.ca = false;
-                d.source.render(d.gpa, want.source, rest, d.pixels) catch unreachable;
-            };
+            d.develop(want, d.pixels);
             d.changed = .{ .x1 = d.source.info.width, .y1 = d.source.info.height };
         }
         d.repair(want.heal);
         d.rendered = want;
         d.drawn = true;
         d.proxy.update(d.pixels, d.source.info.width, d.changed.y0, d.changed.y1);
+    }
+
+    /// Everything but the repairs, into `out`.
+    pub fn develop(d: *const Document, want: Rendered, out: []f16) void {
+        d.source.render(d.gpa, want.source, want.optics, out) catch {
+            // Only CA correction needs memory of its own; go on without it.
+            var rest = want.optics;
+            rest.ca = false;
+            d.source.render(d.gpa, want.source, rest, out) catch unreachable;
+        };
     }
 
     /// Take back repairs up to where the lists differ, and go on from there.

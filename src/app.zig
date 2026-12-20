@@ -123,6 +123,10 @@ pub const App = struct {
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
     shown_tone: ?ShownTone = null,
+    /// The picture left of the split, as far as it isn't the edited one.
+    shown_before: ?Rendered = null,
+    before_curve: masks.Curves = .{},
+    before_tone: ?tone.Params = null,
     shown_view: ?geo.View = null,
 
     tool: Tool = .view,
@@ -141,6 +145,8 @@ pub const App = struct {
     renaming: ?usize = null,
     /// Whether its text field was drawn this time.
     renaming_shown: bool = false,
+    /// From the pointer to the line while it is dragged.
+    split_offset: f32 = 0,
     /// Bring this section into view.
     reveal_section: ?Section = null,
     brush: Brush = .{},
@@ -160,6 +166,10 @@ pub const App = struct {
     painting: bool = false,
     stroke_erases: bool = false,
     compare: bool = false,
+    /// Show before and after side by side,
+    split: bool = false,
+    /// divided here, as a fraction of the viewer.
+    split_at: f32 = 0.5,
     space: bool = false,
     inspector_scroll: f32 = 0,
     panels: panels.Layout = .{},
@@ -310,6 +320,7 @@ pub const App = struct {
             a.load_result = null;
             a.shown_source = null;
             a.shown_tone = null;
+            a.shown_before = null;
             a.shown_view = null;
             a.tool = .view;
             a.fit = true;
@@ -755,6 +766,7 @@ pub const App = struct {
         a.browser.setLive("");
         a.shown_source = null;
         a.shown_tone = null;
+        a.shown_before = null;
         a.shown_view = null;
         a.tool = .view;
         a.lens_match = null;
@@ -1230,6 +1242,7 @@ pub const App = struct {
         };
         switch (k) {
             '\\' => a.compare = true,
+            'y' => a.command(c.FC_CMD_SPLIT),
             c.FC_KEY_SPACE => a.space = true,
             'c', 'r' => a.command(c.FC_CMD_CROP),
             'i' => a.command(c.FC_CMD_INVERT),
@@ -1412,6 +1425,10 @@ pub const App = struct {
             },
             c.FC_CMD_FULLSCREEN => a.setSolo(!a.solo),
             c.FC_CMD_FIT => a.fit = true,
+            c.FC_CMD_SPLIT => {
+                a.split = !a.split;
+                a.split_at = 0.5;
+            },
             c.FC_CMD_ACTUAL => a.zoomTo(1, a.viewer().center()),
             c.FC_CMD_ZOOM_IN => a.zoomTo(a.zoom * 1.5, a.viewer().center()),
             c.FC_CMD_ZOOM_OUT => a.zoomTo(a.zoom / 1.5, a.viewer().center()),
@@ -1564,8 +1581,9 @@ pub const App = struct {
                 .overlay = if (a.redMask(&look)) |i| @floatFromInt(i + 1) else 0,
                 .mask_scale = .{ g.src_w / (@as(f32, @floatFromInt(a.raster.w)) * a.raster.factor), g.src_h / (@as(f32, @floatFromInt(a.raster.h)) * a.raster.factor) },
                 .mask_count = @floatFromInt(a.curves.count),
-                .pad = 0,
+                .split = if (a.splitArea()) |r| std.math.lerp(v.x0, v.x1, a.splitIn(r)) else -1e6,
             };
+            frame.own_before = a.shown_before != null and a.ownBefore(&look);
         };
         c.fc_submit(&frame);
     }
@@ -1600,6 +1618,7 @@ pub const App = struct {
             a.shown_source = rendered;
             stale = true;
         }
+        a.refreshBefore(d, &look);
         const local: masks.List = if (a.compare) .{} else look.masks;
         var params: ShownTone = .{ .tone = a.visibleTone(&look), .count = local.len };
         for (local.slice(), params.grades[0..local.len]) |m, *g| g.* = m.grade;
@@ -1623,6 +1642,96 @@ pub const App = struct {
         if (stale) {
             a.scopes.update(&d.proxy, &a.curves, &a.raster, view);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
+        }
+    }
+
+    /// Whether "before" differs in more than tone.
+    fn ownBefore(a: *const App, look: *const Edit) bool {
+        return !std.meta.eql(settings.before(look, &a.doc.?.initial).rendered(), look.rendered());
+    }
+
+    /// Have the GPU hold the picture before editing as well, while it is wanted.
+    fn refreshBefore(a: *App, d: *const Document, look: *const Edit) void {
+        if (!a.split) {
+            if (a.shown_before != null) _ = c.fc_upload_before(null, 0, 0);
+            a.shown_before = null;
+            return;
+        }
+        const b = settings.before(look, &d.initial);
+        if (a.before_tone == null or !std.meta.eql(a.before_tone.?, b.tone)) {
+            a.before_curve.bake(b.tone, &.{});
+            c.fc_upload_before_curve(&a.before_curve.tables[0].data, tone.Lut.size);
+            a.before_tone = b.tone;
+        }
+        const want = b.rendered();
+        if (!a.ownBefore(look) or a.shown_before != null and std.meta.eql(a.shown_before.?, want)) return;
+        a.shown_before = null;
+        const gpa = std.heap.page_allocator;
+        const pixels = gpa.alloc(f16, d.pixels.len) catch return a.notify("Not enough memory to show all of before", .{});
+        defer gpa.free(pixels);
+        d.develop(want, pixels);
+        if (c.fc_upload_before(pixels.ptr, d.source.info.width, d.source.info.height)) a.shown_before = want;
+    }
+
+    /// The part of the picture that can be seen, if it is split.
+    fn splitArea(a: *const App) ?Rect {
+        if (!a.split or a.compare or a.tool == .crop or a.inGrid()) return null;
+        const r = a.rectToScreen(a.shown(a.doc orelse return null).geometry.crop);
+        const v = a.viewer();
+        const out: Rect = .{ .x0 = @max(r.x0, v.x0), .y0 = @max(r.y0, v.y0), .x1 = @min(r.x1, v.x1), .y1 = @min(r.y1, v.y1) };
+        return if (out.x0 < out.x1 and out.y0 < out.y1) out else null;
+    }
+
+    /// Where the split is, kept on the picture.
+    fn splitIn(a: *const App, r: Rect) f32 {
+        const v = a.viewer();
+        return std.math.clamp(a.split_at, (r.x0 - v.x0) / v.width(), (r.x1 - v.x0) / v.width());
+    }
+
+    /// The line between before and after. Comes before the tools, which would
+    /// take the mouse otherwise.
+    fn splitHandle(a: *App) void {
+        const r = a.splitArea() orelse return;
+        const u = &a.ui;
+        const v = a.viewer();
+        const who = ui_mod.id("split");
+        var x = std.math.lerp(v.x0, v.x1, a.splitIn(r));
+        const y = (r.y0 + r.y1) / 2;
+        // Painting needs to get past the line, so leave it only the knob.
+        const knob = rect(x - 13, y - 13, 26, 26);
+        const line: Rect = .{ .x0 = x - 5, .y0 = r.y0, .x1 = x + 5, .y1 = r.y1 };
+        if (!a.space and (u.grab(knob, who) or a.tool == .view and u.grab(line, who))) a.split_offset = x - u.mouse.x;
+        if (u.active == who) {
+            a.split_at = (u.mouse.x + a.split_offset - v.x0) / v.width();
+            a.split_at = a.splitIn(r);
+            x = std.math.lerp(v.x0, v.x1, a.split_at);
+        }
+    }
+
+    fn drawSplit(a: *App) void {
+        const r = a.splitArea() orelse return;
+        const u = &a.ui;
+        const v = a.viewer();
+        const who = ui_mod.id("split");
+        const x = std.math.lerp(v.x0, v.x1, a.splitIn(r));
+        const y = (r.y0 + r.y1) / 2;
+        const knob = rect(x - 13, y - 13, 26, 26);
+        const line: Rect = .{ .x0 = x - 5, .y0 = r.y0, .x1 = x + 5, .y1 = r.y1 };
+        if (!a.space and (u.hot(knob, who) or a.tool == .view and u.hot(line, who) or u.active == who)) u.cursor = c.FC_CURSOR_EW;
+        u.box(rect(x - 1.5, r.y0, 3, r.height()), .{ 0, 0, 0, 0.35 }, 0);
+        u.box(rect(x - 0.5, r.y0, 1, r.height()), grey(0.95), 0);
+        u.box(inset(knob, -1), .{ 0, 0, 0, 0.35 }, 14);
+        u.box(knob, grey(0.95), 13);
+        for ([_]f32{ -1, 1 }) |side| {
+            u.line(.{ .x = x + side * 4, .y = y - 4 }, .{ .x = x + side * 8, .y = y }, grey(0.1), 1.5);
+            u.line(.{ .x = x + side * 8, .y = y }, .{ .x = x + side * 4, .y = y + 4 }, grey(0.1), 1.5);
+        }
+        for ([_][]const u8{ "Before", "After" }, 0..) |name, i| {
+            const w = u.textWidth(.body, name) + 16;
+            const chip = rect(if (i == 0) r.x0 + 10 else r.x1 - 10 - w, r.y0 + 10, w, 20);
+            if (if (i == 0) chip.x1 > x - 4 else chip.x0 < x + 4) continue;
+            u.box(chip, .{ 0, 0, 0, 0.55 }, 10);
+            u.label(chip, name, .body, grey(0.95), .center);
         }
     }
 
@@ -1806,11 +1915,7 @@ pub const App = struct {
         if (u.button(rect(end - 170, 8, 40, 24), "Fit", .{})) a.command(c.FC_CMD_FIT);
         if (u.button(rect(end - 126, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
         a.exportButton("Export…", true);
-        // Momentary: shows the untouched scan for as long as it is held.
-        const compare = rect(end - 82, 8, 70, 24);
-        _ = u.button(compare, "Compare", .{ .on = a.compare });
-        if (u.in.pressed and u.hovering(compare)) a.compare = true;
-        if (u.in.released) a.compare = false;
+        if (u.button(rect(end - 82, 8, 70, 24), "Compare", .{ .on = a.split })) a.command(c.FC_CMD_SPLIT);
     }
 
     fn copyButtons(a: *App, x: f32, can_paste: bool) void {
@@ -1888,7 +1993,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         if (a.page == .loupe) a.versionButtons(rect(stars_x - 226, bar.y0 + 3, 210, 20));
         const hint = exporting orelse if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else switch (a.tool) {
-            .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit) "Hidden tools are only hidden here · exports still use them" else "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
+            .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit) "Hidden tools are only hidden here · exports still use them" else "Scroll to pan · pinch to zoom · double-click for 1:1 · Y for before and after",
             .crop => "Drag a handle to resize · drag outside to rotate · Enter when done",
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
             .pick_white => "Click the densest highlight",
@@ -1903,6 +2008,8 @@ pub const App = struct {
         // Densitometer under the pointer.
         if (!a.viewer().contains(u.mouse)) return;
         const t = a.sampleAt(u.mouse) orelse return;
+        // It measures the edited picture.
+        if (a.splitArea()) |r| if (u.mouse.x < std.math.lerp(a.viewer().x0, a.viewer().x1, a.splitIn(r))) return;
         var buf: [96]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
         const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%", .{ density, a.curves.eval(&a.raster, t, a.sourceAt(u.mouse)) * 100 }) catch return;
@@ -1935,6 +2042,8 @@ pub const App = struct {
                 if (u.in.cmd or u.in.alt) a.zoomTo(a.zoom * @exp(u.in.scroll.y * 0.005), u.mouse) else a.pan(u.in.scroll);
             }
         }
+        a.splitHandle();
+        defer a.drawSplit();
         const picking = a.tool == .pick_base or a.tool == .pick_white or a.tool == .pick_wb;
         if (a.space or a.tool == .view) {
             if (u.hot(v, who)) u.cursor = if (u.active == who) c.FC_CURSOR_GRAB else if (a.space or !a.fit) c.FC_CURSOR_HAND else c.FC_CURSOR_ARROW;

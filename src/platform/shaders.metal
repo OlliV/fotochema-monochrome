@@ -7,7 +7,7 @@ struct ImageView {
     float4 view, to_source_x, to_source_y, crop, background, lens_center, lens_k;
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
-    float mask_count, pad;
+    float mask_count, split;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -47,7 +47,8 @@ static float tone(constant float *lut, float transmittance, texture2d_array<floa
 }
 
 fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
-                               constant float *lut [[buffer(2)]], texture2d<float> image [[texture(0)]],
+                               constant float *lut [[buffer(2)]], constant float *before_lut [[buffer(3)]],
+                               texture2d<float> image [[texture(0)]], texture2d<float> before [[texture(2)]],
                                texture2d_array<float> masks [[texture(1)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
     constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
@@ -57,11 +58,13 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     if (v.undistort > 0.5) uv = undistort(v, uv);
     // Sample before any branch so the mip level derivatives stay valid.
     float t = v.nearest > 0.5 ? image.sample(sharp, uv).r : image.sample(smooth, uv).r;
+    float t0 = v.nearest > 0.5 ? before.sample(sharp, uv).r : before.sample(smooth, uv).r;
     if (missing) return v.background;
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
     if (!inside && v.outside <= 0) return v.background;
-    float3 value = tone(lut, t, masks, uv * v.mask_scale, int(v.mask_count));
-    if (v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
+    bool edited = in.point.x >= v.split;
+    float3 value = edited ? tone(lut, t, masks, uv * v.mask_scale, int(v.mask_count)) : tone(before_lut, t0, masks, uv, 0);
+    if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
 

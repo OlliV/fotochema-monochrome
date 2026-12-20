@@ -113,6 +113,18 @@ pub const look = usual.differenceWith(.initOne(.lens_profile));
 /// start on the same picture keeps it.
 pub const film: Set = .initMany(&.{ .levels, .orientation, .straighten, .crop, .heal });
 
+/// What "before" has in common with "after", so that they show the same thing
+/// and only the work on it differs.
+const common: Set = .initMany(&.{ .polarity, .lens_profile, .lens_strength, .orientation, .straighten, .crop });
+
+/// `e` before anything was done to it but turning it into a picture.
+/// `initial` is the untouched starting point of the same picture.
+pub fn before(e: *const Edit, initial: *const Edit) Edit {
+    var b = initial.*;
+    keep(&b, e, common);
+    return b;
+}
+
 comptime {
     @setEvalBranchQuota(100_000);
     claim(Edit, "");
@@ -358,4 +370,23 @@ test "the choice of parts survives being saved, and odd text is tolerated" {
     try std.testing.expectEqual(Set.full, parse(format(.full, &buf), .empty));
     try std.testing.expectEqual(usual, parse("-,future,,", usual));
     try std.testing.expect(parse("crop", .empty).contains(.crop) and !parse("-exposure", usual).contains(.exposure));
+}
+
+test "before keeps the frame, the polarity and the lens" {
+    const initial: Edit = .{ .geometry = .init(300, 200, 0), .tone = .{ .base = -0.4 } };
+    var e = initial;
+    e.tone.invert = !e.tone.invert;
+    e.lens.enabled = true;
+    e.lens.vignetting = 0.5;
+    e.geometry.rotateClockwise();
+    e.geometry.straighten(3, .centered(40, 60));
+    try std.testing.expectEqual(e, before(&e, &initial));
+    const framed = e;
+    e.tone.base = -0.6;
+    e.tone.exposure = 1;
+    e.source.mode = .color;
+    e.vignette.amount = 0.5;
+    e.heal = &.{.{}};
+    _ = e.masks.append(.{});
+    try std.testing.expectEqual(framed, before(&e, &initial));
 }
