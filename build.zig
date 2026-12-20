@@ -1,8 +1,23 @@
 const std = @import("std");
 const libjxl = @import("build_libjxl.zig");
+const version = @import("build.zig.zon").version;
+
+const app_name = "Fotochema Monochrome.app";
+/// Oldest macOS the app runs on; the window resize cursors need it.
+const min_macos: std.SemanticVersion = .{ .major = 15, .minor = 0, .patch = 0 };
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    const target = b.standardTargetOptions(.{
+        .default_target = .{
+            // Run on any Mac of this architecture, not just the one building it.
+            .cpu_model = .baseline,
+            .os_tag = .macos,
+            .os_version_min = .{ .semver = min_macos },
+        },
+    });
+    const identity = b.option([]const u8, "sign", "Code signing identity (default: sign for this Mac only)") orelse "-";
+    // Zig only looks for the SDK itself when building for the exact system it runs on.
+    const sdk = std.mem.trim(u8, b.run(&.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" }), "\n");
     const optimize = b.standardOptimizeOption(.{});
 
     const libraw = buildLibRaw(b, target);
@@ -20,6 +35,9 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "c", .module = headers.createModule() }},
     });
+    root.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+    root.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
+    root.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
     root.linkLibrary(libraw);
     root.linkLibrary(libjxl.build(b, target));
     root.addCSourceFile(.{
@@ -31,15 +49,45 @@ pub fn build(b: *std.Build) void {
     }
 
     const exe = b.addExecutable(.{ .name = "fotochema-monochrome", .root_module = root });
-    b.installArtifact(exe);
+    const app = bundle(b, exe, identity);
+    b.getInstallStep().dependOn(&b.addInstallDirectory(.{
+        .source_dir = app,
+        .install_dir = .prefix,
+        .install_subdir = app_name,
+    }).step);
 
-    const run = b.addRunArtifact(exe);
-    run.step.dependOn(b.getInstallStep());
+    const run = b.addSystemCommand(&.{"/usr/bin/env"});
+    run.addFileArg(app.path(b, "Contents/MacOS/fotochema-monochrome"));
     run.addPassthruArgs();
     b.step("run", "Run the editor").dependOn(&run.step);
 
     const tests = b.addTest(.{ .root_module = root });
     b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
+}
+
+/// The signed .app around the executable.
+fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, identity: []const u8) std.Build.LazyPath {
+    const run = b.addSystemCommand(&.{"/bin/sh"});
+    run.setName("bundle " ++ app_name);
+    run.addFileArg(b.path("tools/bundle.sh"));
+    const app = run.addOutputDirectoryArg(app_name);
+    run.addArgs(&.{ version, b.fmt("{d}.{d}", .{ min_macos.major, min_macos.minor }), identity });
+    run.addFileArg(exe.getEmittedBin());
+    run.addFileArg(b.path("assets/Info.plist"));
+    run.addFileArg(b.path("assets/AppIcon.icns"));
+    run.addFileArg(b.path("assets/Credits.html"));
+    for ([_][3][]const u8{
+        .{ "LibRaw", "libraw", "COPYRIGHT" },
+        .{ "LibRaw", "libraw", "LICENSE.CDDL" },
+        .{ "libjxl", "libjxl", "LICENSE" },
+        .{ "Highway", "highway", "LICENSE-BSD3" },
+        .{ "Brotli", "brotli", "LICENSE" },
+        .{ "skcms", "skcms", "LICENSE" },
+    }) |licence| {
+        run.addArg(licence[0]);
+        run.addFileArg(b.dependency(licence[1], .{}).path(licence[2]));
+    }
+    return app;
 }
 
 /// LibRaw compiled from the pinned source package. Always optimised: a debug

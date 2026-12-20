@@ -6,8 +6,13 @@ description = "Build and launch the editor (pass a RAW path to open it)"
 run = "zig build run -Doptimize=ReleaseFast --"
 
 [tasks.build]
-description = "Optimised build into zig-out/"
+description = "Build Fotochema Monochrome.app into zig-out/"
 run = "zig build -Doptimize=ReleaseFast"
+
+[tasks.install]
+description = "Build the app and copy it to /Applications"
+depends = ["build"]
+run = 'ditto "zig-out/Fotochema Monochrome.app" "/Applications/Fotochema Monochrome.app"'
 
 [tasks.test]
 description = "Run the unit tests"

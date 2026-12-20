@@ -50,7 +50,8 @@ pub fn main(init: std.process.Init) !void {
     var folder: [4096]u8 = @splat(0);
     c.fc_get_lens_folder(&folder, folder.len);
     app.setLensFolder(std.mem.sliceTo(&folder, 0));
-    if (args.len > 1) app.open(args[1]);
+    // Options starting with a dash are for AppKit, such as -AppleLanguages.
+    if (args.len > 1 and !std.mem.startsWith(u8, args[1], "-")) app.open(args[1]);
     c.fc_run(shaders);
 }
 

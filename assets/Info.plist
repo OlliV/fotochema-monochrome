@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>io.github.olliv.fotochema-monochrome</string>
+	<key>CFBundleName</key><string>Fotochema</string>
+	<key>CFBundleDisplayName</key><string>Fotochema Monochrome</string>
+	<key>CFBundleExecutable</key><string>fotochema-monochrome</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<key>LSMinimumSystemVersion</key><string>@MACOS@</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Camera RAW image</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<!-- Offered under Open With, without taking files over from other apps. -->
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.camera-raw-image</string>
+				<string>com.hasselblad.3fr-raw-image</string>
+				<string>com.hasselblad.fff-raw-image</string>
+				<string>com.adobe.raw-image</string>
+			</array>
+		</dict>
+	</array>
+	<!-- macOS asks before an app opens files in these places. -->
+	<key>NSDesktopFolderUsageDescription</key><string>To open scans and save your edits next to them.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>To open scans and save your edits next to them.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>To open scans and save your edits next to them.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>To open scans and save your edits next to them.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>To open scans and save your edits next to them.</string>
+	<key>NSFileProviderDomainUsageDescription</key><string>To open scans and save your edits next to them.</string>
+</dict>
+</plist>

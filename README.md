@@ -8,10 +8,12 @@ Needs [mise](https://mise.jdx.dev) and the Xcode command line tools. LibRaw and 
 
 ```bash
 mise install
-mise run run path/to/scan.3FR
+mise run install
 ```
 
-`mise run test` runs the unit tests and `mise run build` builds into `zig-out/`.
+This puts *Fotochema Monochrome* in Applications. `mise run build` only builds it into `zig-out/`, `mise run run path/to/scan.3FR` starts it straight from the source, and `mise run test` runs the unit tests.
+
+The app needs macOS 15 and is signed for the Mac that built it. To give it to others, build with `zig build -Doptimize=ReleaseFast -Dsign="Developer ID Application: …"` and have Apple notarise the result.
 
 ## How it works
 
@@ -42,6 +44,7 @@ mise run run path/to/scan.3FR
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus |
+| `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
 
 ## Keys
 
@@ -60,7 +63,7 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 ## Checking the interface without a window
 
 ```bash
-zig-out/bin/fotochema-monochrome --script open:scan.3FR click:1187,631 shot:out.png
+"zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
 Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.

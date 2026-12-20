@@ -637,7 +637,12 @@ static void buildMenus(void) {
     [app addItem:NSMenuItem.separatorItem];
     addCommand(app, @"Lens Profile Folder…", FC_CMD_LENS_FOLDER, @"", 0);
     [app addItem:NSMenuItem.separatorItem];
+    NSApp.servicesMenu = addMenu(app, @"Services");
+    [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Hide Fotochema" action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"].keyEquivalentModifierMask = cmd | NSEventModifierFlagOption;
+    [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+    [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Quit Fotochema" action:@selector(terminate:) keyEquivalent:@"q"];
 
     NSMenu *file = addMenu(bar, @"File");
@@ -676,6 +681,9 @@ static void buildMenus(void) {
 
 void fc_run(const char *shaders) {
     @autoreleasepool {
+        // main has already dealt with the command line; without this, AppKit
+        // would open the same file a second time.
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{@"NSTreatUnknownArgumentsAsOpen" : @"NO"}];
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         static AppDelegate *delegate;
