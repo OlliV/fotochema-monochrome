@@ -102,7 +102,9 @@ pub const Lut = struct {
 
     /// Where a transmittance is in any table.
     pub fn position(transmittance: f32) f32 {
-        const lg = @log2(@max(transmittance, 1e-7));
+        return positionOf(@log2(@max(transmittance, 1e-7)));
+    }
+    pub fn positionOf(lg: f32) f32 {
         return std.math.clamp((lg - min_log2) / (max_log2 - min_log2), 0, 1) * (size - 1);
     }
 

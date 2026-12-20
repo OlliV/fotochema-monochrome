@@ -76,7 +76,7 @@ pub fn main(init: std.process.Init) !void {
     var layout: [256]u8 = @splat(0);
     c.fc_get_setting("panels", &layout, layout.len);
     app.panels = .parse(std.mem.sliceTo(&layout, 0));
-    var copy: [512]u8 = @splat(0);
+    var copy: [1024]u8 = @splat(0);
     c.fc_get_setting("copy", &copy, copy.len);
     app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0), settings.usual);
     app.loadRecent();
@@ -246,6 +246,7 @@ test {
     _ = @import("heal.zig");
     _ = @import("geometry.zig");
     _ = @import("analysis.zig");
+    _ = @import("detail.zig");
     _ = @import("ui.zig");
     _ = @import("sidecar.zig");
     _ = @import("panels.zig");

@@ -7,6 +7,7 @@ const std = @import("std");
 const c = @import("c");
 const mono = @import("../mono.zig");
 const masks = @import("../masks.zig");
+const Layers = @import("../detail.zig").Layers;
 const geo = @import("../geometry.zig");
 const analysis = @import("../analysis.zig");
 const sidecar = @import("../sidecar.zig");
@@ -38,7 +39,7 @@ pub const Stamp = extern struct {
 };
 
 /// `scale` converts the edit's source pixels to the proxy's.
-fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const masks.Curves, raster: ?*const masks.Raster, scale: geo.Vec) void {
+fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, scale: geo.Vec) void {
     const view = edit.view();
     const crop = view.geometry.crop;
     const limit: f32 = side;
@@ -62,7 +63,7 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const
                 hits += 1;
             }
         };
-        const v = if (hits > 0) curves.eval(raster, sum / hits, place) else 0;
+        const v = if (hits > 0) curves.eval(raster, layers, sum / hits, place) else 0;
         out.pixels[y * out.w + x] = @intFromFloat(std.math.clamp(v, 0, 1) * 255 + 0.5);
     };
 }
@@ -78,12 +79,16 @@ pub fn fromEdit(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, e
 fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster, scale: geo.Vec) !void {
     const curves = try gpa.create(masks.Curves);
     defer gpa.destroy(curves);
-    curves.bake(edit.tone, &edit.masks);
-    if (raster != null or edit.masks.len == 0) return draw(out, proxy, edit, curves, raster, scale);
+    curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
+    var local: ?Layers = null;
+    if (curves.any_local) local = try .fromSmall(gpa, proxy.data, proxy.w, edit.geometry.src_w, edit.tone.invert);
+    defer if (local) |*l| l.deinit();
+    const layers = if (local) |*l| l else null;
+    if (raster != null or edit.masks.len == 0) return draw(out, proxy, edit, curves, raster, layers, scale);
     var own: masks.Raster = .init(gpa, @intFromFloat(edit.geometry.src_w), @intFromFloat(edit.geometry.src_h), mono.Proxy.factor);
     defer own.deinit();
     try own.drawAll(&edit.masks);
-    draw(out, proxy, edit, curves, &own, scale);
+    draw(out, proxy, edit, curves, &own, layers, scale);
 }
 
 pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first: ?*Start, out: *Thumb) !void {

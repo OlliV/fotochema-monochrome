@@ -19,6 +19,7 @@ static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
 static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, beforeTexture;
+static id<MTLTexture> layerTextures[FC_LAYERS];
 static id<MTLBuffer> curveBuffer, beforeCurve;
 
 // State of the frame being drawn; set only while fc_app_render runs.
@@ -66,6 +67,7 @@ static bool gpuInit(const char *shaders) {
     const uint8_t zero = 0;
     fc_upload_waveform(&zero, 1, 1);
     fc_upload_mask(0, (const uint16_t[]){0}, 1, 1);
+    for (int i = 0; i < FC_LAYERS; i++) fc_upload_layer(i, NULL, 1, 1);
     thumbTexture = newTexture(MTLPixelFormatR8Unorm, FC_THUMB_SIZE * FC_THUMB_ACROSS, FC_THUMB_SIZE * FC_THUMB_ACROSS, false, MTLTextureUsageShaderRead);
     return imagePipeline && uiPipeline;
 }
@@ -95,6 +97,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentTexture:imageTexture atIndex:0];
         [encoder setFragmentTexture:f->own_before && beforeTexture ? beforeTexture : imageTexture atIndex:2];
         [encoder setFragmentTexture:maskTexture atIndex:1];
+        for (int i = 0; i < FC_LAYERS; i++) [encoder setFragmentTexture:layerTextures[i] atIndex:3 + i];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     }
     if (!f->count || !glyphTexture) return;
@@ -133,6 +136,18 @@ bool fc_upload_before(const void *pixels, uint32_t w, uint32_t h) {
     beforeTexture = nil;
     if (pixels) beforeTexture = newImage(pixels, w, h);
     return beforeTexture != nil;
+}
+
+void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
+    const uint16_t none[4] = {0};
+    if (!pixels) { pixels = none; w = h = 1; }
+    layerTextures[layer] = nil; // before making the next, as they are large
+    if (layer != FC_LAYER_BANDS) {
+        layerTextures[layer] = newImage(pixels, w, h);
+        return;
+    }
+    layerTextures[layer] = newTexture(MTLPixelFormatRGBA16Float, w, h, false, MTLTextureUsageShaderRead);
+    [layerTextures[layer] replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w * 8];
 }
 
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {

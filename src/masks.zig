@@ -8,6 +8,7 @@ const std = @import("std");
 const tone = @import("tone.zig");
 const geo = @import("geometry.zig");
 const parallel = @import("parallel.zig");
+const local = @import("detail.zig");
 const Vec = geo.Vec;
 
 pub const max = 8;
@@ -21,6 +22,15 @@ pub const Grade = struct {
     gain: f32 = 0,
     shadows: f32 = 0,
     highlights: f32 = 0,
+    texture: f32 = 0,
+    clarity: f32 = 0,
+    dehaze: f32 = 0,
+    sharpen: f32 = 0,
+    blur: f32 = 0,
+
+    pub fn mix(g: Grade) local.Mix {
+        return .{ .sharpen = g.sharpen, .blur = g.blur, .texture = g.texture, .clarity = g.clarity, .dehaze = g.dehaze };
+    }
 
     pub fn addTo(g: Grade, p: tone.Params) tone.Params {
         var r = p;
@@ -517,8 +527,20 @@ pub const Raster = struct {
 pub const Curves = struct {
     tables: [max + 1]tone.Lut = @splat(.{}),
     count: usize = 0,
+    /// Local contrast and sharpness, the same way: overall, then what each mask adds.
+    mixes: [max + 1]local.Mix = @splat(.{}),
+    shape: local.Shape = .{},
+    /// Whether there is any.
+    any_local: bool = false,
 
-    pub fn bake(c: *Curves, p: tone.Params, list: *const List) void {
+    pub fn bake(c: *Curves, p: tone.Params, d: local.Detail, presence: local.Presence, list: *const List) void {
+        c.mixes[0] = .of(d, presence);
+        c.shape = .init(d, p.invert, p.base, p.range);
+        c.any_local = !c.mixes[0].isNone();
+        for (list.slice(), c.mixes[1..][0..list.len]) |m, *x| {
+            x.* = m.grade.mix();
+            c.any_local = c.any_local or !x.isNone();
+        }
         c.tables[0].bake(p);
         for (list.slice(), 1..) |m, i| {
             if (m.grade.isNeutral()) c.tables[i] = c.tables[0] else c.tables[i].bake(m.grade.addTo(p));
@@ -528,8 +550,13 @@ pub const Curves = struct {
 
     /// `at` is the position in source pixels. Where masks overlap, what they
     /// do adds up.
-    pub fn eval(c: *const Curves, raster: ?*const Raster, transmittance: f32, at: Vec) f32 {
-        const pos = tone.Lut.position(transmittance);
+    pub fn eval(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec) f32 {
+        var pos = tone.Lut.position(transmittance);
+        if (c.any_local) if (layers) |l| {
+            var m = c.mixes[0];
+            if (raster) |r| for (c.mixes[1..][0..c.count], 0..) |x, i| if (!x.isNone()) m.add(x, r.sample(i, at));
+            if (!m.isNone()) pos = tone.Lut.positionOf(local.apply(@log2(@max(transmittance, 1e-7)), m, c.shape, l.sample(at)));
+        };
         const plain = c.tables[0].at(pos);
         const r = raster orelse return plain;
         if (c.count == 0) return plain;
@@ -631,18 +658,18 @@ test "masks grade from the scan and add up" {
     const c = try testing.allocator.create(Curves);
     defer testing.allocator.destroy(c);
     c.* = .{};
-    c.bake(p, &list);
+    c.bake(p, .{}, .{}, &list);
     var r: Raster = .init(testing.allocator, 80, 60, 4);
     defer r.deinit();
     try r.drawAll(&list);
     const t = std.math.pow(f32, 10, -0.75);
-    try testing.expectEqual(1, c.eval(null, t, p2(40, 30))); // clipped
+    try testing.expectEqual(1, c.eval(null, null, t, p2(40, 30))); // clipped
     var less = p;
     less.exposure = 1;
-    try testing.expectApproxEqAbs(tone.apply(less, t), c.eval(&r, t, p2(40, 30)), 1e-3);
+    try testing.expectApproxEqAbs(tone.apply(less, t), c.eval(&r, null, t, p2(40, 30)), 1e-3);
     list.items[1].grade.exposure = -1.5;
-    c.bake(p, &list);
-    try testing.expect(c.eval(&r, t, p2(40, 30)) < tone.apply(less, t));
+    c.bake(p, .{}, .{}, &list);
+    try testing.expect(c.eval(&r, null, t, p2(40, 30)) < tone.apply(less, t));
 }
 
 test "removing keeps lists comparable" {

@@ -8,6 +8,7 @@ struct ImageView {
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
+    float4 detail, detail_tone, mix_a[9], mix_b[9];
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -39,9 +40,9 @@ constant float lut_min = -20, lut_max = 2;
 constant int lut_size = 4096;
 
 // Must match masks.Curves in masks.zig.
-static float tone(constant float *lut, float transmittance, texture2d_array<float> masks, float2 at, int count) {
+static float tone(constant float *lut, float light, texture2d_array<float> masks, float2 at, int count) {
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
-    float f = (log2(max(transmittance, 1e-7)) - lut_min) / (lut_max - lut_min);
+    float f = (light - lut_min) / (lut_max - lut_min);
     f = clamp(f, 0.0f, 1.0f) * (lut_size - 1);
     int i = min(int(f), lut_size - 2);
     float plain = mix(lut[i], lut[i + 1], f - i), v = plain;
@@ -52,10 +53,38 @@ static float tone(constant float *lut, float transmittance, texture2d_array<floa
     return saturate(v);
 }
 
+static float ramp(float x, float from, float to) {
+    float t = saturate((x - from) / (to - from));
+    return t * t * (3 - 2 * t);
+}
+static float tone_of(constant ImageView &v, float l) {
+    return v.detail.z > 0.5 ? (v.detail_tone.x - l) / v.detail_tone.y : exp2((l - v.detail_tone.x) / 2.2);
+}
+static float light_of(constant ImageView &v, float x) {
+    return v.detail.z > 0.5 ? v.detail_tone.x - x * v.detail_tone.y : v.detail_tone.x + 2.2 * log2(max(x, 1e-3));
+}
+
+// Must match `apply` in detail.zig.
+static float detail(constant ImageView &v, float l, float4 a, float dehaze, float4 bands, float fine, float soft) {
+    float masking = v.detail.x, edge = bands.w, o = l;
+    o += saturate(a.y) * (1 - v.detail.y * ramp(edge, 0.06, 0.4)) * soft;
+    float contour = ramp(edge, 0.15 * masking, 0.02 + 0.7 * masking);
+    o += a.x > 0 ? clamp(2 * a.x * fine * contour, -0.8f, 0.8f) : max(a.x, -1.0f) * fine;
+    o += bands.x * (a.z > 0 ? 1.6 * a.z : max(a.z, -1.0f));
+    float off = 2 * tone_of(v, l) - 1;
+    o += bands.y * (a.w > 0 ? 1.2 * a.w : 0.9 * max(a.w, -1.0f)) * max(0.0f, 1 - off * off * off * off);
+    if (dehaze != 0) {
+        float haze = dehaze > 0 ? min(dehaze, 1.0f) * 0.85 * clamp(tone_of(v, bands.z), 0.0f, 0.85f) : 0.5 * dehaze;
+        o = light_of(v, (tone_of(v, o) - haze) / (1 - haze));
+    }
+    return o;
+}
+
 fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant float *lut [[buffer(2)]], constant float *before_lut [[buffer(3)]],
                                texture2d<float> image [[texture(0)]], texture2d<float> before [[texture(2)]],
-                               texture2d_array<float> masks [[texture(1)]]) {
+                               texture2d_array<float> masks [[texture(1)]], texture2d<float> bands [[texture(3)]],
+                               texture2d<float> fine [[texture(4)]], texture2d<float> soft [[texture(5)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
     constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
     float3 p = float3(in.point, 1);
@@ -65,11 +94,23 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     // Sample before any branch so the mip level derivatives stay valid.
     float t = v.nearest > 0.5 ? image.sample(sharp, uv).r : image.sample(smooth, uv).r;
     float t0 = v.nearest > 0.5 ? before.sample(sharp, uv).r : before.sample(smooth, uv).r;
+    float f = v.nearest > 0.5 ? fine.sample(sharp, uv).r : fine.sample(smooth, uv).r;
+    float s = v.nearest > 0.5 ? soft.sample(sharp, uv).r : soft.sample(smooth, uv).r;
     if (missing) return v.background;
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
     if (!inside && v.outside <= 0) return v.background;
     bool edited = in.point.x >= v.split;
-    float3 value = edited ? tone(lut, t, masks, uv * v.mask_scale, int(v.mask_count)) : tone(before_lut, t0, masks, uv, 0);
+    float light = log2(max(t, 1e-7));
+    if (edited && v.detail.w > 0.5) {
+        float4 a = v.mix_a[0], b = v.mix_b[0];
+        for (int m = 0; m < int(v.mask_count); m++) {
+            float cover = masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
+            a += cover * v.mix_a[m + 1];
+            b += cover * v.mix_b[m + 1];
+        }
+        light = detail(v, light, a, b.x, bands.sample(smooth, uv * v.detail_tone.zw, level(0)), f, s);
+    }
+    float3 value = edited ? tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }

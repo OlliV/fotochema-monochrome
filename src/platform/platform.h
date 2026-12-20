@@ -36,6 +36,10 @@ typedef struct {
     float mask_scale[2];  // from a position in the picture to one in the masks
     float mask_count;
     float split;          // left of this, in points, is the picture before editing
+    float detail[4];      // masking, edges kept, 1 for a negative, 1 to use any of this
+    float detail_tone[4]; // film base and range, from a position in the picture to one in the layers
+    float mix_a[9][4];    // sharpening, blur, texture, clarity; overall, then what each mask adds
+    float mix_b[9][4];    // dehaze
 } FcImageView;
 
 typedef struct {
@@ -139,6 +143,10 @@ void fc_upload_curve(const float *values, size_t count);
 // The same for the picture before editing. Null pixels free the memory.
 bool fc_upload_before(const void *half_floats, uint32_t width, uint32_t height);
 void fc_upload_before_curve(const float *values, size_t count);
+// What local contrast (four 16-bit floats per sample), sharpening and blur
+// (one per pixel) are made of. Null frees the memory.
+enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYERS };
+void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
 enum { FC_MASKS = 8 };
 // How much mask `index` covers, all of one size.
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t width, uint32_t height);

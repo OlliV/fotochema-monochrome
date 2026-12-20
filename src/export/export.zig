@@ -5,6 +5,7 @@ const c = @import("c");
 const mono = @import("../mono.zig");
 const tone = @import("../tone.zig");
 const masks = @import("../masks.zig");
+const detail = @import("../detail.zig");
 const heal = @import("../heal.zig");
 const geo = @import("../geometry.zig");
 const parallel = @import("../parallel.zig");
@@ -73,12 +74,15 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
 fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit) ![]f32 {
     const curves = try gpa.create(masks.Curves);
     defer gpa.destroy(curves);
-    curves.bake(edit.tone, &edit.masks);
+    curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
+    var layers: detail.Layers = .{ .gpa = gpa };
+    defer layers.deinit();
+    _ = try layers.update(pixels, src_w, edit.layers(), true);
     var raster: masks.Raster = .init(gpa, src_w, pixels.len / src_w, masks.Raster.detail);
     defer raster.deinit();
     try raster.drawAll(&edit.masks);
     const toned = try gpa.alloc(f32, pixels.len);
-    parallel.rows(pixels.len / src_w, Develop{ .curves = curves, .raster = &raster, .pixels = pixels, .toned = toned, .w = src_w }, Develop.run);
+    parallel.rows(pixels.len / src_w, Develop{ .curves = curves, .raster = &raster, .layers = &layers, .pixels = pixels, .toned = toned, .w = src_w }, Develop.run);
     return toned;
 }
 
@@ -105,13 +109,14 @@ fn reframe(gpa: std.mem.Allocator, toned: []const f32, src_w: usize, src_h: usiz
 const Develop = struct {
     curves: *const masks.Curves,
     raster: *const masks.Raster,
+    layers: *const detail.Layers,
     pixels: []const f16,
     toned: []f32,
     w: usize,
 
     fn run(d: Develop, y0: usize, y1: usize) void {
         for (y0..y1) |y| for (d.toned[y * d.w ..][0..d.w], d.pixels[y * d.w ..][0..d.w], 0..) |*out, t, x| {
-            out.* = d.curves.eval(d.raster, t, .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = @as(f32, @floatFromInt(y)) + 0.5 });
+            out.* = d.curves.eval(d.raster, d.layers, t, .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = @as(f32, @floatFromInt(y)) + 0.5 });
         };
     }
 };

@@ -31,13 +31,15 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Frame.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once. *Crop to film* straightens the picture by the edges of the film holder, which may be out of focus, then finds the film inside it and trims it to the nearest of the listed ratios, or leaves the shape alone if none is close. The angle stays as it was if fewer than two edges of the holder can be seen. Like in an enlarger, this levels the carrier, not the horizon; *Straighten* does the rest.
 
+**Presence and detail.** *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
+
 **Saved edits.** Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) and come back when you reopen it. The RAW is never written to. A sidecar that can't be read is kept as `.fcm.bak`. Undo history is not saved.
 
 **File browser.** The panel on the left shows one folder: its subfolders, then its RAW files in number order. It follows whatever file you open, notices files being added, and returns to the last folder at the next launch. Thumbnails come from the preview inside the RAW, inverted and cropped, so their tones are approximate until you have opened the file. A red dot by a name means there are saved edits. Files that are only in the cloud are marked and not downloaded until you open them.
 
 **Heal.** Click a speck, or paint along a hair or scratch, and it is replaced with film from nearby that has similar surroundings and no dust of its own. The copy keeps its own grain and only its density is shifted to fit. Click a repair to select it, then drag the dashed outline to copy from elsewhere, or press `N` to let the app try other film. With the outlines hidden, clicking always makes a new repair. Repairs are made on the light values before any grading and are saved as edits, so the scan is not touched.
 
-**Masks.** Up to eight, each with its own exposure, contrast, lift, gamma, gain, shadows and highlights on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle) or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned or straightened. Double-click a mask in the list to rename it. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
+**Masks.** Up to eight, each with its own exposure, contrast, lift, gamma, gain, shadows, highlights, texture, clarity, dehaze, sharpness and blur on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle) or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned or straightened. Double-click a mask in the list to rename it. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
 
 **Culling.** *Grid* shows the whole folder, *Loupe* one picture at a time. Both are drawn by the same code as *Edit*: the grid starts with the previews inside the RAWs and replaces them, a fraction of a second each, with renderings of the RAW with its edits. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating. Exporting several never replaces a file; a number is added to the name instead.
 
@@ -53,7 +55,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 The metadata is written as EXIF and XMP. EXIF has no field for the film, so it goes into `AnalogExif:Film`, as the AnalogExif program does it, and into the keywords, where Lightroom and others can search for it. Partial dates are only in XMP.
 
-**Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
+**Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same steps as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
 |---|---|
@@ -61,6 +63,7 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 | `src/mono.zig` | Bayer data to linear transmittance |
 | `src/lens/` | Lens profile parser, index and matching, corrections |
 | `src/tone.zig` | Inversion and grading curve |
+| `src/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
 | `src/heal.zig` | Dust and scratch repairs |
 | `src/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
 | `src/geometry.zig` | Orientation, straighten, crop |

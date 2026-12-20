@@ -4,6 +4,7 @@ const tone = @import("tone.zig");
 const geo = @import("geometry.zig");
 const Placed = @import("lens/original.zig").Film;
 const masks = @import("masks.zig");
+const Layers = @import("detail.zig").Layers;
 const Proxy = @import("mono.zig").Proxy;
 
 pub const Scopes = struct {
@@ -17,7 +18,7 @@ pub const Scopes = struct {
     clipped_black: f32 = 0, // fraction of the picture
     clipped_white: f32 = 0,
 
-    pub fn update(s: *Scopes, proxy: *const Proxy, curves: *const masks.Curves, raster: ?*const masks.Raster, view: geo.View) void {
+    pub fn update(s: *Scopes, proxy: *const Proxy, curves: *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, view: geo.View) void {
         const g = view.geometry;
         var bins: [256]u32 = @splat(0);
         var wave: [wave_w * wave_h]u16 = @splat(0);
@@ -28,7 +29,7 @@ pub const Scopes = struct {
                 .x = std.math.lerp(g.crop.x0, g.crop.x1, (@as(f32, @floatFromInt(col)) + 0.5) / columns),
                 .y = std.math.lerp(g.crop.y0, g.crop.y1, (@as(f32, @floatFromInt(row)) + 0.5) / lines),
             });
-            const v = curves.eval(raster, proxy.sample(p.x, p.y) orelse continue, p);
+            const v = curves.eval(raster, layers, proxy.sample(p.x, p.y) orelse continue, p);
             const level: usize = @intFromFloat(v * 255 + 0.5);
             bins[level] += 1;
             wave[(255 - level) * wave_w + col] += 1;
@@ -530,13 +531,13 @@ test "scopes follow the crop and the tone curve" {
     defer proxy.deinit(gpa);
     for (proxy.data, 0..) |*v, i| v.* = if (i % proxy.w < proxy.w / 2) 0.0001 else 0.9;
     var curves: masks.Curves = .{};
-    curves.bake(.{ .base = 0, .toe = 0, .shoulder = 0 }, &.{});
+    curves.bake(.{ .base = 0, .toe = 0, .shoulder = 0 }, .{}, .{}, &.{});
     var s: Scopes = .{};
     var g: geo.Geometry = .init(800, 800, 0);
-    s.update(&proxy, &curves, null, .{ .geometry = g });
+    s.update(&proxy, &curves, null, null, .{ .geometry = g });
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), s.clipped_white, 0.01);
     g.crop.x0 = 0; // the clear half only
-    s.update(&proxy, &curves, null, .{ .geometry = g });
+    s.update(&proxy, &curves, null, null, .{ .geometry = g });
     try std.testing.expectEqual(@as(f32, 0), s.clipped_white);
 }
 

@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const mono = @import("mono.zig");
 const tone = @import("tone.zig");
+const detail = @import("detail.zig");
 const geo = @import("geometry.zig");
 const analysis = @import("analysis.zig");
 const ui_mod = @import("ui.zig");
@@ -88,7 +89,7 @@ const Brush = struct {
 };
 
 /// What the tone curves on the GPU were made from.
-const ShownTone = struct { tone: tone.Params, count: usize = 0, grades: [masks.max]masks.Grade = @splat(.{}) };
+const ShownTone = struct { tone: tone.Params, detail: detail.Detail, presence: detail.Presence, count: usize = 0, grades: [masks.max]masks.Grade = @splat(.{}) };
 
 const heal_usual = 4.6;
 const heal_min = 1.6;
@@ -124,6 +125,11 @@ pub const App = struct {
     doc: ?*Document = null,
     curves: masks.Curves = .{},
     raster: masks.Raster,
+    layers: detail.Layers,
+    /// Which of those the GPU has.
+    shown_layers: [c.FC_LAYERS]bool = @splat(false),
+    /// The pixels changed since they were made.
+    layers_stale: bool = true,
     scopes: analysis.Scopes = .{},
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
@@ -252,7 +258,7 @@ pub const App = struct {
     keep_axis: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .start = .init(gpa, io), .recent = .{ .gpa = gpa } };
+        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .start = .init(gpa, io), .recent = .{ .gpa = gpa } };
     }
 
     /// Once it is where it stays.
@@ -937,7 +943,7 @@ pub const App = struct {
                 if (a.copied) |old| old.destroy();
                 a.copied = clip;
                 a.copy_parts = clip.parts;
-                var text: [512]u8 = undefined;
+                var text: [1024]u8 = undefined;
                 c.fc_set_setting("copy", settings.format(clip.parts, &text).ptr);
                 a.notify("Copied from {s} · Cmd V to paste", .{clip.name});
             },
@@ -1343,6 +1349,7 @@ pub const App = struct {
         a.gpa.free(a.lens_folder);
         if (a.next_path) |p| a.gpa.free(p);
         a.raster.deinit();
+        a.layers.deinit();
         a.stroke.deinit(a.gpa);
         if (a.doc) |d| d.close();
         a.ui.deinit();
@@ -1783,6 +1790,16 @@ pub const App = struct {
                 .mask_count = @floatFromInt(a.curves.count),
                 .split = if (a.splitArea()) |r| std.math.lerp(v.x0, v.x1, a.splitIn(r)) else -1e6,
             };
+            const s = a.curves.shape;
+            const l = &a.layers;
+            if (a.curves.any_local and l.bands.len > 0) {
+                frame.image.detail = .{ s.masking, s.keep_edges, if (s.invert) 1 else 0, 1 };
+                frame.image.detail_tone = .{ s.base, s.range, g.src_w / (@as(f32, @floatFromInt(l.w)) * l.factor), g.src_h / (@as(f32, @floatFromInt(l.h)) * l.factor) };
+                for (a.curves.mixes[0 .. a.curves.count + 1], 0..) |x, i| {
+                    frame.image.mix_a[i] = .{ x.sharpen, x.blur, x.texture, x.clarity };
+                    frame.image.mix_b[i] = .{ x.dehaze, 0, 0, 0 };
+                }
+            }
             frame.own_before = a.shown_before != null and a.ownBefore(&look);
         };
         c.fc_submit(&frame);
@@ -1816,14 +1833,21 @@ pub const App = struct {
                 if (!c.fc_upload_image(d.pixels.ptr, d.source.info.width, d.source.info.height)) return;
             } else if (!part.isEmpty()) c.fc_update_image(d.pixels.ptr, @intCast(part.x0), @intCast(part.y0), @intCast(part.width()), @intCast(part.height()));
             a.shown_source = rendered;
+            a.layers_stale = true;
             stale = true;
         }
+        if (!a.compare and a.refreshLayers(d, look.layers())) stale = true;
         a.refreshBefore(d, &look);
         const local: masks.List = if (a.compare) .{} else look.masks;
-        var params: ShownTone = .{ .tone = a.visibleTone(&look), .count = local.len };
+        var params: ShownTone = .{
+            .tone = a.visibleTone(&look),
+            .detail = if (a.compare) .{} else look.detail,
+            .presence = if (a.compare) .{} else look.presence,
+            .count = local.len,
+        };
         for (local.slice(), params.grades[0..local.len]) |m, *g| g.* = m.grade;
         if (a.shown_tone == null or !std.meta.eql(a.shown_tone.?, params)) {
-            a.curves.bake(params.tone, &local);
+            a.curves.bake(params.tone, params.detail, params.presence, &local);
             c.fc_upload_curve(&a.curves.tables[0].data, (local.len + 1) * tone.Lut.size);
             a.shown_tone = params;
             stale = true;
@@ -1840,9 +1864,36 @@ pub const App = struct {
             stale = true;
         }
         if (stale) {
-            a.scopes.update(&d.proxy, &a.curves, &a.raster, view);
+            const coarse = a.layers.coarse();
+            a.scopes.update(&d.proxy, &a.curves, &a.raster, &coarse, view);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
+    }
+
+    /// Returns whether anything that can be seen from afar did change.
+    fn refreshLayers(a: *App, d: *const Document, need: detail.Need) bool {
+        const l = &a.layers;
+        // While something is dragged that changes the pixels a little, the
+        // layers are still good enough.
+        if (a.layers_stale and a.ui.down and l.bands.len > 0 and std.meta.eql(l.have, need)) return false;
+        const did = l.update(d.pixels, d.source.info.width, need, a.layers_stale) catch blk: {
+            l.deinit();
+            a.notify("Not enough memory for sharpening and local contrast", .{});
+            break :blk detail.Layers.Changed{};
+        };
+        a.layers_stale = false;
+        const w = d.source.info.width;
+        const h = d.source.info.height;
+        a.sendLayer(c.FC_LAYER_BANDS, l.bands.ptr, l.bands.len > 0, did.bands, l.w, l.h);
+        a.sendLayer(c.FC_LAYER_FINE, l.fine.ptr, l.fine.len > 0, did.fine, w, h);
+        a.sendLayer(c.FC_LAYER_SOFT, l.soft.ptr, l.soft.len > 0, did.soft, w, h);
+        return did.bands;
+    }
+    fn sendLayer(a: *App, which: usize, data: *const anyopaque, there: bool, changed: bool, w: usize, h: usize) void {
+        if (there and (changed or !a.shown_layers[which])) {
+            c.fc_upload_layer(@intCast(which), data, @intCast(w), @intCast(h));
+        } else if (!there and a.shown_layers[which]) c.fc_upload_layer(@intCast(which), null, 0, 0);
+        a.shown_layers[which] = there;
     }
 
     /// Whether "before" differs in more than tone.
@@ -1859,7 +1910,7 @@ pub const App = struct {
         }
         const b = settings.before(look, &d.initial);
         if (a.before_tone == null or !std.meta.eql(a.before_tone.?, b.tone)) {
-            a.before_curve.bake(b.tone, &.{});
+            a.before_curve.bake(b.tone, .{}, .{}, &.{});
             c.fc_upload_before_curve(&a.before_curve.tables[0].data, tone.Lut.size);
             a.before_tone = b.tone;
         }
@@ -2214,7 +2265,9 @@ pub const App = struct {
         if (a.splitArea()) |r| if (u.mouse.x < std.math.lerp(a.viewer().x0, a.viewer().x1, a.splitIn(r))) return;
         var buf: [96]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
-        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%", .{ density, a.curves.eval(&a.raster, t, a.sourceAt(u.mouse)) * 100 }) catch return;
+        const coarse = a.layers.coarse();
+        const value = a.curves.eval(&a.raster, &coarse, t, a.sourceAt(u.mouse));
+        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%", .{ density, value * 100 }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
     }
 
@@ -2613,6 +2666,7 @@ pub const App = struct {
         a.placing = null;
         a.mask_handle = .none;
         a.raster.deinit();
+        a.layers.deinit();
     }
 
     fn newMask(a: *App, kind: MaskKind) void {
@@ -3037,6 +3091,12 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Gain", &g.gain, part);
         _ = u.slider(col.row(24), "Shadows", &g.shadows, part);
         _ = u.slider(col.row(24), "Highlights", &g.highlights, part);
+        col.y += 6;
+        _ = u.slider(col.row(24), "Texture", &g.texture, part);
+        _ = u.slider(col.row(24), "Clarity", &g.clarity, part);
+        _ = u.slider(col.row(24), "Dehaze", &g.dehaze, part);
+        _ = u.slider(col.row(24), "Sharpness", &g.sharpen, part);
+        _ = u.slider(col.row(24), "Blur", &g.blur, part);
     }
 
     fn chooseAspect(a: *App, index: usize) void {
@@ -3108,6 +3168,8 @@ pub const App = struct {
                     .original => a.originalSection(&col, d),
                     .frame => a.frameSection(&col, d),
                     .grade => a.gradeSection(&col, d),
+                    .presence => a.presenceSection(&col, d),
+                    .detail => a.detailSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
                     .heal => a.healSection(&col, d),
                     .masks => a.masksSection(&col, d),
@@ -3507,6 +3569,29 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Highlights", &t.highlights, pct);
         _ = u.slider(col.row(24), "Toe", &t.toe, .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 });
         _ = u.slider(col.row(24), "Shoulder", &t.shoulder, .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 });
+    }
+
+    fn presenceSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const p = &d.edit.presence;
+        const pct: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true };
+        _ = u.slider(col.row(24), "Texture", &p.texture, pct);
+        _ = u.slider(col.row(24), "Clarity", &p.clarity, pct);
+        _ = u.slider(col.row(24), "Dehaze", &p.dehaze, pct);
+    }
+
+    fn detailSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const v = &d.edit.detail;
+        const usual: detail.Detail = .{};
+        const pct: Ui.Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 };
+        _ = u.slider(col.row(24), "Sharpening", &v.sharpen, .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 });
+        _ = u.slider(col.row(24), "Radius", &v.radius, .{ .min = 0.5, .max = 5, .default = usual.radius, .decimals = 1, .unit = " px" });
+        _ = u.slider(col.row(24), "Masking", &v.masking, .{ .min = 0, .max = 1, .default = usual.masking, .scale = 100, .decimals = 0 });
+        col.y += 6;
+        _ = u.slider(col.row(24), "Blur", &v.blur, pct);
+        _ = u.slider(col.row(24), "Radius", &v.blur_radius, .{ .min = 0.5, .max = 60, .default = usual.blur_radius, .decimals = 1, .unit = " px", .salt = 2 });
+        _ = u.slider(col.row(24), "Keep edges", &v.keep_edges, pct);
     }
 
     // ---- scopes ------------------------------------------------------------------------

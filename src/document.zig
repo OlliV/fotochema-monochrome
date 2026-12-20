@@ -8,6 +8,7 @@ const analysis = @import("analysis.zig");
 const sidecar = @import("sidecar.zig");
 const lens = @import("lens/correction.zig");
 const masks = @import("masks.zig");
+const detail = @import("detail.zig");
 const heal = @import("heal.zig");
 const settings = @import("settings.zig");
 const lens_default = @import("lens/default.zig");
@@ -30,6 +31,8 @@ pub const Edit = struct {
     /// ...and of the one that exposed the film.
     original: Original = .{},
     vignette: lens.Vignette = .{},
+    presence: detail.Presence = .{},
+    detail: detail.Detail = .{},
     masks: masks.List = .{},
     /// In the order they are made.
     heal: heal.List = heal.none,
@@ -45,6 +48,14 @@ pub const Edit = struct {
 
     pub fn rendered(e: *const Edit) Rendered {
         return .{ .source = e.source, .optics = e.optics(), .heal = e.heal };
+    }
+
+    /// Which layers it takes to show this.
+    pub fn layers(e: *const Edit) detail.Need {
+        var need: detail.Need = .{ .invert = e.tone.invert };
+        need.include(e.detail, .of(e.detail, e.presence));
+        for (e.masks.slice()) |m| need.include(e.detail, m.grade.mix());
+        return need;
     }
 
     pub fn view(e: *const Edit) geo.View {

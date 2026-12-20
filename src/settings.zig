@@ -18,6 +18,8 @@ pub const Section = enum {
     original,
     frame,
     grade,
+    presence,
+    detail,
     vignette,
     heal,
     masks,
@@ -37,6 +39,8 @@ pub const Section = enum {
             .original => "Taking lens",
             .frame => "Frame",
             .grade => "Grade",
+            .presence => "Presence",
+            .detail => "Detail",
             .vignette => "Vignette",
             .heal => "Heal",
             .masks => "Masks",
@@ -70,6 +74,10 @@ pub const Part = enum {
     lift_gamma_gain,
     shadows_highlights,
     toe_shoulder,
+    texture_clarity,
+    dehaze,
+    sharpening,
+    blur,
     vignette,
     heal,
     masks,
@@ -111,6 +119,10 @@ pub const Part = enum {
             .lift_gamma_gain => .{ .section = .grade, .title = "Lift, gamma and gain", .fields = &.{ "tone.lift", "tone.gamma", "tone.gain" } },
             .shadows_highlights => .{ .section = .grade, .title = "Shadows and highlights", .fields = &.{ "tone.shadows", "tone.highlights" } },
             .toe_shoulder => .{ .section = .grade, .title = "Toe and shoulder", .fields = &.{ "tone.toe", "tone.shoulder" } },
+            .texture_clarity => .{ .section = .presence, .title = "Texture and clarity", .fields = &.{ "presence.texture", "presence.clarity" } },
+            .dehaze => .{ .section = .presence, .title = "Dehaze", .fields = &.{"presence.dehaze"} },
+            .sharpening => .{ .section = .detail, .title = "Sharpening", .fields = &.{ "detail.sharpen", "detail.radius", "detail.masking" } },
+            .blur => .{ .section = .detail, .title = "Blur", .fields = &.{ "detail.blur", "detail.blur_radius", "detail.keep_edges" } },
             .vignette => .{ .section = .vignette, .title = "Vignette", .fields = &.{"vignette"} },
             .heal => .{ .section = .heal, .title = "Heal", .fields = &.{"heal"}, .usual = false },
             .masks => .{ .section = .masks, .title = "Masks", .fields = &.{"masks"}, .usual = false },
@@ -158,7 +170,7 @@ pub fn before(e: *const Edit, initial: *const Edit) Edit {
 }
 
 comptime {
-    @setEvalBranchQuota(100_000);
+    @setEvalBranchQuota(400_000);
     claim(Edit, "");
 }
 
@@ -195,13 +207,13 @@ fn at(base: anytype, comptime path: []const u8) *const Field(@TypeOf(base.*), pa
 }
 
 fn assign(e: *Edit, from: *const Edit, comptime p: Part) void {
-    @setEvalBranchQuota(100_000);
+    @setEvalBranchQuota(400_000);
     inline for (comptime p.info().fields) |path| @constCast(at(e, path)).* = at(from, path).*;
 }
 
 /// Take parts from another edit of the same picture.
 pub fn keep(e: *Edit, from: *const Edit, parts: Set) void {
-    @setEvalBranchQuota(100_000);
+    @setEvalBranchQuota(400_000);
     inline for (comptime std.enums.values(Part)) |p| if (parts.contains(p)) assign(e, from, p);
 }
 
@@ -214,7 +226,7 @@ fn sameField(a: anytype, b: @TypeOf(a)) bool {
 
 /// The parts that are different.
 pub fn differences(a: *const Edit, b: *const Edit) Set {
-    @setEvalBranchQuota(100_000);
+    @setEvalBranchQuota(400_000);
     var set: Set = .empty;
     inline for (comptime std.enums.values(Part)) |p| {
         inline for (comptime p.info().fields) |path| {
@@ -234,7 +246,7 @@ pub fn differs(s: Section, a: *const Edit, b: *const Edit) bool {
 /// Make `e` as it would be if a tool had not been used. `initial` is the
 /// untouched starting point of the same picture.
 pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
-    @setEvalBranchQuota(100_000);
+    @setEvalBranchQuota(400_000);
     switch (s) {
         // What is measured or matched at the start is a correction as well.
         .lens => e.lens.enabled = false,
@@ -258,7 +270,7 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
 /// Strokes and repairs are copied into `arena`. A lens profile still has to be
 /// resolved for the picture.
 pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, parts: Set) !void {
-    @setEvalBranchQuota(100_000);
+    @setEvalBranchQuota(400_000);
     const there: geo.Vec = .{ .x = from.geometry.src_w, .y = from.geometry.src_h };
     const here: geo.Vec = .{ .x = e.geometry.src_w, .y = e.geometry.src_h };
     var out = e.*;
@@ -341,6 +353,8 @@ fn changed(initial: Edit) Edit {
     e.lens.enabled = true;
     e.lens.distortion = 0.5;
     e.original = .{ .enabled = true, .bend = 0.02, .offset = .{ 1, -2 }, .format = .f6x6 };
+    e.presence = .{ .texture = 0.1, .clarity = 0.2, .dehaze = 0.3 };
+    e.detail = .{ .sharpen = 0.5, .blur = 0.1 };
     e.vignette.amount = 0.5;
     _ = e.masks.append(.{ .invert = true, .strokes = &.{.{ .points = .{ .xy = &.{.{ 30, 40 }} } }} });
     e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};
@@ -411,7 +425,7 @@ test "repairs and masks fit a scan of another size" {
 }
 
 test "the choice of parts survives being saved, and odd text is tolerated" {
-    var buf: [512]u8 = undefined;
+    var buf: [1024]u8 = undefined;
     const set: Set = .initMany(&.{ .crop, .exposure });
     try std.testing.expectEqual(set, parse(format(set, &buf), usual));
     try std.testing.expectEqual(Set.full, parse(format(.full, &buf), .empty));

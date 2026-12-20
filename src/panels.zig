@@ -64,7 +64,7 @@ pub const Layout = struct {
 test "sections move to the gap they are dropped in" {
     var l: Layout = .{};
     l.move(.vignette, 1);
-    try std.testing.expectEqual([count]Section{ .source, .vignette, .film, .lens, .original, .frame, .grade, .heal, .masks }, l.order);
+    try std.testing.expectEqual([count]Section{ .source, .vignette, .film, .lens, .original, .frame, .grade, .presence, .detail, .heal, .masks }, l.order);
     l.move(.vignette, count - 2);
     try std.testing.expectEqual((Layout{}).order, l.order);
     // Both gaps next to a section leave it where it is.
@@ -72,17 +72,17 @@ test "sections move to the gap they are dropped in" {
     l.move(.lens, 3);
     try std.testing.expectEqual((Layout{}).order, l.order);
     l.move(.source, 3);
-    try std.testing.expectEqual([count]Section{ .film, .lens, .source, .original, .frame, .grade, .vignette, .heal, .masks }, l.order);
+    try std.testing.expectEqual([count]Section{ .film, .lens, .source, .original, .frame, .grade, .presence, .detail, .vignette, .heal, .masks }, l.order);
 }
 
 test "layout survives being saved, and odd text is tolerated" {
-    var buf: [128]u8 = undefined;
+    var buf: [256]u8 = undefined;
     var l: Layout = .{};
     l.move(.grade, 0);
     l.collapsed.insert(.lens);
-    try std.testing.expectEqualStrings("grade,source,film,-lens,original,frame,vignette,heal,masks", l.format(&buf));
+    try std.testing.expectEqualStrings("grade,source,film,-lens,original,frame,presence,detail,vignette,heal,masks", l.format(&buf));
     try std.testing.expectEqual(l, Layout.parse(l.format(&buf)));
     try std.testing.expectEqual(Layout{}, Layout.parse(""));
     const odd: Layout = .parse("-,future,info,film,film,-grade");
-    try std.testing.expectEqual([count]Section{ .source, .film, .lens, .original, .frame, .grade, .vignette, .heal, .masks }, odd.order);
+    try std.testing.expectEqual([count]Section{ .source, .film, .lens, .original, .frame, .grade, .presence, .detail, .vignette, .heal, .masks }, odd.order);
 }
