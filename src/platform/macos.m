@@ -387,6 +387,16 @@ void fc_set_lens_folder(const char *path) {
                                             forKey:@"lensProfileFolder"];
 }
 
+void fc_get_setting(const char *key, char *out, size_t size) {
+    NSString *value = [NSUserDefaults.standardUserDefaults stringForKey:@(key)] ?: @"";
+    if (![value getCString:out maxLength:size encoding:NSUTF8StringEncoding]) out[0] = 0;
+}
+
+void fc_set_setting(const char *key, const char *value) {
+    if (!view) return; // as above
+    [NSUserDefaults.standardUserDefaults setObject:@(value) forKey:@(key)];
+}
+
 static NSMenu *submenu(NSMenu *menu, NSMutableDictionary<NSString *, NSMenu *> *known, NSString *key, const char *title) {
     NSMenu *found = known[key];
     if (found) return found;
@@ -671,6 +681,8 @@ static void buildMenus(void) {
     addCommand(viewMenu, @"Actual Pixels", FC_CMD_ACTUAL, @"1", cmd);
     addCommand(viewMenu, @"Zoom In", FC_CMD_ZOOM_IN, @"=", cmd);
     addCommand(viewMenu, @"Zoom Out", FC_CMD_ZOOM_OUT, @"-", cmd);
+    [viewMenu addItem:NSMenuItem.separatorItem];
+    addCommand(viewMenu, @"Reset Panel Layout", FC_CMD_RESET_PANELS, @"", 0);
 
     NSMenu *window = addMenu(bar, @"Window");
     [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];

@@ -13,6 +13,8 @@ const exporter = @import("export/export.zig");
 const lcp = @import("lens/lcp.zig");
 const correction = @import("lens/correction.zig");
 const library = @import("lens/library.zig");
+const panels = @import("panels.zig");
+const Section = panels.Section;
 
 const Ui = ui_mod.Ui;
 const theme = ui_mod.theme;
@@ -78,6 +80,10 @@ pub const App = struct {
     compare: bool = false,
     space: bool = false,
     inspector_scroll: f32 = 0,
+    panels: panels.Layout = .{},
+    /// The section whose heading is held, and whether it is being moved yet.
+    held_section: ?Section = null,
+    moving_section: bool = false,
 
     fit: bool = true,
     /// Screen pixels per image pixel, and the frame position in the middle.
@@ -465,13 +471,15 @@ pub const App = struct {
             'z' => a.command(if (a.fit) c.FC_CMD_ACTUAL else c.FC_CMD_FIT),
             'b' => a.setTool(.pick_base),
             'w' => a.setTool(.pick_white),
-            c.FC_KEY_ENTER, c.FC_KEY_ESCAPE => a.setTool(.view),
+            c.FC_KEY_ENTER, c.FC_KEY_ESCAPE => {
+                if (a.held_section != null) a.held_section = null else a.setTool(.view);
+            },
             else => {},
         }
     }
 
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
-        if (cmd == c.FC_CMD_LENS_FOLDER) return true;
+        if (cmd == c.FC_CMD_LENS_FOLDER or cmd == c.FC_CMD_RESET_PANELS) return true;
         const d = a.doc orelse return false;
         return switch (cmd) {
             c.FC_CMD_UNDO => d.canUndo(),
@@ -483,6 +491,10 @@ pub const App = struct {
 
     pub fn command(a: *App, cmd: c_int) void {
         if (cmd == c.FC_CMD_LENS_FOLDER) return c.fc_choose_lens_folder();
+        if (cmd == c.FC_CMD_RESET_PANELS) {
+            a.panels = .{};
+            return a.savePanels();
+        }
         const d = a.doc orelse return;
         const g = &d.edit.geometry;
         switch (cmd) {
@@ -950,32 +962,137 @@ pub const App = struct {
         defer u.clip = .{ .x0 = -1e6, .y0 = -1e6, .x1 = 1e6, .y1 = 1e6 };
         if (u.hovering(body)) a.inspector_scroll -= u.in.scroll.y;
         var col: Column = .{ .x = top.x, .w = top.w, .y = body.y0 - a.inspector_scroll };
-        a.sourceSection(&col, d);
-        a.lensSection(&col, d);
-        a.vignetteSection(&col, d);
-        a.negativeSection(&col, d);
-        a.frameSection(&col, d);
-        a.gradeSection(&col, d);
+        // Where a section can be dropped: above each one, and at the end.
+        var gaps: [panels.count + 1]f32 = undefined;
+        for (a.panels.order, gaps[0..panels.count]) |s, *gap| {
+            gap.* = col.y;
+            const open_before = !a.panels.collapsed.contains(s);
+            a.heading(&col, s, d);
+            if (open_before) {
+                switch (s) {
+                    .source => a.sourceSection(&col, d),
+                    .film => a.filmSection(&col, d),
+                    .lens => a.lensSection(&col, d),
+                    .frame => a.frameSection(&col, d),
+                    .grade => a.gradeSection(&col, d),
+                    .vignette => a.vignetteSection(&col, d),
+                }
+                col.y += 8;
+            }
+            u.box(rect(col.x, col.y, col.w, 1), theme.line, 0);
+            col.y += 1;
+        }
+        gaps[panels.count] = col.y;
+        a.moveSection(body, &gaps);
         const overflow = @max(0, col.y + a.inspector_scroll + 12 - body.y0 - body.height());
         a.inspector_scroll = std.math.clamp(a.inspector_scroll, 0, overflow);
     }
 
-    fn heading(a: *App, col: *Column, name: []const u8) Rect {
-        col.y += 8;
-        const r = col.row(26);
-        a.ui.label(r, name, .strong, theme.text, .left);
-        return r;
+    const heading_h = 36;
+
+    /// Click to collapse or expand, drag to reorder.
+    fn heading(a: *App, col: *Column, s: Section, d: *Document) void {
+        const u = &a.ui;
+        const r = col.row(heading_h);
+        const is_open = !a.panels.collapsed.contains(s);
+        var name_color = theme.text;
+        var handle = r;
+        if (s == .grade and is_open) {
+            const reset = rect(r.x1 - 54, r.y0 + 7, 54, 22);
+            if (u.button(reset, "Reset", .{})) d.edit.tone.resetGrade();
+            handle.x1 = reset.x0 - 6;
+        }
+        const who = ui_mod.id("section") +% @as(u64, @backingInt(s));
+        if (u.grab(handle, who)) {
+            a.held_section = s;
+            a.moving_section = false;
+            a.drag_mouse = u.mouse;
+        }
+        if (a.held_section == s and u.active == who) {
+            if (@abs(u.mouse.y - a.drag_mouse.y) > 5) a.moving_section = true;
+            if (u.in.released and !a.moving_section) {
+                a.panels.collapsed.toggle(s);
+                a.held_section = null;
+                a.savePanels();
+            }
+        }
+        const moving = a.held_section == s and a.moving_section;
+        const hot = u.hot(handle, who);
+        if (moving) name_color = theme.faint;
+
+        const x = r.x0 + 4;
+        const y = (r.y0 + r.y1) / 2;
+        const arrow = if (hot) theme.text else theme.dim;
+        if (is_open) {
+            u.line(.{ .x = x - 3.5, .y = y - 2 }, .{ .x = x, .y = y + 2 }, arrow, 1.5);
+            u.line(.{ .x = x, .y = y + 2 }, .{ .x = x + 3.5, .y = y - 2 }, arrow, 1.5);
+        } else {
+            u.line(.{ .x = x - 2, .y = y - 3.5 }, .{ .x = x + 2, .y = y }, arrow, 1.5);
+            u.line(.{ .x = x + 2, .y = y }, .{ .x = x - 2, .y = y + 3.5 }, arrow, 1.5);
+        }
+        var label = r;
+        label.x0 += 16;
+        u.label(label, s.title(), .strong, name_color, .left);
+        // A collapsed section still says that it changes the picture.
+        if (!is_open and a.isChanged(s, d)) u.box(rect(r.x1 - 10, y - 3, 6, 6), theme.accent, 3);
     }
-    fn divider(a: *App, col: *Column) void {
-        col.y += 8;
-        a.ui.box(rect(col.x, col.y, col.w, 1), theme.line, 0);
-        col.y += 1;
+
+    fn isChanged(a: *const App, s: Section, d: *const Document) bool {
+        _ = a;
+        const e = &d.edit;
+        const start = &d.initial;
+        return switch (s) {
+            .source => !std.meta.eql(e.source, start.source),
+            .film => e.tone.invert != start.tone.invert or e.tone.base != start.tone.base or e.tone.range != start.tone.range,
+            .lens => e.lens.enabled,
+            .frame => !std.meta.eql(e.geometry, start.geometry),
+            .grade => blk: {
+                var t = e.tone;
+                t.resetGrade();
+                break :blk !std.meta.eql(t, e.tone);
+            },
+            .vignette => e.vignette.amount != 0,
+        };
+    }
+
+    /// Show where the held section would go, and put it there on release.
+    fn moveSection(a: *App, body: Rect, gaps: *const [panels.count + 1]f32) void {
+        const u = &a.ui;
+        const s = a.held_section orelse return;
+        if (!u.down and !u.in.released) a.held_section = null;
+        if (!a.moving_section) return;
+        u.cursor = c.FC_CURSOR_GRAB;
+        // Keep going when held near the top or bottom of a panel that scrolls.
+        const edge = 30;
+        if (u.in.delta.y != 0) {
+            if (u.mouse.y < body.y0 + edge) a.inspector_scroll -= 12;
+            if (u.mouse.y > body.y1 - edge) a.inspector_scroll += 12;
+        }
+        var gap: usize = 0;
+        for (gaps, 0..) |y, i| if (@abs(y - u.mouse.y) < @abs(gaps[gap] - u.mouse.y)) {
+            gap = i;
+        };
+        if (u.in.released) {
+            a.panels.move(s, gap);
+            a.held_section = null;
+            a.savePanels();
+            return;
+        }
+        const y = std.math.clamp(gaps[gap] - 1, body.y0 + 1, body.y1 - 3);
+        u.box(rect(body.x0 + 8, y - 1, body.width() - 16, 3), theme.accent, 1.5);
+        const tag = rect(body.x0 + 14, u.mouse.y - 14, body.width() - 28, 28);
+        u.box(tag, theme.control_hot, 5);
+        u.label(.{ .x0 = tag.x0 + 16, .y0 = tag.y0, .x1 = tag.x1, .y1 = tag.y1 }, s.title(), .strong, theme.text, .left);
+    }
+
+    fn savePanels(a: *App) void {
+        var buf: [256]u8 = undefined;
+        c.fc_set_setting("panels", a.panels.format(&buf).ptr);
     }
 
     fn sourceSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.source;
-        _ = a.heading(col, "RAW to monochrome");
         if (u.segmented(col.row(26), &.{ "Every photosite", "Channel mix" }, @backingInt(s.mode))) |i| {
             s.mode = @fromBackingInt(@intCast(i));
             if (s.mode == .neutral and a.tool == .pick_wb) a.tool = .view;
@@ -1004,13 +1121,11 @@ pub const App = struct {
                 _ = u.slider(col.row(24), name, &s.mix[i], .{ .min = 0, .max = 1, .default = defaults.mix[i], .scale = 100, .decimals = 0, .unit = "%" });
             }
         }
-        a.divider(col);
     }
 
     fn lensSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.lens;
-        _ = a.heading(col, "Lens");
         const toggle = u.checkbox(col.row(22), "Use a lens profile", s.enabled);
         col.y += 6;
         const chooser = col.row(24);
@@ -1057,23 +1172,19 @@ pub const App = struct {
             }
             if (k.has_ca and u.checkbox(col.row(22), "Align red and blue photosites", s.ca)) s.ca = !s.ca;
         }
-        a.divider(col);
     }
 
     fn vignetteSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const v = &d.edit.vignette;
         const defaults: correction.Vignette = .{};
-        _ = a.heading(col, "Vignette");
         _ = u.slider(col.row(24), "Edges", &v.amount, .{ .min = -2, .max = 2, .default = 0, .signed = true });
         _ = u.slider(col.row(24), "Midpoint", &v.midpoint, .{ .min = 0, .max = 0.9, .default = defaults.midpoint, .scale = 100, .decimals = 0, .unit = "%" });
-        a.divider(col);
     }
 
-    fn negativeSection(a: *App, col: *Column, d: *Document) void {
+    fn filmSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const t = &d.edit.tone;
-        _ = a.heading(col, "Film");
         if (u.segmented(col.row(26), &.{ "Negative", "Positive" }, if (t.invert) 0 else 1)) |i| a.setInvert(i == 0);
         col.y += 8;
         const b = Column.cells(col.row(24), 3);
@@ -1086,13 +1197,11 @@ pub const App = struct {
         var density = -t.base;
         if (u.slider(col.row(24), if (t.invert) "Film base" else "White point", &density, .{ .min = 0, .max = 3, .default = -start.base, .unit = " D" })) t.base = -density;
         if (t.invert) _ = u.slider(col.row(24), "Range", &t.range, .{ .min = 0.1, .max = 3.5, .default = start.range, .unit = " D" });
-        a.divider(col);
     }
 
     fn frameSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const g = &d.edit.geometry;
-        _ = a.heading(col, "Frame");
         if (u.checkbox(col.row(22), "Emulsion side faces the camera", g.mirror)) g.flipHorizontal();
         col.y += 6;
         const b = Column.cells(col.row(24), 4);
@@ -1120,14 +1229,11 @@ pub const App = struct {
         if (u.in.pressed and u.hovering(row)) a.drag_rect = g.crop;
         var angle = g.angle;
         if (u.slider(row, "Straighten", &angle, .{ .min = -45, .max = 45, .default = 0, .signed = true, .unit = "°" })) g.straighten(angle, a.drag_rect);
-        a.divider(col);
     }
 
     fn gradeSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const t = &d.edit.tone;
-        const h = a.heading(col, "Grade");
-        if (u.button(rect(h.x1 - 54, h.y0 + 2, 54, 22), "Reset", .{})) t.resetGrade();
         const pct: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true };
         _ = u.slider(col.row(24), "Exposure", &t.exposure, .{ .min = -3, .max = 3, .default = 0, .signed = true });
         _ = u.slider(col.row(24), "Contrast", &t.contrast, pct);

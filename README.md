@@ -43,6 +43,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `src/export/` | Full-resolution rendering, ICC profile, JPEG XL |
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
+| `src/panels.zig` | Order and state of the side panel sections |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
 
@@ -58,6 +59,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
 
+In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section that changes the picture. *View › Reset Panel Layout* restores the original arrangement.
+
 On sliders, drag anywhere on the row, hold Shift for fine control, and double-click to reset.
 
 ## Checking the interface without a window
@@ -66,4 +69,4 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
+Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.

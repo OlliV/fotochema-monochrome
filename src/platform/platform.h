@@ -62,6 +62,9 @@ void fc_choose_lens_folder(void);
 // The folder remembered from the last fc_set_lens_folder, or "".
 void fc_get_lens_folder(char *out, size_t size);
 void fc_set_lens_folder(const char *path);
+// Small strings remembered between launches. "" if never set.
+void fc_get_setting(const char *key, char *out, size_t size);
+void fc_set_setting(const char *key, const char *value);
 // Pops up a menu at a point of the window; a choice leads to fc_app_menu.
 // Items with a group go into that submenu, and into `subgroup` within it.
 // An item without a title is a separator. Everything is copied.
@@ -114,6 +117,7 @@ enum {
     FC_CMD_CROP, FC_CMD_INVERT, FC_CMD_FLIP_H, FC_CMD_FLIP_V, FC_CMD_ROTATE_CW, FC_CMD_ROTATE_CCW,
     FC_CMD_AUTO, FC_CMD_RESET_GRADE, FC_CMD_EXPORT,
     FC_CMD_LENS_AUTO, FC_CMD_LENS_PROFILE, FC_CMD_LENS_FOLDER, FC_CMD_LENS_NO_FOLDER, FC_CMD_LENS_RELOAD,
+    FC_CMD_RESET_PANELS,
 };
 
 void fc_app_event(const FcEvent *event);

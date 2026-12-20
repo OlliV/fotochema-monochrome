@@ -47,6 +47,9 @@ pub fn main(init: std.process.Init) !void {
     app = .init(init.gpa, init.io);
     defer app.deinit();
     if (args.len > 2 and std.mem.eql(u8, args[1], "--script")) return script(init.io, args[2..]);
+    var layout: [256]u8 = @splat(0);
+    c.fc_get_setting("panels", &layout, layout.len);
+    app.panels = .parse(std.mem.sliceTo(&layout, 0));
     var folder: [4096]u8 = @splat(0);
     c.fc_get_lens_folder(&folder, folder.len);
     app.setLensFolder(std.mem.sliceTo(&folder, 0));
@@ -65,7 +68,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens")) {
+        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -85,6 +88,9 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             std.debug.print("{d} lens profiles, match: {s}\n", .{ app.library.?.items.len, if (app.lens_match) |m| m.title() else "none" });
         } else if (std.mem.eql(u8, verb, "lens")) { // lens:profile.lcp, or lens:auto
             if (std.mem.eql(u8, arg, "auto")) app.menu(c.FC_CMD_LENS_AUTO, "") else app.menu(c.FC_CMD_LENS_PROFILE, arg);
+        } else if (std.mem.eql(u8, verb, "panels")) { // panels:source,-film,… or nothing to print it
+            var buf: [256]u8 = undefined;
+            if (arg.len > 0) app.panels = .parse(arg) else std.debug.print("{s}\n", .{app.panels.format(&buf)});
         } else if (std.mem.eql(u8, verb, "save")) {
             app.save();
         } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless]
@@ -118,13 +124,13 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             const clicks: c_int = if (verb[0] == 'd') 2 else 1;
             send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = clicks });
             send(.{ .type = c.FC_EVENT_UP, .x = n[0], .y = n[1] });
-        } else if (std.mem.eql(u8, verb, "drag")) {
+        } else if (std.mem.eql(u8, verb, "drag") or std.mem.eql(u8, verb, "hold")) { // hold keeps the button down
             send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = 1 });
             for (1..9) |i| {
                 const t = @as(f32, @floatFromInt(i)) / 8;
                 send(.{ .type = c.FC_EVENT_MOVE, .x = std.math.lerp(n[0], n[2], t), .y = std.math.lerp(n[1], n[3], t) });
             }
-            send(.{ .type = c.FC_EVENT_UP, .x = n[2], .y = n[3] });
+            if (verb[0] == 'd') send(.{ .type = c.FC_EVENT_UP, .x = n[2], .y = n[3] });
         } else return error.BadStep;
     }
 }
@@ -140,6 +146,7 @@ test {
     _ = @import("analysis.zig");
     _ = @import("ui.zig");
     _ = @import("sidecar.zig");
+    _ = @import("panels.zig");
     _ = @import("lens/lcp.zig");
     _ = @import("lens/library.zig");
     _ = @import("lens/correction.zig");
