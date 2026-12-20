@@ -113,6 +113,22 @@ bool fc_headless_fields(const char *png_path);
 // Which metadata to write into exported files.
 enum { FC_INCLUDE_INFO = 1, FC_INCLUDE_LOCATION = 2, FC_INCLUDE_COPYRIGHT = 4 };
 
+// The choices of the export dialogs. The numbers are those of the lists there.
+enum { FC_RESIZE_OFF, FC_RESIZE_LONG, FC_RESIZE_SHORT, FC_RESIZE_MEGAPIXELS, FC_RESIZE_PERCENT };
+enum { FC_SHARPEN_OFF, FC_SHARPEN_SCREEN, FC_SHARPEN_MATTE, FC_SHARPEN_GLOSSY };
+typedef struct {
+    int format;
+    float quality;
+    bool lossless;
+    int include;     // FC_INCLUDE_ bits
+    int resize;
+    float size;      // pixels, megapixels or percent
+    bool enlarge;
+    int sharpen, strength;  // low, standard, high
+} FcExportOptions;
+// Draws the options of the export dialog, without changing what is remembered.
+bool fc_headless_export(const char *png_path);
+
 // Asks where and how to export; leads to fc_app_export. `name` has no extension.
 void fc_show_export_dialog(const char *directory, const char *name);
 // Asks for a folder and format for several pictures; leads to fc_app_export_all.
@@ -228,9 +244,8 @@ void fc_app_wake(void);
 void fc_app_menu(int command, const char *value);
 void fc_app_left_fullscreen(void); // by any means
 void fc_app_folder_changed(void);  // the watched folder
-// `include` has the FC_INCLUDE_ bits.
-void fc_app_export(const char *path, int format, float quality, bool lossless, int include);
-void fc_app_export_all(const char *folder, int format, float quality, bool lossless, int include);
+void fc_app_export(const char *path, const FcExportOptions *options);
+void fc_app_export_all(const char *folder, const FcExportOptions *options);
 bool fc_app_field(size_t field, const char *value); // false if it makes no sense
 void fc_app_fields_done(bool ok);
 void fc_app_save(void);

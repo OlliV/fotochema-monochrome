@@ -657,45 +657,69 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
 // The options under the save panel. Remembers the last choice.
 @interface ExportOptions : NSObject
 @property(nonatomic) NSSavePanel *panel;
-@property(nonatomic) NSPopUpButton *format;
-@property(nonatomic) NSButton *lossless;
+@property(nonatomic) NSPopUpButton *format, *resize, *sharpen, *strength;
+@property(nonatomic) NSButton *lossless, *enlarge;
 @property(nonatomic) NSSlider *quality;
-@property(nonatomic) NSTextField *qualityLabel;
+@property(nonatomic) NSTextField *qualityLabel, *size, *unit;
 @property(nonatomic) NSArray<NSButton *> *include; // in the order of the FC_INCLUDE_ bits
+@property(nonatomic) NSInteger unitShown;
 @end
 
 @implementation ExportOptions
+- (NSPopUpButton *)popup:(NSArray<NSString *> *)titles {
+    NSPopUpButton *p = [NSPopUpButton new];
+    [p addItemsWithTitles:titles];
+    p.target = self;
+    p.action = @selector(changed:);
+    return p;
+}
 - (instancetype)initWithPanel:(NSSavePanel *)panel {
     self = [super init];
     _panel = panel;
     NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
-    [saved registerDefaults:@{@"exportFormat" : @(FC_FORMAT_TIFF), @"exportQuality" : @90, @"exportLossless" : @NO, @"exportInclude" : @7}];
-    _format = [NSPopUpButton new];
-    [_format addItemsWithTitles:@[ @"TIFF, 16-bit", @"JPEG XL, 16-bit", @"JPEG" ]]; // in FC_FORMAT order
-    [_format selectItemAtIndex:MIN(MAX([saved integerForKey:@"exportFormat"], 0), 2)];
+    [saved registerDefaults:@{@"exportFormat" : @(FC_FORMAT_TIFF), @"exportQuality" : @90, @"exportLossless" : @NO, @"exportInclude" : @7,
+                              @"exportSize" : @2048, @"exportStrength" : @1}];
+    _format = [self popup:@[ @"TIFF, 16-bit", @"JPEG XL, 16-bit", @"JPEG" ]]; // in FC_FORMAT order
     _lossless = [NSButton checkboxWithTitle:@"Lossless" target:self action:@selector(changed:)];
-    _lossless.state = [saved boolForKey:@"exportLossless"];
-    _quality = [NSSlider sliderWithValue:[saved doubleForKey:@"exportQuality"] minValue:30 maxValue:99 target:self action:@selector(changed:)];
+    _quality = [NSSlider sliderWithValue:90 minValue:30 maxValue:99 target:self action:@selector(changed:)];
     [_quality.widthAnchor constraintEqualToConstant:170].active = YES;
     _qualityLabel = [NSTextField labelWithString:@"99"];
     [_qualityLabel.widthAnchor constraintEqualToConstant:24].active = YES;
-    _format.target = self;
-    _format.action = @selector(changed:);
+    _resize = [self popup:@[ @"Full size", @"Long edge", @"Short edge", @"Megapixels", @"Percent" ]]; // in FC_RESIZE order
+    _size = [NSTextField textFieldWithString:@""];
+    [_size.widthAnchor constraintEqualToConstant:60].active = YES;
+    _size.target = self;
+    _size.action = @selector(changed:);
+    NSNumberFormatter *number = [NSNumberFormatter new];
+    number.numberStyle = NSNumberFormatterDecimalStyle;
+    number.usesGroupingSeparator = NO;
+    number.maximumFractionDigits = 1;
+    number.minimum = @0.1;
+    number.maximum = @65500;
+    _size.formatter = number;
+    _unit = [NSTextField labelWithString:@"px"];
+    _enlarge = [NSButton checkboxWithTitle:@"Enlarge if smaller" target:self action:@selector(changed:)];
+    _sharpen = [self popup:@[ @"None", @"Screen", @"Matte paper", @"Glossy paper" ]]; // in FC_SHARPEN order
+    _strength = [self popup:@[ @"Low", @"Standard", @"High" ]];
 
     NSMutableArray *include = [NSMutableArray new];
-    for (NSString *title in @[ @"Camera and caption", @"Location", @"Copyright" ]) {
-        NSButton *box = [NSButton checkboxWithTitle:title target:nil action:nil];
-        box.state = [saved integerForKey:@"exportInclude"] >> include.count & 1;
-        [include addObject:box];
-    }
+    for (NSString *title in @[ @"Camera and caption", @"Location", @"Copyright" ]) [include addObject:[NSButton checkboxWithTitle:title target:self action:@selector(changed:)]];
     _include = include;
 
+    NSTextField *(^name)(NSString *) = ^(NSString *s) { return [NSTextField labelWithString:s]; };
+    NSStackView *(^row)(NSArray *) = ^(NSArray *views) {
+        NSStackView *s = [NSStackView stackViewWithViews:views];
+        s.alignment = NSLayoutAttributeFirstBaseline;
+        s.detachesHiddenViews = YES;
+        return s;
+    };
     NSGridView *grid = [NSGridView gridViewWithViews:@[
-        @[ [NSTextField labelWithString:@"Format:"], _format, _lossless ],
-        @[ [NSTextField labelWithString:@"Quality:"], _quality, _qualityLabel ],
-        @[ [NSTextField labelWithString:@"Metadata:"], [NSStackView stackViewWithViews:include] ],
+        @[ name(@"Format:"), row(@[ _format, _lossless ]) ],
+        @[ name(@"Quality:"), row(@[ _quality, _qualityLabel ]) ],
+        @[ name(@"Size:"), row(@[ _resize, _size, _unit, _enlarge ]) ],
+        @[ name(@"Sharpen for:"), row(@[ _sharpen, _strength ]) ],
+        @[ name(@"Metadata:"), row(include) ],
     ]];
-    [[grid rowAtIndex:2] mergeCellsInRange:NSMakeRange(1, 2)];
     [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
     grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
     grid.translatesAutoresizingMaskIntoConstraints = NO;
@@ -706,35 +730,116 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
         [grid.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-14],
         [grid.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
         [grid.leadingAnchor constraintGreaterThanOrEqualToAnchor:box.leadingAnchor constant:20],
+        [grid.widthAnchor constraintEqualToConstant:470],
     ]];
-    box.frame = NSMakeRect(0, 0, 460, box.fittingSize.height);
+    box.frame = NSMakeRect(0, 0, 520, box.fittingSize.height);
     panel.accessoryView = box;
-    [self changed:nil];
+
+    const float size = [saved floatForKey:@"exportSize"];
+    [self show:(FcExportOptions){
+        .format = (int)[saved integerForKey:@"exportFormat"],
+        .quality = [saved floatForKey:@"exportQuality"],
+        .lossless = [saved boolForKey:@"exportLossless"],
+        .include = (int)[saved integerForKey:@"exportInclude"],
+        .resize = (int)[saved integerForKey:@"exportResize"],
+        .size = size > 0 ? size : 2048,
+        .enlarge = [saved boolForKey:@"exportEnlarge"],
+        .sharpen = (int)[saved integerForKey:@"exportSharpen"],
+        .strength = (int)[saved integerForKey:@"exportStrength"],
+    }];
     return self;
 }
+static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX(i, 0), p.numberOfItems - 1)]; }
+- (void)show:(FcExportOptions)o {
+    choose(_format, o.format);
+    _lossless.state = o.lossless;
+    _quality.doubleValue = o.quality;
+    choose(_resize, o.resize);
+    _unitShown = _resize.indexOfSelectedItem;
+    _size.floatValue = o.size;
+    _enlarge.state = o.enlarge;
+    choose(_sharpen, o.sharpen);
+    choose(_strength, o.strength);
+    for (NSUInteger i = 0; i < _include.count; i++) _include[i].state = o.include >> i & 1;
+    [self update:nil];
+}
+- (FcExportOptions)options {
+    [_size validateEditing];
+    int bits = 0;
+    for (NSUInteger i = 0; i < _include.count; i++) bits |= (_include[i].state == NSControlStateValueOn) << i;
+    return (FcExportOptions){
+        .format = (int)_format.indexOfSelectedItem,
+        .quality = _quality.floatValue,
+        .lossless = _lossless.state == NSControlStateValueOn,
+        .include = bits,
+        .resize = (int)_resize.indexOfSelectedItem,
+        .size = _size.floatValue > 0 ? _size.floatValue : 2048,
+        .enlarge = _enlarge.state == NSControlStateValueOn,
+        .sharpen = (int)_sharpen.indexOfSelectedItem,
+        .strength = (int)_strength.indexOfSelectedItem,
+    };
+}
 - (void)changed:(id)sender {
-    const NSInteger f = _format.indexOfSelectedItem;
+    if (sender == _resize) {
+        // Pixels mean nothing as megapixels, so begin with something sensible.
+        const NSInteger now = _resize.indexOfSelectedItem;
+        const bool pixels = now == FC_RESIZE_LONG || now == FC_RESIZE_SHORT, were = _unitShown == FC_RESIZE_LONG || _unitShown == FC_RESIZE_SHORT;
+        if (now != FC_RESIZE_OFF && now != _unitShown && !(pixels && were)) _size.floatValue = pixels ? 2048 : now == FC_RESIZE_PERCENT ? 50 : 12;
+        if (now != FC_RESIZE_OFF) _unitShown = now;
+    }
+    [self update:sender];
+}
+- (void)update:(id)sender {
+    const NSInteger f = _format.indexOfSelectedItem, r = _resize.indexOfSelectedItem;
     _lossless.hidden = f != FC_FORMAT_JXL;
     _quality.enabled = f == FC_FORMAT_JPEG || (f == FC_FORMAT_JXL && !_lossless.state);
     _qualityLabel.stringValue = _quality.enabled ? [NSString stringWithFormat:@"%.0f", _quality.doubleValue] : @"–";
-    if (sender == _quality) return;
+    _size.hidden = _unit.hidden = r == FC_RESIZE_OFF;
+    _enlarge.hidden = r == FC_RESIZE_OFF || r == FC_RESIZE_PERCENT;
+    if (r == FC_RESIZE_PERCENT) _enlarge.state = NSControlStateValueOff;
+    _unit.stringValue = r == FC_RESIZE_PERCENT ? @"%" : r == FC_RESIZE_MEGAPIXELS ? @"MP" : @"px";
+    _strength.hidden = _sharpen.indexOfSelectedItem == FC_SHARPEN_OFF;
+    if (sender == _quality || !_panel) return;
     UTType *jxl = [UTType typeWithFilenameExtension:@"jxl"];
     if ([_panel isKindOfClass:NSOpenPanel.class]) return; // it asks for a folder
     _panel.allowedContentTypes = @[ f == FC_FORMAT_TIFF ? UTTypeTIFF : f == FC_FORMAT_JXL ? jxl : UTTypeJPEG ];
 }
 - (void)remember {
+    const FcExportOptions o = self.options;
     NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
-    [saved setInteger:_format.indexOfSelectedItem forKey:@"exportFormat"];
-    [saved setDouble:_quality.doubleValue forKey:@"exportQuality"];
-    [saved setBool:_lossless.state forKey:@"exportLossless"];
-    [saved setInteger:self.included forKey:@"exportInclude"];
-}
-- (int)included {
-    int bits = 0;
-    for (NSUInteger i = 0; i < _include.count; i++) bits |= (_include[i].state == NSControlStateValueOn) << i;
-    return bits;
+    [saved setInteger:o.format forKey:@"exportFormat"];
+    [saved setDouble:o.quality forKey:@"exportQuality"];
+    [saved setBool:o.lossless forKey:@"exportLossless"];
+    [saved setInteger:o.include forKey:@"exportInclude"];
+    [saved setInteger:o.resize forKey:@"exportResize"];
+    [saved setFloat:o.size forKey:@"exportSize"];
+    [saved setBool:o.enlarge forKey:@"exportEnlarge"];
+    [saved setInteger:o.sharpen forKey:@"exportSharpen"];
+    [saved setInteger:o.strength forKey:@"exportStrength"];
 }
 @end
+
+bool fc_headless_export(const char *path) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+        window.releasedWhenClosed = NO;
+        window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        ExportOptions *options = [[ExportOptions alloc] initWithPanel:nil];
+        NSView *content = options.format.superview;
+        while (content.superview) content = content.superview;
+        window.contentView = content;
+        [content layoutSubtreeIfNeeded];
+        NSBitmapImageRep *image = [content bitmapImageRepForCachingDisplayInRect:content.bounds];
+        [window.appearance performAsCurrentDrawingAppearance:^{
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:image];
+            [NSColor.windowBackgroundColor setFill];
+            NSRectFill(content.bounds);
+            [content cacheDisplayInRect:content.bounds toBitmapImageRep:image];
+        }];
+        return [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@(path) atomically:YES];
+    }
+}
 
 void fc_show_batch_dialog(const char *directory, const char *message) {
     if (!view) return;
@@ -754,8 +859,8 @@ void fc_show_batch_dialog(const char *directory, const char *message) {
             if (r != NSModalResponseOK) return;
             [options remember];
             last = panel.URL;
-            fc_app_export_all(panel.URL.fileSystemRepresentation, (int)options.format.indexOfSelectedItem,
-                              options.quality.doubleValue, options.lossless.state == NSControlStateValueOn, options.included);
+            const FcExportOptions o = options.options;
+            fc_app_export_all(panel.URL.fileSystemRepresentation, &o);
             view.dirty = YES;
         }];
     });
@@ -800,8 +905,8 @@ void fc_show_export_dialog(const char *directory, const char *name) {
             if (r != NSModalResponseOK) return; // `options` stays alive through this block
             [options remember];
             last = panel.URL.URLByDeletingLastPathComponent;
-            fc_app_export(panel.URL.fileSystemRepresentation, (int)options.format.indexOfSelectedItem,
-                          options.quality.doubleValue, options.lossless.state == NSControlStateValueOn, options.included);
+            const FcExportOptions o = options.options;
+            fc_app_export(panel.URL.fileSystemRepresentation, &o);
             view.dirty = YES;
         }];
     });

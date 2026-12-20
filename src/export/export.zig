@@ -13,6 +13,8 @@ const files = @import("../files.zig");
 const Edit = @import("../document.zig").Edit;
 const Metadata = @import("../metadata.zig").Metadata;
 const tags = @import("tags.zig");
+const finish = @import("finish.zig");
+pub const Image = finish.Image;
 
 pub const Format = enum(c_int) {
     tiff = c.FC_FORMAT_TIFF,
@@ -41,13 +43,49 @@ pub const Options = struct {
     quality: f32 = 90, // 1..100, ignored for TIFF
     lossless: bool = false, // JPEG XL only
     include: Metadata.Include = .{},
-};
+    resize: finish.Resize = .off,
+    /// Pixels, megapixels or percent.
+    size: f32 = 2048,
+    enlarge: bool = false,
+    sharpen: finish.Medium = .off,
+    strength: finish.Strength = .standard,
 
-pub const Image = struct {
-    w: u32,
-    h: u32,
-    /// 16-bit grey, sRGB tone curve.
-    data: []u16,
+    pub fn fromC(o: c.FcExportOptions) Options {
+        return .{
+            .format = choice(Format, o.format),
+            .quality = std.math.clamp(o.quality, 1, 100),
+            .lossless = o.lossless,
+            .include = .{
+                .info = o.include & c.FC_INCLUDE_INFO != 0,
+                .location = o.include & c.FC_INCLUDE_LOCATION != 0,
+                .copyright = o.include & c.FC_INCLUDE_COPYRIGHT != 0,
+            },
+            .resize = choice(finish.Resize, o.resize),
+            .size = o.size,
+            .enlarge = o.enlarge,
+            .sharpen = choice(finish.Medium, o.sharpen),
+            .strength = choice(finish.Strength, o.strength),
+        };
+    }
+    fn choice(comptime T: type, v: c_int) T {
+        const all = comptime std.enums.values(T);
+        for (all) |x| if (@backingInt(x) == v) return x;
+        return all[0];
+    }
+
+    pub fn toC(o: Options) c.FcExportOptions {
+        return .{
+            .format = @backingInt(o.format),
+            .quality = o.quality,
+            .lossless = o.lossless,
+            .include = (if (o.include.info) @as(c_int, c.FC_INCLUDE_INFO) else 0) | (if (o.include.location) @as(c_int, c.FC_INCLUDE_LOCATION) else 0) | (if (o.include.copyright) @as(c_int, c.FC_INCLUDE_COPYRIGHT) else 0),
+            .resize = @backingInt(o.resize),
+            .size = o.size,
+            .enlarge = o.enlarge,
+            .sharpen = @backingInt(o.sharpen),
+            .strength = @backingInt(o.strength),
+        };
+    }
 };
 
 /// Render the cropped picture. `source` is only read, so this is safe on a
@@ -166,8 +204,10 @@ const Reframe = struct {
 
 /// Render, encode and write. Returns the size of the file.
 pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
-    const image = try render(gpa, source, edit);
+    var image = try render(gpa, source, edit);
     defer gpa.free(image.data);
+    try finish.scale(gpa, &image, finish.target(image.w, image.h, options.resize, options.size, options.enlarge));
+    try finish.sharpen(gpa, &image, options.sharpen, options.strength);
     var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();

@@ -59,7 +59,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 The metadata is written as EXIF and XMP. EXIF has no field for the film, so it goes into `AnalogExif:Film`, as the AnalogExif program does it, and into the keywords, where Lightroom and others can search for it. Partial dates are only in XMP.
 
-**Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same steps as the viewer. Files are greyscale with the sRGB tone curve. Without straightening, perspective or distortion correction, pixels are copied without interpolation.
+**Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG, through the same steps as the viewer. *Size* sets the long or short edge, megapixels or percent, and never enlarges unless told to. *Sharpen for* a screen, matte or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. Files are greyscale with the sRGB tone curve. At full size, without straightening, perspective or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
 |---|---|
@@ -76,7 +76,7 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
 | `src/sidecar.zig` | Saved edits |
 | `src/browser/` | File browser, culling grid, folder listing, thumbnails |
-| `src/export/` | Full-resolution rendering, ICC profile, JPEG XL, EXIF and XMP |
+| `src/export/` | Full-resolution rendering, resizing, output sharpening, ICC profile, JPEG XL, EXIF and XMP |
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
 | `src/settings.zig` | The tools and their parts: which settings belong together |
@@ -135,7 +135,7 @@ Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `frame:0` (find the exposed frame and print it), `axis:1` (keep it in sight), `info:lens=Planar` (fill in metadata), `infoshot:out.png` (its window), `infodone:ok` or `infodone:cancel`, `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
+Steps: `frame:0` (find the exposed frame and print it), `axis:1` (keep it in sight), `info:lens=Planar` (fill in metadata), `infoshot:out.png` (its window), `infodone:ok` or `infodone:cancel`, `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `exportshot:out.png` (the export options), `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`; after it metadata bits, resize, size, sharpening and strength as numbers). Edits are only saved when `save:` is given.
 
 ## Licence
 
