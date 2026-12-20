@@ -293,12 +293,14 @@ pub const Ui = struct {
         unit: []const u8 = "",
         /// Shown instead of the number.
         text: ?[]const u8 = null,
+        /// For telling apart sliders with the same name.
+        salt: u64 = 0,
     };
 
     /// Relative drag anywhere on the row, so grabbing never makes the value
     /// jump. Shift is fine control, double-click resets.
     pub fn slider(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider) bool {
-        const who = id(name);
+        const who = id(name) +% s.salt;
         const before = v.*;
         const track: Rect = .{ .x0 = r.x0 + 84, .x1 = r.x1 - 54, .y0 = (r.y0 + r.y1) / 2 - 1.5, .y1 = (r.y0 + r.y1) / 2 + 1.5 };
         if (u.grab(r, who) and u.in.clicks == 2) {

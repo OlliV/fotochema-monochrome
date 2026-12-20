@@ -17,7 +17,7 @@ static const MTLPixelFormat kFormat = MTLPixelFormatRGBA16Float;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
-static id<MTLTexture> imageTexture, glyphTexture, waveTexture, thumbTexture;
+static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture;
 static id<MTLBuffer> curveBuffer;
 
 // State of the frame being drawn; set only while fc_app_render runs.
@@ -64,6 +64,7 @@ static bool gpuInit(const char *shaders) {
     uiPipeline = newPipeline(lib, @"ui", true);
     const uint8_t zero = 0;
     fc_upload_waveform(&zero, 1, 1);
+    fc_upload_mask(0, (const uint16_t[]){0}, 1, 1);
     thumbTexture = newTexture(MTLPixelFormatR8Unorm, FC_THUMB_SIZE * FC_THUMB_ACROSS, FC_THUMB_SIZE * FC_THUMB_ACROSS, false, MTLTextureUsageShaderRead);
     return imagePipeline && uiPipeline;
 }
@@ -90,6 +91,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setFragmentBuffer:curveBuffer offset:0 atIndex:2];
         [encoder setFragmentTexture:imageTexture atIndex:0];
+        [encoder setFragmentTexture:maskTexture atIndex:1];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     }
     if (!f->count || !glyphTexture) return;
@@ -121,6 +123,17 @@ bool fc_upload_image(const void *pixels, uint32_t w, uint32_t h) {
 
 void fc_upload_curve(const float *values, size_t count) {
     curveBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t w, uint32_t h) {
+    if (maskTexture.width != w || maskTexture.height != h) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm width:w height:h mipmapped:NO];
+        d.textureType = MTLTextureType2DArray;
+        d.arrayLength = FC_MASKS;
+        d.usage = MTLTextureUsageShaderRead;
+        maskTexture = [device newTextureWithDescriptor:d];
+    }
+    [maskTexture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 slice:index withBytes:values bytesPerRow:w * 2 bytesPerImage:0];
 }
 
 void fc_upload_waveform(const uint8_t *values, uint32_t w, uint32_t h) {
@@ -301,7 +314,10 @@ static uint32_t modifiers(NSEvent *e) {
 - (void)mouseMoved:(NSEvent *)e { [self send:FC_EVENT_MOVE event:e fill:nil]; }
 - (void)mouseDragged:(NSEvent *)e { [self send:FC_EVENT_MOVE event:e fill:nil]; }
 - (void)mouseExited:(NSEvent *)e { [self send:FC_EVENT_LEAVE event:e fill:nil]; }
-- (void)mouseDown:(NSEvent *)e { [self send:FC_EVENT_DOWN event:e fill:^(FcEvent *o) { o->clicks = (int)e.clickCount; }]; }
+- (void)mouseDown:(NSEvent *)e {
+    fc_end_text(); // a click elsewhere keeps what was typed
+    [self send:FC_EVENT_DOWN event:e fill:^(FcEvent *o) { o->clicks = (int)e.clickCount; }];
+}
 - (void)mouseUp:(NSEvent *)e { [self send:FC_EVENT_UP event:e fill:nil]; }
 - (void)magnifyWithEvent:(NSEvent *)e { [self send:FC_EVENT_MAGNIFY event:e fill:^(FcEvent *o) { o->magnify = e.magnification; }]; }
 - (void)scrollWheel:(NSEvent *)e {
@@ -332,6 +348,80 @@ static uint32_t modifiers(NSEvent *e) {
     return YES;
 }
 @end
+
+// ---- text field
+
+@interface TextField : NSTextField <NSTextFieldDelegate>
+@property BOOL cancelled;
+@end
+
+static TextField *textField;
+
+@implementation TextField
+// The Edit menu is about the picture, so these are handled here.
+- (BOOL)performKeyEquivalent:(NSEvent *)e {
+    NSText *editor = self.currentEditor;
+    NSEventModifierFlags mods = e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
+    if (!editor || !(mods & NSEventModifierFlagCommand)) return [super performKeyEquivalent:e];
+    NSString *key = e.charactersIgnoringModifiers.lowercaseString;
+    if (mods == NSEventModifierFlagCommand) {
+        if ([key isEqual:@"x"]) return [editor cut:nil], YES;
+        if ([key isEqual:@"c"]) return [editor copy:nil], YES;
+        if ([key isEqual:@"v"]) return [editor paste:nil], YES;
+        if ([key isEqual:@"a"]) return [editor selectAll:nil], YES;
+        if ([key isEqual:@"z"]) return [editor.undoManager undo], YES;
+    }
+    if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"z"]) return [editor.undoManager redo], YES;
+    return [super performKeyEquivalent:e];
+}
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)text doCommandBySelector:(SEL)command {
+    if (command != @selector(cancelOperation:)) return NO;
+    self.cancelled = YES;
+    [self.window makeFirstResponder:self.superview];
+    return YES;
+}
+- (void)controlTextDidEndEditing:(NSNotification *)n {
+    if (textField != self) return;
+    textField = nil;
+    fc_app_text(self.cancelled ? NULL : self.stringValue.UTF8String);
+    view.dirty = YES;
+    // Not while the window is still busy changing what has the keyboard.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *window = self.window;
+        NSResponder *now = window.firstResponder;
+        BOOL mine = now == window || now == self || now == self.currentEditor;
+        [self removeFromSuperview];
+        if (mine && !textField) [window makeFirstResponder:view];
+    });
+}
+@end
+
+void fc_edit_text(const char *text, float x, float y, float w, float h) {
+    if (!view) return;
+    NSRect frame = NSMakeRect(x, y, w, h);
+    if (textField) {
+        if (!NSEqualRects(textField.frame, frame)) textField.frame = frame;
+        return;
+    }
+    TextField *field = [[TextField alloc] initWithFrame:frame];
+    field.delegate = field;
+    field.stringValue = @(text) ?: @"";
+    field.font = [NSFont systemFontOfSize:12];
+    field.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    field.textColor = NSColor.whiteColor;
+    field.backgroundColor = [NSColor colorWithSRGBRed:0.07 green:0.07 blue:0.07 alpha:1];
+    field.bezeled = NO;
+    field.focusRingType = NSFocusRingTypeNone;
+    field.usesSingleLineMode = YES;
+    field.cell.scrollable = YES;
+    textField = field;
+    [view addSubview:field];
+    [view.window makeFirstResponder:field]; // which selects everything
+}
+
+void fc_end_text(void) {
+    if (textField) [view.window makeFirstResponder:view];
+}
 
 // ---- services ---------------------------------------------------------------
 
@@ -792,7 +882,10 @@ void fc_set_fullscreen(bool on) {
 - (void)windowDidExitFullScreen:(NSNotification *)n { changingFull = false; applyFullscreen(); }
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)w { changingFull = wantsFull = false; fc_app_left_fullscreen(); view.dirty = YES; }
 - (void)windowDidFailToExitFullScreen:(NSWindow *)w { changingFull = false; wantsFull = true; }
-- (void)applicationWillTerminate:(NSNotification *)n { fc_app_quit(); }
+- (void)applicationWillTerminate:(NSNotification *)n {
+    fc_end_text(); // keeps what was typed
+    fc_app_quit();
+}
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app { return YES; }
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
     if (!urls.firstObject.isFileURL) return;
@@ -857,6 +950,11 @@ static void buildMenus(void) {
     addCommand(image, @"Invert Negative", FC_CMD_INVERT, @"i", cmd);
     addCommand(image, @"Auto Levels", FC_CMD_AUTO, @"u", cmd);
     addCommand(image, @"Reset Grade", FC_CMD_RESET_GRADE, @"r", cmd | shift);
+    [image addItem:NSMenuItem.separatorItem];
+    addCommand(image, @"New Gradient Mask  (key M)", FC_CMD_MASK_LINEAR, @"", 0);
+    addCommand(image, @"New Radial Mask  (Shift M)", FC_CMD_MASK_RADIAL, @"", 0);
+    addCommand(image, @"New Brush Mask  (key K)", FC_CMD_MASK_BRUSH, @"", 0);
+    addCommand(image, @"Show or Hide Mask in Red  (key O)", FC_CMD_MASK_OVERLAY, @"", 0);
     [image addItem:NSMenuItem.separatorItem];
     addCommand(image, @"Crop", FC_CMD_CROP, @"k", cmd);
     addCommand(image, @"Flip Horizontal", FC_CMD_FLIP_H, @"h", cmd | shift);

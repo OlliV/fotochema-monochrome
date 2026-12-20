@@ -6,7 +6,7 @@
 const std = @import("std");
 const c = @import("c");
 const mono = @import("../mono.zig");
-const tone = @import("../tone.zig");
+const masks = @import("../masks.zig");
 const geo = @import("../geometry.zig");
 const analysis = @import("../analysis.zig");
 const sidecar = @import("../sidecar.zig");
@@ -37,7 +37,8 @@ pub const Stamp = extern struct {
 };
 
 /// `scale` converts the edit's source pixels to the proxy's.
-fn draw(out: *Thumb, proxy: *const mono.Proxy, lut: *const tone.Lut, view: geo.View, scale: geo.Vec) void {
+fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const masks.Curves, raster: ?*const masks.Raster, scale: geo.Vec) void {
+    const view = edit.view();
     const crop = view.geometry.crop;
     const limit: f32 = side;
     const k = limit / @max(crop.width(), crop.height());
@@ -48,6 +49,7 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, lut: *const tone.Lut, view: geo.V
     for (0..out.h) |y| for (0..out.w) |x| {
         var sum: f32 = 0;
         var hits: f32 = 0;
+        var place: geo.Vec = .{ .x = 0, .y = 0 };
         for (0..n) |j| for (0..n) |i| {
             const p = m.apply(.{
                 .x = std.math.lerp(crop.x0, crop.x1, at(x * n + i, out.w * n)),
@@ -55,10 +57,11 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, lut: *const tone.Lut, view: geo.V
             });
             if (proxy.sample(p.x * scale.x, p.y * scale.y)) |v| {
                 sum += v;
+                place = p;
                 hits += 1;
             }
         };
-        const v = if (hits > 0) lut.eval(sum / hits) else 0;
+        const v = if (hits > 0) curves.eval(raster, sum / hits, place) else 0;
         out.pixels[y * out.w + x] = @intFromFloat(std.math.clamp(v, 0, 1) * 255 + 0.5);
     };
 }
@@ -66,10 +69,20 @@ fn at(i: usize, n: usize) f32 {
     return (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(n));
 }
 
-pub fn fromEdit(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit) void {
-    var lut: tone.Lut = .{};
-    lut.bake(edit.tone);
-    draw(out, proxy, &lut, edit.view(), .{ .x = 1, .y = 1 });
+/// `raster` may be given if the masks have been drawn already.
+pub fn fromEdit(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster) !void {
+    try develop(gpa, out, proxy, edit, raster, .{ .x = 1, .y = 1 });
+}
+
+fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster, scale: geo.Vec) !void {
+    const curves = try gpa.create(masks.Curves);
+    defer gpa.destroy(curves);
+    curves.bake(edit.tone, &edit.masks);
+    if (raster != null or edit.masks.len == 0) return draw(out, proxy, edit, curves, raster, scale);
+    var own: masks.Raster = .init(gpa, @intFromFloat(edit.geometry.src_w), @intFromFloat(edit.geometry.src_h), mono.Proxy.factor);
+    defer own.deinit();
+    try own.drawAll(&edit.masks);
+    draw(out, proxy, edit, curves, &own, scale);
 }
 
 pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, out: *Thumb) !void {
@@ -87,7 +100,9 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, out: 
     var edit: Edit = .{ .geometry = .init(full.x, full.y, @intCast(turns & 3)) };
     edit.geometry.mirror = true;
     const film = try analysis.measureFilm(gpa, &proxy, edit.view());
-    if (sidecar.peek(gpa, io, path)) |saved| if (saved.edit) |e| {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    if (sidecar.peek(arena.allocator(), io, path)) |saved| if (saved.edit) |e| {
         edit = e;
     };
     // The camera's preview has its own tone curve, so film values measured in
@@ -96,9 +111,7 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, out: 
         edit.tone.base = f.base;
         edit.tone.range = f.range;
     }
-    var lut: tone.Lut = .{};
-    lut.bake(edit.tone);
-    draw(out, &proxy, &lut, edit.view(), .{ .x = full.x / edit.geometry.src_w, .y = full.y / edit.geometry.src_h });
+    try develop(gpa, out, &proxy, &edit, null, .{ .x = full.x / edit.geometry.src_w, .y = full.y / edit.geometry.src_h });
 }
 
 // ---- cache: one file per RAW, named after a hash of its path
@@ -163,7 +176,7 @@ test "thumbnail shows the crop, mirrored and inverted" {
     edit.geometry.mirror = true;
     edit.geometry.crop = .{ .x0 = -400, .x1 = 400, .y0 = -200, .y1 = 200 };
     var t: Thumb = undefined;
-    fromEdit(&t, &proxy, &edit);
+    try fromEdit(std.testing.allocator, &t, &proxy, &edit, null);
     try std.testing.expectEqual(side, t.w);
     try std.testing.expectEqual(side / 2, t.h);
     const row = t.pixels[t.w * (side / 4) ..][0..t.w];

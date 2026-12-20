@@ -97,8 +97,16 @@ pub const Lut = struct {
     }
 
     pub fn eval(l: *const Lut, transmittance: f32) f32 {
+        return l.at(position(transmittance));
+    }
+
+    /// Where a transmittance is in any table.
+    pub fn position(transmittance: f32) f32 {
         const lg = @log2(@max(transmittance, 1e-7));
-        const f = std.math.clamp((lg - min_log2) / (max_log2 - min_log2), 0, 1) * (size - 1);
+        return std.math.clamp((lg - min_log2) / (max_log2 - min_log2), 0, 1) * (size - 1);
+    }
+
+    pub fn at(l: *const Lut, f: f32) f32 {
         const i: usize = @min(size - 2, @as(usize, @intFromFloat(f)));
         return std.math.lerp(l.data[i], l.data[i + 1], f - @as(f32, @floatFromInt(i)));
     }

@@ -119,6 +119,17 @@ pub const Warp = struct {
         const f = 1 + r2 * (m.k[0] + r2 * (m.k[1] + r2 * m.k[2]));
         return .{ .x = m.center.x + x * f, .y = m.center.y + y * f };
     }
+
+    /// The opposite of `apply`, for points in and around the image.
+    pub fn undo(m: Warp, p: Vec) Vec {
+        var q = p;
+        for (0..12) |_| {
+            const there = m.apply(q);
+            q.x += p.x - there.x;
+            q.y += p.y - there.y;
+        }
+        return q;
+    }
 };
 
 /// Everything between the picture on screen and the sensor.
@@ -131,6 +142,9 @@ pub const View = struct {
     }
     pub fn toSource(v: View, p: Vec) Vec {
         return v.warp.apply(v.geometry.toSource(p));
+    }
+    pub fn toFrame(v: View, p: Vec) Vec {
+        return v.geometry.toFrame(v.warp.undo(p));
     }
 };
 
@@ -398,6 +412,8 @@ test "source to frame and back" {
     var g: Geometry = .init(300, 200, 1);
     g.mirror = true;
     g.angle = 12;
+    const v: View = .{ .geometry = g, .warp = .fit(300, 200, .{ 0.5, 0.5 }, .{ -0.05, 0.01, 0 }) };
+    try expectVec(.{ .x = 80, .y = -60 }, v.toFrame(v.toSource(.{ .x = 80, .y = -60 })));
     const p = g.toFrame(g.toSource(.{ .x = 31, .y = -17 }));
     try std.testing.expectApproxEqAbs(31, p.x, 1e-3);
     try std.testing.expectApproxEqAbs(-17, p.y, 1e-3);

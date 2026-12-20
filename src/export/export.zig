@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("c");
 const mono = @import("../mono.zig");
 const tone = @import("../tone.zig");
+const masks = @import("../masks.zig");
 const geo = @import("../geometry.zig");
 const parallel = @import("../parallel.zig");
 const files = @import("../files.zig");
@@ -65,11 +66,14 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
 /// Turn linear transmittance into finished tones. Those are not logarithmic, so
 /// they need 32 bits: 16-bit floats leave only 2048 steps above middle grey.
 fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit) ![]f32 {
-    const lut = try gpa.create(tone.Lut);
-    defer gpa.destroy(lut);
-    lut.bake(edit.tone);
+    const curves = try gpa.create(masks.Curves);
+    defer gpa.destroy(curves);
+    curves.bake(edit.tone, &edit.masks);
+    var raster: masks.Raster = .init(gpa, src_w, pixels.len / src_w, masks.Raster.detail);
+    defer raster.deinit();
+    try raster.drawAll(&edit.masks);
     const toned = try gpa.alloc(f32, pixels.len);
-    parallel.rows(pixels.len / src_w, Develop{ .lut = lut, .pixels = pixels, .toned = toned, .w = src_w }, Develop.run);
+    parallel.rows(pixels.len / src_w, Develop{ .curves = curves, .raster = &raster, .pixels = pixels, .toned = toned, .w = src_w }, Develop.run);
     return toned;
 }
 
@@ -94,13 +98,16 @@ fn reframe(gpa: std.mem.Allocator, toned: []const f32, src_w: usize, src_h: usiz
 }
 
 const Develop = struct {
-    lut: *const tone.Lut,
+    curves: *const masks.Curves,
+    raster: *const masks.Raster,
     pixels: []const f16,
     toned: []f32,
     w: usize,
 
     fn run(d: Develop, y0: usize, y1: usize) void {
-        for (d.toned[y0 * d.w .. y1 * d.w], d.pixels[y0 * d.w .. y1 * d.w]) |*out, t| out.* = d.lut.eval(t);
+        for (y0..y1) |y| for (d.toned[y * d.w ..][0..d.w], d.pixels[y * d.w ..][0..d.w], 0..) |*out, t, x| {
+            out.* = d.curves.eval(d.raster, t, .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = @as(f32, @floatFromInt(y)) + 0.5 });
+        };
     }
 };
 

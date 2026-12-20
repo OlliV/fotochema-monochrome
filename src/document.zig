@@ -7,18 +7,21 @@ const geo = @import("geometry.zig");
 const analysis = @import("analysis.zig");
 const sidecar = @import("sidecar.zig");
 const lens = @import("lens/correction.zig");
+const masks = @import("masks.zig");
 const lens_default = @import("lens/default.zig");
 
 /// What the pixels depend on.
 pub const Rendered = struct { source: mono.Settings, optics: lens.Optics };
 
-/// Everything the user can change. Plain data, so undo is a list of copies.
+/// Everything the user can change. Plain data, so undo is a list of copies. Only
+/// the brush strokes are elsewhere, where they stay as long as the document.
 pub const Edit = struct {
     source: mono.Settings = .{},
     tone: tone.Params = .{},
     geometry: geo.Geometry = .{},
     lens: lens.Settings = .{},
     vignette: lens.Vignette = .{},
+    masks: masks.List = .{},
 
     /// Everything done to the light before tone.
     pub fn optics(e: *const Edit) lens.Optics {
@@ -55,6 +58,8 @@ pub const Document = struct {
     rating: u8 = 0,
     /// A sidecar exists that could not be read.
     foreign_sidecar: bool = false,
+    /// Holds the brush strokes of every edit in the history.
+    arena: std.heap.ArenaAllocator,
     history: std.ArrayList(Edit) = .empty,
     position: usize = 0,
 
@@ -86,8 +91,10 @@ pub const Document = struct {
         };
         const d = try gpa.create(Document);
         errdefer gpa.destroy(d);
+        errdefer d.arena.deinit();
         d.* = .{
             .gpa = gpa,
+            .arena = .init(gpa),
             .path = owned,
             .source = source,
             .pixels = pixels,
@@ -100,7 +107,7 @@ pub const Document = struct {
         d.renderSource();
         try d.autoLevels();
         d.initial = d.edit;
-        switch (try sidecar.load(gpa, io, path, geometry.src_w, geometry.src_h)) {
+        switch (try sidecar.load(d.arena.allocator(), io, path, geometry.src_w, geometry.src_h)) {
             .none => {},
             .saved => |loaded| {
                 d.rating = loaded.rating;
@@ -119,6 +126,7 @@ pub const Document = struct {
     pub fn close(d: *Document) void {
         const gpa = d.gpa;
         d.history.deinit(gpa);
+        d.arena.deinit();
         d.proxy.deinit(gpa);
         gpa.free(d.pixels);
         d.source.deinit();
@@ -162,6 +170,17 @@ pub const Document = struct {
         g.crop = film.frame;
         if (geo.aspects[aspect].ratio) |r| g.setAspect(if (g.crop.width() >= g.crop.height()) r else 1 / r);
         return aspect;
+    }
+
+    /// Add a finished brush stroke to a mask.
+    pub fn addStroke(d: *Document, index: usize, stroke: masks.Stroke) !void {
+        const arena = d.arena.allocator();
+        const m = &d.edit.masks.items[index];
+        const all = try arena.alloc(masks.Stroke, m.strokes.len + 1);
+        @memcpy(all[0..m.strokes.len], m.strokes);
+        all[m.strokes.len] = stroke;
+        all[m.strokes.len].points.xy = try arena.dupe([2]i32, stroke.points.xy);
+        m.strokes = all;
     }
 
     pub fn needsSaving(d: *const Document) bool {

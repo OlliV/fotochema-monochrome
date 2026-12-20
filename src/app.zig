@@ -16,6 +16,7 @@ const library = @import("lens/library.zig");
 const panels = @import("panels.zig");
 const lens_default = @import("lens/default.zig");
 const bypass = @import("bypass.zig");
+const masks = @import("masks.zig");
 const Section = panels.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
@@ -44,7 +45,32 @@ pub const Page = enum { grid, loupe, edit };
 /// What is waiting for an answer.
 const Pending = struct { paths: [][:0]u8 = &.{}, whole: bool = false };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask };
+
+const MaskKind = std.meta.Tag(masks.Shape);
+
+/// What dragging in the picture does to the selected mask.
+const MaskMode = enum { shape, paint, erase };
+
+/// What an eye button hides.
+const Eye = union(enum) { section: Section, mask: usize };
+
+const MaskHandle = enum { none, whole, from, to, axis, second, turn };
+
+/// The brush belongs to the user, not to a picture.
+const Brush = struct {
+    /// Radius in source pixels, as a power of two.
+    size: f32 = 8,
+    feather: f32 = 0.6,
+    opacity: f32 = 1,
+
+    fn radius(b: Brush) f32 {
+        return @exp2(b.size);
+    }
+};
+
+/// What the tone curves on the GPU were made from.
+const ShownTone = struct { tone: tone.Params, count: usize = 0, grades: [masks.max]masks.Grade = @splat(.{}) };
 
 const Handle = packed struct(u4) { left: bool = false, right: bool = false, top: bool = false, bottom: bool = false };
 
@@ -74,15 +100,37 @@ pub const App = struct {
     scale: f32 = 2,
 
     doc: ?*Document = null,
-    lut: tone.Lut = .{},
+    curves: masks.Curves = .{},
+    raster: masks.Raster,
     scopes: analysis.Scopes = .{},
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
-    shown_tone: ?tone.Params = null,
+    shown_tone: ?ShownTone = null,
     shown_view: ?geo.View = null,
 
     tool: Tool = .view,
     aspect: usize = 0,
+    /// The selected mask, if there are that many.
+    mask: ?usize = null,
+    mask_mode: MaskMode = .shape,
+    /// A new mask of this kind appears where the next drag begins.
+    placing: ?MaskKind = null,
+    mask_handle: MaskHandle = .none,
+    /// The mask when the drag began.
+    mask_start: masks.Mask = .{},
+    mask_created: bool = false,
+    mask_red: bool = false,
+    /// The mask whose name is being typed.
+    renaming: ?usize = null,
+    /// Whether its text field was drawn this time.
+    renaming_shown: bool = false,
+    /// Bring the Masks section into view.
+    reveal_masks: bool = false,
+    brush: Brush = .{},
+    /// Points of the stroke being painted, while it is.
+    stroke: std.ArrayList([2]i32) = .empty,
+    painting: bool = false,
+    stroke_erases: bool = false,
     compare: bool = false,
     space: bool = false,
     inspector_scroll: f32 = 0,
@@ -93,8 +141,10 @@ pub const App = struct {
     /// Tools left out of the picture on the edit page until their eye is
     /// clicked again or another picture is opened.
     hidden: bypass.Set = .empty,
+    /// The same for single masks.
+    hidden_masks: bypass.MaskSet = .empty,
     /// The eye being pressed.
-    held_eye: ?struct { section: Section, was_hidden: bool, since: i64 } = null,
+    held_eye: ?struct { of: Eye, was_hidden: bool, since: i64 } = null,
     /// The edit as of the last redraw, to notice which tool is used.
     seen_edit: ?Edit = null,
 
@@ -142,7 +192,7 @@ pub const App = struct {
     scan_result: ?*library.Library = null,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .lens_defaults = .{ .gpa = gpa, .io = io } };
+        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .lens_defaults = .{ .gpa = gpa, .io = io } };
     }
 
     // ---- loading ---------------------------------------------------------
@@ -201,6 +251,8 @@ pub const App = struct {
             if (a.doc) |old| old.close();
             a.doc = doc;
             a.showAll();
+            a.forgetMasks();
+            a.raster = .init(a.gpa, doc.source.info.width, doc.source.info.height, masks.Raster.detail);
             a.thumb_stale = true;
             a.browser.setLive(doc.path);
             a.matchLens();
@@ -416,7 +468,7 @@ pub const App = struct {
     fn updateThumb(a: *App) void {
         const d = a.doc orelse return;
         if (!a.thumb_stale or !std.meta.eql(d.rendered, d.edit.rendered())) return;
-        thumbnail.fromEdit(&a.thumb, &d.proxy, &d.edit);
+        thumbnail.fromEdit(a.gpa, &a.thumb, &d.proxy, &d.edit, if (a.raster.shows(&d.edit.masks)) &a.raster else null) catch return;
         a.browser.update(d.path, &a.thumb);
         a.thumb_stale = !a.browser.has(d.path);
     }
@@ -627,6 +679,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         a.doc = null;
         a.showAll();
+        a.forgetMasks();
         d.close();
         a.browser.setLive("");
         a.shown_source = null;
@@ -713,6 +766,8 @@ pub const App = struct {
         if (a.library) |l| l.destroy();
         a.gpa.free(a.lens_folder);
         if (a.next_path) |p| a.gpa.free(p);
+        a.raster.deinit();
+        a.stroke.deinit(a.gpa);
         if (a.doc) |d| d.close();
         a.ui.deinit();
     }
@@ -801,6 +856,12 @@ pub const App = struct {
             'z' => a.command(if (a.fit) c.FC_CMD_ACTUAL else c.FC_CMD_FIT),
             'b' => a.setTool(.pick_base),
             'w' => a.setTool(.pick_white),
+            'm' => a.newMask(if (shift) .radial else .linear),
+            'k' => a.newMask(.brush),
+            'o' => a.mask_red = !a.mask_red,
+            '[', ',' => a.resizeBrush(-0.25),
+            ']', '.' => a.resizeBrush(0.25),
+            c.FC_KEY_DELETE => if (a.tool == .mask) a.removeMask(),
             c.FC_KEY_LEFT => a.step(-1),
             c.FC_KEY_RIGHT => a.step(1),
             c.FC_KEY_UP => a.step(-browser.columns),
@@ -887,6 +948,7 @@ pub const App = struct {
     }
 
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
+        if (a.renaming != null) return false;
         switch (cmd) {
             c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
@@ -948,6 +1010,10 @@ pub const App = struct {
             c.FC_CMD_ZOOM_OUT => a.zoomTo(a.zoom / 1.5, a.viewer().center()),
             c.FC_CMD_CROP => a.setTool(if (a.tool == .crop) .view else .crop),
             c.FC_CMD_INVERT => a.setInvert(!d.edit.tone.invert),
+            c.FC_CMD_MASK_LINEAR => a.newMask(.linear),
+            c.FC_CMD_MASK_RADIAL => a.newMask(.radial),
+            c.FC_CMD_MASK_BRUSH => a.newMask(.brush),
+            c.FC_CMD_MASK_OVERLAY => a.mask_red = !a.mask_red,
             c.FC_CMD_FLIP_H => g.flipHorizontal(),
             c.FC_CMD_FLIP_V => g.flipVertical(),
             c.FC_CMD_ROTATE_CW => g.rotateClockwise(),
@@ -967,11 +1033,15 @@ pub const App = struct {
         if (a.page == .loupe and tool != .view) a.setPage(.edit);
         // The crop tool shows the whole scan, so refit when entering or leaving.
         if ((a.tool == .crop) != (tool == .crop)) a.fit = true;
+        a.stopPainting();
+        a.placing = null;
+        a.mask_handle = .none;
         switch (tool) {
             .view => {},
             .crop => a.hide(.frame, false),
             .pick_base, .pick_white => a.hide(.film, false),
             .pick_wb => a.hide(.source, false),
+            .mask => a.hide(.masks, false),
         }
         a.tool = tool;
     }
@@ -1076,6 +1146,9 @@ pub const App = struct {
                 .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
                 .lens_k = .{ warp.k[0], warp.k[1], warp.k[2], warp.fill },
                 .undistort = if (warp.active) 1 else 0,
+                .overlay = if (a.redMask(&look)) |i| @floatFromInt(i + 1) else 0,
+                .mask_scale = .{ g.src_w / (@as(f32, @floatFromInt(a.raster.w)) * a.raster.factor), g.src_h / (@as(f32, @floatFromInt(a.raster.h)) * a.raster.factor) },
+                .mask_count = @floatFromInt(a.curves.count),
                 .pad = 0,
             };
         };
@@ -1091,6 +1164,7 @@ pub const App = struct {
                 a.hide(s, false);
                 a.thumb_stale = true;
             };
+            a.hidden_masks = bypass.follow(a.hidden_masks, &seen.masks, &d.edit.masks);
         }
         a.seen_edit = d.edit;
         const look = a.shown(d);
@@ -1106,11 +1180,19 @@ pub const App = struct {
             a.shown_source = rendered;
             stale = true;
         }
-        const params = a.visibleTone(&look);
+        const local: masks.List = if (a.compare) .{} else look.masks;
+        var params: ShownTone = .{ .tone = a.visibleTone(&look), .count = local.len };
+        for (local.slice(), params.grades[0..local.len]) |m, *g| g.* = m.grade;
         if (a.shown_tone == null or !std.meta.eql(a.shown_tone.?, params)) {
-            a.lut.bake(params);
-            c.fc_upload_curve(&a.lut.data, a.lut.data.len);
+            a.curves.bake(params.tone, &local);
+            c.fc_upload_curve(&a.curves.tables[0].data, (local.len + 1) * tone.Lut.size);
             a.shown_tone = params;
+            stale = true;
+        }
+        for (local.slice(), 0..) |m, i| {
+            const live: ?masks.Stroke = if (a.painting and a.mask == i) a.liveStroke() else null;
+            if (!(a.raster.draw(i, m, live) catch continue)) continue;
+            c.fc_upload_mask(@intCast(i), a.raster.layers[i].cover.ptr, @intCast(a.raster.w), @intCast(a.raster.h));
             stale = true;
         }
         const view = look.view();
@@ -1119,7 +1201,7 @@ pub const App = struct {
             stale = true;
         }
         if (stale) {
-            a.scopes.update(&d.proxy, &a.lut, view);
+            a.scopes.update(&d.proxy, &a.curves, &a.raster, view);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
     }
@@ -1132,11 +1214,15 @@ pub const App = struct {
 
     /// The edit as it is on the screen, without the tools that are hidden.
     fn shown(a: *const App, d: *const Document) Edit {
-        return if (a.page == .edit) bypass.without(d.edit, &d.initial, a.hidden) else d.edit;
+        if (a.page != .edit) return d.edit;
+        var e = bypass.without(d.edit, &d.initial, a.hidden);
+        bypass.withoutMasks(&e.masks, a.hidden_masks);
+        return e;
     }
 
     fn showAll(a: *App) void {
         a.hidden = .empty;
+        a.hidden_masks = .empty;
         a.held_eye = null;
         a.seen_edit = null;
     }
@@ -1152,6 +1238,20 @@ pub const App = struct {
         if (s == .frame) a.center = a.shown(d).geometry.toFrame(at);
     }
 
+    fn isHidden(a: *const App, eye: Eye) bool {
+        return switch (eye) {
+            .section => |s| a.hidden.contains(s),
+            .mask => |i| a.hidden_masks.isSet(i),
+        };
+    }
+
+    fn setHidden(a: *App, eye: Eye, on: bool) void {
+        switch (eye) {
+            .section => |s| a.hide(s, on),
+            .mask => |i| a.hidden_masks.setValue(i, on),
+        }
+    }
+
     fn milliseconds(a: *const App) i64 {
         return std.Io.Timestamp.now(a.io, .awake).toMilliseconds();
     }
@@ -1161,11 +1261,14 @@ pub const App = struct {
         const e = a.held_eye orelse return;
         if (a.ui.down and !a.ui.in.released) return;
         a.held_eye = null;
-        if (!a.ui.in.released or a.milliseconds() - e.since > long_press) a.hide(e.section, e.was_hidden);
+        if (!a.ui.in.released or a.milliseconds() - e.since > long_press) a.setHidden(e.of, e.was_hidden);
     }
 
     fn layout(a: *App, in: ui_mod.Input) void {
         const u = &a.ui;
+        a.renaming_shown = false;
+        // Scrolled or switched away: keep what was typed so far.
+        defer if (!a.renaming_shown) c.fc_end_text();
         u.begin(in);
         a.releaseEye();
         a.browser.tick();
@@ -1333,11 +1436,12 @@ pub const App = struct {
         if (a.currentRating()) |now| if (u.stars(stars_x, (bar.y0 + bar.y1) / 2, 12, now, ui_mod.id("rating"), true)) |n| a.rate(null, n);
         const d = a.doc orelse return;
         const hint = exporting orelse if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else switch (a.tool) {
-            .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else if (a.hidden.count() > 0 and a.page == .edit) "Hidden tools are only hidden here · exports still use them" else "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
+            .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit) "Hidden tools are only hidden here · exports still use them" else "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
             .crop => "Drag a handle to resize · drag outside to rotate · Enter when done",
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
             .pick_white => "Click the densest highlight",
             .pick_wb => "Click something that should be neutral",
+            .mask => a.maskHint(),
         };
         u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, hint, .body, theme.dim, .left);
 
@@ -1346,13 +1450,18 @@ pub const App = struct {
         const t = a.sampleAt(u.mouse) orelse return;
         var buf: [96]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
-        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%", .{ density, a.lut.eval(t) * 100 }) catch return;
+        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%", .{ density, a.curves.eval(&a.raster, t, a.sourceAt(u.mouse)) * 100 }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
+    }
+
+    /// The position in the scan under a point of the window.
+    fn sourceAt(a: *const App, screen: Vec) Vec {
+        return a.shown(a.doc.?).view().toSource(a.toFrame(screen));
     }
 
     fn sampleAt(a: *const App, screen: Vec) ?f32 {
         const d = a.doc orelse return null;
-        const p = a.shown(d).view().toSource(a.toFrame(screen));
+        const p = a.sourceAt(screen);
         return d.proxy.sample(p.x, p.y);
     }
 
@@ -1380,7 +1489,7 @@ pub const App = struct {
         } else if (picking) {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
-        } else a.cropOverlay(who);
+        } else if (a.tool == .mask) a.maskPane(v, who) else a.cropOverlay(who);
     }
 
     fn pan(a: *App, by: Vec) void {
@@ -1529,6 +1638,442 @@ pub const App = struct {
         g.dragCrop(want);
     }
 
+    // ---- masks -----------------------------------------------------------------
+
+    /// The selected mask's place in the list.
+    fn selectedMask(a: *const App) ?usize {
+        const i = a.mask orelse return null;
+        const d = a.doc orelse return null;
+        return if (i < d.edit.masks.len) i else null;
+    }
+
+    /// The mask to show in red. That is also how one that does nothing yet can
+    /// be seen at all.
+    fn redMask(a: *const App, look: *const Edit) ?usize {
+        if (a.page != .edit or a.compare) return null;
+        const i = a.mask orelse return null;
+        if (i >= look.masks.len) return null;
+        if (a.hidden_masks.isSet(i)) return null;
+        const idle = a.tool == .mask and look.masks.items[i].grade.isNeutral();
+        return if (a.mask_red or idle) i else null;
+    }
+
+    /// Its strokes are about to be freed.
+    fn forgetMasks(a: *App) void {
+        a.painting = false;
+        a.mask = null;
+        a.renaming = null;
+        a.placing = null;
+        a.mask_handle = .none;
+        a.raster.deinit();
+    }
+
+    fn newMask(a: *App, kind: MaskKind) void {
+        const d = a.doc orelse return;
+        if (d.edit.masks.len == masks.max) return a.notify("{d} masks is the most a picture can have", .{masks.max});
+        const again = a.tool == .mask and a.placing == kind;
+        a.setTool(if (again) .view else .mask);
+        if (again) return;
+        a.mask = null;
+        a.placing = kind;
+        a.revealMasks();
+    }
+
+    fn revealMasks(a: *App) void {
+        a.panels.collapsed.remove(.masks);
+        a.reveal_masks = true;
+    }
+
+    fn selectMask(a: *App, i: usize) void {
+        a.setTool(.mask);
+        a.mask = i;
+        a.mask_mode = if (a.doc.?.edit.masks.items[i].shape == .brush) .paint else .shape;
+    }
+
+    /// What a mask is called: by the user, or by its kind and number.
+    fn maskName(list: *const masks.List, i: usize, buf: *[80]u8) []const u8 {
+        const m = &list.items[i];
+        if (m.name.slice().len > 0) return m.name.slice();
+        const kind = std.meta.activeTag(m.shape);
+        var number: usize = 0;
+        for (list.items[0 .. i + 1]) |*other| number += @intFromBool(other.shape == kind);
+        return std.fmt.bufPrint(buf, "{s} {d}", .{ switch (kind) {
+            .linear => "Gradient",
+            .radial => "Radial",
+            .brush => "Brush",
+        }, number }) catch "";
+    }
+
+    /// The text field is done. Without a name, or with the usual one, a mask
+    /// goes by its kind and number.
+    pub fn finishText(a: *App, text: ?[]const u8) void {
+        const i = a.renaming orelse return;
+        a.renaming = null;
+        const d = a.doc orelse return;
+        const list = &d.edit.masks;
+        if (i >= list.len) return;
+        const before = list.items[i].name;
+        list.items[i].name = .{};
+        var buf: [80]u8 = undefined;
+        const name: masks.Name = .of(text orelse before.slice());
+        if (!std.mem.eql(u8, name.slice(), maskName(list, i, &buf))) list.items[i].name = name;
+        if (!a.ui.down) a.commit();
+    }
+
+    fn removeMask(a: *App) void {
+        const i = a.selectedMask() orelse return;
+        a.setTool(.view);
+        a.doc.?.edit.masks.remove(i);
+        a.mask = null;
+    }
+
+    fn resizeBrush(a: *App, by: f32) void {
+        a.brush.size = std.math.clamp(a.brush.size + by, 3, 11.5);
+    }
+
+    fn maskHint(a: *const App) []const u8 {
+        if (a.placing) |kind| return switch (kind) {
+            .linear => "Drag from where the effect is full to where it ends · Shift keeps it level",
+            .radial => "Drag from the middle outwards · Shift makes a circle",
+            .brush => "Paint where the grade should apply · , and . change the size",
+        };
+        if (a.selectedMask() == null) return if (a.doc.?.edit.masks.len == 0) "Add a mask in the panel on the right" else "Click a pin to select its mask";
+        return switch (a.mask_mode) {
+            .shape => "Drag the handles · O shows the mask in red · Enter when done",
+            .paint => "Paint to add · hold Option to erase · , and . change the size · Enter when done",
+            .erase => "Paint to erase · hold Option to add · , and . change the size · Enter when done",
+        };
+    }
+
+    fn liveStroke(a: *const App) masks.Stroke {
+        return .{ .erase = a.stroke_erases, .radius = a.brush.radius(), .feather = a.brush.feather, .opacity = a.brush.opacity, .points = .{ .xy = a.stroke.items } };
+    }
+
+    /// Give up the stroke being painted.
+    fn stopPainting(a: *App) void {
+        if (!a.painting) return;
+        a.painting = false;
+        const i = a.selectedMask() orelse return;
+        const list = &a.doc.?.edit.masks;
+        if (list.items[i].shape == .brush and list.items[i].strokes.len == 0) list.remove(i);
+    }
+
+    fn maskPane(a: *App, v: Rect, who: ui_mod.Id) void {
+        const u = &a.ui;
+        const d = a.doc.?;
+        const list = &d.edit.masks;
+        const brushing = a.placing == .brush or a.placing == null and a.mask_mode != .shape and a.selectedMask() != null;
+        const over = u.hot(v, who);
+        if (over) u.cursor = if (a.placing != null or brushing) c.FC_CURSOR_CROSSHAIR else if (a.handleAt(u.mouse) != .none or a.pinAt(u.mouse) != null) c.FC_CURSOR_HAND else c.FC_CURSOR_ARROW;
+
+        if (u.grab(v, who)) {
+            a.drag_mouse = u.mouse;
+            a.mask_created = false;
+            if (a.placing) |kind| {
+                const at = a.sourceAt(u.mouse);
+                a.mask = list.append(.{ .shape = switch (kind) {
+                    .linear => .{ .linear = .{ .from = at, .to = at } },
+                    .radial => .{ .radial = .{ .center = at, .axis = .{ .x = 1, .y = 0 } } },
+                    .brush => .{ .brush = .{} },
+                } });
+                a.placing = null;
+                a.mask_mode = if (kind == .brush) .paint else .shape;
+                a.mask_created = kind != .brush and a.mask != null;
+            } else if (!brushing) {
+                a.mask_handle = a.handleAt(u.mouse);
+                if (a.mask_handle == .none) if (a.pinAt(u.mouse)) |i| {
+                    a.selectMask(i);
+                    a.revealMasks();
+                };
+            }
+            if (a.selectedMask()) |i| a.mask_start = list.items[i];
+            if (brushing) if (a.selectedMask()) |i| {
+                a.painting = true;
+                a.hidden_masks.unset(i); // or the stroke could not be seen
+                // On an inverted mask, adding is done by erasing what it leaves out.
+                a.stroke_erases = ((a.mask_mode == .erase) != u.in.alt) != list.items[i].invert;
+                a.stroke.clearRetainingCapacity();
+                a.paintTo(u.mouse);
+            };
+        } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) {
+            if (a.painting) a.paintTo(u.mouse) //
+            else if (a.mask_created or a.mask_handle != .none) a.dragMask() //
+            else a.pan(u.in.delta);
+        }
+        if (u.active == who and u.in.released) {
+            if (a.painting) {
+                a.painting = false;
+                if (a.selectedMask()) |i| d.addStroke(i, a.liveStroke()) catch a.notify("Not enough memory for the stroke", .{});
+            }
+            // A click rather than a drag makes nothing.
+            if (a.mask_created and masks.length(masks.sub(u.mouse, a.drag_mouse)) < 6) if (a.selectedMask()) |i| {
+                a.placing = std.meta.activeTag(list.items[i].shape);
+                list.remove(i);
+                a.mask = null;
+            };
+            a.mask_created = false;
+            a.mask_handle = .none;
+        }
+
+        for (list.slice(), 0..) |*m, i| {
+            const chosen = a.mask == i;
+            if (chosen and m.shape != .brush) a.drawShape(m) //
+            else if (m.anchor()) |p| if (!a.painting) drawPin(u, a.sourceToScreen(p), chosen);
+        }
+        if (brushing and over) {
+            const r = a.brush.radius() * a.zoom / a.scale;
+            const core = r * (1 - a.brush.feather);
+            circle(u, u.mouse, r, 0.9);
+            if (core > 3) circle(u, u.mouse, core, 0.45);
+        }
+    }
+
+    fn paintTo(a: *App, at: Vec) void {
+        const p = a.sourceAt(at);
+        const limit = 1e6; // far outside, but safe to convert
+        const q: [2]i32 = .{ @intFromFloat(@round(std.math.clamp(p.x, -limit, limit))), @intFromFloat(@round(std.math.clamp(p.y, -limit, limit))) };
+        if (a.stroke.getLastOrNull()) |last| {
+            if (masks.length(masks.sub(masks.vec(q), masks.vec(last))) < @max(2, a.brush.radius() * 0.04)) return;
+        }
+        a.stroke.append(a.gpa, q) catch {};
+    }
+
+    /// Follow the mouse with the part of the shape that is held.
+    fn dragMask(a: *App) void {
+        const u = &a.ui;
+        const m = &a.doc.?.edit.masks.items[a.selectedMask() orelse return];
+        var mouse = u.mouse;
+        const moved = masks.sub(mouse, a.drag_mouse);
+        if (a.mask_created and u.in.shift and m.shape == .linear) {
+            if (@abs(moved.x) > @abs(moved.y)) mouse.y = a.drag_mouse.y else mouse.x = a.drag_mouse.x;
+        }
+        const at = a.sourceAt(mouse);
+        const from = a.sourceAt(a.drag_mouse);
+        const by = masks.sub(at, from);
+        m.shape = switch (a.mask_start.shape) {
+            .linear => |s| .{ .linear = if (a.mask_created) .{ .from = from, .to = at } else switch (a.mask_handle) {
+                .from => .{ .from = add(s.from, by), .to = s.to },
+                .to => .{ .from = s.from, .to = add(s.to, by) },
+                else => .{ .from = add(s.from, by), .to = add(s.to, by) },
+            } },
+            .radial => |s| blk: {
+                var r = s;
+                if (a.mask_created) {
+                    const k = a.scale / a.zoom;
+                    const round = masks.length(moved);
+                    const w = @max(4, if (u.in.shift) round else @abs(moved.x));
+                    const h = @max(4, if (u.in.shift) round else @abs(moved.y));
+                    // Lined up with the picture on the screen, however the scan lies.
+                    const end = a.sourceAt(.{ .x = a.drag_mouse.x + w, .y = a.drag_mouse.y });
+                    r.axis = masks.sub(end, from);
+                    r.other = h * k;
+                    break :blk .{ .radial = r };
+                }
+                const size = masks.length(s.axis);
+                const out = masks.sub(at, s.center);
+                switch (a.mask_handle) {
+                    .axis => {
+                        const n = @max(8, @abs(masks.dot(out, s.axis)) / size);
+                        r.axis = scaled(s.axis, n / size);
+                        if (u.in.shift) r.other = s.other * n / size;
+                    },
+                    .second => {
+                        const n = @max(8, @abs(masks.dot(out, s.second())) / s.other);
+                        r.other = n;
+                        if (u.in.shift) r.axis = scaled(s.axis, n / s.other);
+                    },
+                    .turn => r.axis = scaled(out, size / @max(1, masks.length(out))),
+                    else => r.center = add(s.center, by),
+                }
+                break :blk .{ .radial = r };
+            },
+            .brush => return,
+        };
+    }
+
+    fn sourceToScreen(a: *const App, p: Vec) Vec {
+        return a.toScreen(a.shown(a.doc.?).view().toFrame(p));
+    }
+
+    const Grip = struct { handle: MaskHandle, at: Vec };
+
+    /// Where the selected shape can be held, in the order they are tried.
+    fn grips(a: *const App, buf: *[6]Grip) []const Grip {
+        const i = a.selectedMask() orelse return buf[0..0];
+        switch (a.doc.?.edit.masks.items[i].shape) {
+            .linear => |s| {
+                const from = a.sourceToScreen(s.from);
+                const to = a.sourceToScreen(s.to);
+                buf[0] = .{ .handle = .from, .at = from };
+                buf[1] = .{ .handle = .to, .at = to };
+                buf[2] = .{ .handle = .whole, .at = .lerp(from, to, 0.5) };
+                return buf[0..3];
+            },
+            .radial => |s| {
+                const b = s.second();
+                const end = a.sourceToScreen(add(s.center, s.axis));
+                const middle = a.sourceToScreen(s.center);
+                const out = masks.sub(end, middle);
+                buf[0] = .{ .handle = .axis, .at = end };
+                buf[1] = .{ .handle = .axis, .at = a.sourceToScreen(masks.sub(s.center, s.axis)) };
+                buf[2] = .{ .handle = .second, .at = a.sourceToScreen(add(s.center, b)) };
+                buf[3] = .{ .handle = .second, .at = a.sourceToScreen(masks.sub(s.center, b)) };
+                buf[4] = .{ .handle = .turn, .at = add(end, scaled(out, 24 / @max(1, masks.length(out)))) };
+                buf[5] = .{ .handle = .whole, .at = middle };
+                return buf[0..6];
+            },
+            .brush => return buf[0..0],
+        }
+    }
+
+    fn handleAt(a: *const App, p: Vec) MaskHandle {
+        if (a.mask_mode != .shape or a.placing != null) return .none;
+        var buf: [6]Grip = undefined;
+        for (a.grips(&buf)) |g| if (masks.length(masks.sub(p, g.at)) < 11) return g.handle;
+        return .none;
+    }
+
+    fn pinAt(a: *const App, p: Vec) ?usize {
+        for (a.doc.?.edit.masks.slice(), 0..) |*m, i| {
+            if (a.mask == i) continue;
+            if (masks.length(masks.sub(p, a.sourceToScreen(m.anchor() orelse continue))) < 11) return i;
+        }
+        return null;
+    }
+
+    fn drawShape(a: *App, m: *const masks.Mask) void {
+        const u = &a.ui;
+        switch (m.shape) {
+            .linear => |s| {
+                const from = a.sourceToScreen(s.from);
+                const to = a.sourceToScreen(s.to);
+                const along = masks.sub(to, from);
+                const far = a.size.x + a.size.y;
+                const side = scaled(.{ .x = -along.y, .y = along.x }, far / @max(1, masks.length(along)));
+                for ([_]Vec{ from, .lerp(from, to, 0.5), to }, [_]f32{ 0.9, 0.35, 0.6 }) |p, strength| outline(u, masks.sub(p, side), add(p, side), strength);
+            },
+            .radial => |s| {
+                const b = s.second();
+                for ([_]f32{ 1, 1 - s.feather }, [_]f32{ 0.9, 0.35 }) |size, strength| {
+                    if (size < 0.02) continue;
+                    const steps = 72;
+                    var last: Vec = undefined;
+                    for (0..steps + 1) |i| {
+                        const t = @as(f32, @floatFromInt(i)) / steps * std.math.tau;
+                        const p = a.sourceToScreen(add(s.center, add(scaled(s.axis, size * @cos(t)), scaled(b, size * @sin(t)))));
+                        if (i > 0) outline(u, last, p, strength);
+                        last = p;
+                    }
+                }
+            },
+            .brush => {},
+        }
+        if (a.mask_mode != .shape) return;
+        var buf: [6]Grip = undefined;
+        for (a.grips(&buf)) |g| if (g.handle == .whole) drawPin(u, g.at, true) else {
+            const r: f32 = if (g.handle == .turn) 4 else 5;
+            u.box(rect(g.at.x - r - 1, g.at.y - r - 1, 2 * r + 2, 2 * r + 2), grey(0.05), r + 1);
+            u.box(rect(g.at.x - r, g.at.y - r, 2 * r, 2 * r), if (g.handle == .turn) theme.accent else grey(0.97), r);
+        };
+    }
+
+    fn brushSliders(a: *App, col: *Column) void {
+        const u = &a.ui;
+        const usual: Brush = .{};
+        var buf: [32]u8 = undefined;
+        _ = u.slider(col.row(24), "Brush size", &a.brush.size, .{ .min = 3, .max = 11.5, .default = usual.size, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * a.brush.radius()}) catch "" });
+        _ = u.slider(col.row(24), "Soft edge", &a.brush.feather, .{ .min = 0, .max = 1, .default = usual.feather, .scale = 100, .decimals = 0, .unit = "%" });
+        _ = u.slider(col.row(24), "Opacity", &a.brush.opacity, .{ .min = 0.05, .max = 1, .default = usual.opacity, .scale = 100, .decimals = 0, .unit = "%" });
+    }
+
+    fn masksSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const list = &d.edit.masks;
+        const room = list.len < masks.max;
+        const new = Column.cells(col.row(24), 3);
+        for (new, [_][]const u8{ "+ Gradient", "+ Radial", "+ Brush" }, [_]MaskKind{ .linear, .radial, .brush }) |r, name, kind| {
+            if (u.button(r, name, .{ .on = a.tool == .mask and a.placing == kind, .enabled = room })) a.newMask(kind);
+        }
+        col.y += 6;
+        var remove = false;
+        for (0..list.len) |i| {
+            const row = col.row(24);
+            const chosen = a.mask == i;
+            const who = ui_mod.id("mask") +% i;
+            if (chosen) {
+                const close = rect(row.x1 - 48, row.y0, 24, 24);
+                if (u.grab(close, ui_mod.id("remove mask"))) remove = true;
+            }
+            const eye = rect(row.x1 - 24, row.y0, 24, 24);
+            const on_eye = u.hovering(eye);
+            if (!on_eye and u.grab(row, who)) if (u.in.clicks == 2) {
+                a.selectMask(i);
+                a.renaming = i;
+            } else if (chosen and a.tool == .mask) a.setTool(.view) else a.selectMask(i);
+            const over = u.hot(row, who);
+            const behind = if (chosen) theme.control_hot else if (over) theme.control else theme.panel;
+            if (chosen or over) u.box(row, behind, 4);
+            a.eyeButton(eye, .{ .mask = i }, behind);
+            var name_buf: [80]u8 = undefined;
+            const name = maskName(list, i, &name_buf);
+            var short_buf: [96]u8 = undefined;
+            const room_for_name = row.width() - 8 - 52;
+            if (a.renaming == i and row.y0 >= u.clip.y0 and row.y1 <= u.clip.y1) {
+                a.renaming_shown = true;
+                const field = rect(row.x0 + 4, row.y0 + 3, room_for_name, row.height() - 6);
+                u.box(field, theme.well, 3);
+                var text_buf: [81]u8 = undefined;
+                const text = std.fmt.bufPrintSentinel(&text_buf, "{s}", .{name}, 0) catch "";
+                c.fc_edit_text(text.ptr, field.x0 + 2, field.y0 + 1, field.width() - 4, field.height() - 2);
+            } else u.label(.{ .x0 = row.x0 + 8, .y0 = row.y0, .x1 = row.x1, .y1 = row.y1 }, u.shortened(&short_buf, .body, name, room_for_name), .body, if (a.hidden_masks.isSet(i)) theme.faint else if (chosen) theme.text else theme.dim, .left);
+            if (chosen) u.label(rect(row.x1 - 48, row.y0, 24, 24), "×", .strong, theme.dim, .center);
+        }
+        if (remove) return a.removeMask();
+        const i = a.selectedMask() orelse {
+            // The first stroke makes the mask, so the brush is set up before it.
+            if (a.tool == .mask and a.placing == .brush) {
+                col.y += 6;
+                a.brushSliders(col);
+            } else if (list.len == 0) u.label(col.row(20), "Grade a part of the picture on its own", .body, theme.dim, .left);
+            return;
+        };
+        const m = &list.items[i];
+        col.y += 6;
+        const shaped = m.shape != .brush;
+        const mode: usize = if (a.tool != .mask) 9 else @backingInt(a.mask_mode) - @intFromBool(!shaped);
+        const names: []const []const u8 = &.{ "Shape", "Paint", "Erase" };
+        if (u.segmented(col.row(26), if (shaped) names else names[1..], mode)) |k| {
+            a.setTool(.mask);
+            a.mask_mode = @fromBackingInt(@intCast(k + @intFromBool(!shaped)));
+        }
+        col.y += 4;
+        const pct: Ui.Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100, .decimals = 0, .unit = "%" };
+        switch (m.shape) {
+            .radial => |*s| if (a.mask_mode == .shape) {
+                _ = u.slider(col.row(24), "Feather", &s.feather, pct);
+            },
+            else => {},
+        }
+        if (a.mask_mode != .shape) {
+            a.brushSliders(col);
+        }
+        const b = Column.cells(col.row(24), 3);
+        if (u.button(b[0], "Invert", .{ .on = m.invert })) m.invert = !m.invert;
+        if (u.button(b[1], "Show in red", .{ .on = a.mask_red })) a.mask_red = !a.mask_red;
+        if (u.button(b[2], "Reset grade", .{ .enabled = !m.grade.isNeutral() })) m.grade = .{};
+        col.y += 6;
+        const g = &m.grade;
+        // The salt keeps these apart from the same sliders under Grade.
+        const part: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true, .salt = 1 };
+        _ = u.slider(col.row(24), "Exposure", &g.exposure, .{ .min = -3, .max = 3, .default = 0, .signed = true, .salt = 1 });
+        _ = u.slider(col.row(24), "Contrast", &g.contrast, part);
+        _ = u.slider(col.row(24), "Lift", &g.lift, part);
+        _ = u.slider(col.row(24), "Gamma", &g.gamma, part);
+        _ = u.slider(col.row(24), "Gain", &g.gain, part);
+        _ = u.slider(col.row(24), "Shadows", &g.shadows, part);
+        _ = u.slider(col.row(24), "Highlights", &g.highlights, part);
+    }
+
     fn chooseAspect(a: *App, index: usize) void {
         const g = &a.doc.?.edit.geometry;
         const again = a.aspect == index;
@@ -1594,6 +2139,7 @@ pub const App = struct {
                     .frame => a.frameSection(&col, d),
                     .grade => a.gradeSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
+                    .masks => a.masksSection(&col, d),
                 }
                 col.y += 8;
             }
@@ -1602,6 +2148,11 @@ pub const App = struct {
         }
         gaps[panels.count] = col.y;
         a.moveSection(body, &gaps);
+        if (a.reveal_masks) {
+            a.reveal_masks = false;
+            const y = gaps[std.mem.findScalar(Section, &a.panels.order, .masks).?];
+            if (y < body.y0 or y > body.y1 - 300) a.inspector_scroll += y - body.y0;
+        }
         const overflow = @max(0, col.y + a.inspector_scroll + 12 - body.y0 - body.height());
         a.inspector_scroll = std.math.clamp(a.inspector_scroll, 0, overflow);
     }
@@ -1616,7 +2167,7 @@ pub const App = struct {
         var name_color = theme.text;
         var handle = r;
         const eye = rect(r.x1 - 24, r.y0 + 7, 24, 22);
-        a.eyeButton(eye, s);
+        a.eyeButton(eye, .{ .section = s }, theme.panel);
         handle.x1 = eye.x0 - 4;
         if (s == .grade and is_open) {
             const reset = rect(handle.x1 - 54, r.y0 + 7, 54, 22);
@@ -1658,16 +2209,19 @@ pub const App = struct {
         if (!is_open and a.isChanged(s, d)) u.box(rect(eye.x0 - 12, y - 3, 6, 6), theme.accent, 3);
     }
 
-    /// Click to leave a tool out of the picture, or hold to do so for a moment.
-    fn eyeButton(a: *App, r: Rect, s: Section) void {
+    /// Click to leave a tool or mask out of the picture, or hold to do so for a moment.
+    fn eyeButton(a: *App, r: Rect, eye: Eye, behind: ui_mod.Color) void {
         const u = &a.ui;
-        const who = ui_mod.id("eye") +% @as(u64, @backingInt(s));
+        const who = switch (eye) {
+            .section => |s| ui_mod.id("eye") +% @as(u64, @backingInt(s)),
+            .mask => |i| ui_mod.id("mask eye") +% i,
+        };
         if (u.grab(r, who)) {
-            const was = a.hidden.contains(s);
-            a.hide(s, !was);
-            a.held_eye = .{ .section = s, .was_hidden = was, .since = a.milliseconds() };
+            const was = a.isHidden(eye);
+            a.setHidden(eye, !was);
+            a.held_eye = .{ .of = eye, .was_hidden = was, .since = a.milliseconds() };
         }
-        const off = a.hidden.contains(s);
+        const off = a.isHidden(eye);
         const ink = if (u.hot(r, who)) theme.text else if (off) theme.faint else theme.dim;
         const m = r.center();
         const half = 6.5;
@@ -1681,7 +2235,7 @@ pub const App = struct {
         }
         u.box(rect(m.x - 1.75, m.y - 1.75, 3.5, 3.5), ink, 1.75);
         if (off) {
-            u.line(.{ .x = m.x - 5, .y = m.y + 5.5 }, .{ .x = m.x + 5, .y = m.y - 5.5 }, theme.panel, 4);
+            u.line(.{ .x = m.x - 5, .y = m.y + 5.5 }, .{ .x = m.x + 5, .y = m.y - 5.5 }, behind, 4);
             u.line(.{ .x = m.x - 5, .y = m.y + 5.5 }, .{ .x = m.x + 5, .y = m.y - 5.5 }, ink, 1.2);
         }
     }
@@ -1931,3 +2485,25 @@ pub const App = struct {
         if (a.doc != null) u.waveform(p, grey(0.92));
     }
 };
+
+fn add(p: Vec, q: Vec) Vec {
+    return .{ .x = p.x + q.x, .y = p.y + q.y };
+}
+fn scaled(p: Vec, k: f32) Vec {
+    return .{ .x = p.x * k, .y = p.y * k };
+}
+
+/// A line that shows on any tone.
+fn outline(u: *Ui, p: Vec, q: Vec, strength: f32) void {
+    u.line(p, q, .{ 0, 0, 0, 0.35 * strength }, 3);
+    u.line(p, q, .{ 1, 1, 1, strength }, 1);
+}
+fn circle(u: *Ui, m: Vec, r: f32, strength: f32) void {
+    u.border(rect(m.x - r - 1, m.y - r - 1, 2 * r + 2, 2 * r + 2), .{ 0, 0, 0, 0.4 * strength }, r + 1, 1);
+    u.border(rect(m.x - r, m.y - r, 2 * r, 2 * r), .{ 1, 1, 1, strength }, r, 1);
+}
+fn drawPin(u: *Ui, m: Vec, chosen: bool) void {
+    u.box(rect(m.x - 7, m.y - 7, 14, 14), grey(0.05), 7);
+    u.box(rect(m.x - 6, m.y - 6, 12, 12), grey(0.97), 6);
+    u.box(rect(m.x - 3.5, m.y - 3.5, 7, 7), if (chosen) theme.accent else grey(0.3), 3.5);
+}

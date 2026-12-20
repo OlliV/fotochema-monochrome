@@ -29,6 +29,9 @@ typedef struct {
     float outside;        // brightness of the picture outside the crop, 0 hides it
     float nearest;        // 1 = show real pixels when magnified
     float undistort;      // 1 = apply lens_center and lens_k
+    float overlay;        // which mask to show in red, counting from 1
+    float mask_scale[2];  // from a position in the picture to one in the masks
+    float mask_count;
     float pad;
 } FcImageView;
 
@@ -103,7 +106,11 @@ uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height
                          const uint8_t *icc, size_t icc_len, size_t *out_len);
 
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
+// Tables of the same size one after the other: the picture, then each mask.
 void fc_upload_curve(const float *values, size_t count);
+enum { FC_MASKS = 8 };
+// How much mask `index` covers, all of one size.
+void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t width, uint32_t height);
 // Thumbnails share one texture, divided into square slots. `pixels` are 8-bit
 // grey, packed, at most FC_THUMB_SIZE either way.
 enum { FC_THUMB_SIZE = 512, FC_THUMB_ACROSS = 16, FC_THUMB_SLOTS = 256 };
@@ -152,8 +159,16 @@ enum {
     FC_CMD_RATE_0, FC_CMD_RATE_1, FC_CMD_RATE_2, FC_CMD_RATE_3, FC_CMD_RATE_4, FC_CMD_RATE_5,
     FC_CMD_TRASH, FC_CMD_TRASH_EDITS,
     FC_CMD_CONFIRMED,  // the answer to fc_confirm
+    FC_CMD_MASK_LINEAR, FC_CMD_MASK_RADIAL, FC_CMD_MASK_BRUSH, FC_CMD_MASK_OVERLAY,
 };
 
+// A text field over the interface, for as long as it is asked for: the first
+// call opens it with `text` selected, the next ones move it. However it ends,
+// fc_app_text is told, with NULL if the user gave up.
+void fc_edit_text(const char *text, float x, float y, float w, float h);
+void fc_end_text(void);
+
+void fc_app_text(const char *text);
 void fc_app_event(const FcEvent *event);
 void fc_app_render(float width, float height, float scale);
 void fc_app_open(const char *path);

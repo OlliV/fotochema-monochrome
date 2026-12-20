@@ -5,7 +5,9 @@ using namespace metal;
 
 struct ImageView {
     float4 view, to_source_x, to_source_y, crop, background, lens_center, lens_k;
-    float outside, nearest, undistort, pad;
+    float outside, nearest, undistort, overlay;
+    float2 mask_scale;
+    float mask_count, pad;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -30,15 +32,23 @@ static float2 undistort(constant ImageView &v, float2 uv) {
 constant float lut_min = -20, lut_max = 2;
 constant int lut_size = 4096;
 
-static float tone(constant float *lut, float transmittance) {
+// Must match masks.Curves in masks.zig.
+static float tone(constant float *lut, float transmittance, texture2d_array<float> masks, float2 at, int count) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     float f = (log2(max(transmittance, 1e-7)) - lut_min) / (lut_max - lut_min);
     f = clamp(f, 0.0f, 1.0f) * (lut_size - 1);
     int i = min(int(f), lut_size - 2);
-    return mix(lut[i], lut[i + 1], f - i);
+    float plain = mix(lut[i], lut[i + 1], f - i), v = plain;
+    for (int m = 0; m < count; m++) {
+        lut += lut_size;
+        v += masks.sample(smooth, at, m, level(0)).r * (mix(lut[i], lut[i + 1], f - i) - plain);
+    }
+    return saturate(v);
 }
 
 fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
-                               constant float *lut [[buffer(2)]], texture2d<float> image [[texture(0)]]) {
+                               constant float *lut [[buffer(2)]], texture2d<float> image [[texture(0)]],
+                               texture2d_array<float> masks [[texture(1)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
     constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
     float3 p = float3(in.point, 1);
@@ -50,8 +60,9 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     if (missing) return v.background;
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
     if (!inside && v.outside <= 0) return v.background;
-    float value = tone(lut, t);
-    return float4(inside ? float3(value) : mix(v.background.rgb, float3(value), v.outside), 1);
+    float3 value = tone(lut, t, masks, uv * v.mask_scale, int(v.mask_count));
+    if (v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
+    return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
 
 // ---- interface ----------------------------------------------------------------

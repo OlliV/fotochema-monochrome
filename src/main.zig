@@ -8,6 +8,9 @@ const shaders = @embedFile("platform/shaders.metal");
 
 var app: App = undefined;
 
+export fn fc_app_text(text: ?[*:0]const u8) void {
+    app.finishText(if (text) |t| std.mem.span(t) else null);
+}
 export fn fc_app_event(e: *const c.FcEvent) void {
     app.event(e.*);
 }
@@ -92,7 +95,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "trash") and !std.mem.eql(u8, verb, "exportall")) {
+        if (!std.mem.eql(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "export") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "trash") and !std.mem.eql(u8, verb, "exportall")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -155,6 +158,8 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             if (!c.fc_headless_render(arg.ptr, size[0], size[1], size[2])) return error.RenderFailed;
         } else if (std.mem.eql(u8, verb, "cmd")) {
             app.command(@intFromFloat(n[0]));
+        } else if (std.mem.eql(u8, verb, "text")) { // text:what was typed into the open text field
+            app.finishText(arg);
         } else if (std.mem.eql(u8, verb, "key")) {
             const k: u32 = if (std.mem.eql(u8, arg, "up")) c.FC_KEY_UP else if (std.mem.eql(u8, arg, "down")) c.FC_KEY_DOWN else if (std.mem.eql(u8, arg, "left")) c.FC_KEY_LEFT else if (std.mem.eql(u8, arg, "right")) c.FC_KEY_RIGHT else arg[0];
             send(.{ .type = c.FC_EVENT_KEY, .key = k, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
@@ -188,6 +193,7 @@ fn send(e: c.FcEvent) void {
 test {
     _ = @import("mono.zig");
     _ = @import("tone.zig");
+    _ = @import("masks.zig");
     _ = @import("geometry.zig");
     _ = @import("analysis.zig");
     _ = @import("ui.zig");

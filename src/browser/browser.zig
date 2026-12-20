@@ -509,7 +509,7 @@ pub const Browser = struct {
         var err: [256]u8 = undefined;
         const d = Document.open(b.gpa, b.io, j.path, b.lenses, &err) catch return .failed;
         defer d.close();
-        thumbnail.fromEdit(j.thumb, &d.proxy, &d.edit);
+        thumbnail.fromEdit(b.gpa, j.thumb, &d.proxy, &d.edit, null) catch return .failed;
         thumbnail.store(b.gpa, b.io, b.cache, j.path, b.cacheStamp(j.stamp), j.thumb) catch {}; // only a cache
         return .ready;
     }

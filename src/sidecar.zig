@@ -7,6 +7,8 @@ const files = @import("files.zig");
 
 pub const extension = ".fcm";
 const version = 1;
+/// Brush strokes take room.
+const max_size = 32 << 20;
 
 const Contents = struct {
     app: []const u8 = "Fotochema Monochrome",
@@ -32,28 +34,25 @@ fn pathFor(gpa: std.mem.Allocator, raw_path: []const u8) ![]u8 {
 }
 
 /// `width` and `height` are the RAW's, to reject a sidecar for another picture.
-pub fn load(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, width: f32, height: f32) !Loaded {
-    const path = try pathFor(gpa, raw_path);
-    defer gpa.free(path);
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 20)) catch |e| switch (e) {
+/// Brush strokes stay in `arena`.
+pub fn load(arena: std.mem.Allocator, io: std.Io, raw_path: []const u8, width: f32, height: f32) !Loaded {
+    const path = try pathFor(arena, raw_path);
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_size)) catch |e| switch (e) {
         error.FileNotFound => return .none,
         error.OutOfMemory => return error.OutOfMemory,
         else => return .unreadable,
     };
-    defer gpa.free(bytes);
-    const saved = parse(gpa, bytes) orelse return .unreadable;
+    const saved = parse(arena, bytes) orelse return .unreadable;
     if (saved.edit) |e| if (e.geometry.src_w != width or e.geometry.src_h != height) return .unreadable;
     return .{ .saved = saved };
 }
 
 /// The saved edits, if there are any that can be read, whichever picture they
-/// were made for.
-pub fn peek(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8) ?Saved {
-    const path = pathFor(gpa, raw_path) catch return null;
-    defer gpa.free(path);
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 20)) catch return null;
-    defer gpa.free(bytes);
-    return parse(gpa, bytes);
+/// were made for. Brush strokes stay in `arena`.
+pub fn peek(arena: std.mem.Allocator, io: std.Io, raw_path: []const u8) ?Saved {
+    const path = pathFor(arena, raw_path) catch return null;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_size)) catch return null;
+    return parse(arena, bytes);
 }
 
 pub const Summary = struct {
@@ -65,16 +64,16 @@ pub const Summary = struct {
 };
 
 /// What the file browser needs to know.
-pub fn summary(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8) Summary {
+pub fn summary(parent: std.mem.Allocator, io: std.Io, raw_path: []const u8) Summary {
+    var arena_state: std.heap.ArenaAllocator = .init(parent);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
     const path = pathFor(gpa, raw_path) catch return .{};
-    defer gpa.free(path);
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 20)) catch |e| return .{ .exists = e != error.FileNotFound };
-    defer gpa.free(bytes);
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_size)) catch |e| return .{ .exists = e != error.FileNotFound };
     const saved = parse(gpa, bytes) orelse return .{ .exists = true };
     const edit = saved.edit orelse return .{ .exists = true, .rating = saved.rating };
     // Not a hash of the file: that also changes with the rating.
     const text = std.json.Stringify.valueAlloc(gpa, edit, .{}) catch return .{ .exists = true, .rating = saved.rating };
-    defer gpa.free(text);
     return .{ .exists = true, .rating = saved.rating, .edits = std.hash.Wyhash.hash(0, text) | 1 };
 }
 
@@ -84,14 +83,14 @@ pub fn setRating(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, ratin
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const path = try pathFor(arena, raw_path);
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(1 << 20)) catch |e| switch (e) {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_size)) catch |e| switch (e) {
         error.FileNotFound => {
             if (rating == 0) return;
             return write(gpa, io, path, .{ .rating = rating });
         },
         else => return e,
     };
-    if (parse(gpa, bytes) == null) return error.UnreadableSidecar;
+    if (parse(arena, bytes) == null) return error.UnreadableSidecar;
     var root = try std.json.parseFromSliceLeaky(std.json.Value, arena, bytes, .{});
     try root.object.put(arena, "rating", .{ .integer = rating });
     try files.writeAtomic(io, path, try std.json.Stringify.valueAlloc(arena, root, .{ .whitespace = .indent_2 }));
@@ -99,10 +98,8 @@ pub fn setRating(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, ratin
 
 /// Settings missing from the file keep their defaults and unknown ones are
 /// ignored, so files survive settings being added later.
-fn parse(gpa: std.mem.Allocator, bytes: []const u8) ?Saved {
-    const parsed = std.json.parseFromSlice(Contents, gpa, bytes, .{ .ignore_unknown_fields = true }) catch return null;
-    defer parsed.deinit();
-    const v = parsed.value;
+fn parse(arena: std.mem.Allocator, bytes: []const u8) ?Saved {
+    const v = std.json.parseFromSliceLeaky(Contents, arena, bytes, .{ .ignore_unknown_fields = true }) catch return null;
     if (v.version > version or v.rating > 5) return null;
     if (v.edit) |e| {
         const g = e.geometry;
@@ -117,6 +114,13 @@ fn finite(v: anytype) bool {
         .array => {
             for (v) |x| if (!finite(x)) return false;
             return true;
+        },
+        .pointer => |p| {
+            if (p.size == .slice) for (v) |x| if (!finite(x)) return false;
+            return true;
+        },
+        .@"union" => switch (v) {
+            inline else => |x| return finite(x),
         },
         .@"struct" => {
             inline for (comptime std.meta.fieldNames(@TypeOf(v))) |name| if (!finite(@field(v, name))) return false;
@@ -166,14 +170,35 @@ fn example() Edit {
 }
 
 test "an edit survives saving and loading exactly" {
-    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
     const bytes = try serialize(gpa, .{ .rating = 4, .edit = example() });
-    defer gpa.free(bytes);
     try std.testing.expectEqual(Saved{ .rating = 4, .edit = example() }, parse(gpa, bytes).?);
 }
 
+test "masks survive saving and loading" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var e = example();
+    _ = e.masks.append(.{ .name = .of("Yö \"1\""), .shape = .{ .linear = .{ .from = .{ .x = 1.25, .y = -3 } } }, .grade = .{ .exposure = 0.3 } });
+    _ = e.masks.append(.{ .shape = .{ .radial = .{ .other = 7 } }, .invert = true });
+    _ = e.masks.append(.{ .strokes = &.{ .{ .points = .{ .xy = &.{ .{ 5, -6 }, .{ 700, 8 } } } }, .{ .erase = true, .radius = 12.5 } } });
+    const bytes = try serialize(arena, .{ .edit = e });
+    const back = parse(arena, bytes).?.edit.?.masks;
+    try std.testing.expectEqualDeep(e.masks, back);
+    try std.testing.expect(std.mem.find(u8, bytes, "\"5,-6 700,8\"") != null);
+    // Compare as saved, since strokes are told apart by where they are.
+    try std.testing.expectEqualStrings(bytes, try serialize(arena, parse(arena, bytes).?));
+    e.masks.items[0].grade.gain = std.math.inf(f32);
+    try std.testing.expect(!finite(e));
+}
+
 test "older files load and unusable ones are refused" {
-    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
     const old = parse(gpa,
         \\{"version":1,"future":true,"edit":{"tone":{"contrast":0.25},"geometry":{"src_w":10,"src_h":10,"crop":{"x0":-5,"y0":-5,"x1":5,"y1":5}}}}
     ).?.edit.?;
@@ -184,12 +209,13 @@ test "older files load and unusable ones are refused" {
 }
 
 test "files on disk: none, saved, damaged, set aside" {
-    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const raw = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/a.3FR", .{tmp.sub_path});
-    defer gpa.free(raw);
     try std.testing.expect(try load(gpa, io, raw, 800, 600) == .none);
     try save(gpa, io, raw, .{ .edit = example() });
     try std.testing.expectEqual(example(), (try load(gpa, io, raw, 800, 600)).saved.edit.?);
@@ -199,17 +225,17 @@ test "files on disk: none, saved, damaged, set aside" {
     try setAside(gpa, io, raw);
     try std.testing.expect(try load(gpa, io, raw, 800, 600) == .none);
     const kept = try tmp.dir.readFileAlloc(io, "a.3FR.fcm.bak", gpa, .limited(10));
-    defer gpa.free(kept);
     try std.testing.expectEqualStrings("{", kept);
 }
 
 test "rating leaves the edits alone, and edits are not needed" {
-    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const raw = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/a.3FR", .{tmp.sub_path});
-    defer gpa.free(raw);
     try setRating(gpa, io, raw, 0);
     try std.testing.expect(!summary(gpa, io, raw).exists);
     try setRating(gpa, io, raw, 3);

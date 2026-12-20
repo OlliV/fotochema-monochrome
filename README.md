@@ -33,6 +33,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **File browser.** The panel on the left shows one folder: its subfolders, then its RAW files in number order. It follows whatever file you open, notices files being added, and returns to the last folder at the next launch. Thumbnails come from the preview inside the RAW, inverted and cropped, so their tones are approximate until you have opened the file. A red dot by a name means there are saved edits. Files that are only in the cloud are marked and not downloaded until you open them.
 
+**Masks.** Up to eight, each with its own exposure, contrast, lift, gamma, gain, shadows and highlights on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle) or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned or straightened. Double-click a mask in the list to rename it. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
+
 **Culling.** *Grid* shows the whole folder, *Loupe* one picture at a time. Both are drawn by the same code as *Edit*: the grid starts with the previews inside the RAWs and replaces them, a fraction of a second each, with renderings of the RAW with its edits. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating. Exporting several never replaces a file; a number is added to the name instead.
 
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same tone curve as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
@@ -43,6 +45,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `src/mono.zig` | Bayer data to linear transmittance |
 | `src/lens/` | Lens profile parser, index and matching, corrections |
 | `src/tone.zig` | Inversion and grading curve |
+| `src/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
 | `src/geometry.zig` | Orientation, straighten, crop |
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
 | `src/sidecar.zig` | Saved edits |
@@ -64,6 +67,11 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `Cmd A`, `Shift` or `Cmd` click, `Shift` arrows (grid) | Select several |
 | `Delete` (grid, loupe), `Cmd Delete` | Move to Trash |
 | `C` | Crop (`Enter` when done) |
+| `M`, `Shift M`, `K` | New gradient, radial or brush mask |
+| `O` | Show the selected mask in red |
+| `,` `.` or `[` `]` | Smaller or larger brush |
+| `Option` (painting) | Erase instead of paint, and the other way round |
+| `Delete` (mask selected) | Remove the mask |
 | `I` | Negative / positive |
 | `B`, `W` | Pick film base, pick highlight |
 | `Z`, `F` | Toggle 1:1, fit |
@@ -75,7 +83,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
 
-In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. *View › Reset Panel Layout* restores the original arrangement.
+In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. *View › Reset Panel Layout* restores the original arrangement.
 
 On sliders, drag anywhere on the row, hold Shift for fine control, and double-click to reset.
 

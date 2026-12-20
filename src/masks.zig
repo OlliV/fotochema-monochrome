@@ -1,0 +1,618 @@
+//! Local adjustments: where they apply, and how they are graded.
+//!
+//! A mask is a gradient, an ellipse or nothing to begin with, and brush strokes
+//! that add to or erase from that. It is kept in source pixels, so it stays on
+//! the subject whatever is done to the frame. Coverage is drawn into a raster
+//! that the viewer, the scopes, thumbnails and exports all read.
+const std = @import("std");
+const tone = @import("tone.zig");
+const geo = @import("geometry.zig");
+const parallel = @import("parallel.zig");
+const Vec = geo.Vec;
+
+pub const max = 8;
+
+/// Added to the grade of the whole picture where the mask covers it.
+pub const Grade = struct {
+    exposure: f32 = 0,
+    contrast: f32 = 0,
+    lift: f32 = 0,
+    gamma: f32 = 0,
+    gain: f32 = 0,
+    shadows: f32 = 0,
+    highlights: f32 = 0,
+
+    pub fn addTo(g: Grade, p: tone.Params) tone.Params {
+        var r = p;
+        r.exposure += g.exposure;
+        r.contrast = std.math.clamp(p.contrast + g.contrast, -2, 2);
+        r.gamma = std.math.clamp(p.gamma + g.gamma, -2, 2);
+        // Beyond these the curve would turn back on itself.
+        inline for (.{ "lift", "gain", "shadows", "highlights" }) |name| {
+            @field(r, name) = std.math.clamp(@field(p, name) + @field(g, name), -1, 1);
+        }
+        return r;
+    }
+
+    pub fn isNeutral(g: Grade) bool {
+        return std.meta.eql(g, .{});
+    }
+};
+
+pub const Linear = struct {
+    /// Full effect up to here,
+    from: Vec = .{ .x = 0, .y = 0 },
+    /// and none from here on.
+    to: Vec = .{ .x = 0, .y = 1 },
+
+    fn cover(l: Linear, p: Vec) f32 {
+        const d = sub(l.to, l.from);
+        return 1 - smooth(dot(sub(p, l.from), d) / @max(1e-3, dot(d, d)));
+    }
+};
+
+pub const Radial = struct {
+    center: Vec = .{ .x = 0, .y = 0 },
+    /// From the centre to the edge along one axis.
+    axis: Vec = .{ .x = 1, .y = 0 },
+    /// Radius along the other one.
+    other: f32 = 1,
+    /// Share of the radius over which the effect fades.
+    feather: f32 = 0.5,
+
+    /// From the centre to the edge along the other axis.
+    pub fn second(r: Radial) Vec {
+        const k = r.other / @max(1e-3, length(r.axis));
+        return .{ .x = -r.axis.y * k, .y = r.axis.x * k };
+    }
+
+    fn cover(r: Radial, p: Vec) f32 {
+        const q = sub(p, r.center);
+        const b = r.second();
+        const u = dot(q, r.axis) / @max(1e-3, dot(r.axis, r.axis));
+        const v = dot(q, b) / @max(1e-3, dot(b, b));
+        const feather = std.math.clamp(r.feather, 0.005, 1);
+        return 1 - smooth((@sqrt(u * u + v * v) - (1 - feather)) / feather);
+    }
+};
+
+/// Whole pixels, saved as one line of text rather than thousands.
+pub const Points = struct {
+    xy: []const [2]i32 = &.{},
+
+    pub fn jsonStringify(p: *const Points, writer: anytype) !void {
+        try writer.beginWriteRaw();
+        try writer.writer.writeByte('"');
+        for (p.xy, 0..) |q, i| try writer.writer.print("{s}{d},{d}", .{ if (i > 0) " " else "", q[0], q[1] });
+        try writer.writer.writeByte('"');
+        writer.endWriteRaw();
+    }
+
+    pub fn jsonParse(arena: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Points {
+        const text = try std.json.innerParse([]const u8, arena, source, options);
+        var list: std.ArrayList([2]i32) = .empty;
+        var it = std.mem.tokenizeScalar(u8, text, ' ');
+        while (it.next()) |pair| {
+            const comma = std.mem.findScalar(u8, pair, ',') orelse return error.InvalidCharacter;
+            try list.append(arena, .{
+                std.fmt.parseInt(i32, pair[0..comma], 10) catch return error.InvalidCharacter,
+                std.fmt.parseInt(i32, pair[comma + 1 ..], 10) catch return error.InvalidCharacter,
+            });
+        }
+        return .{ .xy = list.items };
+    }
+};
+
+pub const Stroke = struct {
+    erase: bool = false,
+    radius: f32 = 100,
+    /// Share of the radius over which it fades.
+    feather: f32 = 0.5,
+    opacity: f32 = 1,
+    points: Points = .{},
+};
+
+pub const Shape = union(enum) {
+    linear: Linear,
+    radial: Radial,
+    /// Only what is painted.
+    brush: struct {},
+};
+
+/// What the user calls a mask: UTF-8, then zeros, so that it compares as plain
+/// data. Empty for the usual name.
+pub const Name = struct {
+    bytes: [64]u8 = @splat(0),
+
+    /// Cut off between characters if it is too long.
+    pub fn of(s: []const u8) Name {
+        var n: Name = .{};
+        const t = std.mem.trim(u8, s[0 .. std.mem.findScalar(u8, s, 0) orelse s.len], " \t\r\n");
+        if (!std.unicode.utf8ValidateSlice(t)) return n;
+        var len = @min(t.len, n.bytes.len);
+        while (len > 0 and len < t.len and t[len] & 0xc0 == 0x80) len -= 1;
+        @memcpy(n.bytes[0..len], t[0..len]);
+        return n;
+    }
+    pub fn slice(n: *const Name) []const u8 {
+        return std.mem.sliceTo(&n.bytes, 0);
+    }
+    pub fn jsonStringify(n: *const Name, writer: anytype) !void {
+        try writer.write(n.slice());
+    }
+    pub fn jsonParse(arena: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Name {
+        return .of(try std.json.innerParse([]const u8, arena, source, options));
+    }
+};
+
+pub const Mask = struct {
+    name: Name = .{},
+    shape: Shape = .{ .brush = .{} },
+    /// Never changed once made, only replaced, so that copies of an edit can
+    /// share them. They belong to the document.
+    strokes: []const Stroke = &.{},
+    /// Everything but what is covered.
+    invert: bool = false,
+    grade: Grade = .{},
+
+    /// Whether it covers the same places, whatever the grade.
+    fn sameCover(a: Mask, b: Mask) bool {
+        return a.invert == b.invert and std.meta.eql(a.shape, b.shape) and sameStrokes(a.strokes, b.strokes);
+    }
+
+    /// Whether the picture looks the same with either.
+    pub fn sameLook(a: Mask, b: Mask) bool {
+        return a.sameCover(b) and std.meta.eql(a.grade, b.grade);
+    }
+
+    /// Somewhere to show that it is there.
+    pub fn anchor(m: *const Mask) ?Vec {
+        return switch (m.shape) {
+            .linear => |l| .{ .x = (l.from.x + l.to.x) / 2, .y = (l.from.y + l.to.y) / 2 },
+            .radial => |r| r.center,
+            .brush => if (m.strokes.len > 0 and m.strokes[0].points.xy.len > 0) vec(m.strokes[0].points.xy[0]) else null,
+        };
+    }
+};
+
+/// Masks in the order they were added. Unused places hold the default, so that
+/// lists can be compared as plain data.
+pub const List = struct {
+    items: [max]Mask = @splat(.{}),
+    len: usize = 0,
+
+    pub fn slice(l: *const List) []const Mask {
+        return l.items[0..l.len];
+    }
+    pub fn sameLook(a: *const List, b: *const List) bool {
+        if (a.len != b.len) return false;
+        for (a.slice(), b.slice()) |x, y| if (!x.sameLook(y)) return false;
+        return true;
+    }
+    pub fn append(l: *List, m: Mask) ?usize {
+        if (l.len == max) return null;
+        l.items[l.len] = m;
+        l.len += 1;
+        return l.len - 1;
+    }
+    pub fn remove(l: *List, i: usize) void {
+        std.mem.copyForwards(Mask, l.items[i .. l.len - 1], l.items[i + 1 .. l.len]);
+        l.len -= 1;
+        l.items[l.len] = .{};
+    }
+
+    pub fn jsonStringify(l: *const List, writer: anytype) !void {
+        try writer.write(l.slice());
+    }
+    pub fn jsonParse(arena: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !List {
+        const items = try std.json.innerParse([]const Mask, arena, source, options);
+        if (items.len > max) return error.LengthMismatch;
+        var l: List = .{ .len = items.len };
+        @memcpy(l.items[0..items.len], items);
+        return l;
+    }
+};
+
+/// How much each mask covers, at a fraction of the size of the source.
+pub const Raster = struct {
+    /// Source pixels per sample for the viewer and exports.
+    pub const detail = 4;
+
+    gpa: std.mem.Allocator,
+    w: usize = 0,
+    h: usize = 0,
+    factor: f32 = detail,
+    layers: [max]Layer = @splat(.{}),
+
+    const Layer = struct {
+        /// 0 to 65535; enough steps for a faint gradient across the picture.
+        cover: []u16 = &.{},
+        /// What `cover` shows, if anything.
+        mask: ?Mask = null,
+        live: bool = false,
+        /// The strokes so far turn a coverage c into c * keep + add.
+        keep: []f16 = &.{},
+        add: []f16 = &.{},
+        painted: []const Stroke = &.{},
+        /// Distance to one stroke, squared, and how many of its points count.
+        stroke: []f32 = &.{},
+        drawn: usize = 0,
+    };
+
+    pub fn init(gpa: std.mem.Allocator, src_w: usize, src_h: usize, factor: usize) Raster {
+        return .{
+            .gpa = gpa,
+            .w = (src_w + factor - 1) / factor,
+            .h = (src_h + factor - 1) / factor,
+            .factor = @floatFromInt(factor),
+        };
+    }
+
+    pub fn deinit(r: *Raster) void {
+        for (&r.layers) |*l| {
+            r.gpa.free(l.cover);
+            r.gpa.free(l.keep);
+            r.gpa.free(l.add);
+            r.gpa.free(l.stroke);
+            l.* = .{};
+        }
+    }
+
+    pub fn drawAll(r: *Raster, list: *const List) !void {
+        for (list.slice(), 0..) |m, i| _ = try r.draw(i, m, null);
+    }
+
+    /// Whether `drawAll` with the same list would change nothing.
+    pub fn shows(r: *const Raster, list: *const List) bool {
+        for (list.slice(), r.layers[0..list.len]) |m, l| if (l.live or l.mask == null or !l.mask.?.sameCover(m)) return false;
+        return true;
+    }
+
+    /// Bring one layer up to date, with a stroke still being painted on top.
+    /// Between calls that one may only grow. Returns whether anything changed.
+    pub fn draw(r: *Raster, index: usize, m: Mask, live: ?Stroke) !bool {
+        const l = &r.layers[index];
+        const n = r.w * r.h;
+        const same = l.mask != null and l.mask.?.sameCover(m);
+        if (same and !l.live and live == null) return false;
+        if (same and l.live and live != null and l.drawn == live.?.points.xy.len) return false;
+        l.mask = null; // in case this fails halfway
+        if (l.cover.len == 0) l.cover = try r.gpa.alloc(u16, n);
+        if (m.strokes.len > 0 or live != null) {
+            if (l.keep.len == 0) l.keep = try r.gpa.alloc(f16, n);
+            if (l.add.len == 0) {
+                l.add = try r.gpa.alloc(f16, n);
+                l.painted = &.{};
+                @memset(l.keep, 1);
+                @memset(l.add, 0);
+            }
+            if (l.stroke.len == 0) l.stroke = try r.gpa.alloc(f32, n);
+        }
+        if (l.add.len > 0) {
+            // Usually one was added; anything else starts over.
+            if (l.painted.len > m.strokes.len or !sameStrokes(l.painted, m.strokes[0..l.painted.len])) {
+                l.painted = &.{};
+                @memset(l.keep, 1);
+                @memset(l.add, 0);
+            }
+            for (m.strokes[l.painted.len..]) |s| {
+                @memset(l.stroke, 1);
+                r.paint(l.stroke, s, 0);
+                parallel.rows(r.h, Combine{ .r = r, .l = l, .tip = .of(r, s), .erase = s.erase }, Combine.run);
+            }
+            if (l.painted.len != m.strokes.len) l.live = false; // the buffer was used
+            l.painted = m.strokes;
+        }
+        if (live) |s| {
+            if (!l.live) {
+                @memset(l.stroke, 1);
+                l.drawn = 0;
+            }
+            r.paint(l.stroke, s, l.drawn);
+            l.drawn = s.points.xy.len;
+        }
+        l.live = live != null;
+        parallel.rows(r.h, Finish{ .r = r, .l = l, .m = m, .tip = if (live) |s| .of(r, s) else null, .erase = if (live) |s| s.erase else false }, Finish.run);
+        l.mask = m;
+        return true;
+    }
+
+    /// Draw the part of a stroke after its first `done` points.
+    fn paint(r: *const Raster, out: []f32, s: Stroke, done: usize) void {
+        parallel.rows(r.h, Paint{ .r = r, .out = out, .s = s, .done = done }, Paint.run);
+    }
+
+    const Paint = struct {
+        r: *const Raster,
+        out: []f32,
+        s: Stroke,
+        done: usize,
+
+        fn run(p: Paint, y0: usize, y1: usize) void {
+            const r = p.r;
+            const radius = r.reach(p.s);
+            const xy = p.s.points.xy;
+            for (p.done..xy.len) |i| {
+                const b = vec(xy[i]);
+                const a = if (i > 0) vec(xy[i - 1]) else b;
+                const d = sub(b, a);
+                const top = @max(y0, r.row(@min(a.y, b.y) - radius, r.h));
+                const bottom = @min(y1, r.row(@max(a.y, b.y) + radius, r.h) + 1);
+                const left = r.row(@min(a.x, b.x) - radius, r.w);
+                const end = @min(r.w, r.row(@max(a.x, b.x) + radius, r.w) + 1);
+                if (top >= bottom) continue;
+                const n = 8;
+                const V = @Vector(n, f32);
+                const ramp: V = std.simd.iota(f32, n);
+                const len2 = @max(1e-3, dot(d, d));
+                const unit = 1 / (radius * radius);
+                // Distances are only compared here, as every place is passed
+                // many times; how much that covers is worked out once.
+                for (top..bottom) |y| {
+                    const start = r.position(left, y);
+                    const qy: V = @splat(start.y - a.y);
+                    var x = left;
+                    while (x < end) : (x += n) {
+                        const qx = @as(V, @splat(start.x - a.x + @as(f32, @floatFromInt(x - left)) * r.factor)) + ramp * @as(V, @splat(r.factor));
+                        const along = (qx * @as(V, @splat(d.x)) + qy * @as(V, @splat(d.y))) / @as(V, @splat(len2));
+                        const t = @min(@max(along, @as(V, @splat(0))), @as(V, @splat(1)));
+                        const ox = qx - t * @as(V, @splat(d.x));
+                        const oy = qy - t * @as(V, @splat(d.y));
+                        const off: [n]f32 = (ox * ox + oy * oy) * @as(V, @splat(unit));
+                        const line = p.out[y * r.w + x ..][0..@min(n, r.w - x)];
+                        if (line.len == n) {
+                            line[0..n].* = @min(@as(V, line[0..n].*), @as(V, off));
+                        } else for (line, off[0..line.len]) |*o, v| {
+                            o.* = @min(o.*, v);
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    /// How much a stroke covers at a distance, given squared and as a share of
+    /// its radius. Going over a place again in one stroke does not add up.
+    const Tip = struct {
+        feather: f32,
+        opacity: f32,
+
+        fn of(r: *const Raster, s: Stroke) Tip {
+            // Even a hard edge is as wide as a sample, so as not to be jagged.
+            return .{ .feather = std.math.clamp(@max(s.feather, r.factor / r.reach(s)), 0, 1), .opacity = s.opacity };
+        }
+        inline fn cover(t: Tip, off2: f32) f32 {
+            if (off2 >= 1) return 0;
+            return t.opacity * (1 - smooth((@sqrt(off2) - (1 - t.feather)) / t.feather));
+        }
+    };
+    fn reach(r: *const Raster, s: Stroke) f32 {
+        return @max(s.radius, r.factor / 2);
+    }
+
+    const Combine = struct {
+        r: *const Raster,
+        l: *Layer,
+        tip: Tip,
+        erase: bool,
+
+        fn run(j: Combine, y0: usize, y1: usize) void {
+            const w = j.r.w;
+            for (j.l.keep[y0 * w .. y1 * w], j.l.add[y0 * w .. y1 * w], j.l.stroke[y0 * w .. y1 * w]) |*k, *a, off2| {
+                if (off2 >= 1) continue;
+                const s: f16 = @floatCast(j.tip.cover(off2));
+                k.* *= 1 - s;
+                a.* = a.* * (1 - s) + if (j.erase) 0 else s;
+            }
+        }
+    };
+
+    const Finish = struct {
+        r: *const Raster,
+        l: *Layer,
+        m: Mask,
+        /// Of the stroke being painted, if there is one.
+        tip: ?Tip,
+        erase: bool,
+
+        fn run(j: Finish, y0: usize, y1: usize) void {
+            const r = j.r;
+            for (y0..y1) |y| for (0..r.w) |x| {
+                const i = y * r.w + x;
+                var v: f32 = switch (j.m.shape) {
+                    .linear => |s| s.cover(r.position(x, y)),
+                    .radial => |s| s.cover(r.position(x, y)),
+                    .brush => 0,
+                };
+                if (j.l.add.len > 0) v = v * j.l.keep[i] + j.l.add[i];
+                if (j.tip) |tip| {
+                    const s = tip.cover(j.l.stroke[i]);
+                    v = v * (1 - s) + if (j.erase) 0 else s;
+                }
+                if (j.m.invert) v = 1 - v;
+                j.l.cover[i] = @intFromFloat(std.math.clamp(v, 0, 1) * 65535 + 0.5);
+            };
+        }
+    };
+
+    fn position(r: *const Raster, x: usize, y: usize) Vec {
+        return .{ .x = (@as(f32, @floatFromInt(x)) + 0.5) * r.factor, .y = (@as(f32, @floatFromInt(y)) + 0.5) * r.factor };
+    }
+    fn row(r: *const Raster, v: f32, count: usize) usize {
+        return @intFromFloat(std.math.clamp(v / r.factor - 0.5, 0, @as(f32, @floatFromInt(count - 1))));
+    }
+
+    /// 0 to 1 at a position in source pixels.
+    pub fn sample(r: *const Raster, index: usize, p: Vec) f32 {
+        const data = r.layers[index].cover;
+        if (data.len == 0) return 0;
+        const fx = std.math.clamp(p.x / r.factor - 0.5, 0, @as(f32, @floatFromInt(r.w - 1)));
+        const fy = std.math.clamp(p.y / r.factor - 0.5, 0, @as(f32, @floatFromInt(r.h - 1)));
+        const x: usize = @intFromFloat(fx);
+        const y: usize = @intFromFloat(fy);
+        const right = @min(x + 1, r.w - 1);
+        const below = @min(y + 1, r.h - 1);
+        const tx = fx - @floor(fx);
+        const ty = fy - @floor(fy);
+        const upper = std.math.lerp(value(data[y * r.w + x]), value(data[y * r.w + right]), tx);
+        const lower = std.math.lerp(value(data[below * r.w + x]), value(data[below * r.w + right]), tx);
+        return std.math.lerp(upper, lower, ty) / 65535;
+    }
+    inline fn value(v: u16) f32 {
+        return @floatFromInt(v);
+    }
+};
+
+/// The tone curve of the whole picture, then one for each mask. Every one
+/// starts from the scan, so a mask can bring back what the first one clips.
+/// Must match image_fragment in shaders.metal.
+pub const Curves = struct {
+    tables: [max + 1]tone.Lut = @splat(.{}),
+    count: usize = 0,
+
+    pub fn bake(c: *Curves, p: tone.Params, list: *const List) void {
+        c.tables[0].bake(p);
+        for (list.slice(), 1..) |m, i| {
+            if (m.grade.isNeutral()) c.tables[i] = c.tables[0] else c.tables[i].bake(m.grade.addTo(p));
+        }
+        c.count = list.len;
+    }
+
+    /// `at` is the position in source pixels. Where masks overlap, what they
+    /// do adds up.
+    pub fn eval(c: *const Curves, raster: ?*const Raster, transmittance: f32, at: Vec) f32 {
+        const pos = tone.Lut.position(transmittance);
+        const plain = c.tables[0].at(pos);
+        const r = raster orelse return plain;
+        if (c.count == 0) return plain;
+        var v = plain;
+        for (c.tables[1..][0..c.count], 0..) |*t, i| v += r.sample(i, at) * (t.at(pos) - plain);
+        return std.math.clamp(v, 0, 1);
+    }
+};
+
+fn sameStrokes(a: []const Stroke, b: []const Stroke) bool {
+    if (a.len != b.len) return false;
+    if (a.ptr == b.ptr) return true;
+    for (a, b) |x, y| if (!std.meta.eql(x, y)) return false;
+    return true;
+}
+
+pub fn vec(p: [2]i32) Vec {
+    return .{ .x = @floatFromInt(p[0]), .y = @floatFromInt(p[1]) };
+}
+pub fn sub(a: Vec, b: Vec) Vec {
+    return .{ .x = a.x - b.x, .y = a.y - b.y };
+}
+pub fn dot(a: Vec, b: Vec) f32 {
+    return a.x * b.x + a.y * b.y;
+}
+pub fn length(a: Vec) f32 {
+    return @sqrt(dot(a, a));
+}
+fn smooth(t: f32) f32 {
+    const x = std.math.clamp(t, 0, 1);
+    return x * x * (3 - 2 * x);
+}
+
+// ---------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+fn p2(x: f32, y: f32) Vec {
+    return .{ .x = x, .y = y };
+}
+
+test "shapes cover what they should" {
+    var r: Raster = .init(testing.allocator, 800, 600, 4);
+    defer r.deinit();
+    var list: List = .{};
+    _ = list.append(.{ .shape = .{ .linear = .{ .from = p2(0, 200), .to = p2(0, 400) } } });
+    _ = list.append(.{ .shape = .{ .radial = .{ .center = p2(400, 300), .axis = p2(0, 200), .other = 100, .feather = 0.2 } } });
+    _ = list.append(.{ .shape = .{ .radial = .{ .center = p2(400, 300), .axis = p2(0, 200), .other = 100 } }, .invert = true });
+    try r.drawAll(&list);
+    try testing.expectApproxEqAbs(1, r.sample(0, p2(500, 100)), 1e-3);
+    try testing.expectApproxEqAbs(0.5, r.sample(0, p2(20, 300)), 1e-3);
+    try testing.expectApproxEqAbs(0, r.sample(0, p2(500, 500)), 1e-3);
+    // Taller than wide.
+    try testing.expectApproxEqAbs(1, r.sample(1, p2(400, 440)), 1e-3);
+    try testing.expectApproxEqAbs(0, r.sample(1, p2(540, 300)), 1e-3);
+    try testing.expectApproxEqAbs(0, r.sample(2, p2(400, 300)), 1e-3);
+    try testing.expectApproxEqAbs(1, r.sample(2, p2(700, 300)), 1e-3);
+}
+
+test "strokes add and erase, and painting live gives the same" {
+    const line: Stroke = .{ .radius = 40, .feather = 0.2, .opacity = 0.5, .points = .{ .xy = &.{ .{ 100, 100 }, .{ 300, 100 }, .{ 300, 300 } } } };
+    const hole: Stroke = .{ .radius = 30, .feather = 0.2, .erase = true, .points = .{ .xy = &.{.{ 200, 100 }} } };
+    var a: Raster = .init(testing.allocator, 800, 600, 4);
+    defer a.deinit();
+    var m: Mask = .{ .strokes = &.{line} };
+    try testing.expect(try a.draw(0, m, null));
+    try testing.expect(!try a.draw(0, m, null));
+    // Crossing itself at the corner does not add up.
+    for ([_]Vec{ p2(150, 100), p2(300, 100), p2(300, 250) }) |p| try testing.expectApproxEqAbs(0.5, a.sample(0, p), 2e-3);
+    try testing.expectEqual(0, a.sample(0, p2(600, 400)));
+    m.strokes = &.{ line, hole };
+    _ = try a.draw(0, m, null);
+    try testing.expectApproxEqAbs(0, a.sample(0, p2(200, 100)), 1e-3);
+    try testing.expectApproxEqAbs(0.5, a.sample(0, p2(120, 100)), 2e-3);
+
+    var b: Raster = .init(testing.allocator, 800, 600, 4);
+    defer b.deinit();
+    for (1..line.points.xy.len + 1) |n| {
+        var part = line;
+        part.points.xy = line.points.xy[0..n];
+        try testing.expect(try b.draw(0, .{}, part));
+    }
+    var list: List = .{};
+    _ = list.append(.{});
+    try testing.expect(!b.shows(&list));
+    m.strokes = &.{line};
+    _ = try a.draw(0, m, null); // back to one, as undo does
+    for (a.layers[0].cover, b.layers[0].cover) |x, y| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(x)), @as(f32, @floatFromInt(y)), 40); // 16-bit floats
+}
+
+test "masks grade from the scan and add up" {
+    var list: List = .{};
+    const whole: Mask = .{ .invert = true }; // everything but nothing
+    var up = whole;
+    up.grade.exposure = -1;
+    _ = list.append(up);
+    _ = list.append(whole);
+    const p: tone.Params = .{ .base = 0, .range = 1, .exposure = 2, .shoulder = 0, .toe = 0 };
+    const c = try testing.allocator.create(Curves);
+    defer testing.allocator.destroy(c);
+    c.* = .{};
+    c.bake(p, &list);
+    var r: Raster = .init(testing.allocator, 80, 60, 4);
+    defer r.deinit();
+    try r.drawAll(&list);
+    const t = std.math.pow(f32, 10, -0.75);
+    try testing.expectEqual(1, c.eval(null, t, p2(40, 30))); // clipped
+    var less = p;
+    less.exposure = 1;
+    try testing.expectApproxEqAbs(tone.apply(less, t), c.eval(&r, t, p2(40, 30)), 1e-3);
+    list.items[1].grade.exposure = -1.5;
+    c.bake(p, &list);
+    try testing.expect(c.eval(&r, t, p2(40, 30)) < tone.apply(less, t));
+}
+
+test "removing keeps lists comparable" {
+    var l: List = .{};
+    _ = l.append(.{ .invert = true });
+    const one = l;
+    _ = l.append(.{ .grade = .{ .gain = 1 } });
+    l.remove(1);
+    try testing.expect(std.meta.eql(one, l));
+    l.remove(0);
+    try testing.expect(std.meta.eql(List{}, l));
+}
+
+test "names are trimmed and cut between characters" {
+    const n: Name = .of("  Sky – öinen taivas \n");
+    try std.testing.expectEqualStrings("Sky – öinen taivas", n.slice());
+    const long: Name = .of("aöööööööööööööööööööööööööööööööööööööööö");
+    try std.testing.expectEqual(63, long.slice().len);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(long.slice()));
+    try std.testing.expectEqualStrings("", (Name.of(" ")).slice());
+}
