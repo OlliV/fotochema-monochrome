@@ -3,8 +3,9 @@
 //! Three coordinate spaces, all in full-resolution pixels:
 //!   source   the sensor, origin top left
 //!   oriented after quarter turns and mirroring, origin at the image centre
-//!   frame    oriented, rotated by the straighten angle; the crop rectangle is
-//!            axis-aligned here, and so is the screen
+//!   frame    oriented, with the perspective corrected and rotated by the
+//!            straighten angle; the crop rectangle is axis-aligned here, and so
+//!            is the screen
 const std = @import("std");
 
 pub const Vec = struct {
@@ -42,29 +43,149 @@ pub const Rect = struct {
     }
 };
 
-/// p' = (a*x + b*y + tx, c*x + d*y + ty)
-pub const Affine = struct {
-    a: f32,
-    b: f32,
-    c: f32,
-    d: f32,
-    tx: f32,
-    ty: f32,
+/// Moves, turns, scales and tilts: p' = (a*x + b*y + tx, c*x + d*y + ty) / (gx*x + gy*y + w)
+pub const Projection = struct {
+    a: f32 = 1,
+    b: f32 = 0,
+    tx: f32 = 0,
+    c: f32 = 0,
+    d: f32 = 1,
+    ty: f32 = 0,
+    gx: f32 = 0,
+    gy: f32 = 0,
+    w: f32 = 1,
 
-    pub fn apply(m: Affine, p: Vec) Vec {
-        return .{ .x = m.a * p.x + m.b * p.y + m.tx, .y = m.c * p.x + m.d * p.y + m.ty };
+    pub inline fn apply(m: Projection, p: Vec) Vec {
+        const w = m.gx * p.x + m.gy * p.y + m.w;
+        // Behind the horizon there is nothing.
+        if (w <= 1e-4 * m.w) return .{ .x = 1e9, .y = 1e9 };
+        return .{ .x = (m.a * p.x + m.b * p.y + m.tx) / w, .y = (m.c * p.x + m.d * p.y + m.ty) / w };
     }
     /// The map that applies `first`, then `m`.
-    pub fn after(m: Affine, first: Affine) Affine {
-        const o = m.apply(.{ .x = first.tx, .y = first.ty });
-        return .{
-            .a = m.a * first.a + m.b * first.c,
-            .b = m.a * first.b + m.b * first.d,
-            .c = m.c * first.a + m.d * first.c,
-            .d = m.c * first.b + m.d * first.d,
-            .tx = o.x,
-            .ty = o.y,
+    pub fn after(m: Projection, first: Projection) Projection {
+        return .fromRows(multiply(m.rows(), first.rows()));
+    }
+    /// The opposite.
+    pub fn inverse(p: Projection) Projection {
+        const m = p.rows();
+        var out: [3][3]f32 = undefined;
+        for (&out, 0..) |*row, i| for (row, 0..) |*v, j| {
+            // The cofactor, with i and j exchanged.
+            const r0 = (j + 1) % 3;
+            const r1 = (j + 2) % 3;
+            const c0 = (i + 1) % 3;
+            const c1 = (i + 2) % 3;
+            v.* = m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
         };
+        const det = m[0][0] * out[0][0] + m[0][1] * out[1][0] + m[0][2] * out[2][0];
+        // Exact where it can be: something that isn't tilted stays so.
+        const k = if (p.gx == 0 and p.gy == 0 and p.w == 1) det else out[2][2];
+        for (&out) |*row| for (row) |*v| {
+            v.* /= k;
+        };
+        return .fromRows(out);
+    }
+    fn rows(m: Projection) [3][3]f32 {
+        return .{ .{ m.a, m.b, m.tx }, .{ m.c, m.d, m.ty }, .{ m.gx, m.gy, m.w } };
+    }
+    fn fromRows(m: [3][3]f32) Projection {
+        return .{ .a = m[0][0], .b = m[0][1], .tx = m[0][2], .c = m[1][0], .d = m[1][1], .ty = m[1][2], .gx = m[2][0], .gy = m[2][1], .w = m[2][2] };
+    }
+};
+
+fn multiply(a: [3][3]f32, b: [3][3]f32) [3][3]f32 {
+    var out: [3][3]f32 = undefined;
+    for (&out, 0..) |*row, i| for (row, 0..) |*v, j| {
+        v.* = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+    };
+    return out;
+}
+
+/// As if the camera had been turned towards the subject, in degrees. Makes
+/// converging lines parallel.
+pub const Perspective = struct {
+    /// How far the camera looked up,
+    vertical: f32 = 0,
+    /// and to the side,
+    horizontal: f32 = 0,
+    /// and was leaning over. Positive turns the picture clockwise.
+    rotate: f32 = 0,
+    /// Wider, or narrower: -1 to 1.
+    aspect: f32 = 0,
+    /// Distance of the lens from the film, in diagonals of the picture. Only
+    /// found out when there are lines enough.
+    focal: f32 = 1,
+
+    pub const most = 45;
+
+    pub fn isNone(p: Perspective) bool {
+        return p.vertical == 0 and p.horizontal == 0 and p.rotate == 0 and p.aspect == 0;
+    }
+
+    /// From a direction in the corrected picture to one in the camera.
+    fn turning(p: Perspective) [3][3]f32 {
+        // Not beyond where the picture would reach the horizon.
+        const focal = std.math.clamp(p.focal, 0.4, 10);
+        const limit = 80 - std.math.radiansToDegrees(std.math.atan(0.5 / focal));
+        const k = std.math.degreesToRadians(@min(1, limit / @max(1e-3, std.math.hypot(p.vertical, p.horizontal))));
+        const r = std.math.degreesToRadians(p.rotate);
+        const cv = @cos(p.vertical * k);
+        const sv = @sin(p.vertical * k);
+        const ch = @cos(p.horizontal * k);
+        const sh = @sin(p.horizontal * k);
+        return multiply(
+            .{ .{ @cos(r), @sin(r), 0 }, .{ -@sin(r), @cos(r), 0 }, .{ 0, 0, 1 } },
+            multiply(.{ .{ 1, 0, 0 }, .{ 0, cv, sv }, .{ 0, -sv, cv } }, .{ .{ ch, 0, sh }, .{ 0, 1, 0 }, .{ -sh, 0, ch } }),
+        );
+    }
+
+    /// From the corrected picture to the one that was taken. The middle stays
+    /// where it is, and as large.
+    pub fn projection(p: Perspective, diagonal: f32) Projection {
+        if (p.isNone()) return .{};
+        const f = std.math.clamp(p.focal, 0.4, 10) * diagonal;
+        const m = p.turning();
+        const x = m[2][0] / m[2][2];
+        const y = m[2][1] / m[2][2];
+        const size = std.math.pow(f32, m[2][2], -1.5) / f;
+        const wide = @exp2(p.aspect / 2);
+        const all = multiply(m, .{ .{ size / wide, 0, x }, .{ 0, size * wide, y }, .{ 0, 0, 1 } });
+        var out: Projection = .fromRows(all);
+        inline for (.{ "a", "b", "tx", "c", "d", "ty" }) |name| @field(out, name) *= f;
+        return out;
+    }
+
+    fn mirrored(p: Perspective) Perspective {
+        var out = p;
+        out.horizontal = -p.horizontal;
+        out.rotate = -p.rotate;
+        return out;
+    }
+
+    /// The same with the picture turned clockwise.
+    fn turned(p: Perspective) Perspective {
+        var out = p;
+        out.aspect = -p.aspect;
+        if (p.vertical == 0 and p.horizontal == 0) return out;
+        const t: [3][3]f32 = .{ .{ 0, -1, 0 }, .{ 1, 0, 0 }, .{ 0, 0, 1 } };
+        const back: [3][3]f32 = .{ .{ 0, 1, 0 }, .{ -1, 0, 0 }, .{ 0, 0, 1 } };
+        out.setTurning(multiply(t, multiply(p.turning(), back)));
+        return out;
+    }
+
+    /// For a picture that is also straightened: the same in the end as `p` without.
+    pub fn besides(p: Perspective, angle: f32) Perspective {
+        if (angle == 0) return p;
+        const r = std.math.degreesToRadians(-angle);
+        var out = p;
+        out.setTurning(multiply(p.turning(), .{ .{ @cos(r), @sin(r), 0 }, .{ -@sin(r), @cos(r), 0 }, .{ 0, 0, 1 } }));
+        return out;
+    }
+
+    fn setTurning(out: *Perspective, m: [3][3]f32) void {
+        out.vertical = std.math.radiansToDegrees(std.math.asin(std.math.clamp(-m[2][1], -1, 1)));
+        out.horizontal = std.math.radiansToDegrees(std.math.atan2(-m[2][0], m[2][2]));
+        out.rotate = std.math.radiansToDegrees(std.math.atan2(m[0][1], m[1][1]));
     }
 };
 
@@ -195,7 +316,7 @@ pub const View = struct {
     film: Warp = .{},
 
     pub fn mapping(v: View) Mapping {
-        return .{ .affine = v.geometry.frameToSource(), .warp = v.warp, .film = v.film };
+        return .{ .frame = v.geometry.frameToSource(), .warp = v.warp, .film = v.film };
     }
     pub fn toSource(v: View, p: Vec) Vec {
         return v.warp.apply(v.film.apply(v.geometry.toSource(p)));
@@ -206,12 +327,12 @@ pub const View = struct {
 };
 
 pub const Mapping = struct {
-    affine: Affine,
+    frame: Projection,
     warp: Warp,
     film: Warp,
 
     pub inline fn apply(m: Mapping, p: Vec) Vec {
-        return m.warp.apply(m.film.apply(m.affine.apply(p)));
+        return m.warp.apply(m.film.apply(m.frame.apply(p)));
     }
 };
 
@@ -252,6 +373,7 @@ pub const Geometry = struct {
     turns: u2 = 0,
     /// Left-right mirror, applied after the turns.
     mirror: bool = false,
+    perspective: Perspective = .{},
     /// Straighten angle in degrees; positive turns the picture clockwise.
     angle: f32 = 0,
     crop: Rect = .centered(1, 1),
@@ -266,9 +388,93 @@ pub const Geometry = struct {
         return if (g.turns & 1 == 1) .{ .x = g.src_h, .y = g.src_w } else .{ .x = g.src_w, .y = g.src_h };
     }
 
+    /// The whole picture, or what is left of it as a rectangle once its
+    /// perspective is corrected.
     pub fn full(g: Geometry) Rect {
         const s = g.orientedSize();
-        return .centered(s.x, s.y);
+        if (g.perspective.isNone()) return .centered(s.x, s.y);
+        var level = g;
+        level.angle = 0;
+        return level.largestIn(g.corners(), s.x / s.y);
+    }
+
+    /// Of the image, in source pixels.
+    fn corners(g: Geometry) [4]Vec {
+        return .{ .{ .x = 0, .y = 0 }, .{ .x = g.src_w, .y = 0 }, .{ .x = g.src_w, .y = g.src_h }, .{ .x = 0, .y = g.src_h } };
+    }
+
+    /// The largest rectangle of the given aspect (w/h) between four points of
+    /// the source.
+    fn largestIn(g: Geometry, points: [4]Vec, aspect: f32) Rect {
+        var p: [4]Vec = undefined;
+        var mid: Vec = .{ .x = 0, .y = 0 };
+        for (&p, points) |*q, s| {
+            q.* = g.toFrame(s);
+            mid.x += q.x / 4;
+            mid.y += q.y / 4;
+        }
+        // For every side, how far a rectangle of height 2 reaches towards it.
+        var sides: [4]struct { x: f32, y: f32, at: f32, reach: f32 } = undefined;
+        for (&sides, p, 0..) |*s, q, i| {
+            const r = p[(i + 1) % 4];
+            var x = q.y - r.y;
+            var y = r.x - q.x;
+            if (x * (mid.x - q.x) + y * (mid.y - q.y) > 0) {
+                x = -x;
+                y = -y;
+            }
+            s.* = .{ .x = x, .y = y, .at = x * q.x + y * q.y, .reach = @max(1e-6, @abs(x) * aspect + @abs(y)) };
+        }
+        const Fit = struct {
+            fn size(all: anytype, x: f32, y: f32) f32 {
+                var most: f32 = std.math.inf(f32);
+                for (all) |s| most = @min(most, (s.at - s.x * x - s.y * y) / s.reach);
+                return most;
+            }
+            fn bestY(all: anytype, x: f32, from: f32, to: f32) f32 {
+                var lo = from;
+                var hi = to;
+                for (0..36) |_| {
+                    const a = lo + (hi - lo) / 3;
+                    const b = hi - (hi - lo) / 3;
+                    if (size(all, x, a) < size(all, x, b)) lo = a else hi = b;
+                }
+                return (lo + hi) / 2;
+            }
+        };
+        var r: Rect = .{ .x0 = p[0].x, .x1 = p[0].x, .y0 = p[0].y, .y1 = p[0].y };
+        for (p[1..]) |q| r = .{ .x0 = @min(r.x0, q.x), .x1 = @max(r.x1, q.x), .y0 = @min(r.y0, q.y), .y1 = @max(r.y1, q.y) };
+        // It only gets smaller on the way from the best middle, in any direction.
+        var lo = r.x0;
+        var hi = r.x1;
+        for (0..36) |_| {
+            const a = lo + (hi - lo) / 3;
+            const b = hi - (hi - lo) / 3;
+            if (Fit.size(sides, a, Fit.bestY(sides, a, r.y0, r.y1)) < Fit.size(sides, b, Fit.bestY(sides, b, r.y0, r.y1))) lo = a else hi = b;
+        }
+        const x = (lo + hi) / 2;
+        const y = Fit.bestY(sides, x, r.y0, r.y1);
+        const h = @max(0.5, Fit.size(sides, x, y) * 0.9999);
+        return .{ .x0 = x - h * aspect, .x1 = x + h * aspect, .y0 = y - h, .y1 = y + h };
+    }
+
+    /// Correct the perspective. The crop becomes the largest of its shape that
+    /// shows nothing it did not show before.
+    pub fn tilt(g: *Geometry, perspective: Perspective) void {
+        if (std.meta.eql(g.perspective, perspective)) return;
+        const old = g.*;
+        g.perspective = perspective;
+        if (std.meta.eql(old.crop, old.full())) {
+            g.crop = g.full();
+            return;
+        }
+        const r = old.crop;
+        g.crop = g.largestIn(.{
+            old.toSource(.{ .x = r.x0, .y = r.y0 }),
+            old.toSource(.{ .x = r.x1, .y = r.y0 }),
+            old.toSource(.{ .x = r.x1, .y = r.y1 }),
+            old.toSource(.{ .x = r.x0, .y = r.y1 }),
+        }, r.width() / r.height());
     }
 
     pub fn isCropped(g: Geometry) bool {
@@ -278,6 +484,16 @@ pub const Geometry = struct {
     /// Bounding box of the whole rotated image in frame space.
     pub fn bounds(g: Geometry) Rect {
         const s = g.orientedSize();
+        if (!g.perspective.isNone()) {
+            // Not all of one that nearly reaches the horizon.
+            const far = 3 * std.math.hypot(s.x, s.y);
+            var b: Rect = .centered(1, 1);
+            for (g.corners()) |corner| {
+                const p = g.toFrame(corner);
+                b = .{ .x0 = @max(-far, @min(b.x0, p.x)), .y0 = @max(-far, @min(b.y0, p.y)), .x1 = @min(far, @max(b.x1, p.x)), .y1 = @min(far, @max(b.y1, p.y)) };
+            }
+            return b;
+        }
         const r = std.math.degreesToRadians(g.angle);
         const co = @abs(@cos(r));
         const si = @abs(@sin(r));
@@ -288,7 +504,20 @@ pub const Geometry = struct {
         const r = std.math.degreesToRadians(g.angle);
         const co = @cos(r);
         const si = @sin(r);
-        return .{ .x = co * p.x + si * p.y, .y = -si * p.x + co * p.y };
+        const q: Vec = .{ .x = co * p.x + si * p.y, .y = -si * p.x + co * p.y };
+        return if (g.perspective.isNone()) q else g.perspective.projection(g.diagonal()).apply(q);
+    }
+
+    fn diagonal(g: Geometry) f32 {
+        return std.math.hypot(g.src_w, g.src_h);
+    }
+
+    /// Where a point of the source is, seen the right way round and from the
+    /// middle, but with its perspective as it was.
+    pub fn toOriented(g: Geometry, p: Vec) Vec {
+        var plain: Geometry = .init(g.src_w, g.src_h, g.turns);
+        plain.mirror = g.mirror;
+        return plain.toFrame(p);
     }
 
     fn orientedToSource(g: Geometry, q: Vec) Vec {
@@ -308,18 +537,17 @@ pub const Geometry = struct {
 
     /// The opposite of `toSource`.
     pub fn toFrame(g: Geometry, p: Vec) Vec {
-        const m = g.frameToSource();
-        const det = m.a * m.d - m.b * m.c;
-        const x = p.x - m.tx;
-        const y = p.y - m.ty;
-        return .{ .x = (m.d * x - m.b * y) / det, .y = (m.a * y - m.c * x) / det };
+        return g.frameToSource().inverse().apply(p);
     }
 
-    pub fn frameToSource(g: Geometry) Affine {
-        const o = g.toSource(.{ .x = 0, .y = 0 });
-        const x = g.toSource(.{ .x = 1, .y = 0 });
-        const y = g.toSource(.{ .x = 0, .y = 1 });
-        return .{ .a = x.x - o.x, .b = y.x - o.x, .c = x.y - o.y, .d = y.y - o.y, .tx = o.x, .ty = o.y };
+    pub fn frameToSource(g: Geometry) Projection {
+        const r = std.math.degreesToRadians(g.angle);
+        const turn: Projection = .{ .a = @cos(r), .b = @sin(r), .c = -@sin(r), .d = @cos(r) };
+        const o = g.orientedToSource(.{ .x = 0, .y = 0 });
+        const x = g.orientedToSource(.{ .x = 1, .y = 0 });
+        const y = g.orientedToSource(.{ .x = 0, .y = 1 });
+        const orient: Projection = .{ .a = x.x - o.x, .b = y.x - o.x, .c = x.y - o.y, .d = y.y - o.y, .tx = o.x, .ty = o.y };
+        return orient.after(if (g.perspective.isNone()) turn else g.perspective.projection(g.diagonal()).after(turn));
     }
 
     // Orientation edits are expressed as what the user sees, and carry the
@@ -328,6 +556,7 @@ pub const Geometry = struct {
     pub fn flipHorizontal(g: *Geometry) void {
         g.mirror = !g.mirror;
         g.angle = -g.angle;
+        g.perspective = g.perspective.mirrored();
         const r = g.crop; // fields are written one by one, so not from itself
         g.crop = .{ .x0 = -r.x1, .x1 = -r.x0, .y0 = r.y0, .y1 = r.y1 };
     }
@@ -341,12 +570,16 @@ pub const Geometry = struct {
     pub fn rotateClockwise(g: *Geometry) void {
         // A turn on screen happens after the mirror, which reverses its sense.
         g.turns = if (g.mirror) g.turns -% 1 else g.turns +% 1;
+        g.perspective = g.perspective.turned();
         const r = g.crop;
         g.crop = .{ .x0 = -r.y1, .x1 = -r.y0, .y0 = r.x0, .y1 = r.x1 };
     }
 
     pub fn rotateCounterClockwise(g: *Geometry) void {
+        const p = g.perspective;
         for (0..3) |_| g.rotateClockwise();
+        // Without adding up what was rounded.
+        g.perspective = p.mirrored().turned().mirrored();
     }
 
     pub fn cropFits(g: Geometry, r: Rect) bool {
@@ -390,7 +623,7 @@ pub const Geometry = struct {
         g.crop = r;
     }
 
-    pub const Parts = struct { orientation: bool = false, straighten: bool = false, crop: bool = false };
+    pub const Parts = struct { orientation: bool = false, straighten: bool = false, crop: bool = false, perspective: bool = false };
 
     /// Take over parts of the frame of another picture. Whatever is left alone
     /// stays on the same part of this one.
@@ -401,11 +634,15 @@ pub const Geometry = struct {
         from.src_h = g.src_h;
         from.crop = if (!other.isCropped()) from.full() else .{ .x0 = k * other.crop.x0, .y0 = k * other.crop.y0, .x1 = k * other.crop.x1, .y1 = k * other.crop.y1 };
         if (parts.orientation) g.orientLike(from) else from.orientLike(g.*);
+        const perspective = if (parts.perspective) from.perspective else g.perspective;
+        if (!parts.crop) g.tilt(perspective);
         if (!parts.straighten and !parts.crop) return;
 
         const angle = if (parts.straighten) from.angle else g.angle;
-        var want = if (parts.crop) from.crop else g.crop;
-        if (parts.crop and angle != from.angle) {
+        const same = std.meta.eql(perspective, from.perspective);
+        g.perspective = perspective;
+        var want = if (!parts.crop) g.crop else if (other.isCropped()) from.crop else g.full();
+        if (parts.crop and other.isCropped() and (angle != from.angle or !same)) {
             const middle = from.toSource(want.center());
             g.angle = angle;
             const c = g.toFrame(middle);
@@ -451,10 +688,11 @@ fn expectVec(want: Vec, got: Vec) !void {
 test "orientation edits do what they look like on screen" {
     // Exhaustive: every starting orientation, with a straighten angle and an
     // off-centre crop, must keep showing the same picture content.
-    for (0..8) |start| {
+    for ([_]bool{ false, true }) |tilted| for (0..8) |start| {
         var g: Geometry = .init(600, 400, @intCast(start & 3));
         g.mirror = start & 4 != 0;
         g.angle = 7;
+        g.perspective = if (tilted) .{ .vertical = 14, .horizontal = 9, .rotate = -2, .aspect = 0.2 } else .{};
         g.crop = .{ .x0 = -50, .y0 = -80, .x1 = 90, .y1 = 30 };
         const p: Vec = .{ .x = 33, .y = -21 };
         const before = g.toSource(p);
@@ -471,8 +709,8 @@ test "orientation edits do what they look like on screen" {
         r.rotateClockwise();
         try expectVec(before, r.toSource(.{ .x = -p.y, .y = p.x }));
         r.rotateCounterClockwise();
-        try std.testing.expectEqual(g, r);
-    }
+        if (tilted) try std.testing.expectApproxEqAbs(g.perspective.vertical, r.perspective.vertical, 1e-3) else try std.testing.expectEqual(g, r);
+    };
 }
 
 test "straightening keeps the crop inside and is reversible" {
@@ -558,7 +796,7 @@ test "distortion correction fills the frame without empty corners" {
     try std.testing.expectApproxEqAbs(400 + 400 * r * (1 - 0.08 * r * r), got.x, 0.01);
 }
 
-test "affine matches the direct mapping" {
+test "the matrix matches the direct mapping" {
     var g: Geometry = .init(800, 600, 1);
     g.mirror = true;
     g.angle = -3.5;
@@ -575,6 +813,58 @@ test "source to frame and back" {
     const p = g.toFrame(g.toSource(.{ .x = 31, .y = -17 }));
     try std.testing.expectApproxEqAbs(31, p.x, 1e-3);
     try std.testing.expectApproxEqAbs(-17, p.y, 1e-3);
+}
+
+test "correcting perspective keeps the middle and can be undone" {
+    var g: Geometry = .init(800, 600, 0);
+    g.perspective = .{ .vertical = 20, .horizontal = -12, .rotate = 3, .aspect = 0.3, .focal = 0.8 };
+    try expectVec(.{ .x = 400, .y = 300 }, g.toSource(.{ .x = 0, .y = 0 }));
+    // As large in the middle.
+    const x = g.toSource(.{ .x = 1, .y = 0 });
+    const y = g.toSource(.{ .x = 0, .y = 1 });
+    try std.testing.expectApproxEqAbs(1, (x.x - 400) * (y.y - 300) - (x.y - 300) * (y.x - 400), 0.01);
+    for ([_]Vec{ .{ .x = 10, .y = 590 }, .{ .x = 790, .y = 5 } }) |p| {
+        const back = g.toSource(g.toFrame(p));
+        try std.testing.expectApproxEqAbs(p.x, back.x, 0.05);
+        try std.testing.expectApproxEqAbs(p.y, back.y, 0.05);
+    }
+    // Looking up makes lines lean inwards at the top; upright ones come from such.
+    const up: Geometry = .{ .src_w = 800, .src_h = 600, .perspective = .{ .vertical = 15 } };
+    const top = up.toSource(.{ .x = 200, .y = -200 });
+    const bottom = up.toSource(.{ .x = 200, .y = 200 });
+    try std.testing.expect(top.x < bottom.x - 20);
+    // Far off there is nothing, rather than something mirrored.
+    try std.testing.expect(up.toSource(.{ .x = 0, .y = 1e7 }).x > 1e8);
+}
+
+test "perspective goes together with straightening" {
+    const p: Perspective = .{ .vertical = 12, .horizontal = 5, .rotate = 2 };
+    const a: Geometry = .{ .src_w = 800, .src_h = 600, .perspective = p };
+    const b: Geometry = .{ .src_w = 800, .src_h = 600, .angle = 4, .perspective = p.besides(4) };
+    try expectVec(a.toSource(.{ .x = 100, .y = -150 }), b.toSource(.{ .x = 100, .y = -150 }));
+}
+
+test "a corrected picture is cropped to what there is" {
+    var g: Geometry = .init(800, 600, 1);
+    const start = g;
+    g.tilt(.{ .vertical = 18, .horizontal = 10 });
+    try std.testing.expect(!g.isCropped() and g.cropFits(g.crop));
+    try std.testing.expectApproxEqRel(0.75, g.crop.width() / g.crop.height(), 1e-3);
+    // No larger one fits around the same middle.
+    const c = g.crop.center();
+    const r: Rect = .centered(g.crop.width() * 1.01, g.crop.height() * 1.01);
+    try std.testing.expect(!g.cropFits(.{ .x0 = r.x0 + c.x, .x1 = r.x1 + c.x, .y0 = r.y0 + c.y, .y1 = r.y1 + c.y }));
+    g.tilt(.{});
+    try std.testing.expectEqual(start, g);
+    // Nothing cropped away comes back.
+    g.crop = .{ .x0 = -200, .y0 = -100, .x1 = 100, .y1 = 300 };
+    const old = g;
+    g.tilt(.{ .vertical = -10, .rotate = 2 });
+    for ([_]Vec{ .{ .x = g.crop.x0, .y = g.crop.y0 }, .{ .x = g.crop.x1, .y = g.crop.y1 } }) |p| {
+        const q = old.toFrame(g.toSource(p));
+        try std.testing.expect(q.x > -200.1 and q.x < 100.1 and q.y > -100.1 and q.y < 300.1);
+    }
+    try std.testing.expect(g.crop.width() > 200);
 }
 
 test "the nearest ratio is found either way up" {

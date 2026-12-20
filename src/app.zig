@@ -20,6 +20,7 @@ const lens_default = @import("lens/default.zig");
 const bypass = @import("bypass.zig");
 const masks = @import("masks.zig");
 const heal = @import("heal.zig");
+const perspective = @import("perspective.zig");
 const settings = @import("settings.zig");
 const Format = @import("lens/original.zig").Format;
 const metadata = @import("metadata.zig");
@@ -65,7 +66,7 @@ const Pending = struct {
     other: union(enum) { none, preset: masks.Name, default, version: u32 } = .none,
 };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, heal };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, heal, guide };
 
 const MaskKind = std.meta.Tag(masks.Shape);
 
@@ -175,6 +176,18 @@ pub const App = struct {
     heal_tries: usize = 0,
     /// The point of the curve being dragged.
     curve_point: ?usize = null,
+    /// Lines that should be upright or level.
+    guides: [perspective.most_guides]perspective.Guide = undefined,
+    guide_count: usize = 0,
+    /// The one being drawn, or an end of one being moved.
+    guide_drag: ?struct { line: usize, second: bool } = null,
+    /// The geometry before its perspective was corrected, and what came of it.
+    /// Trying other corrections starts from there as long as nothing else was
+    /// changed, or the crop would shrink each time.
+    tilt_from: geo.Geometry = .{},
+    tilt_made: geo.Geometry = .{},
+    /// Lines to compare with, while a slider is held.
+    show_grid: bool = false,
     /// Points of the stroke being painted, while it is.
     stroke: std.ArrayList([2]i32) = .empty,
     painting: bool = false,
@@ -1460,7 +1473,11 @@ pub const App = struct {
             },
             '[', ',' => a.resizeBrush(-0.25),
             ']', '.' => a.resizeBrush(0.25),
-            c.FC_KEY_DELETE => if (a.tool == .mask) a.removeMask() else if (a.tool == .heal) a.removeHeal(),
+            c.FC_KEY_DELETE => if (a.tool == .mask) a.removeMask() else if (a.tool == .heal) a.removeHeal() else if (a.tool == .guide and a.guide_count > 0) {
+                a.guide_count -= 1;
+                a.followGuides();
+                a.commit();
+            },
             c.FC_KEY_LEFT => a.step(-1),
             c.FC_KEY_RIGHT => a.step(1),
             c.FC_KEY_UP => a.step(-browser.columns),
@@ -1677,6 +1694,11 @@ pub const App = struct {
                 a.hide(.heal, false);
                 a.reveal(.heal);
             },
+            .guide => {
+                a.hide(.perspective, false);
+                a.guide_count = 0;
+                a.guide_drag = null;
+            },
         }
         a.selectHeal(null);
         a.heal_drag = .none;
@@ -1771,13 +1793,14 @@ pub const App = struct {
             const v = a.viewer();
             const k = a.scale / a.zoom;
             const m = v.center();
-            const to_frame: geo.Affine = .{ .a = k, .b = 0, .c = 0, .d = k, .tx = a.center.x - m.x * k, .ty = a.center.y - m.y * k };
+            const to_frame: geo.Projection = .{ .a = k, .d = k, .tx = a.center.x - m.x * k, .ty = a.center.y - m.y * k };
             const t = g.frameToSource().after(to_frame);
             const crop = a.rectToScreen(g.crop);
             frame.image = .{
                 .view = .{ v.x0, v.y0, v.x1, v.y1 },
                 .to_source_x = .{ t.a / g.src_w, t.b / g.src_w, t.tx / g.src_w, 0 },
                 .to_source_y = .{ t.c / g.src_h, t.d / g.src_h, t.ty / g.src_h, 0 },
+                .to_source_w = .{ t.gx, t.gy, t.w, 0 },
                 .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
                 .background = if (a.solo) .{ 0, 0, 0, 1 } else theme.viewer,
                 .outside = if (a.tool == .crop) 0.3 else 0,
@@ -2018,7 +2041,7 @@ pub const App = struct {
         const at = a.shown(d).geometry.toSource(a.center);
         a.hidden.setPresent(s, on);
         // Straightening turns the frame, so find the same spot again.
-        if (s == .frame) a.center = a.shown(d).geometry.toFrame(at);
+        if (s == .frame or s == .perspective) a.center = a.shown(d).geometry.toFrame(at);
     }
 
     fn isHidden(a: *const App, eye: Eye) bool {
@@ -2255,6 +2278,7 @@ pub const App = struct {
             .pick_white => "Click the densest highlight",
             .pick_wb => "Click something that should be neutral",
             .mask => a.maskHint(),
+            .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · Delete removes the last · Enter when done" else "Drag the ends of a line to adjust · Delete removes the last · Enter when done",
             .heal => if (a.selectedHeal() == null) "Click a speck or paint along a hair · , and . change the size · click a repair to select it · Enter when done" else "Drag the dashed outline to copy from elsewhere · N for other film · Delete removes the repair",
         };
         const room = (if (a.page == .loupe) stars_x - 226 else stars_x) - left - 24;
@@ -2311,7 +2335,8 @@ pub const App = struct {
         } else if (picking) {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
-        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else a.cropOverlay(who);
+        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else a.cropOverlay(who);
+        if (a.show_grid) a.drawGrid();
     }
 
     fn pan(a: *App, by: Vec) void {
@@ -2458,6 +2483,92 @@ pub const App = struct {
             want.y1 = c0.y + height / 2;
         }
         g.dragCrop(want);
+    }
+
+    // ---- perspective -----------------------------------------------------------
+
+    fn setTilt(a: *App, to: geo.Perspective) void {
+        const g = &a.doc.?.edit.geometry;
+        a.tilt_from = a.beforeTilt();
+        const at = g.toSource(a.center);
+        g.* = a.tilt_from;
+        g.tilt(to);
+        a.tilt_made = g.*;
+        a.center = g.toFrame(at);
+    }
+
+    fn beforeTilt(a: *const App) geo.Geometry {
+        const g = a.doc.?.edit.geometry;
+        return if (std.meta.eql(a.tilt_made, g)) a.tilt_from else g;
+    }
+
+    fn autoTilt(a: *App, mode: perspective.Mode) void {
+        const d = a.doc.?;
+        a.hide(.perspective, false);
+        const found = d.findTilt(a.beforeTilt(), mode) catch null;
+        if (found) |p| a.setTilt(p) else a.notify("Too few straight lines in this picture to go by. Try Guided", .{});
+    }
+
+    fn followGuides(a: *App) void {
+        const g = a.doc.?.edit.geometry;
+        if (a.guide_count < 2) return;
+        a.setTilt(perspective.follow(a.guides[0..a.guide_count], g, a.doc.?.filmFocal()).besides(g.angle));
+    }
+
+    /// Guides are kept where no lens has bent them.
+    fn guidePane(a: *App, v: Rect, who: ui_mod.Id) void {
+        const u = &a.ui;
+        const g = &a.doc.?.edit.geometry;
+        const reach = 9;
+        var near: ?@TypeOf(a.guide_drag.?) = null;
+        for (a.guides[0..a.guide_count], 0..) |l, i| for ([_]Vec{ l.a, l.b }, 0..) |p, k| {
+            if (masks.length(masks.sub(a.toScreen(g.toFrame(p)), u.mouse)) < reach) near = .{ .line = i, .second = k == 1 };
+        };
+        if (u.hot(v, who)) u.cursor = if (near != null) c.FC_CURSOR_HAND else c.FC_CURSOR_CROSSHAIR;
+        const here = g.toSource(a.toFrame(u.mouse));
+        if (u.grab(v, who)) {
+            a.guide_drag = near;
+            if (near == null and a.guide_count < a.guides.len) {
+                a.guides[a.guide_count] = .{ .a = here, .b = here, .upright = true };
+                a.guide_drag = .{ .line = a.guide_count, .second = true };
+                a.guide_count += 1;
+            }
+        } else if (u.active == who) if (a.guide_drag) |drag| {
+            const l = &a.guides[drag.line];
+            if (u.in.delta.x != 0 or u.in.delta.y != 0) {
+                if (drag.second) l.b = here else l.a = here;
+                const way = masks.sub(g.toFrame(l.b), g.toFrame(l.a));
+                l.upright = @abs(way.y) > @abs(way.x);
+            }
+            if (u.in.released) {
+                // A click draws nothing.
+                if (masks.length(masks.sub(a.toScreen(g.toFrame(l.a)), a.toScreen(g.toFrame(l.b)))) < 20) {
+                    a.guide_count -= 1;
+                    std.mem.swap(perspective.Guide, l, &a.guides[a.guide_count]);
+                }
+                a.guide_drag = null;
+                a.followGuides();
+            }
+        };
+        for (a.guides[0..a.guide_count]) |l| {
+            const p = a.toScreen(g.toFrame(l.a));
+            const q = a.toScreen(g.toFrame(l.b));
+            outline(u, p, q, 1);
+            for ([_]Vec{ p, q }) |e| drawPin(u, e, false);
+        }
+    }
+
+    fn drawGrid(a: *App) void {
+        const u = &a.ui;
+        const r = a.rectToScreen(a.shown(a.doc.?).geometry.crop);
+        const n = 12;
+        for (1..n) |i| {
+            const f = @as(f32, @floatFromInt(i)) / n;
+            const x = std.math.lerp(r.x0, r.x1, f);
+            const y = std.math.lerp(r.y0, r.y1, f);
+            u.line(.{ .x = x, .y = r.y0 }, .{ .x = x, .y = r.y1 }, .{ 1, 1, 1, 0.3 }, 1);
+            u.line(.{ .x = r.x0, .y = y }, .{ .x = r.x1, .y = y }, .{ 1, 1, 1, 0.3 }, 1);
+        }
     }
 
     // ---- healing ---------------------------------------------------------------
@@ -3170,6 +3281,7 @@ pub const App = struct {
                     .lens => a.lensSection(&col, d),
                     .original => a.originalSection(&col, d),
                     .frame => a.frameSection(&col, d),
+                    .perspective => a.perspectiveSection(&col, d),
                     .grade => a.gradeSection(&col, d),
                     .curve => a.curveSection(&col, d),
                     .presence => a.presenceSection(&col, d),
@@ -3555,6 +3667,31 @@ pub const App = struct {
         if (u.in.pressed and u.hovering(row)) a.drag_rect = g.crop;
         var angle = g.angle;
         if (u.slider(row, "Straighten", &angle, .{ .min = -45, .max = 45, .default = 0, .signed = true, .unit = "°" })) g.straighten(angle, a.drag_rect);
+    }
+
+    fn perspectiveSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const was = d.edit.geometry.perspective;
+        const modes = [_]struct { []const u8, perspective.Mode }{ .{ "Auto", .auto }, .{ "Level", .level }, .{ "Vertical", .vertical }, .{ "Full", .full } };
+        for (Column.cells(col.row(24), modes.len), modes) |r, m| if (u.button(r, m[0], .{})) a.autoTilt(m[1]);
+        col.y += 6;
+        const b = Column.cells(col.row(24), 2);
+        if (u.button(b[0], if (a.tool == .guide) "Done" else "Guided", .{ .on = a.tool == .guide })) a.setTool(if (a.tool == .guide) .view else .guide);
+        if (u.button(b[1], "Reset", .{ .enabled = !std.meta.eql(was, geo.Perspective{}) })) {
+            a.guide_count = 0;
+            a.setTilt(.{});
+        }
+        col.y += 4;
+        const top = col.y;
+        const degrees: Ui.Slider = .{ .min = -geo.Perspective.most, .max = geo.Perspective.most, .default = 0, .decimals = 1, .signed = true, .unit = "°" };
+        var p = d.edit.geometry.perspective;
+        var moved = u.slider(col.row(24), "Vertical", &p.vertical, degrees);
+        moved = u.slider(col.row(24), "Horizontal", &p.horizontal, degrees) or moved;
+        moved = u.slider(col.row(24), "Rotate", &p.rotate, .{ .min = -15, .max = 15, .default = 0, .signed = true, .unit = "°" }) or moved;
+        moved = u.slider(col.row(24), "Aspect", &p.aspect, .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true }) or moved;
+        if (moved) a.setTilt(p);
+        if (u.in.pressed and u.hovering(.{ .x0 = col.x + 80, .x1 = col.x + col.w, .y0 = top, .y1 = col.y })) a.show_grid = true;
+        if (!u.down) a.show_grid = false;
     }
 
     fn gradeSection(a: *App, col: *Column, d: *Document) void {

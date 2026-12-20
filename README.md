@@ -31,6 +31,8 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 **Frame.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once. *Crop to film* straightens the picture by the edges of the film holder, which may be out of focus, then finds the film inside it and trims it to the nearest of the listed ratios, or leaves the shape alone if none is close. The angle stays as it was if fewer than two edges of the holder can be seen. Like in an enlarger, this levels the carrier, not the horizon; *Straighten* does the rest.
 
+**Perspective.** Corrects converging lines, from a camera that was tilted when the film was exposed or wasn't parallel to it when it was copied. It works like turning the camera, so proportions stay right. *Auto* straightens uprights but not all the way, *Level* only turns the picture, *Vertical* makes uprights parallel and *Full* does the same for horizontals. They go by the straight lines in the picture and leave it alone when there are too few. With *Guided* you draw along two to four lines that ought to be upright or level; `Delete` removes the last one. The result ends up in the sliders, to adjust by hand. If *Metadata…* has the focal length of the taking lens it is used; otherwise a normal lens is assumed. The crop shrinks as needed to leave no empty corners.
+
 **Point curve.** A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
 **Presence and detail.** *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
@@ -57,7 +59,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 
 The metadata is written as EXIF and XMP. EXIF has no field for the film, so it goes into `AnalogExif:Film`, as the AnalogExif program does it, and into the keywords, where Lightroom and others can search for it. Partial dates are only in XMP.
 
-**Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same steps as the viewer. Files are greyscale with the sRGB tone curve. Without straightening or distortion correction, pixels are copied without interpolation.
+**Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG at full resolution, through the same steps as the viewer. Files are greyscale with the sRGB tone curve. Without straightening, perspective or distortion correction, pixels are copied without interpolation.
 
 | Path | Contents |
 |---|---|
@@ -69,7 +71,8 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 | `src/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
 | `src/heal.zig` | Dust and scratch repairs |
 | `src/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
-| `src/geometry.zig` | Orientation, straighten, crop |
+| `src/geometry.zig` | Orientation, straighten, crop, perspective transform |
+| `src/perspective.zig` | Finding the perspective from lines |
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
 | `src/sidecar.zig` | Saved edits |
 | `src/browser/` | File browser, culling grid, folder listing, thumbnails |

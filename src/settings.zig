@@ -17,6 +17,7 @@ pub const Section = enum {
     lens,
     original,
     frame,
+    perspective,
     grade,
     curve,
     presence,
@@ -39,6 +40,7 @@ pub const Section = enum {
             .lens => "Scanning lens",
             .original => "Taking lens",
             .frame => "Frame",
+            .perspective => "Perspective",
             .grade => "Grade",
             .curve => "Point curve",
             .presence => "Presence",
@@ -71,6 +73,7 @@ pub const Part = enum {
     orientation,
     straighten,
     crop,
+    perspective,
     exposure,
     contrast,
     lift_gamma_gain,
@@ -117,6 +120,7 @@ pub const Part = enum {
             .orientation => .{ .section = .frame, .title = "Orientation", .fields = &.{ "geometry.turns", "geometry.mirror" }, .usual = false },
             .straighten => .{ .section = .frame, .title = "Straighten", .fields = &.{"geometry.angle"}, .usual = false },
             .crop => .{ .section = .frame, .title = "Crop", .fields = &.{"geometry.crop"}, .usual = false },
+            .perspective => .{ .section = .perspective, .title = "Perspective", .fields = &.{"geometry.perspective"}, .usual = false },
             .exposure => .{ .section = .grade, .title = "Exposure", .fields = &.{"tone.exposure"} },
             .contrast => .{ .section = .grade, .title = "Contrast and pivot", .fields = &.{ "tone.contrast", "tone.pivot" } },
             .lift_gamma_gain => .{ .section = .grade, .title = "Lift, gamma and gain", .fields = &.{ "tone.lift", "tone.gamma", "tone.gain" } },
@@ -159,11 +163,11 @@ pub const look = usual.differenceWith(.initOne(.lens_profile));
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
-pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .levels, .orientation, .straighten, .crop, .heal }));
+pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .levels, .orientation, .straighten, .crop, .perspective, .heal }));
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
-const common: Set = .initMany(&.{ .polarity, .lens_profile, .lens_strength, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop });
+const common: Set = .initMany(&.{ .polarity, .lens_profile, .lens_strength, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
 
 /// `e` before anything was done to it but turning it into a picture.
 /// `initial` is the untouched starting point of the same picture.
@@ -264,6 +268,12 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
             e.geometry.angle = 0;
             e.geometry.crop = e.geometry.full();
         },
+        .perspective => {
+            const crop = e.geometry.crop;
+            const whole = !e.geometry.isCropped();
+            e.geometry.tilt(.{});
+            if (!whole and e.geometry.cropFits(crop)) e.geometry.crop = crop;
+        },
         else => inline for (comptime std.enums.values(Part)) |p| {
             if (p.info().section == s) assign(e, initial, p);
         },
@@ -279,7 +289,7 @@ pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, parts: Se
     const here: geo.Vec = .{ .x = e.geometry.src_w, .y = e.geometry.src_h };
     var out = e.*;
     inline for (comptime std.enums.values(Part)) |p| if (parts.contains(p)) switch (p) {
-        .orientation, .straighten, .crop => {}, // together, below
+        .orientation, .straighten, .crop, .perspective => {}, // together, below
         .heal => out.heal = try heal.fitted(arena, from.heal, there, here),
         .masks => out.masks = try from.masks.fitted(arena, there, here),
         // The film lies elsewhere in every scan.
@@ -292,6 +302,7 @@ pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, parts: Se
         .orientation = parts.contains(.orientation),
         .straighten = parts.contains(.straighten),
         .crop = parts.contains(.crop),
+        .perspective = parts.contains(.perspective),
     });
     e.* = out;
 }
@@ -365,6 +376,7 @@ fn changed(initial: Edit) Edit {
     e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};
     e.geometry.flipHorizontal();
     e.geometry.angle = 2;
+    e.geometry.perspective = .{ .vertical = 5, .rotate = 1 };
     e.geometry.crop = .{ .x0 = -30, .y0 = -20, .x1 = 10, .y1 = 40 };
     for (std.enums.values(@import("metadata.zig").Field)) |f| std.debug.assert(e.info.set(f, switch (f) {
         .status => "Copyrighted",
@@ -447,6 +459,7 @@ test "before keeps the frame, the polarity and the lens" {
     e.original = .{ .enabled = true, .bend = 0.02, .film = .whole(300, 200) };
     e.geometry.rotateClockwise();
     e.geometry.straighten(3, .centered(40, 60));
+    e.geometry.tilt(.{ .vertical = 4 });
     try std.testing.expectEqual(e, before(&e, &initial));
     const framed = e;
     e.tone.base = -0.6;

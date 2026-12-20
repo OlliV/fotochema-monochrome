@@ -246,6 +246,7 @@ test {
     _ = @import("heal.zig");
     _ = @import("geometry.zig");
     _ = @import("analysis.zig");
+    _ = @import("perspective.zig");
     _ = @import("detail.zig");
     _ = @import("curve.zig");
     _ = @import("ui.zig");

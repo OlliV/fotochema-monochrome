@@ -4,7 +4,7 @@ using namespace metal;
 // ---- picture ----------------------------------------------------------------
 
 struct ImageView {
-    float4 view, to_source_x, to_source_y, crop, background, lens_center, lens_k, film_center, film_k, film_r;
+    float4 view, to_source_x, to_source_y, to_source_w, crop, background, lens_center, lens_k, film_center, film_k, film_r;
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
@@ -88,8 +88,9 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
     constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
     float3 p = float3(in.point, 1);
-    float2 uv = float2(dot(v.to_source_x.xyz, p), dot(v.to_source_y.xyz, p));
-    bool missing = any(uv < 0) || any(uv > 1);
+    float w = dot(v.to_source_w.xyz, p);
+    float2 uv = float2(dot(v.to_source_x.xyz, p), dot(v.to_source_y.xyz, p)) / max(w, 1e-4);
+    bool missing = w < 1e-4 || any(uv < 0) || any(uv > 1);
     uv = undistort(v, uv);
     // Sample before any branch so the mip level derivatives stay valid.
     float t = v.nearest > 0.5 ? image.sample(sharp, uv).r : image.sample(smooth, uv).r;

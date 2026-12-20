@@ -10,6 +10,7 @@ const lens = @import("lens/correction.zig");
 const masks = @import("masks.zig");
 const detail = @import("detail.zig");
 const heal = @import("heal.zig");
+const perspective = @import("perspective.zig");
 const settings = @import("settings.zig");
 const lens_default = @import("lens/default.zig");
 const Start = @import("start.zig").Start;
@@ -349,14 +350,44 @@ pub const Document = struct {
         d.renderSource();
         // Its edges are straight where the lens of the camera has no part in it.
         var view = d.edit.scanView();
+        const tilted = view.geometry.perspective;
+        view.geometry.tilt(.{});
         if (try analysis.holderTilt(d.gpa, &d.proxy, view.warp)) |tilt| view.geometry.turnAround(if (view.geometry.mirror) tilt else -tilt);
         const film = try analysis.measureFilm(d.gpa, &d.proxy, view) orelse return null;
         if (film.frame.width() <= 64 or film.frame.height() <= 64) return null;
         const g = &d.edit.geometry;
+        g.perspective = .{};
         const aspect = geo.nearestAspect(film.frame);
         g.straighten(view.geometry.angle, film.frame);
         if (geo.aspects[aspect].ratio) |r| g.setAspect(if (g.crop.width() >= g.crop.height()) r else 1 / r);
+        g.tilt(tilted);
         return aspect;
+    }
+
+    /// Distance of the lens from the film when it was exposed, in diagonals of
+    /// the scan. Null unless the metadata tell.
+    pub fn filmFocal(d: *const Document) ?f32 {
+        const mm = d.edit.info.focal;
+        // That of the lens the scan was made with is of no use.
+        if (mm <= 0 or @abs(mm - d.source.info.focal) < 0.5) return null;
+        var o = d.edit.original;
+        if (!o.isPlaced()) o.film = (analysis.findFrame(d.gpa, &d.proxy, d.edit.scanView()) catch null) orelse return null;
+        const size = o.actualFormat().size();
+        const g = d.edit.geometry;
+        return mm / std.math.hypot(size[0], size[1]) * std.math.hypot(o.film.size[0], o.film.size[1]) / std.math.hypot(g.src_w, g.src_h);
+    }
+
+    /// Work out from the lines in the picture how the camera was tilted. Null if
+    /// there are too few. `g` says where to look.
+    pub fn findTilt(d: *Document, g: geo.Geometry, mode: perspective.Mode) !?geo.Perspective {
+        d.renderSource();
+        var view = d.edit.view();
+        view.geometry = g;
+        const lines = try perspective.findLines(d.gpa, &d.proxy, view);
+        defer d.gpa.free(lines);
+        var p = try perspective.solve(d.gpa, lines, std.math.hypot(g.src_w, g.src_h), mode, d.filmFocal()) orelse return null;
+        p.aspect = d.edit.geometry.perspective.aspect;
+        return p.besides(g.angle);
     }
 
     /// Find out where the film is and what its lens did there, after `e` got

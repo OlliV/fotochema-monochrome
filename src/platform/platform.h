@@ -22,6 +22,7 @@ typedef struct {
     float view[4];        // viewer area in points
     float to_source_x[4]; // source.x = dot(xyz, (px, py, 1)), normalised to 0..1
     float to_source_y[4];
+    float to_source_w[4]; // what to divide both by
     float crop[4];        // visible crop in points
     float background[4];
     float lens_center[4]; // lens centre x y and image size, source pixels
