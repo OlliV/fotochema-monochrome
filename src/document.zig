@@ -43,6 +43,8 @@ pub const Document = struct {
     pixels: []f16,
     /// The settings `pixels` was made with.
     rendered: Rendered,
+    /// Whether `pixels` holds anything yet.
+    drawn: bool = false,
     proxy: mono.Proxy,
     edit: Edit,
     /// The untouched starting point, with the measured film values.
@@ -103,7 +105,7 @@ pub const Document = struct {
                 var e = loaded.edit orelse d.edit;
                 e.lens.coefficients = e.lens.coefficients.sane();
                 d.edit = e;
-                if (!std.meta.eql(d.rendered, e.rendered())) d.renderSource();
+                d.renderSource();
             },
             .unreadable => d.foreign_sidecar = true,
         }
@@ -123,14 +125,20 @@ pub const Document = struct {
     }
 
     pub fn renderSource(d: *Document) void {
-        const optics = d.edit.optics();
-        d.source.render(d.gpa, d.edit.source, optics, d.pixels) catch {
+        d.renderAs(d.edit.rendered());
+    }
+
+    /// Render with other settings than the edit's, to look at.
+    pub fn renderAs(d: *Document, want: Rendered) void {
+        if (std.meta.eql(d.rendered, want) and d.drawn) return;
+        d.source.render(d.gpa, want.source, want.optics, d.pixels) catch {
             // Only CA correction needs memory of its own; go on without it.
-            var rest = optics;
+            var rest = want.optics;
             rest.ca = false;
-            d.source.render(d.gpa, d.edit.source, rest, d.pixels) catch unreachable;
+            d.source.render(d.gpa, want.source, rest, d.pixels) catch unreachable;
         };
-        d.rendered = d.edit.rendered();
+        d.rendered = want;
+        d.drawn = true;
         d.proxy.update(d.pixels, d.source.info.width);
     }
 
@@ -146,12 +154,14 @@ pub const Document = struct {
     }
 
     pub fn autoLevels(d: *Document) !void {
+        d.renderSource();
         const film = try analysis.measureFilm(d.gpa, &d.proxy, d.edit.view()) orelse return;
         d.edit.tone.base = film.base;
         d.edit.tone.range = film.range;
     }
 
     pub fn cropToFilm(d: *Document) !void {
+        d.renderSource();
         const film = try analysis.measureFilm(d.gpa, &d.proxy, d.edit.view()) orelse return;
         if (film.frame.width() > 64 and film.frame.height() > 64) d.edit.geometry.crop = film.frame;
     }

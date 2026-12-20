@@ -204,6 +204,15 @@ pub const Geometry = struct {
         return g.orientedToSource(g.frameToOriented(p));
     }
 
+    /// The opposite of `toSource`.
+    pub fn toFrame(g: Geometry, p: Vec) Vec {
+        const m = g.frameToSource();
+        const det = m.a * m.d - m.b * m.c;
+        const x = p.x - m.tx;
+        const y = p.y - m.ty;
+        return .{ .x = (m.d * x - m.b * y) / det, .y = (m.a * y - m.c * x) / det };
+    }
+
     pub fn frameToSource(g: Geometry) Affine {
         const o = g.toSource(.{ .x = 0, .y = 0 });
         const x = g.toSource(.{ .x = 1, .y = 0 });
@@ -353,4 +362,13 @@ test "affine matches the direct mapping" {
     g.angle = -3.5;
     const m = g.frameToSource();
     try expectVec(g.toSource(.{ .x = 120, .y = -75 }), m.apply(.{ .x = 120, .y = -75 }));
+}
+
+test "source to frame and back" {
+    var g: Geometry = .init(300, 200, 1);
+    g.mirror = true;
+    g.angle = 12;
+    const p = g.toFrame(g.toSource(.{ .x = 31, .y = -17 }));
+    try std.testing.expectApproxEqAbs(31, p.x, 1e-3);
+    try std.testing.expectApproxEqAbs(-17, p.y, 1e-3);
 }

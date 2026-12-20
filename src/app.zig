@@ -14,6 +14,7 @@ const lcp = @import("lens/lcp.zig");
 const correction = @import("lens/correction.zig");
 const library = @import("lens/library.zig");
 const panels = @import("panels.zig");
+const bypass = @import("bypass.zig");
 const Section = panels.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
@@ -32,6 +33,8 @@ const Vec = geo.Vec;
 const toolbar_h = 40;
 const status_h = 26;
 const inspector_w = 312;
+/// Milliseconds after which letting go of an eye undoes the press.
+const long_press = 300;
 
 /// Every picture in the folder, one picture to look at, or one to work on. The
 /// last two are the same view with and without the controls.
@@ -95,6 +98,13 @@ pub const App = struct {
     /// The section whose heading is held, and whether it is being moved yet.
     held_section: ?Section = null,
     moving_section: bool = false,
+    /// Tools left out of the picture on the edit page until their eye is
+    /// clicked again or another picture is opened.
+    hidden: bypass.Set = .empty,
+    /// The eye being pressed.
+    held_eye: ?struct { section: Section, was_hidden: bool, since: i64 } = null,
+    /// The edit as of the last redraw, to notice which tool is used.
+    seen_edit: ?Edit = null,
 
     fit: bool = true,
     /// Screen pixels per image pixel, and the frame position in the middle.
@@ -196,6 +206,7 @@ pub const App = struct {
             a.storeThumb();
             if (a.doc) |old| old.close();
             a.doc = doc;
+            a.showAll();
             a.thumb_stale = true;
             a.browser.setLive(doc.path);
             a.matchLens();
@@ -398,6 +409,8 @@ pub const App = struct {
     /// Keep the open document's thumbnail for when it is no longer open.
     fn storeThumb(a: *App) void {
         const d = a.doc orelse return;
+        // Hidden tools are missing from the pixels, but not from the thumbnail.
+        if (a.thumb_stale) d.renderSource();
         a.updateThumb();
         // Edits that could not be saved would be filed under the wrong ones.
         if (d.needsSaving()) return;
@@ -407,7 +420,7 @@ pub const App = struct {
 
     fn updateThumb(a: *App) void {
         const d = a.doc orelse return;
-        if (!a.thumb_stale) return;
+        if (!a.thumb_stale or !std.meta.eql(d.rendered, d.edit.rendered())) return;
         thumbnail.fromEdit(&a.thumb, &d.proxy, &d.edit);
         a.browser.update(d.path, &a.thumb);
         a.thumb_stale = !a.browser.has(d.path);
@@ -618,6 +631,7 @@ pub const App = struct {
     fn dropDocument(a: *App) void {
         const d = a.doc orelse return;
         a.doc = null;
+        a.showAll();
         d.close();
         a.browser.setLive("");
         a.shown_source = null;
@@ -956,6 +970,12 @@ pub const App = struct {
         if (a.page == .loupe and tool != .view) a.setPage(.edit);
         // The crop tool shows the whole scan, so refit when entering or leaving.
         if ((a.tool == .crop) != (tool == .crop)) a.fit = true;
+        switch (tool) {
+            .view => {},
+            .crop => a.hide(.frame, false),
+            .pick_base, .pick_white => a.hide(.film, false),
+            .pick_wb => a.hide(.source, false),
+        }
         a.tool = tool;
     }
 
@@ -992,7 +1012,7 @@ pub const App = struct {
     fn updateFit(a: *App) void {
         const d = a.doc orelse return;
         if (!a.fit) return;
-        const g = d.edit.geometry;
+        const g = a.shown(d).geometry;
         const target = if (a.tool == .crop) g.bounds() else g.crop;
         const v = inset(a.viewer(), if (a.solo) 0 else if (a.tool == .crop) 36 else 20);
         a.zoom = @max(1e-4, @min(v.width() / target.width(), v.height() / target.height()) * a.scale);
@@ -1039,8 +1059,9 @@ pub const App = struct {
         frame.count = a.ui.list.items.len;
         if (a.doc) |d| if (!a.inGrid()) {
             frame.has_image = true;
-            const g = d.edit.geometry;
-            const warp = d.edit.view().warp;
+            const look = a.shown(d);
+            const g = look.geometry;
+            const warp = look.view().warp;
             const v = a.viewer();
             const k = a.scale / a.zoom;
             const m = v.center();
@@ -1067,42 +1088,89 @@ pub const App = struct {
     /// Bring everything derived from the edit up to date.
     fn refresh(a: *App) void {
         const d = a.doc orelse return;
+        if (a.seen_edit) |seen| {
+            // Using a hidden tool brings it back, or nothing would happen.
+            for (std.enums.values(Section)) |s| if (bypass.differs(s, &seen, &d.edit)) {
+                a.hide(s, false);
+                a.thumb_stale = true;
+            };
+        }
+        a.seen_edit = d.edit;
+        const look = a.shown(d);
         var stale = false;
-        const rendered = d.edit.rendered();
-        if (a.shown_source == null or !std.meta.eql(a.shown_source.?, rendered)) {
-            if (!std.meta.eql(d.rendered, rendered)) d.renderSource();
+        // Film says which way vignetting goes, but hiding it does not change
+        // the light.
+        var light = look;
+        light.tone.invert = d.edit.tone.invert;
+        const rendered = light.rendered();
+        if (a.shown_source == null or !std.meta.eql(a.shown_source.?, rendered) or !std.meta.eql(d.rendered, rendered)) {
+            d.renderAs(rendered);
             if (!c.fc_upload_image(d.pixels.ptr, d.source.info.width, d.source.info.height)) return;
             a.shown_source = rendered;
             stale = true;
         }
-        const params = a.visibleTone();
+        const params = a.visibleTone(&look);
         if (a.shown_tone == null or !std.meta.eql(a.shown_tone.?, params)) {
             a.lut.bake(params);
             c.fc_upload_curve(&a.lut.data, a.lut.data.len);
             a.shown_tone = params;
             stale = true;
         }
-        const view = d.edit.view();
+        const view = look.view();
         if (a.shown_view == null or !std.meta.eql(a.shown_view.?, view)) {
             a.shown_view = view;
             stale = true;
         }
         if (stale) {
-            a.thumb_stale = true;
             a.scopes.update(&d.proxy, &a.lut, view);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
     }
 
     /// While comparing, show the scan as it came from the camera.
-    fn visibleTone(a: *const App) tone.Params {
-        const p = a.doc.?.edit.tone;
+    fn visibleTone(a: *const App, look: *const Edit) tone.Params {
+        const p = look.tone;
         return if (a.compare) .{ .invert = false, .base = p.base, .toe = 0, .shoulder = 0 } else p;
+    }
+
+    /// The edit as it is on the screen, without the tools that are hidden.
+    fn shown(a: *const App, d: *const Document) Edit {
+        return if (a.page == .edit) bypass.without(d.edit, &d.initial, a.hidden) else d.edit;
+    }
+
+    fn showAll(a: *App) void {
+        a.hidden = .empty;
+        a.held_eye = null;
+        a.seen_edit = null;
+    }
+
+    fn hide(a: *App, s: Section, on: bool) void {
+        if (a.hidden.contains(s) == on) return;
+        const d = a.doc orelse return;
+        // Cropping can't go on while the crop is out of sight.
+        if (s == .frame and on and a.tool == .crop) a.setTool(.view);
+        const at = a.shown(d).geometry.toSource(a.center);
+        a.hidden.setPresent(s, on);
+        // Straightening turns the frame, so find the same spot again.
+        if (s == .frame) a.center = a.shown(d).geometry.toFrame(at);
+    }
+
+    fn milliseconds(a: *const App) i64 {
+        return std.Io.Timestamp.now(a.io, .awake).toMilliseconds();
+    }
+
+    /// A click on an eye stays. After a longer press all is as it was.
+    fn releaseEye(a: *App) void {
+        const e = a.held_eye orelse return;
+        if (a.ui.down and !a.ui.in.released) return;
+        a.held_eye = null;
+        if (!a.ui.in.released or a.milliseconds() - e.since > long_press) a.hide(e.section, e.was_hidden);
     }
 
     fn layout(a: *App, in: ui_mod.Input) void {
         const u = &a.ui;
         u.begin(in);
+        a.releaseEye();
         a.browser.tick();
         // A second way to spend every core would only slow opening down.
         a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.exporting == null;
@@ -1268,7 +1336,7 @@ pub const App = struct {
         if (a.currentRating()) |now| if (u.stars(stars_x, (bar.y0 + bar.y1) / 2, 12, now, ui_mod.id("rating"), true)) |n| a.rate(null, n);
         const d = a.doc orelse return;
         const hint = exporting orelse if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else switch (a.tool) {
-            .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
+            .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else if (a.hidden.count() > 0 and a.page == .edit) "Hidden tools are only hidden here · exports still use them" else "Scroll to pan · pinch to zoom · double-click for 1:1 · hold \\ to see the scan",
             .crop => "Drag a handle to resize · drag outside to rotate · Enter when done",
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
             .pick_white => "Click the densest highlight",
@@ -1287,7 +1355,7 @@ pub const App = struct {
 
     fn sampleAt(a: *const App, screen: Vec) ?f32 {
         const d = a.doc orelse return null;
-        const p = d.edit.view().toSource(a.toFrame(screen));
+        const p = a.shown(d).view().toSource(a.toFrame(screen));
         return d.proxy.sample(p.x, p.y);
     }
 
@@ -1321,7 +1389,7 @@ pub const App = struct {
     fn pan(a: *App, by: Vec) void {
         const k = a.scale / a.zoom;
         // Keep the picture reachable.
-        const b = a.doc.?.edit.geometry.bounds();
+        const b = a.shown(a.doc.?).geometry.bounds();
         a.center.x = std.math.clamp(a.center.x - by.x * k, b.x0, b.x1);
         a.center.y = std.math.clamp(a.center.y - by.y * k, b.y0, b.y1);
         a.fit = false;
@@ -1330,7 +1398,9 @@ pub const App = struct {
     fn pick(a: *App, at: Vec) void {
         const d = a.doc.?;
         const f = a.toFrame(at);
-        const p = d.edit.view().toSource(f);
+        const p = a.shown(d).view().toSource(f);
+        // Measure with everything on, whatever is hidden.
+        d.renderSource();
         if (a.tool == .pick_wb) {
             const wb = d.source.pickWhiteBalance(p.x, p.y) orelse return;
             d.edit.source.wb_r = wb[0];
@@ -1548,8 +1618,11 @@ pub const App = struct {
         const is_open = !a.panels.collapsed.contains(s);
         var name_color = theme.text;
         var handle = r;
+        const eye = rect(r.x1 - 24, r.y0 + 7, 24, 22);
+        a.eyeButton(eye, s);
+        handle.x1 = eye.x0 - 4;
         if (s == .grade and is_open) {
-            const reset = rect(r.x1 - 54, r.y0 + 7, 54, 22);
+            const reset = rect(handle.x1 - 54, r.y0 + 7, 54, 22);
             if (u.button(reset, "Reset", .{})) d.edit.tone.resetGrade();
             handle.x1 = reset.x0 - 6;
         }
@@ -1583,26 +1656,45 @@ pub const App = struct {
         }
         var label = r;
         label.x0 += 16;
-        u.label(label, s.title(), .strong, name_color, .left);
+        u.label(label, s.title(), .strong, if (a.hidden.contains(s)) theme.faint else name_color, .left);
         // A collapsed section still says that it changes the picture.
-        if (!is_open and a.isChanged(s, d)) u.box(rect(r.x1 - 10, y - 3, 6, 6), theme.accent, 3);
+        if (!is_open and a.isChanged(s, d)) u.box(rect(eye.x0 - 12, y - 3, 6, 6), theme.accent, 3);
+    }
+
+    /// Click to leave a tool out of the picture, or hold to do so for a moment.
+    fn eyeButton(a: *App, r: Rect, s: Section) void {
+        const u = &a.ui;
+        const who = ui_mod.id("eye") +% @as(u64, @backingInt(s));
+        if (u.grab(r, who)) {
+            const was = a.hidden.contains(s);
+            a.hide(s, !was);
+            a.held_eye = .{ .section = s, .was_hidden = was, .since = a.milliseconds() };
+        }
+        const off = a.hidden.contains(s);
+        const ink = if (u.hot(r, who)) theme.text else if (off) theme.faint else theme.dim;
+        const m = r.center();
+        const half = 6.5;
+        const steps = 8;
+        var last: Vec = .{ .x = m.x - half, .y = 0 };
+        for (1..steps + 1) |i| {
+            const t = @as(f32, @floatFromInt(i)) / steps * 2 - 1;
+            const next: Vec = .{ .x = m.x + half * t, .y = 4 * (1 - t * t) };
+            for ([_]f32{ -1, 1 }) |side| u.line(.{ .x = last.x, .y = m.y + side * last.y }, .{ .x = next.x, .y = m.y + side * next.y }, ink, 1.2);
+            last = next;
+        }
+        u.box(rect(m.x - 1.75, m.y - 1.75, 3.5, 3.5), ink, 1.75);
+        if (off) {
+            u.line(.{ .x = m.x - 5, .y = m.y + 5.5 }, .{ .x = m.x + 5, .y = m.y - 5.5 }, theme.panel, 4);
+            u.line(.{ .x = m.x - 5, .y = m.y + 5.5 }, .{ .x = m.x + 5, .y = m.y - 5.5 }, ink, 1.2);
+        }
     }
 
     fn isChanged(a: *const App, s: Section, d: *const Document) bool {
         _ = a;
-        const e = &d.edit;
-        const start = &d.initial;
         return switch (s) {
-            .source => !std.meta.eql(e.source, start.source),
-            .film => e.tone.invert != start.tone.invert or e.tone.base != start.tone.base or e.tone.range != start.tone.range,
-            .lens => e.lens.enabled,
-            .frame => !std.meta.eql(e.geometry, start.geometry),
-            .grade => blk: {
-                var t = e.tone;
-                t.resetGrade();
-                break :blk !std.meta.eql(t, e.tone);
-            },
-            .vignette => e.vignette.amount != 0,
+            .lens => d.edit.lens.enabled,
+            .vignette => d.edit.vignette.amount != 0,
+            else => bypass.differs(s, &d.edit, &d.initial),
         };
     }
 
@@ -1692,8 +1784,8 @@ pub const App = struct {
             else "Choose a lens profile";
         var short: [256]u8 = undefined;
         var title: [264]u8 = undefined;
-        const shown = std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾";
-        if (u.button(chooser, shown, .{ .enabled = a.library != null })) a.showLensMenu(chooser);
+        const button_text = std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾";
+        if (u.button(chooser, button_text, .{ .enabled = a.library != null })) a.showLensMenu(chooser);
         col.y += 2;
         const info = &d.source.info;
         const lens = std.mem.sliceTo(&info.lens, 0);

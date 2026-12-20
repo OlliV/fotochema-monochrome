@@ -174,6 +174,9 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
                 send(.{ .type = c.FC_EVENT_MOVE, .x = std.math.lerp(n[0], n[2], t), .y = std.math.lerp(n[1], n[3], t) });
             }
             if (verb[0] == 'd') send(.{ .type = c.FC_EVENT_UP, .x = n[2], .y = n[3] });
+        } else if (std.mem.eql(u8, verb, "release")) { // release:ms lets go of a held button after that long
+            try io.sleep(.fromMilliseconds(@intFromFloat(n[0])), .awake);
+            send(.{ .type = c.FC_EVENT_UP, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
         } else return error.BadStep;
     }
 }
@@ -190,6 +193,7 @@ test {
     _ = @import("ui.zig");
     _ = @import("sidecar.zig");
     _ = @import("panels.zig");
+    _ = @import("bypass.zig");
     _ = @import("natural.zig");
     _ = @import("browser/thumbnail.zig");
     _ = @import("browser/listing.zig");

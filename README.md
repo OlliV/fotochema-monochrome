@@ -75,7 +75,7 @@ The app needs macOS 15 and is signed for the Mac that built it. To give it to ot
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
 
-In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section that changes the picture. *View › Reset Panel Layout* restores the original arrangement.
+In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section that changes the picture. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. *View › Reset Panel Layout* restores the original arrangement.
 
 On sliders, drag anywhere on the row, hold Shift for fine control, and double-click to reset.
 
@@ -85,7 +85,7 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
+Steps: `open`, `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder`, `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`). Edits are only saved when `save:` is given.
 
 ## Licence
 
