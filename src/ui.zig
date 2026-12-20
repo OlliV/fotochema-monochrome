@@ -32,7 +32,7 @@ pub const theme = struct {
 
 pub const Font = enum(u8) { body = c.FC_FONT_BODY, strong = c.FC_FONT_STRONG, title = c.FC_FONT_TITLE };
 
-const symbols = [_]u32{ '−', '→', '…', '–', '↺', '↻', '▾', '∞', '’' };
+const symbols = [_]u32{ '−', '→', '…', '–', '↺', '↻', '▾', '∞', '’', '←', '↑', '↓', '⌘', '⇧', '⌥' };
 /// Basic Latin, then the accented letters of Latin-1 and Latin Extended-A for
 /// file names, then symbols.
 const codepoints = blk: {
@@ -63,8 +63,8 @@ pub const Input = struct {
     alt: bool = false,
 };
 
-/// What a tooltip says about the control of that name.
-pub const Tip = struct { name: []const u8, text: []const u8 };
+/// What a tooltip says about the control of that name. `keys` is for `Ui.rich`.
+pub const Tip = struct { name: []const u8, text: []const u8, keys: []const u8 = "" };
 
 pub fn canDraw(cp: u21) bool {
     return std.mem.findScalar(u32, &codepoints, cp) != null;
@@ -92,7 +92,7 @@ pub const Ui = struct {
     /// For the controls drawn next. Without any they get no tooltips.
     tips: []const Tip = &.{},
     /// The one for what is under the pointer.
-    tip: ?struct { at: Rect, text: []const u8 } = null,
+    tip: ?struct { at: Rect, text: []const u8, keys: []const u8 } = null,
     /// The last place something was said about.
     told: ?Rect = null,
     /// Print the names of controls that have no tooltip.
@@ -141,9 +141,9 @@ pub const Ui = struct {
 
     // ---- tooltips
 
-    pub fn tell(u: *Ui, r: Rect, text_: []const u8) void {
+    pub fn tell(u: *Ui, r: Rect, text_: []const u8, keys: []const u8) void {
         u.told = r;
-        if (u.hovering(r)) u.tip = .{ .at = r, .text = text_ };
+        if (u.hovering(r)) u.tip = .{ .at = r, .text = text_, .keys = keys };
     }
 
     /// Widgets do this by themselves with the name they show. If that isn't the
@@ -151,7 +151,7 @@ pub const Ui = struct {
     pub fn explain(u: *Ui, r: Rect, name: []const u8) void {
         if (u.tips.len == 0) return;
         if (u.told) |t| if (std.meta.eql(t, r)) return;
-        for (u.tips) |t| if (std.mem.eql(u8, t.name, name)) return u.tell(r, t.text);
+        for (u.tips) |t| if (std.mem.eql(u8, t.name, name)) return u.tell(r, t.text, t.keys);
         if (u.check_tips) std.debug.print("No tooltip: {s}\n", .{name});
     }
 
@@ -170,16 +170,16 @@ pub const Ui = struct {
     }
 
     /// `right` is where it ends, and it stays between `top` and `bottom`.
-    pub fn tooltip(u: *Ui, s: []const u8, right: f32, y: f32, top: f32, bottom: f32) void {
+    pub fn tooltip(u: *Ui, s: []const u8, keys: []const u8, right: f32, y: f32, top: f32, bottom: f32) void {
         var lines: f32 = 0;
-        var wide: f32 = 0;
+        var wide: f32 = u.richWidth(keys);
         var rest = s;
         while (rest.len > 0) : (lines += 1) {
             const l = u.nextLine(rest);
             wide = @max(wide, u.textWidth(.body, l));
             rest = std.mem.trimStart(u8, rest[l.len..], " ");
         }
-        const h = lines * tip_line + 14;
+        const h = lines * tip_line + 14 + @as(f32, if (keys.len > 0) 24 else 0);
         const r = rect(@round(right - wide - 20), @round(@max(top, @min(y, bottom - h))), @ceil(wide) + 20, h);
         u.box(rect(r.x0 - 1, r.y0 + 1, r.width() + 2, r.height() + 2), .{ 0, 0, 0, 0.35 }, 7);
         u.box(r, grey(0.17), 6);
@@ -193,6 +193,50 @@ pub const Ui = struct {
             row.y1 += tip_line;
             rest = std.mem.trimStart(u8, rest[l.len..], " ");
         }
+        if (keys.len > 0) u.rich(row.x0, row.y0 + 14, keys, theme.dim);
+    }
+
+    // ---- text with keys in it
+
+    const cap_h = 16;
+
+    fn capWidth(u: *const Ui, s: []const u8) f32 {
+        return @ceil(@max(cap_h, u.textWidth(.body, s) + 9));
+    }
+
+    /// What is between two `s looks like a key.
+    pub fn richWidth(u: *const Ui, s: []const u8) f32 {
+        var w: f32 = 0;
+        var key = false;
+        var it = std.mem.splitScalar(u8, s, '`');
+        while (it.next()) |part| : (key = !key) w += if (key) u.capWidth(part) else u.textWidth(.body, part);
+        return w;
+    }
+
+    /// `y` is the middle.
+    pub fn rich(u: *Ui, x: f32, y: f32, s: []const u8, color: Color) void {
+        var pen = x;
+        var key = false;
+        var it = std.mem.splitScalar(u8, s, '`');
+        while (it.next()) |part| : (key = !key) {
+            if (key) {
+                const r = rect(@round(pen), @round(y - cap_h / 2), u.capWidth(part), cap_h);
+                u.box(r, grey(0.25), 4);
+                u.border(r, grey(0.42), 4, 1);
+                u.label(r, part, .body, theme.text, .center);
+                pen += r.width();
+            } else {
+                u.text(.body, pen, y + 4, part, color);
+                pen += u.textWidth(.body, part);
+            }
+        }
+    }
+
+    /// As many of the hints, divided by dots, as there is room for.
+    pub fn richFit(u: *const Ui, s: []const u8, width: f32) []const u8 {
+        var out = s;
+        while (u.richWidth(out) > width) out = out[0 .. std.mem.findLast(u8, out, " · ") orelse return ""];
+        return out;
     }
 
     // ---- primitives

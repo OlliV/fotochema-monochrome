@@ -1286,6 +1286,9 @@ static void buildMenus(void) {
     [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     [window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
     NSApp.windowsMenu = window;
+    NSMenu *help = addMenu(bar, @"Help");
+    addCommand(help, @"Keyboard Shortcuts  (key ?)", FC_CMD_KEYS, @"", 0);
+    NSApp.helpMenu = help;
     NSApp.mainMenu = bar;
 }
 

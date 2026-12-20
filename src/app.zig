@@ -29,6 +29,8 @@ const Metadata = metadata.Metadata;
 const Recent = @import("recent.zig").Recent;
 const flat = @import("flat.zig");
 const tips = @import("tips.zig");
+const keys = @import("keys.zig");
+const cap = keys.cap;
 const FlatJob = @import("flat_file.zig").Job;
 const natural = @import("natural.zig");
 const Section = settings.Section;
@@ -217,6 +219,9 @@ pub const App = struct {
     /// The tooltip: where the pointer is, since when, and whether a click there
     /// or the like has sent it away.
     tip: struct { at: ?Rect = null, since: i64 = 0, shown: bool = false, gone: bool = false, hidden_at: i64 = 0 } = .{},
+    /// The overview of keys, over everything else.
+    show_keys: bool = false,
+    keys_scroll: f32 = 0,
     /// The edit as of the last redraw, to notice which tool is used.
     seen_edit: ?Edit = null,
 
@@ -1546,6 +1551,10 @@ pub const App = struct {
         const p: Vec = .{ .x = e.x, .y = e.y };
         if (u.down) in.delta = .{ .x = p.x - u.mouse.x, .y = p.y - u.mouse.y };
         u.mouse = p;
+        if (a.show_keys and e.type == c.FC_EVENT_DOWN) {
+            a.show_keys = false;
+            return;
+        }
         switch (e.type) {
             c.FC_EVENT_DOWN => {
                 u.down = true;
@@ -1588,6 +1597,12 @@ pub const App = struct {
             c.FC_KEY_ESCAPE => a.answerForm(.cancel),
             else => {},
         };
+        if (k == '?') return a.toggleKeys();
+        if (a.show_keys) {
+            a.show_keys = false;
+            // Any other does what the overview says.
+            if (k == c.FC_KEY_ESCAPE or k == c.FC_KEY_ENTER or k == c.FC_KEY_DELETE) return;
+        }
         switch (k) {
             '0'...'5' => return a.rate(null, @intCast(k - '0')),
             'g' => return a.setPage(.grid),
@@ -1728,7 +1743,7 @@ pub const App = struct {
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
         if (a.renaming != null or a.form != null or a.waitsForInfo(cmd)) return false;
         switch (cmd) {
-            c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER => return true,
+            c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER, c.FC_CMD_KEYS => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
             c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_CONFIRMED => return true,
@@ -1758,6 +1773,8 @@ pub const App = struct {
     pub fn command(a: *App, cmd: c_int) void {
         if (a.form != null) return;
         if (a.waitsForInfo(cmd)) return c.fc_attend_fields();
+        if (cmd == c.FC_CMD_KEYS) return a.toggleKeys();
+        a.show_keys = false;
         switch (cmd) { // what needs no open document
             c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
             c.FC_CMD_FOLDER => return a.chooseFolder(),
@@ -2245,8 +2262,10 @@ pub const App = struct {
         // The dialog has the mouse to itself.
         const mouse = u.mouse;
         const choosing: ?*clipboard.Form = if (a.form) |*f| f else null;
-        if (choosing != null) u.mouse = .{ .x = -1, .y = -1 };
-        u.begin(if (choosing != null) .{} else in);
+        const covered = choosing != null or a.show_keys;
+        if (covered) u.mouse = .{ .x = -1, .y = -1 };
+        defer u.mouse = mouse;
+        u.begin(if (covered) .{} else in);
         a.releaseEye();
         a.browser.tick();
         // A second way to spend every core would only slow opening down.
@@ -2260,6 +2279,7 @@ pub const App = struct {
         }
         if (a.solo) {
             a.soloStatus();
+            a.keysPane(in);
             return u.end();
         }
         a.drawAxis();
@@ -2282,6 +2302,7 @@ pub const App = struct {
             }
         }
         a.showTip();
+        a.keysPane(in);
         u.end();
         if (action) |what| switch (what) {
             .open => |path| a.open(path),
@@ -2293,6 +2314,29 @@ pub const App = struct {
             .choose_folder => a.chooseFolder(),
             .folder_menu => |at| a.showFolderMenu(at),
         };
+    }
+
+    fn keysPane(a: *App, in: ui_mod.Input) void {
+        if (!a.show_keys) return;
+        a.ui.in = in;
+        a.ui.cursor = c.FC_CURSOR_ARROW;
+        keys.overview(&a.ui, a.size, switch (a.page) {
+            .grid => .grid,
+            .loupe => .loupe,
+            .edit => switch (a.tool) {
+                .view => null,
+                .crop, .guide => .frame,
+                .pick_base, .pick_white, .pick_wb => .film,
+                .heal => .heal,
+                .mask => .masks,
+            },
+        }, &a.keys_scroll);
+    }
+
+    fn toggleKeys(a: *App) void {
+        if (a.form != null or a.info != null) return;
+        a.show_keys = !a.show_keys;
+        a.keys_scroll = 0;
     }
 
     /// Say what is under the pointer once it has rested there, or at once if
@@ -2316,7 +2360,7 @@ pub const App = struct {
         if (u.down or u.in.scroll.y != 0) t.gone = true;
         if (t.gone or now - t.since < delay) return;
         // Beside the panel, where it hides none of the controls.
-        u.tooltip(tip.text, a.size.x - inspector_w - 8, tip.at.y0 - 4, toolbar_h + 8, a.size.y - 36);
+        u.tooltip(tip.text, tip.keys, a.size.x - inspector_w - 8, tip.at.y0 - 4, toolbar_h + 8, a.size.y - 36);
     }
 
     /// What can't wait until the status bar is back.
@@ -2456,26 +2500,27 @@ pub const App = struct {
         var progress: [1200]u8 = undefined;
         const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
         if (a.inGrid()) {
-            const text = exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else "0–5 to rate · Space to look closer · Shift or Cmd click to select several · pinch to resize";
-            return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
+            if (exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null) |text| return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
+            const hint = "`0` – `5` rate · " ++ cap(.look) ++ " look closer · `⇧` or `⌘` click to select several · " ++ cap(.overview) ++ " all keys · pinch to resize";
+            return u.rich(left + 12, (bar.y0 + bar.y1) / 2, u.richFit(hint, bar.width() - 24), theme.dim);
         }
         const stars_x = bar.x1 - 12 - Ui.stars_width(12);
         if (a.currentRating()) |now| if (u.stars(stars_x, (bar.y0 + bar.y1) / 2, 12, now, ui_mod.id("rating"), true)) |n| a.rate(null, n);
         const d = a.doc orelse return;
         if (a.page == .loupe) a.versionButtons(rect(stars_x - 226, bar.y0 + 3, 210, 20));
-        const hint = exporting orelse if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else switch (a.tool) {
-            .view => if (a.page == .loupe) "0–5 to rate · arrow keys for the next picture · Esc for the grid · D to edit" else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit) "Hidden tools are only hidden here · exports still use them" else "Scroll to pan · pinch to zoom · double-click for 1:1 · Y for before and after",
-            .crop => "Drag a handle to resize · drag outside to rotate · Enter when done",
-            .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
-            .pick_white => "Click the densest highlight",
-            .pick_wb => "Click something that should be neutral",
-            .mask => a.maskHint(),
-            .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · Delete removes the last · Enter when done" else "Drag the ends of a line to adjust · Delete removes the last · Enter when done",
-            .heal => if (a.selectedHeal() == null) "Click a speck or paint along a hair · , and . change the size · click a repair to select it · Enter when done" else "Drag the dashed outline to copy from elsewhere · N for other film · Delete removes the repair",
-        };
         const room = (if (a.page == .loupe) stars_x - 226 else stars_x) - left - 24;
-        var short: [1200]u8 = undefined;
-        u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, u.shortened(&short, .body, hint, room), .body, theme.dim, .left);
+        const message: ?[]const u8 = exporting orelse if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null;
+        if (message) |text| {
+            var short: [1200]u8 = undefined;
+            u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, u.shortened(&short, .body, text, room), .body, theme.dim, .left);
+        } else {
+            // Leaves the densitometer its place, so that nothing changes when
+            // the pointer gets to the picture.
+            const all = a.toolHint(d);
+            var part = u.richFit(all, room - 250);
+            if (part.len == 0 and !a.viewer().contains(u.mouse)) part = u.richFit(all, room);
+            u.rich(left + 12, (bar.y0 + bar.y1) / 2, part, theme.dim);
+        }
 
         // Densitometer under the pointer.
         if (!a.viewer().contains(u.mouse)) return;
@@ -2488,6 +2533,31 @@ pub const App = struct {
         const value = a.curves.eval(&a.raster, &coarse, t, a.sourceAt(u.mouse));
         const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%   Zone {s}", .{ density, value * 100, curve.zoneName(value) }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
+    }
+
+    /// What can be done now, the most useful first, as the rest is left out when
+    /// the window is narrow.
+    fn toolHint(a: *const App, d: *const Document) []const u8 {
+        const sizes = cap(.smaller) ++ " " ++ cap(.larger) ++ " size · ";
+        const finish = cap(.done) ++ " done";
+        return switch (a.tool) {
+            .view => if (a.page == .loupe)
+                "`0` – `5` rate · `←` `→` next picture · " ++ cap(.back) ++ " grid · " ++ cap(.edit) ++ " edit · " ++ cap(.overview) ++ " all keys"
+            else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit)
+                "Hidden tools are only hidden here · exports still use them"
+            else
+                cap(.overview) ++ " all keys · " ++ cap(.split) ++ " before and after · double-click for 1:1 · scroll to pan · pinch to zoom",
+            .crop => "Drag a handle to resize · drag outside to rotate · " ++ finish,
+            .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
+            .pick_white => "Click the densest highlight",
+            .pick_wb => "Click something that should be neutral",
+            .mask => a.maskHint(),
+            .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish else "Drag the ends of a line to adjust · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish,
+            .heal => if (a.selectedHeal() == null)
+                "Click a speck or paint along a hair · " ++ sizes ++ finish ++ " · click a repair to select it"
+            else
+                "Drag the outline to copy from elsewhere · " ++ sizes ++ cap(.other_film) ++ " other film · " ++ cap(.heal_remove) ++ " remove · " ++ finish,
+        };
     }
 
     /// The position in the scan under a point of the window.
@@ -3052,16 +3122,18 @@ pub const App = struct {
     }
 
     fn maskHint(a: *const App) []const u8 {
+        const sizes = cap(.mask_smaller) ++ " " ++ cap(.mask_larger) ++ " size";
+        const finish = cap(.mask_done) ++ " done";
         if (a.placing) |kind| return switch (kind) {
-            .linear => "Drag from where the effect is full to where it ends · Shift keeps it level",
-            .radial => "Drag from the middle outwards · Shift makes a circle",
-            .brush => "Paint where the grade should apply · , and . change the size",
+            .linear => "Drag from where the effect is full to where it ends · " ++ cap(.level) ++ " level",
+            .radial => "Drag from the middle outwards · " ++ cap(.level) ++ " circle",
+            .brush => "Paint where the grade should apply · " ++ sizes,
         };
         if (a.selectedMask() == null) return if (a.doc.?.edit.masks.len == 0) "Add a mask in the panel on the right" else "Click a pin to select its mask";
         return switch (a.mask_mode) {
-            .shape => "Drag the handles · O shows the mask in red · Enter when done",
-            .paint => "Paint to add · hold Option to erase · , and . change the size · Enter when done",
-            .erase => "Paint to erase · hold Option to add · , and . change the size · Enter when done",
+            .shape => "Drag the handles · " ++ cap(.red) ++ " show in red · " ++ finish,
+            .paint => "Paint to add · " ++ sizes ++ " · " ++ cap(.erase) ++ " hold to erase · " ++ finish,
+            .erase => "Paint to erase · " ++ sizes ++ " · " ++ cap(.erase) ++ " hold to add · " ++ finish,
         };
     }
 
@@ -3526,7 +3598,7 @@ pub const App = struct {
             if (u.button(reset, "Reset", .{})) d.edit.tone.resetGrade();
             handle.x1 = reset.x0 - 6;
         }
-        u.tell(handle, tips.about(s));
+        u.tell(handle, tips.about(s), "");
         const who = ui_mod.id("section") +% @as(u64, @backingInt(s));
         if (u.grab(handle, who)) {
             a.held_section = s;
@@ -3569,7 +3641,7 @@ pub const App = struct {
             .section => |s| ui_mod.id("eye") +% @as(u64, @backingInt(s)),
             .mask => |i| ui_mod.id("mask eye") +% i,
         };
-        u.tell(r, tips.eye);
+        u.tell(r, tips.eye, "");
         if (u.grab(r, who)) {
             const was = a.isHidden(eye);
             a.setHidden(eye, !was);

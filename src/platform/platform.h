@@ -243,6 +243,7 @@ enum {
     FC_CMD_ORIGINAL_PROFILE, FC_CMD_ORIGINAL_FORMAT,
     FC_CMD_FLAT_FILE,
     FC_CMD_INFO_LENS,
+    FC_CMD_KEYS,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

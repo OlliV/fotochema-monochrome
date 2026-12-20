@@ -86,6 +86,7 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 | `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and changing several pictures at once |
 | `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
 | `src/presets.zig`, `src/start.zig` | Saved presets, and what pictures without edits start with |
+| `src/keys.zig` | Every key, for tooltips, the status bar and the overview |
 | `src/tips.zig` | What the tooltips in the side panel say |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus |
@@ -95,6 +96,7 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 
 | Key | Action |
 |---|---|
+| `?` | All keys, starting with those for the tool in use |
 | `G`, `E`, `D` | Grid, loupe, edit |
 | `0` to `5` | Rate |
 | `Space` (grid) | Look closer; `Esc` goes back |
@@ -127,7 +129,7 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 
 In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. *View › Reset Panel Layout* restores the original arrangement.
 
-Rest the pointer on a control or a section’s name in the side panel to read what it does.
+Rest the pointer on a control or a section’s name in the side panel to read what it does, and which keys go with it. Press `?` for an overview of all keys.
 
 On sliders, drag anywhere on the row, hold Shift for fine control, and double-click to reset.
 
