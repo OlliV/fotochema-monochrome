@@ -47,30 +47,41 @@ pub const Image = struct {
 /// Render the cropped picture. `source` is only read, so this is safe on a
 /// worker thread while the edit goes on.
 pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !Image {
-    const pixels = try gpa.alloc(f16, @as(usize, source.info.width) * source.info.height);
-    defer gpa.free(pixels);
-    try source.render(gpa, edit.source, edit.optics(), pixels);
-    return develop(gpa, pixels, source.info.width, source.info.height, edit);
+    // Straight from the system, as malloc holds on to large blocks that are
+    // freed, and these are a few hundred megabytes.
+    const pages = std.heap.page_allocator;
+    const pixels = try pages.alloc(f16, @as(usize, source.info.width) * source.info.height);
+    // Develop first, reframe second: interpolating finished tones cannot
+    // produce the halos that interpolating transmittance does in dense areas.
+    const toned = blk: {
+        defer pages.free(pixels); // not needed for the rest, and large
+        try source.render(gpa, edit.source, edit.optics(), pixels);
+        break :blk try develop(pages, pixels, source.info.width, edit);
+    };
+    defer pages.free(toned);
+    return reframe(gpa, toned, source.info.width, source.info.height, edit);
 }
 
-/// Tone-map and reframe linear transmittance.
-fn develop(gpa: std.mem.Allocator, pixels: []f16, src_w: usize, src_h: usize, edit: Edit) !Image {
+/// Turn linear transmittance into finished tones. Those are not logarithmic, so
+/// they need 32 bits: 16-bit floats leave only 2048 steps above middle grey.
+fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit) ![]f32 {
     const lut = try gpa.create(tone.Lut);
     defer gpa.destroy(lut);
     lut.bake(edit.tone);
+    const toned = try gpa.alloc(f32, pixels.len);
+    parallel.rows(pixels.len / src_w, Develop{ .lut = lut, .pixels = pixels, .toned = toned, .w = src_w }, Develop.run);
+    return toned;
+}
 
+/// Crop, turn and straighten finished tones.
+fn reframe(gpa: std.mem.Allocator, toned: []const f32, src_w: usize, src_h: usize, edit: Edit) !Image {
     const view = edit.view();
     const g = edit.geometry;
     const w: u32 = @intFromFloat(@max(1, @round(g.crop.width())));
     const h: u32 = @intFromFloat(@max(1, @round(g.crop.height())));
     const out = try gpa.alloc(u16, @as(usize, w) * h);
-    errdefer gpa.free(out);
-
-    // Develop first, reframe second: interpolating finished tones cannot
-    // produce the halos that interpolating transmittance does in dense areas.
-    parallel.rows(src_h, Develop{ .lut = lut, .pixels = pixels, .w = src_w }, Develop.run);
     parallel.rows(h, Reframe{
-        .src = pixels,
+        .src = toned,
         .src_w = src_w,
         .src_h = src_h,
         .out = out,
@@ -84,16 +95,17 @@ fn develop(gpa: std.mem.Allocator, pixels: []f16, src_w: usize, src_h: usize, ed
 
 const Develop = struct {
     lut: *const tone.Lut,
-    pixels: []f16,
+    pixels: []const f16,
+    toned: []f32,
     w: usize,
 
     fn run(d: Develop, y0: usize, y1: usize) void {
-        for (d.pixels[y0 * d.w .. y1 * d.w]) |*p| p.* = @floatCast(d.lut.eval(p.*));
+        for (d.toned[y0 * d.w .. y1 * d.w], d.pixels[y0 * d.w .. y1 * d.w]) |*out, t| out.* = d.lut.eval(t);
     }
 };
 
 const Reframe = struct {
-    src: []const f16,
+    src: []const f32,
     src_w: usize,
     src_h: usize,
     out: []u16,
@@ -159,20 +171,21 @@ test "unrotated export copies pixels exactly, oriented and cropped" {
     const h = 8;
     var pixels: [w * h]f16 = undefined;
     for (&pixels, 0..) |*p, i| p.* = 0.02 + 0.008 * @as(f16, @floatFromInt(i));
-    const before = pixels;
     var edit: Edit = .{ .geometry = .init(w, h, 0) };
     edit.geometry.flipHorizontal();
     edit.geometry.rotateClockwise();
     edit.geometry.crop = .{ .x0 = -3, .y0 = -4, .x1 = 2, .y1 = 6 };
-    const image = try develop(gpa, &pixels, w, h, edit);
+    const toned = try develop(gpa, &pixels, w, edit);
+    defer gpa.free(toned);
+    const image = try reframe(gpa, toned, w, h, edit);
     defer gpa.free(image.data);
     try std.testing.expectEqual(@as(u32, 5), image.w);
     try std.testing.expectEqual(@as(u32, 10), image.h);
     for (0..image.h) |y| for (0..image.w) |x| {
         const p = edit.geometry.toSource(.{ .x = -3 + @as(f32, @floatFromInt(x)) + 0.5, .y = -4 + @as(f32, @floatFromInt(y)) + 0.5 });
-        const t = before[@as(usize, @intFromFloat(p.y)) * w + @as(usize, @intFromFloat(p.x))];
+        const t = pixels[@as(usize, @intFromFloat(p.y)) * w + @as(usize, @intFromFloat(p.x))];
         const want = tone.apply(edit.tone, t) * 65535;
-        try std.testing.expectApproxEqAbs(want, @as(f32, @floatFromInt(image.data[y * image.w + x])), 100);
+        try std.testing.expectApproxEqAbs(want, @as(f32, @floatFromInt(image.data[y * image.w + x])), 4);
     };
 }
 
@@ -184,7 +197,9 @@ test "straightened export reproduces a smooth ramp" {
     for (pixels, 0..) |*p, i| p.* = @floatCast(std.math.pow(f32, 10, -0.2 - 0.02 * @as(f32, @floatFromInt(i % n))));
     var edit: Edit = .{ .geometry = .init(n, n, 0), .tone = .{ .toe = 0, .shoulder = 0 } };
     edit.geometry.straighten(10, edit.geometry.crop);
-    const image = try develop(gpa, pixels, n, n, edit);
+    const toned = try develop(gpa, pixels, n, edit);
+    defer gpa.free(toned);
+    const image = try reframe(gpa, toned, n, n, edit);
     defer gpa.free(image.data);
     for (4..image.h - 4) |y| for (4..image.w - 4) |x| {
         const p = edit.geometry.toSource(.{
