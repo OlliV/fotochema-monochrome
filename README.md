@@ -2,6 +2,8 @@
 
 A photo editor for black-and-white negatives scanned with a camera. macOS, written in Zig.
 
+![The editor with a scanned negative of a plaster head: file browser on the left, scopes and grading controls on the right](docs/screenshot.jpg)
+
 ## Running
 
 Needs [mise](https://mise.jdx.dev) and the Xcode command line tools. LibRaw and libjxl are fetched and compiled by the build; the first one takes a couple of minutes.
