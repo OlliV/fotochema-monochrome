@@ -37,8 +37,10 @@ pub const Params = struct {
 };
 
 /// Typical negative development: density produced per log10 of exposure.
-const film_gamma = 0.6;
-const log10_2 = 0.30103;
+pub const film_gamma = 0.6;
+pub const log10_2 = 0.30103;
+/// Density a stop of exposure makes on the film.
+pub const stop = log10_2 * film_gamma;
 
 /// Transmittance -> display-encoded tone (0 black, 1 white).
 pub fn apply(p: Params, transmittance: f32) f32 {
@@ -50,7 +52,7 @@ pub fn apply(p: Params, transmittance: f32) f32 {
         // straight onto display-encoded tone.
         x = (p.base - @log10(t)) / range;
         // A stop in the scene is a fixed density step on the negative.
-        x += p.exposure * log10_2 * film_gamma / range;
+        x += p.exposure * stop / range;
     } else {
         x = std.math.pow(f32, t * std.math.pow(f32, 10, -p.base) * @exp2(p.exposure), 1.0 / 2.2);
     }
@@ -109,6 +111,11 @@ pub const Lut = struct {
     }
     pub fn positionOf(lg: f32) f32 {
         return std.math.clamp((lg - min_log2) / (max_log2 - min_log2), 0, 1) * (size - 1);
+    }
+
+    /// The other way: log2 of the transmittance at a position.
+    pub fn lightAt(pos: f32) f32 {
+        return min_log2 + pos / (size - 1) * (max_log2 - min_log2);
     }
 
     pub fn at(l: *const Lut, f: f32) f32 {

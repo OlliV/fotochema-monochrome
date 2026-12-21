@@ -39,11 +39,12 @@ flowchart TB
         place["Find the place<br/>in the scan"]
         sample["Sample the light<br/>from texture and mipmaps"]
         detail["Sharpen, blur, texture,<br/>clarity, dehaze"]
+        fog["Take away fog"]
         tone["Tone, with masks"]
         edges["Vignette"]
         toning["Toning"]
         ui["Interface on top"]
-        place --> sample --> detail --> tone --> edges --> toning --> ui
+        place --> sample --> detail --> fog --> tone --> edges --> toning --> ui
     end
 
     scopes["Histogram<br/>and waveform"]
@@ -56,7 +57,7 @@ flowchart TB
     trans -- "upload" --> sample
     view --> place & edges
     layers --> detail
-    raster --> detail & tone
+    raster --> detail & fog & tone
     curves --> tone
     tint --> toning
     proxy & curves --> scopes
@@ -67,7 +68,7 @@ flowchart TB
     classDef gpu fill:#fbdcb8,stroke:#b8671a,color:#4a2706
     classDef data fill:#e4e4e4,stroke:#777777,color:#222222
     class decode,light,heal,dust,layers,proxy,curves,raster,tint,view,scopes cpu
-    class place,sample,detail,tone,edges,toning,ui gpu
+    class place,sample,detail,fog,tone,edges,toning,ui gpu
     class raw,edit,trans,screen data
     classDef group fill:none,stroke:#888888,stroke-dasharray:4 3
     class cpu1,cpu2,cpu3,gpu group
@@ -89,7 +90,7 @@ All of it on the CPU, on a worker thread, with the large steps split over all co
 flowchart TB
     source[("Decoded RAW and Edit")]
     light["Light through the film<br/>as for the screen<br/>16-bit float"]
-    tones["Detail and tone<br/>with masks<br/>32-bit float"]
+    tones["Detail, fog and tone<br/>with masks<br/>32-bit float"]
     frame["Crop, turn, straighten,<br/>perspective, distortion,<br/>then vignette<br/>16-bit grey"]
     size["Resize"]
     sharpen["Sharpen for<br/>screen or paper"]
@@ -125,6 +126,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Texture, clarity, dehaze, sharpening and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
 | Sharpening or blur radius | That layer, tone tables, scopes | That layer |
 | Repair | The film around it, small copy, layers in use, scopes | That part of the scan, and the layers |
+| Find fog and bands | The search; then as for new masks | Those masks, tables |
 | Find dust, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
 | Channel mix, white balance, flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |
 
@@ -136,6 +138,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
 | Repairs | `apply` in `src/heal.zig` |
 | Finding dust | `find` in `src/dust.zig`, `Document.addHeals` to repair it |
+| Finding fog and bands, taking fog away | `find` and `clear` in `src/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
 | Detail layers | `Layers` in `src/detail.zig` |
 | Tone tables, masks | `Curves` and `Raster` in `src/masks.zig`, `Lut` in `src/tone.zig` |

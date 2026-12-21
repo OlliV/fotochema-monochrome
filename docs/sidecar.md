@@ -64,17 +64,17 @@ Some are not written the way the struct looks:
 
 - Points of strokes and repairs are one string of whole source pixels: `"5,-6 700,8"`.
 - The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.
-- The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial` or `brush`.
-- `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`.
+- The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial`, `brush` or `found`. The last holds what the search for fog and bands saw, as `box`, the part of the scan it covers, and `map`.
+- `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`. So is the `map` of a found mask; see `Map` in `src/fog.zig`.
 - JSON has no infinity, so a focus distance of 0 stands for it.
 
-What an edit depends on is stored in it, not looked up again: the lens coefficients and the measured light, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise.
+What an edit depends on is stored in it, not looked up again: the lens coefficients, the measured light and the fog that was found, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise.
 
 ## Reading and writing
 
 - **Missing** settings get the default in the struct. **Unknown** ones are ignored.
 - The file is refused as a whole if its format version is unknown, if a value has the wrong type or is a choice this app doesn't know, if a list is too long, or if `src_w` and `src_h` are not the size of the RAW.
-- One exception: a `flat.light` that can't be decoded counts as none, and the rest of the file is used.
+- One exception: a `flat.light` that can't be decoded counts as none, and the rest of the file is used. A damaged `map` does refuse the file.
 - A refused file is never overwritten. The picture opens with fresh settings, and on the first change the file is renamed to `.fcm.bak`, replacing an earlier one. A picture that isn't open can't be rated until then.
 - A file is written to a temporary one first and then moved into place.
 - Rating a picture from the browser changes `rating` and leaves everything else in the file as it was, including unknown fields and the format version. Any other save writes the whole file anew from what the app knows.
@@ -92,7 +92,7 @@ Raise it when an older app would *misread* the file. Don't when it would only *m
 | Setting removed | No | Nothing, if it had no effect. Otherwise convert it to what replaces it. Never use its name again. |
 | Setting renamed or moved | Yes | Convert the old one. Better not to rename at all: the name in the file is seen by nobody. |
 | Same name, other meaning, unit, scale or type | Yes | Convert the old value. Or use a new name, and treat the old one as removed. |
-| New layout of the file, or of `flat.light` | Yes | Read the old layouts as well. |
+| New layout of the file, or of `flat.light` or `map` | Yes | Read the old layouts as well. |
 | Same settings, but the picture is calculated differently | No | Add a setting that says which way, see below. |
 
 **Defaults.** The default in the struct means “what a file without this setting looked like”, and must never change afterwards. What new pictures should start with is something else, and belongs where they get their starting settings (`Document.open` and `src/start.zig`). The lens profile is an example: off in the struct, on for new pictures.

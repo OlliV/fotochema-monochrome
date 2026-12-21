@@ -33,6 +33,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/heal.zig` | Dust and scratch repairs |
 | `src/dust.zig` | Finding dust, hairs and scratches |
 | `src/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
+| `src/fog.zig` | Fog and bands at the edges: finding them, and taking fog away |
 | `src/geometry.zig` | Orientation, straighten, crop, perspective transform |
 | `src/perspective.zig` | Finding the perspective from lines |
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
@@ -67,6 +68,8 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 
 **Repairs.** They are made on the light values, before any grading.
 
+**Fog and bands.** Light that leaked in added *exposure*, so it is taken away from the exposure the film saw, assuming a contrast of 0.6. Uneven chemistry changed the *density* by the same amount in every tone, which is what a mask's exposure does. The search looks for a smooth surface of fog and a profile along each edge that together leave the picture with the fewest gradients. A band has to show up along nearly the whole edge, and fog has to be strongest at an edge and account for much of what the darkest tones nearby are, or it is taken for part of the picture.
+
 **Grid and loupe.** Both are drawn by the same code as the editor. Rendering a RAW with its edits takes a fraction of a second each.
 
 **Metadata.** The metadata is written as EXIF and XMP. EXIF has no field for the film, so it goes into `AnalogExif:Film`, as the AnalogExif program does it, and into the keywords, where Lightroom and others can search for it. Partial dates are only in XMP.
@@ -85,6 +88,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, and a k
 |---|---|---|
 | Distortion of both lenses | `undistort` | `Warp` in `src/geometry.zig` |
 | Sharpening, blur, texture, clarity, dehaze | `detail` | `apply` in `src/detail.zig` |
+| Taking away fog | `unfogged` | `clear` in `src/fog.zig` |
 | Tone table: its range and size | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
 | Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/masks.zig` |
 | Vignette | `vignette` | `Field.apply` in `src/vignette.zig` |

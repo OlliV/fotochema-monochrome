@@ -9,6 +9,7 @@ const tone = @import("tone.zig");
 const geo = @import("geometry.zig");
 const parallel = @import("parallel.zig");
 const local = @import("detail.zig");
+const fog = @import("fog.zig");
 const Vec = geo.Vec;
 
 pub const max = 8;
@@ -27,6 +28,8 @@ pub const Grade = struct {
     dehaze: f32 = 0,
     sharpen: f32 = 0,
     blur: f32 = 0,
+    /// Density that stray light gave to clear film.
+    fog: f32 = 0,
 
     pub fn mix(g: Grade) local.Mix {
         return .{ .sharpen = g.sharpen, .blur = g.blur, .texture = g.texture, .clarity = g.clarity, .dehaze = g.dehaze };
@@ -150,6 +153,8 @@ pub const Shape = union(enum) {
     radial: Radial,
     /// Only what is painted.
     brush: struct {},
+    /// Fog or a band at the edges, as `fog.find` saw it.
+    found: fog.Found,
 };
 
 /// What the user calls a mask: UTF-8, then zeros, so that it compares as plain
@@ -203,6 +208,8 @@ pub const Mask = struct {
         return switch (m.shape) {
             .linear => |l| .{ .x = (l.from.x + l.to.x) / 2, .y = (l.from.y + l.to.y) / 2 },
             .radial => |r| r.center,
+            // There is no middle to a band around the picture.
+            .found => null,
             .brush => if (m.strokes.len > 0 and m.strokes[0].points.xy.len > 0) vec(m.strokes[0].points.xy[0]) else null,
         };
     }
@@ -245,6 +252,11 @@ pub const List = struct {
                     s.center = f.point(s.center);
                     s.axis = .{ .x = s.axis.x * f.k, .y = s.axis.y * f.k };
                     s.other *= f.k;
+                },
+                .found => |*s| {
+                    const a = f.point(.{ .x = s.box.x0, .y = s.box.y0 });
+                    const b = f.point(.{ .x = s.box.x1, .y = s.box.y1 });
+                    s.box = .{ .x0 = a.x, .y0 = a.y, .x1 = b.x, .y1 = b.y };
                 },
                 .brush => {},
             }
@@ -370,7 +382,7 @@ pub const Raster = struct {
             l.drawn = s.points.xy.len;
         }
         l.live = live != null;
-        parallel.rows(r.h, Finish{ .r = r, .l = l, .m = m, .tip = if (live) |s| .of(r, s) else null, .erase = if (live) |s| s.erase else false }, Finish.run);
+        parallel.rows(r.h, Finish{ .r = r, .l = l, .m = m, .found = (if (m.shape == .found) m.shape.found else fog.Found{}).sampler(), .tip = if (live) |s| .of(r, s) else null, .erase = if (live) |s| s.erase else false }, Finish.run);
         l.mask = m;
         return true;
     }
@@ -469,6 +481,7 @@ pub const Raster = struct {
         r: *const Raster,
         l: *Layer,
         m: Mask,
+        found: fog.Sampler,
         /// Of the stroke being painted, if there is one.
         tip: ?Tip,
         erase: bool,
@@ -480,6 +493,7 @@ pub const Raster = struct {
                 var v: f32 = switch (j.m.shape) {
                     .linear => |s| s.cover(r.position(x, y)),
                     .radial => |s| s.cover(r.position(x, y)),
+                    .found => j.found.cover(r.position(x, y)),
                     .brush => 0,
                 };
                 if (j.l.add.len > 0) v = v * j.l.keep[i] + j.l.add[i];
@@ -532,6 +546,9 @@ pub const Curves = struct {
     shape: local.Shape = .{},
     /// Whether there is any.
     any_local: bool = false,
+    /// Exposure each mask takes away, see `fog.clear`.
+    fogs: [max]f32 = @splat(0),
+    any_fog: bool = false,
 
     pub fn bake(c: *Curves, p: tone.Params, d: local.Detail, presence: local.Presence, list: *const List) void {
         c.mixes[0] = .of(d, presence);
@@ -540,6 +557,11 @@ pub const Curves = struct {
         for (list.slice(), c.mixes[1..][0..list.len]) |m, *x| {
             x.* = m.grade.mix();
             c.any_local = c.any_local or !x.isNone();
+        }
+        c.any_fog = false;
+        for (list.slice(), c.fogs[0..list.len]) |m, *f| {
+            f.* = if (p.invert) fog.exposure(m.grade.fog) else 0;
+            c.any_fog = c.any_fog or f.* != 0;
         }
         c.tables[0].bake(p);
         for (list.slice(), 1..) |m, i| {
@@ -556,6 +578,11 @@ pub const Curves = struct {
             var m = c.mixes[0];
             if (raster) |r| for (c.mixes[1..][0..c.count], 0..) |x, i| if (!x.isNone()) m.add(x, r.sample(i, at));
             if (!m.isNone()) pos = tone.Lut.positionOf(local.apply(@log2(@max(transmittance, 1e-7)), m, c.shape, l.sample(at)));
+        };
+        if (c.any_fog) if (raster) |r| {
+            var f: f32 = 0;
+            for (c.fogs[0..c.count], 0..) |x, i| f += if (x != 0) x * r.sample(i, at) else 0;
+            pos = tone.Lut.positionOf(fog.clear(tone.Lut.lightAt(pos), f, c.shape.base));
         };
         const plain = c.tables[0].at(pos);
         const r = raster orelse return plain;
@@ -670,6 +697,46 @@ test "masks grade from the scan and add up" {
     list.items[1].grade.exposure = -1.5;
     c.bake(p, .{}, .{}, &list);
     try testing.expect(c.eval(&r, null, t, p2(40, 30)) < tone.apply(less, t));
+}
+
+test "fog is taken away inside its mask, and only in negatives" {
+    var list: List = .{};
+    _ = list.append(.{ .shape = .{ .linear = .{ .from = p2(0, 0), .to = p2(80, 0) } }, .grade = .{ .fog = 0.3 } });
+    var r: Raster = .init(testing.allocator, 80, 60, 1);
+    defer r.deinit();
+    try r.drawAll(&list);
+    const p: tone.Params = .{ .invert = true, .base = -0.6, .range = 1.4 };
+    var c: Curves = .{};
+    c.bake(p, .{}, .{}, &list);
+    try testing.expect(c.any_fog and !c.any_local);
+    const t = std.math.pow(f32, 10, -0.6 - 0.35);
+    const at = p2(0, 30);
+    const f = r.sample(0, at) * fog.exposure(0.3);
+    const cleared = @exp2(fog.clear(@log2(t), f, @log2(@as(f32, 10)) * p.base));
+    try testing.expectApproxEqAbs(tone.apply(p, cleared), c.eval(&r, null, t, at), 3e-3);
+    try testing.expect(c.eval(&r, null, t, at) < tone.apply(p, t) - 0.03);
+    try testing.expectApproxEqAbs(tone.apply(p, t), c.eval(&r, null, t, p2(79.5, 30)), 2e-3);
+    var q = p;
+    q.invert = false;
+    c.bake(q, .{}, .{}, &list);
+    try testing.expect(!c.any_fog);
+}
+
+test "a found map covers and moves to a scan of another size" {
+    const json =
+        \\{"box":{"x0":0,"y0":0,"x1":80,"y1":60},"map":"AQACAAIAAAD//wAA//8="}
+    ;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const found = try std.json.parseFromSliceLeaky(fog.Found, arena.allocator(), json, .{});
+    var list: List = .{};
+    _ = list.append(.{ .shape = .{ .found = found } });
+    var r: Raster = .init(testing.allocator, 80, 60, 1);
+    defer r.deinit();
+    try r.drawAll(&list);
+    try testing.expectApproxEqAbs(0.25, r.sample(0, p2(20, 30)), 0.02);
+    try testing.expectApproxEqAbs(1, r.sample(0, p2(79, 30)), 0.02);
+    try testing.expect(r.shows(&list));
 }
 
 test "removing keeps lists comparable" {

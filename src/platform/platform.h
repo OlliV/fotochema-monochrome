@@ -40,7 +40,7 @@ typedef struct {
     float detail[4];      // masking, edges kept, 1 for a negative, 1 to use any of this
     float detail_tone[4]; // film base and range, from a position in the picture to one in the layers
     float mix_a[9][4];    // sharpening, blur, texture, clarity; overall, then what each mask adds
-    float mix_b[9][4];    // dehaze
+    float mix_b[9][4];    // dehaze, fog; the first says whether there is any fog
     float vignette_at[4]; // its centre, in points, and what makes a distance from there relative
     float vignette[4];    // where it begins and ends, and its stops
 } FcImageView;

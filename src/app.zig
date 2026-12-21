@@ -23,6 +23,7 @@ const bypass = @import("bypass.zig");
 const masks = @import("masks.zig");
 const heal = @import("heal.zig");
 const dust = @import("dust.zig");
+const fog = @import("fog.zig");
 const perspective = @import("perspective.zig");
 const settings = @import("settings.zig");
 const Format = @import("lens/original.zig").Format;
@@ -79,6 +80,10 @@ const Pending = struct {
 const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, heal, guide };
 
 const MaskKind = std.meta.Tag(masks.Shape);
+
+fn hasHandles(s: masks.Shape) bool {
+    return s == .linear or s == .radial;
+}
 
 /// What dragging in the picture does to the selected mask.
 const MaskMode = enum { shape, paint, erase };
@@ -2037,6 +2042,11 @@ pub const App = struct {
                     frame.image.mix_b[i] = .{ x.dehaze, 0, 0, 0 };
                 }
             }
+            if (a.curves.any_fog) {
+                frame.image.detail_tone[0] = s.base;
+                frame.image.mix_b[0][1] = 1;
+                for (a.curves.fogs[0..a.curves.count], frame.image.mix_b[1..][0..a.curves.count]) |f, *x| x[1] = f;
+            }
             frame.own_before = a.shown_before != null and a.ownBefore(&look);
         };
         c.fc_submit(&frame);
@@ -3194,10 +3204,42 @@ pub const App = struct {
         a.reveal_section = s;
     }
 
+    /// Look for fog and bands at the edges of the film, and make masks that
+    /// correct them. They replace those made before.
+    fn findFog(a: *App) void {
+        const d = a.doc orelse return;
+        const t = d.edit.tone;
+        if (!t.invert) return a.notify("Fog and bands can only be found in negatives", .{});
+        d.renderSource();
+        const faults = fog.find(a.gpa, &d.proxy, d.edit.view(), t.base, t.range) catch return a.notify("Not enough memory", .{});
+        defer a.gpa.free(faults);
+        if (faults.len == 0) return a.notify("No fog or bands stand out at the edges", .{});
+        var list = d.edit.masks;
+        var i = list.len;
+        while (i > 0) {
+            i -= 1;
+            if (list.items[i].shape == .found) list.remove(i);
+        }
+        if (list.len + faults.len > masks.max) return a.notify("{d} masks is the most a picture can have", .{masks.max});
+        for (faults) |f| _ = list.append(.{
+            .name = .of(switch (f.kind) {
+                .leak => "Light leak",
+                .dense => "Dense edges",
+                .thin => "Thin edges",
+            }),
+            .shape = .{ .found = f.where },
+            .grade = if (f.kind == .leak) .{ .fog = f.amount } else .{ .exposure = -f.amount / tone.stop },
+        });
+        a.setTool(.view);
+        a.mask = null;
+        d.edit.masks = list;
+        a.reveal(.masks);
+    }
+
     fn selectMask(a: *App, i: usize) void {
         a.setTool(.mask);
         a.mask = i;
-        a.mask_mode = if (a.doc.?.edit.masks.items[i].shape == .brush) .paint else .shape;
+        a.mask_mode = if (hasHandles(a.doc.?.edit.masks.items[i].shape)) .shape else .paint;
     }
 
     /// What a mask is called: by the user, or by its kind and number.
@@ -3211,6 +3253,7 @@ pub const App = struct {
             .linear => "Gradient",
             .radial => "Radial",
             .brush => "Brush",
+            .found => "Found",
         }, number }) catch "";
     }
 
@@ -3260,7 +3303,7 @@ pub const App = struct {
         if (a.placing) |kind| return switch (kind) {
             .linear => "Drag from where the effect is full to where it ends · " ++ cap(.level) ++ " level",
             .radial => "Drag from the middle outwards · " ++ cap(.level) ++ " circle",
-            .brush => "Paint where the grade should apply · " ++ sizes,
+            .brush, .found => "Paint where the grade should apply · " ++ sizes,
         };
         if (a.selectedMask() == null) return if (a.doc.?.edit.masks.len == 0) "Add a mask in the panel on the right" else "Click a pin to select its mask";
         return switch (a.mask_mode) {
@@ -3299,7 +3342,7 @@ pub const App = struct {
                 a.mask = list.append(.{ .shape = switch (kind) {
                     .linear => .{ .linear = .{ .from = at, .to = at } },
                     .radial => .{ .radial = .{ .center = at, .axis = .{ .x = 1, .y = 0 } } },
-                    .brush => .{ .brush = .{} },
+                    .brush, .found => .{ .brush = .{} },
                 } });
                 a.placing = null;
                 a.mask_mode = if (kind == .brush) .paint else .shape;
@@ -3342,7 +3385,7 @@ pub const App = struct {
 
         for (list.slice(), 0..) |*m, i| {
             const chosen = a.mask == i;
-            if (chosen and m.shape != .brush) a.drawShape(m) //
+            if (chosen and hasHandles(m.shape)) a.drawShape(m) //
             else if (m.anchor()) |p| if (!a.painting) drawPin(u, a.sourceToScreen(p), chosen);
         }
         if (brushing and over) {
@@ -3417,7 +3460,7 @@ pub const App = struct {
                 }
                 break :blk .{ .radial = r };
             },
-            .brush => return,
+            .brush, .found => return,
         };
     }
 
@@ -3452,7 +3495,7 @@ pub const App = struct {
                 buf[5] = .{ .handle = .whole, .at = middle };
                 return buf[0..6];
             },
-            .brush => return buf[0..0],
+            .brush, .found => return buf[0..0],
         }
     }
 
@@ -3496,7 +3539,7 @@ pub const App = struct {
                     }
                 }
             },
-            .brush => {},
+            .brush, .found => {},
         }
         if (a.mask_mode != .shape) return;
         var buf: [6]Grip = undefined;
@@ -3524,6 +3567,8 @@ pub const App = struct {
         for (new, [_][]const u8{ "+ Gradient", "+ Radial", "+ Brush" }, [_]MaskKind{ .linear, .radial, .brush }) |r, name, kind| {
             if (u.button(r, name, .{ .on = a.tool == .mask and a.placing == kind, .enabled = room })) a.newMask(kind);
         }
+        col.y += 6;
+        if (u.button(col.row(24), "Find fog and bands", .{ .enabled = d.edit.tone.invert })) a.findFog();
         col.y += 6;
         var remove = false;
         for (0..list.len) |i| {
@@ -3571,7 +3616,7 @@ pub const App = struct {
         };
         const m = &list.items[i];
         col.y += 6;
-        const shaped = m.shape != .brush;
+        const shaped = hasHandles(m.shape);
         const mode: usize = if (a.tool != .mask) 9 else @backingInt(a.mask_mode) - @intFromBool(!shaped);
         const names: []const []const u8 = &.{ "Shape", "Paint", "Erase" };
         if (u.segmented(col.row(26), if (shaped) names else names[1..], mode)) |k| {
@@ -3598,6 +3643,7 @@ pub const App = struct {
         // The salt keeps these apart from the same sliders under Grade.
         const part: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true, .salt = 1 };
         _ = u.slider(col.row(24), "Exposure", &g.exposure, .{ .min = -3, .max = 3, .default = 0, .signed = true, .salt = 1 });
+        if (d.edit.tone.invert) _ = u.slider(col.row(24), "Fog", &g.fog, .{ .min = 0, .max = 1, .default = 0, .unit = " D", .salt = 1 });
         _ = u.slider(col.row(24), "Contrast", &g.contrast, part);
         _ = u.slider(col.row(24), "Lift", &g.lift, part);
         _ = u.slider(col.row(24), "Gamma", &g.gamma, part);

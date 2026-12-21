@@ -80,6 +80,12 @@ static float detail(constant ImageView &v, float l, float4 a, float dehaze, floa
     return o;
 }
 
+// Must match fog.clear.
+static float unfogged(float l, float fog, float base) {
+    float left = 1 - fog * exp2((l - base) / 0.6);
+    return l - 0.6 * log2(left > 0.2 ? left : max(0.2 * exp((left - 0.2) / 0.2), 1e-4));
+}
+
 // Must match vignette.Field.
 static float vignette(constant ImageView &v, float x, float2 p) {
     if (v.vignette.z == 0) return x;
@@ -126,6 +132,11 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
             b += cover * v.mix_b[m + 1];
         }
         light = detail(v, light, a, b.x, bands.sample(smooth, uv * v.detail_tone.zw, level(0)), f, s);
+    }
+    if (edited && v.mix_b[0].y > 0.5) {
+        float fog = 0;
+        for (int m = 0; m < int(v.mask_count); m++) fog += v.mix_b[m + 1].y * masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
+        light = unfogged(light, fog, v.detail_tone.x);
     }
     float3 value = edited ? toned(tint, vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point)) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
