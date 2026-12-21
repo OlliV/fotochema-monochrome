@@ -83,6 +83,10 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 
 **Test strip.** *Test strip* in *Grade* (`T`) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7 or 9 of them, ⅓, ½ or 1 stop apart, around the exposure you have. *Settings* chooses which it starts with. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails and saved edits are as before. *Copy Preview* includes the bands, without their labels.
 
+![A plaster head lit from the side, in seven upright bands that get lighter from left to right](docs/strip.jpg)
+
+*Seven bands half a stop apart, from 1½ stops darker on the left to 1½ stops lighter on the right. The middle band is the exposure the picture had.*
+
 **Point curve.** A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
 **Presence and detail.** *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
