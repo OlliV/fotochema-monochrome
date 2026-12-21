@@ -44,9 +44,10 @@ pub const Start = struct {
         s.mutex.lockUncancelable(s.io);
         defer s.mutex.unlock(s.io);
         const p = s.preset orelse return .{};
-        try settings.transfer(arena, e, &p.edit, p.parts);
-        if (info) |i| if (p.parts.contains(.lens_profile)) lens_default.refit(s.gpa, s.io, &e.lens, i);
-        return .{ .parts = p.parts, .version = s.version };
+        const parts = p.parts.differenceWith(settings.unfit(&p.edit, e, p.parts));
+        try settings.transfer(arena, e, &p.edit, parts);
+        if (info) |i| if (parts.contains(.lens_profile)) lens_default.refit(s.gpa, s.io, &e.lens, i);
+        return .{ .parts = parts, .version = s.version };
     }
 
     /// For telling apart renderings of pictures without edits. Waits while lens

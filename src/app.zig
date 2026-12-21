@@ -1336,11 +1336,16 @@ pub const App = struct {
         if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
         const d = a.doc orelse return;
         const frame = d.edit.geometry;
+        const unfit: settings.Set = if (what.from) |from| settings.unfit(from, &d.edit, what.parts) else .empty;
         d.apply(a.io, what) catch return a.notify("Not enough memory", .{});
         a.afterReplacing(frame);
         if (what.add) {
             a.other_paper = false;
             a.notify("This is version {d} now", .{d.version().number});
+        } else if (unfit.count() > 0) {
+            const kind = if (d.source.info.mono) "colour" else "monochrome";
+            if (unfit.eql(what.parts)) a.notify("What is in {s} only suits a {s} sensor", .{ name, kind }) //
+            else a.notify("{s} {s}, except what only suits a {s} sensor", .{ if (pasted) "Pasted from" else "Applied", name, kind });
         } else if (pasted) a.notify("Pasted from {s}", .{name}) else a.notify("Applied {s}", .{name});
         a.commit();
     }
@@ -1693,6 +1698,8 @@ pub const App = struct {
             a.notify("Stopped after {d} of {d} · {s}", .{ p.done.items.len, p.paths.len, undo });
         } else if (p.change.add) {
             a.notify("Started a new version of {d} {s} · {s}", .{ p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", undo });
+        } else if (p.partly > 0) {
+            a.notify("{s} {s} to {d} {s}. {d} kept what depends on the sensor, which is of another kind · {s}", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", p.partly, undo });
         } else a.notify("{s} {s} to {d} {s} · {s}", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", undo });
         if (p.done.items.len == 0) return p.destroy();
         if (a.pasted) |old| old.destroy();
@@ -4517,6 +4524,7 @@ pub const App = struct {
     fn sourceSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.source;
+        if (d.source.info.mono) return u.label(col.row(18), "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
         if (u.segmented(col.row(26), &.{ "Every photosite", "Channel mix" }, @backingInt(s.mode))) |i| {
             s.mode = @fromBackingInt(@intCast(i));
             if (s.mode == .neutral and a.tool == .pick_wb) a.tool = .view;
@@ -4635,7 +4643,7 @@ pub const App = struct {
                     }
                 }
             }
-            if (k.has_ca and u.checkbox(col.row(22), "Align red and blue photosites", s.ca)) s.ca = !s.ca;
+            if (k.has_ca and !d.source.info.mono and u.checkbox(col.row(22), "Align red and blue photosites", s.ca)) s.ca = !s.ca;
         }
         const m = &s.manual;
         if (d.edit.isEven()) {

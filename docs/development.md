@@ -22,7 +22,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 |---|---|
 | `src/main.zig` | Start of the app, and the script mode below |
 | `src/raw/` | C wrapper around LibRaw |
-| `src/mono.zig` | Bayer data to linear transmittance |
+| `src/mono.zig` | Photosites to linear transmittance |
 | `src/flat.zig`, `src/flat_file.zig` | Flat field: measuring the light, and evening it out |
 | `src/lens/` | Lens profile parser, index and matching, corrections |
 | `src/tone.zig` | Inversion and grading curve |
@@ -59,7 +59,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 
 ## How some of it works
 
-**Monochrome.** For *Every photosite*, the gains of the channels are measured from the scan as a coarse grid, to absorb the colour cast of the lens and the panel.
+**Monochrome.** For *Every photosite*, the gains of the channels are measured from the scan as a coarse grid, to absorb the colour cast of the lens and the panel. A monochrome sensor needs none of that: its photosites count as green and are used as they are. RAWs with any other pattern, such as X-Trans, are refused when loading. Parts of an edit that only mean something for one kind of sensor are listed as `sensor_bound` in `src/settings.zig`, and are never copied to the other.
 
 **Flat field.** The picture of the light isn't just blurred and divided by, as that lets the dark holder bleed into the edges and leaves shadows of dust where they were. Instead, the slow changes are fitted for red, green and blue separately, only where there is light, and smaller shadows are kept where they stand out from the noise. The correction happens on the RAW data before anything else.
 

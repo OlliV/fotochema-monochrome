@@ -14,6 +14,7 @@ typedef struct {
     uint32_t width, height;  // active area, in photosites
     uint32_t stride;         // in uint16_t elements
     const uint16_t *data;    // first active photosite, black NOT subtracted
+    bool mono;               // the sensor has no colour filters; cfa is all green
     uint8_t cfa[4];          // colour (0=R 1=G 2=B) at (row&1)*2 + (col&1)
     float black[4];          // black level for the same four positions
     float white;             // saturation level, same scale as data

@@ -166,7 +166,7 @@ pub const Part = enum {
 };
 
 /// Facts about the picture that are kept in `Edit`, but are nobody's to set.
-const facts = [_][]const u8{ "geometry.src_w", "geometry.src_h" };
+const facts = [_][]const u8{ "geometry.src_w", "geometry.src_h", "source.sensor" };
 
 pub const Set = std.EnumSet(Part);
 
@@ -175,6 +175,15 @@ pub const usual: Set = blk: {
     for (std.enums.values(Part)) |p| if (p.info().usual) set.insert(p);
     break :blk set;
 };
+
+/// What only means something for the kind of sensor it was made for: colour, or
+/// monochrome.
+pub const sensor_bound: Set = Section.parts(.source).unionWith(Section.parts(.flat));
+
+/// Those of `parts` that can't go from one picture to the other.
+pub fn unfit(from: *const Edit, to: *const Edit, parts: Set) Set {
+    return if (from.source.sensor == to.source.sensor) .empty else parts.intersectWith(sensor_bound);
+}
 
 /// What a preset is made of unless the user says otherwise. The lens profile
 /// is found by itself, and the light has to do with how it was scanned.
@@ -305,10 +314,12 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
 }
 
 /// Give `e` some parts of `from`, which may be the edit of another picture.
-/// Strokes and repairs are copied into `arena`. A lens profile still has to be
+/// Parts that are `unfit` stay as they are. Strokes and repairs are copied into
+/// `arena`. A lens profile still has to be
 /// resolved for the picture.
-pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, parts: Set) !void {
+pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, wanted: Set) !void {
     @setEvalBranchQuota(400_000);
+    const parts = wanted.differenceWith(unfit(from, e, wanted));
     const there: geo.Vec = .{ .x = from.geometry.src_w, .y = from.geometry.src_h };
     const here: geo.Vec = .{ .x = e.geometry.src_w, .y = e.geometry.src_h };
     var out = e.*;
@@ -453,6 +464,26 @@ test "what has no effect in a picture does not count" {
     from.source.wb_r = 3;
     try transfer(arena.allocator(), &e, &from, .initOne(.white_balance));
     try std.testing.expectEqual(@as(f32, 1), e.source.wb_r);
+}
+
+test "what is made for a colour sensor stays away from a monochrome one" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const color = changed(.{ .geometry = .init(300, 200, 0) });
+    var mono: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .mono } };
+    const untouched = mono;
+    try std.testing.expectEqual(sensor_bound, unfit(&color, &mono, .full));
+    try std.testing.expectEqual(Set.empty, unfit(&color, &color, .full));
+    try transfer(arena.allocator(), &mono, &color, .full);
+    try std.testing.expectEqual(untouched.source, mono.source);
+    try std.testing.expectEqual(untouched.flat, mono.flat);
+    try std.testing.expectEqual(color.tone.exposure, mono.tone.exposure);
+    // And the other way round.
+    var back = color;
+    try transfer(arena.allocator(), &back, &untouched, .full);
+    try std.testing.expectEqual(color.source, back.source);
+    try std.testing.expectEqual(color.flat, back.flat);
+    try std.testing.expectEqual(untouched.tone.exposure, back.tone.exposure);
 }
 
 test "repairs and masks fit a scan of another size" {

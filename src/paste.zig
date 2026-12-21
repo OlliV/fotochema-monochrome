@@ -36,6 +36,8 @@ pub const Paste = struct {
     at: usize = 0,
     cancel: bool = false,
     failed: usize = 0,
+    /// Kept what depends on the kind of sensor.
+    partly: usize = 0,
     first_failed: usize = 0,
     done: std.ArrayList(Done) = .empty,
 
@@ -138,12 +140,18 @@ pub const Paste = struct {
         return settings.dupe(arena, try d.snapshot(arena));
     }
 
+    fn countPartly(p: *Paste, e: *const @import("document.zig").Edit) void {
+        const from = p.change.from orelse return;
+        p.partly += @intFromBool(settings.unfit(from, e, p.change.parts).count() > 0);
+    }
+
     fn write(p: *Paste) !void {
         const path = p.paths[p.at];
         const after = try p.after;
         try p.done.ensureUnusedCapacity(p.arena.allocator(), 1);
         try sidecar.setVersions(p.gpa, p.io, path, after);
         p.done.appendAssumeCapacity(.{ .path = path, .before = p.before, .after = sidecar.summary(p.gpa, p.io, path).all });
+        if (after.edit()) |e| p.countPartly(e);
     }
 
     fn inPlace(p: *Paste, d: *Document) !void {
@@ -158,6 +166,7 @@ pub const Paste = struct {
         d.versions_changed = true;
         try d.save(p.io);
         p.done.appendAssumeCapacity(.{ .path = p.paths[p.at], .before = before, .after = sidecar.summary(p.gpa, p.io, d.path).all });
+        p.countPartly(&d.edit);
     }
 
     /// Put the edits back. Pictures that were changed since are left alone, and

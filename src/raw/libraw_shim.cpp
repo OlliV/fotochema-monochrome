@@ -37,11 +37,14 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     if (raw->damaged) return fail(raw, err, n, "The file is damaged or incomplete");
 
     const libraw_data_t &d = lib.imgdata;
-    if (!d.rawdata.raw_image || d.idata.filters < 1000 || d.idata.colors != 3)
-        return fail(raw, err, n, "Only Bayer-pattern RAW files are supported so far");
+    const bool mono = d.idata.filters == 0 && d.idata.colors == 1;
+    const bool bayer = d.idata.filters >= 1000 && d.idata.colors == 3;
+    if (!d.rawdata.raw_image || !(mono || bayer))
+        return fail(raw, err, n, "Only RAW files from Bayer and monochrome sensors are supported so far");
 
     const unsigned pitch = d.sizes.raw_pitch / 2;
     *info = {};
+    info->mono = mono;
     info->width = d.sizes.width;
     info->height = d.sizes.height;
     info->stride = pitch;
@@ -50,8 +53,9 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     const libraw_colordata_t &c = d.rawdata.color;
     for (int i = 0; i < 4; i++) {
         const int row = i >> 1, col = i & 1;
-        const int color = lib.COLOR(row, col);
-        info->cfa[i] = color == 3 ? 1 : uint8_t(color);
+        // Without a pattern COLOR returns 6, which is no index into cblack.
+        const int color = mono ? 0 : lib.COLOR(row, col);
+        info->cfa[i] = mono || color == 3 ? 1 : uint8_t(color);
         float black = float(c.black) + float(c.cblack[color]);
         if (c.cblack[4] && c.cblack[5])
             black += float(c.cblack[6 + (row % c.cblack[4]) * c.cblack[5] + (col % c.cblack[5])]);
@@ -60,7 +64,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->white = float(c.maximum);
 
     const float g = c.cam_mul[1] > 0 ? c.cam_mul[1] : 1.0f;
-    for (int i = 0; i < 3; i++) info->as_shot[i] = c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;
+    for (int i = 0; i < 3; i++) info->as_shot[i] = !mono && c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;
 
     switch (d.sizes.flip) {
     case 3: info->orientation = 2; break;

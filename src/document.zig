@@ -172,7 +172,7 @@ pub const Document = struct {
         // Negatives are normally copied emulsion side up, which mirrors them.
         geometry.mirror = true;
         const start: Edit = .{
-            .source = .{ .wb_r = source.gain_r, .wb_b = source.gain_b },
+            .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b },
             .geometry = geometry,
             .lens = if (first) |f| f.lenses.settingsFor(&source.info) else .{},
         };
@@ -589,6 +589,7 @@ pub const Document = struct {
         for (wanted, 0..) |w, i| {
             if (w.number == saved.current) current = i;
             var v: Version = .{ .number = w.number, .name = w.name, .paper = w.paper, .edit = try settings.dupe(arena, w.edit) };
+            v.edit.source.sensor = d.source.sensor();
             v.edit.lens.coefficients = v.edit.lens.coefficients.sane();
             v.edit.original.coefficients = v.edit.original.coefficients.sane();
             for (d.versions.items) |old| if (old.number == w.number) {

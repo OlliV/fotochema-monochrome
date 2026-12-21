@@ -104,6 +104,8 @@ pub const Mosaic = struct {
     stride: usize,
     w: usize,
     h: usize,
+    /// The sensor has no colour filters.
+    mono: bool = false,
     /// Colour (0 red, 1 green, 2 blue) and black level at (row & 1) * 2 + (col & 1).
     cfa: [4]u8,
     black: [4]f32,
@@ -427,7 +429,10 @@ const Average = struct {
                 n[m.cfa[i]] += 1;
                 peak = @max(peak, v);
             };
-            for (s.planes, sum, n) |p, v, k| p[y * s.cw + x] = v / (@max(1, k) * range);
+            // Without filters, what one shows is what all would show.
+            if (m.mono) {
+                for (s.planes) |p| p[y * s.cw + x] = (sum[0] + sum[1] + sum[2]) / (cell * cell * range);
+            } else for (s.planes, sum, n) |p, v, k| p[y * s.cw + x] = v / (@max(1, k) * range);
             s.clipped[y * s.cw + x] = peak > 0.985 * range;
         };
     }
@@ -889,6 +894,43 @@ test "the light is found up to the holder, for each colour, with the dust" {
     // Only what is on the same sensor is in the same place.
     const other: Map = try .init(arena.allocator(), &f, 2048, 1536, true);
     try std.testing.expectEqual(0, other.tiles.len);
+}
+
+test "light on a sensor without colour filters has no colour" {
+    const gpa = std.testing.allocator;
+    const t = try gpa.create(TestLight);
+    defer gpa.destroy(t);
+    var prng: std.Random.DefaultPrng = .init(3);
+    for (0..TestLight.h) |y| for (0..TestLight.w) |x| {
+        const fx = @as(f32, @floatFromInt(x)) + 0.5;
+        const fy = @as(f32, @floatFromInt(y)) + 0.5;
+        const v = if (TestLight.inside(x, y)) 0.8 * TestLight.light(1, fx, fy) * TestLight.dust(fx, fy) else 0.001;
+        t.data[y * TestLight.w + x] = @intFromFloat(4096 + 60000 * (v + 0.005 * @sqrt(v) * prng.random().floatNorm(f32)));
+    };
+    var f = try measure(gpa, .{ .data = &t.data, .stride = TestLight.w, .w = TestLight.w, .h = TestLight.h, .mono = true, .cfa = @splat(1), .black = @splat(4096), .white = 64096 });
+    defer f.deinit();
+    try std.testing.expect(!f.film);
+    try std.testing.expect(f.tiles.len > 0 and f.tiles.len < 12);
+    for (f.shade[1..]) |s| for (s.v) |v| try std.testing.expectApproxEqAbs(@as(f32, 0), v, 1e-4);
+
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const map: Map = try .init(arena.allocator(), &f, TestLight.w, TestLight.h, true);
+    const rows = try gpa.create(Rows);
+    defer gpa.destroy(rows);
+    rows.* = .{ .map = &map };
+    var gain: [3][TestLight.w]f32 = undefined;
+    var ref: f32 = 0;
+    for ([_]usize{ 384, 100, 300, 640 }) |y| {
+        rows.row(y, &.{ &gain[0], &gain[1], &gain[2] });
+        for ([_]usize{ 500, 140, 600, 910 }) |x| {
+            const fx = @as(f32, @floatFromInt(x)) + 0.5;
+            const fy = @as(f32, @floatFromInt(y)) + 0.5;
+            const v = TestLight.light(1, fx, fy) * TestLight.dust(fx, fy) * gain[1][x];
+            if (ref == 0) ref = v;
+            try std.testing.expectApproxEqRel(ref, v, 0.02);
+        }
+    }
 }
 
 test "what is no picture of the light is refused" {

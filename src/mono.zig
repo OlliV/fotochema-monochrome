@@ -1,4 +1,4 @@
-//! Bayer mosaic -> single-channel linear transmittance.
+//! Photosites -> single-channel linear transmittance.
 //!
 //! A silver negative on a light panel is colourless: every photosite, whatever
 //! its filter, measures the same film density up to a constant channel gain.
@@ -12,6 +12,10 @@
 //!
 //! `color` mode is for film that is NOT neutral (pyro stain, tinted base): a
 //! real demosaic followed by white balance and a channel mix.
+//!
+//! A monochrome sensor has no filters, so there are neither gains nor colours:
+//! its photosites are what `neutral` mode makes of the others. They count as
+//! green here, which is the colour everything else is measured against.
 const std = @import("std");
 const c = @import("c");
 const parallel = @import("parallel.zig");
@@ -21,7 +25,14 @@ const flat = @import("flat.zig");
 
 pub const Mode = enum { neutral, color };
 
+/// What the photosites of a camera can tell apart.
+pub const Sensor = enum { color, mono };
+
 pub const Settings = struct {
+    /// Not a setting, but what the others were made for. They mean nothing for
+    /// the other kind.
+    sensor: Sensor = .color,
+    /// Always neutral for a monochrome sensor, whatever this says.
     mode: Mode = .neutral,
     /// White balance multipliers relative to green (colour mode).
     wb_r: f32 = 1,
@@ -52,6 +63,10 @@ pub const Source = struct {
     pub fn deinit(s: *Source) void {
         if (s.raw) |r| c.fc_raw_close(r);
         s.raw = null;
+    }
+
+    pub fn sensor(s: *const Source) Sensor {
+        return if (s.info.mono) .mono else .color;
     }
 
     inline fn value(s: *const Source, x: usize, y: usize) f32 {
@@ -99,6 +114,7 @@ pub const Source = struct {
     }
 
     fn fitGains(s: *Source) void {
+        if (s.info.mono) return; // nothing to equalise
         const w: usize = s.info.width;
         const h: usize = s.info.height;
         var total: Sums = .{};
@@ -165,7 +181,7 @@ pub const Source = struct {
     /// with light falloff and lateral colour error corrected.
     pub fn render(s: *const Source, gpa: std.mem.Allocator, settings: Settings, optics: Optics, out: []f16) !void {
         std.debug.assert(out.len == @as(usize, s.info.width) * s.info.height);
-        if (optics.ca) {
+        if (optics.ca and !s.info.mono) {
             // Realign the red and blue photosites first; everything after that
             // works on the mosaic as if the lens had no colour error.
             const aligned = try gpa.alloc(u16, out.len);
@@ -200,12 +216,12 @@ pub const Source = struct {
 
     /// For measuring the light.
     pub fn mosaic(s: *const Source) flat.Mosaic {
-        return .{ .data = s.info.data, .stride = s.info.stride, .w = s.info.width, .h = s.info.height, .cfa = s.info.cfa, .black = s.info.black, .white = s.info.white, .electrons = 45_000 * 100 / @max(100, s.info.iso) };
+        return .{ .data = s.info.data, .stride = s.info.stride, .w = s.info.width, .h = s.info.height, .mono = s.info.mono, .cfa = s.info.cfa, .black = s.info.black, .white = s.info.white, .electrons = 45_000 * 100 / @max(100, s.info.iso) };
     }
 
     fn convert(s: *const Source, settings: Settings, out: []f16) void {
         const job: Job = .{ .src = s, .set = settings, .out = out };
-        switch (settings.mode) {
+        switch (if (s.info.mono) .neutral else settings.mode) {
             .neutral => parallel.rows(s.info.height, job, Job.neutral),
             .color => parallel.rows(s.info.height, job, Job.color),
         }
@@ -579,6 +595,22 @@ test "neutral mode recovers density at every photosite" {
     try src.render(std.testing.allocator, .{}, .{}, &out);
     for (0..TestScan.h) |y| for (0..TestScan.w) |x|
         try std.testing.expectApproxEqRel(TestScan.truth(x, y), @as(f32, out[y * TestScan.w + x]), 0.01);
+}
+
+test "a monochrome sensor is used as it is, whatever the settings say" {
+    var scan: TestScan = .{};
+    var info = scan.fill(.{ 1, 1 });
+    info.mono = true;
+    info.cfa = @splat(1);
+    const src: Source = .init(info, null);
+    try std.testing.expectEqual([2]f32{ 1, 1 }, .{ src.gain_r, src.gain_b });
+    const optics: Optics = .{ .ca = true, .red = .{ 1.01, 0, 0, 0 }, .blue = .{ 0.99, 0, 0, 0 } };
+    var out: [TestScan.w * TestScan.h]f16 = undefined;
+    for ([_]Settings{ .{}, .{ .mode = .color, .wb_r = 3, .wb_b = 2 } }) |set| {
+        try src.render(std.testing.allocator, set, optics, &out);
+        for (0..TestScan.h) |y| for (0..TestScan.w) |x|
+            try std.testing.expectApproxEqRel(TestScan.truth(x, y), @as(f32, out[y * TestScan.w + x]), 0.001);
+    }
 }
 
 test "colour mode with matching white balance agrees on neutral film" {
