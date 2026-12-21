@@ -20,6 +20,29 @@ mise run install
 
 This puts *Fotochema Monochrome* in Applications.
 
+## Cameras
+
+The scans have to be RAW files, from a camera whose sensor is either of these:
+
+- **Bayer**: red, green and blue filters in a pattern that repeats every two photosites. This is what nearly all cameras have.
+- **Monochrome**, with no colour filters at all, such as the Leica Monochroms and the Pentax K-3 Mark III Monochrome.
+
+Not supported for now:
+
+- Fujifilm's **X-Trans** sensors, which are in most of its X cameras. Fujifilm's GFX cameras and a few of its older X cameras have Bayer sensors, and their files open.
+- Sigma's **Foveon** sensors.
+- **DNG files that have already been demosaiced**, such as those written by some converters, and reduced-size RAWs such as Canon's sRAW.
+- JPEG and TIFF files.
+
+RAW files of those kinds are listed in the browser, but say why when you open them.
+
+Most formats are read, from Hasselblad's `.3fr` and Phase One's `.iiq` to Canon, Nikon, Sony, Pentax, Leica and DNG. A brand-new camera may need a newer version of the app before its files open.
+
+Other things that help:
+
+- **The lens named in the file.** A lens profile is then found by itself. Adapted and manual lenses can still be corrected by choosing a profile by hand.
+- **Unclipped highlights.** Expose so that the clearest part of the film, or the bare light for a flat field, stays below saturation.
+
 ## Finding your way
 
 In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. *View › Reset Panel Layout* restores the original arrangement.
