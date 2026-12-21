@@ -147,4 +147,4 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Thumbnails | `src/browser/thumbnail.zig` |
 | Export | `run` in `src/export/export.zig` |
 
-Some steps exist twice, for the GPU and for the CPU, and have to agree: distortion (`undistort`, `geometry.Warp`), detail (`detail`, `detail.apply`), tone with masks (`tone`, `masks.Curves.eval`), vignette (`vignette`, `vignette.Field.apply`) and toning (`toned`, `toning.Table.apply`).
+Some steps exist twice, for the GPU and for the CPU, and have to agree; see [what has to stay in sync](development.md#what-has-to-stay-in-sync).

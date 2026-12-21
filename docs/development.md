@@ -1,0 +1,122 @@
+# Development
+
+The app is written in Zig, with a thin layer of Objective-C and Metal for the window and drawing. What it does is in the [README](../README.md). [pipeline.md](pipeline.md) has diagrams of the whole pipeline: what runs on the CPU, what on the GPU, and what each change makes it do again.
+
+## Building
+
+Needs [mise](https://mise.jdx.dev), which brings the right version of Zig, and the Xcode command line tools. LibRaw and libjxl are fetched and compiled by the build; the first one takes a couple of minutes.
+
+| Command | Does |
+|---|---|
+| `mise run build` | Builds the app into `zig-out/` |
+| `mise run run path/to/scan.3FR` | Starts it straight from the source |
+| `mise run install` | Builds it and copies it to Applications |
+| `mise run test` | Runs the unit tests |
+| `mise run fmt` | Formats the Zig sources |
+
+The app is signed for the Mac that built it. To give it to others, build with `zig build -Doptimize=ReleaseFast -Dsign="Developer ID Application: …"` and have Apple notarise the result.
+
+## Where things are
+
+| Path | Contents |
+|---|---|
+| `src/main.zig` | Start of the app, and the script mode below |
+| `src/raw/` | C wrapper around LibRaw |
+| `src/mono.zig` | Bayer data to linear transmittance |
+| `src/flat.zig`, `src/flat_file.zig` | Flat field: measuring the light, and evening it out |
+| `src/lens/` | Lens profile parser, index and matching, corrections |
+| `src/tone.zig` | Inversion and grading curve |
+| `src/toning.zig` | Tints for shadows and highlights |
+| `src/vignette.zig` | Vignette of the finished picture |
+| `src/curve.zig` | Point curve and paper zones |
+| `src/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
+| `src/heal.zig` | Dust and scratch repairs |
+| `src/dust.zig` | Finding dust, hairs and scratches |
+| `src/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
+| `src/geometry.zig` | Orientation, straighten, crop, perspective transform |
+| `src/perspective.zig` | Finding the perspective from lines |
+| `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
+| `src/sidecar.zig` | Saved edits |
+| `src/browser/` | File browser, culling grid, folder listing, thumbnails |
+| `src/export/` | Full-resolution rendering, resizing, output sharpening, export presets, ICC profile, JPEG XL, EXIF and XMP |
+| `src/document.zig` | Open file, current edit, undo history |
+| `src/app.zig`, `src/ui.zig` | Editor and its widgets |
+| `src/settings.zig` | The tools and their parts: which settings belong together |
+| `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and changing several pictures at once |
+| `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
+| `src/presets.zig`, `src/start.zig` | Saved presets, and what pictures without edits start with |
+| `src/keys.zig` | Every key, for tooltips, the status bar and the overview |
+| `src/tips.zig` | What the tooltips in the side panel say |
+| `src/panels.zig` | Order and state of the side panel sections |
+| `src/bypass.zig` | Hiding tools and masks with the eye |
+| `src/parallel.zig`, `src/files.zig`, `src/natural.zig` | Splitting work over the cores, safe writing of files, sorting by number |
+| `src/platform/` | AppKit window, Metal drawing, fonts, menus |
+| `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
+
+## How some of it works
+
+**Monochrome.** For *Every photosite*, the gains of the channels are measured from the scan as a coarse grid, to absorb the colour cast of the lens and the panel.
+
+**Flat field.** The picture of the light isn't just blurred and divided by, as that lets the dark holder bleed into the edges and leaves shadows of dust where they were. Instead, the slow changes are fitted for red, green and blue separately, only where there is light, and smaller shadows are kept where they stand out from the noise. The correction happens on the RAW data before anything else.
+
+**Lenses.** Vignetting and colour fringing are corrected on the photosites, distortion when drawing. Vignetting of the taking lens was recorded by film at another contrast than that of the light: 0.6 is assumed for negatives and 1.5 for positives, whatever the real development was.
+
+**Tone.** The scan is converted to density above film base and inverted first. The whole chain after that is one 1D curve, baked into a table that both the GPU viewer and the scopes read.
+
+**Geometry.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once.
+
+**Repairs.** They are made on the light values, before any grading.
+
+**Grid and loupe.** Both are drawn by the same code as the editor. Rendering a RAW with its edits takes a fraction of a second each.
+
+**Metadata.** The metadata is written as EXIF and XMP. EXIF has no field for the film, so it goes into `AnalogExif:Film`, as the AnalogExif program does it, and into the keywords, where Lightroom and others can search for it. Partial dates are only in XMP.
+
+## Adding a setting
+
+Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls. See also what has to stay in sync, below.
+
+## What has to stay in sync
+
+The compiler and the tests catch a forgotten part in `src/settings.zig`, and a key in `src/keys.zig` that is missing from the overview. Nothing catches the rest.
+
+**The GPU and the CPU.** The viewer calculates on the GPU; exports, thumbnails, the scopes and the tone under the pointer do the same on the CPU. If one side is changed alone, the export no longer looks like the screen.
+
+| Step | In `src/platform/shaders.metal` | On the CPU |
+|---|---|---|
+| Distortion of both lenses | `undistort` | `Warp` in `src/geometry.zig` |
+| Sharpening, blur, texture, clarity, dehaze | `detail` | `apply` in `src/detail.zig` |
+| Tone table: its range and size | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
+| Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/masks.zig` |
+| Vignette | `vignette` | `Field.apply` in `src/vignette.zig` |
+| Toning | `toned` | `Table` in `src/toning.zig` |
+
+**A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Scopes.update` in `src/analysis.zig`, the tone under the pointer in the status bar (`src/app.zig`), `src/browser/thumbnail.zig` and `src/export/export.zig`. What only tints, like toning, can skip the scopes and the pointer. `App.refresh` has to notice when its settings change.
+
+**Structs and numbers shared with Metal and C.** The shader has its own copies of these, with the same fields in the same order. A mismatch isn't reported; the picture is just wrong.
+
+- `FcImageView` in `src/platform/platform.h` and `ImageView` in the shader.
+- `FcInstance` and `Instance`, and the `FC_KIND_` numbers in `ui_fragment`.
+- `[[buffer(n)]]` and `[[texture(n)]]` in the shader and the indices in `src/platform/macos.m`.
+- The number of masks: `max` in `src/masks.zig`, `FC_MASKS`, and `mix_a` and `mix_b` in both structs, which have one more.
+- The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`.
+
+**Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. Menu titles that name a key (“key H”) and the table in the [README](../README.md#keys) are written by hand.
+
+**Files people already have.** Old pictures must look the same as before.
+
+- Sidecars, presets and the default preset hold an `Edit` as JSON. A new field needs a default that changes nothing. Renaming a field, or giving it another meaning, needs the old one carried over in both `src/sidecar.zig` and `src/presets.zig`, as `Old` does for vignettes.
+- The names of `Part`, and of sections in the panel layout, are saved in presets and the app's settings.
+- Export presets have a format of their own, in `src/export/presets.zig`.
+- If thumbnails come out differently for the same edit, raise `version` in `Header` in `src/browser/thumbnail.zig`, or the cached ones stay.
+
+**Words.** A new or renamed control needs its tooltip in `src/tips.zig`, found by the control's name, and its place in the README. A new step in the pipeline, or one that moves between CPU and GPU, belongs in [pipeline.md](pipeline.md), and a new source file in the table above and, if it has tests, in the list at the end of `src/main.zig`.
+
+To check that the screen and an export agree, use `shot` and `export` from the script mode below on the same picture.
+
+## Checking the interface without a window
+
+```bash
+"zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
+```
+
+Steps: `wait:ms` (rest, such as for a tooltip), `tips:1` (print controls without one), `frame:0` (find the exposed frame and print it), `axis:1` (keep it in sight), `info:lens=Planar` (fill in metadata), `infoshot:out.png` (its window), `infodone:ok` or `infodone:cancel`, `open`, `openflat:light.3FR` (use it as the flat field), `size:w,h,scale`, `click`, `double`, `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder[,preset]`, `exportsave:format,resize,size,name` (save an export preset), `exportshot:out.png[,preset]` (the export options), `settle:0` (wait for background work), `shot`, `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`, or the name of an export preset; after it metadata bits, resize, size, sharpening, strength and colour as numbers). Edits are only saved when `save:` is given.
