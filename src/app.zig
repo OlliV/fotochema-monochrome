@@ -178,6 +178,8 @@ pub const App = struct {
 
     tool: Tool = .view,
     aspect: usize = 0,
+    /// The crop that `aspect` was chosen for.
+    aspect_of: ?Rect = null,
     /// The selected mask, if there are that many.
     mask: ?usize = null,
     mask_mode: MaskMode = .shape,
@@ -3050,6 +3052,7 @@ pub const App = struct {
     fn cropOverlay(a: *App, who: ui_mod.Id) void {
         const u = &a.ui;
         const g = &a.doc.?.edit.geometry;
+        a.followAspect();
         const s = a.rectToScreen(g.crop);
 
         if (u.hot(a.viewer(), who)) {
@@ -3109,6 +3112,7 @@ pub const App = struct {
     fn dragCrop(a: *App) void {
         const u = &a.ui;
         const g = &a.doc.?.edit.geometry;
+        defer a.aspect_of = g.crop;
         const start = a.drag_rect;
         const k = a.scale / a.zoom;
         const d: Vec = .{ .x = (u.mouse.x - a.drag_mouse.x) * k, .y = (u.mouse.y - a.drag_mouse.y) * k };
@@ -4086,8 +4090,18 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Blur", &g.blur, part);
     }
 
+    /// Select the ratio of a crop that was not made just now, such as when
+    /// another picture was opened, so that adjusting it keeps its shape.
+    fn followAspect(a: *App) void {
+        const g = &a.doc.?.edit.geometry;
+        if (a.aspect_of) |r| if (std.meta.eql(r, g.crop)) return;
+        a.aspect_of = g.crop;
+        a.aspect = if (std.meta.eql(g.crop, g.full())) 0 else geo.exactAspect(g.crop);
+    }
+
     fn chooseAspect(a: *App, index: usize) void {
         const g = &a.doc.?.edit.geometry;
+        defer a.aspect_of = g.crop;
         const again = a.aspect == index;
         a.aspect = index;
         const ratio = aspects[index].ratio orelse return;
@@ -4638,8 +4652,8 @@ pub const App = struct {
         const e = Column.cells(col.row(24), 3);
         if (u.button(e[0], if (a.tool == .crop) "Done" else "Crop", .{ .on = a.tool == .crop })) a.command(c.FC_CMD_CROP);
         if (u.button(e[1], "Crop to film", .{})) {
-            // Select the ratio as well, so that adjusting the crop keeps it.
-            if (d.cropToFilm() catch null) |aspect| a.aspect = aspect;
+            d.cropToFilm() catch {};
+            a.aspect_of = null; // select its ratio, even if nothing moved
         }
         if (u.button(e[2], "Reset", .{ .enabled = g.isCropped() })) {
             g.angle = 0;
@@ -4647,6 +4661,7 @@ pub const App = struct {
             g.punch = 1;
         }
         if (a.tool == .crop) {
+            a.followAspect();
             col.y += 6;
             const chips = Column.cells(col.row(24), aspects.len);
             for (aspects, chips, 0..) |aspect, r, i| {

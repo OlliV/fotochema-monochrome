@@ -425,16 +425,15 @@ pub const Document = struct {
 
     /// Straighten by the edges of the film holder, if there is any to be seen,
     /// and crop to the film, trimmed to the listed ratio it comes closest to.
-    /// Returns which of `geo.aspects` that was.
-    pub fn cropToFilm(d: *Document) !?usize {
+    pub fn cropToFilm(d: *Document) !void {
         d.renderSource();
         // Its edges are straight where the lens of the camera has no part in it.
         var view = d.edit.scanView();
         const tilted = view.geometry.perspective;
         view.geometry.tilt(.{});
         if (try analysis.holderTilt(d.gpa, &d.proxy, view.warp)) |tilt| view.geometry.turnAround(if (view.geometry.mirror) tilt else -tilt);
-        const film = try analysis.measureFilm(d.gpa, &d.proxy, view) orelse return null;
-        if (film.frame.width() <= 64 or film.frame.height() <= 64) return null;
+        const film = try analysis.measureFilm(d.gpa, &d.proxy, view) orelse return;
+        if (film.frame.width() <= 64 or film.frame.height() <= 64) return;
         const g = &d.edit.geometry;
         g.perspective = .{};
         g.punch = 1;
@@ -442,7 +441,6 @@ pub const Document = struct {
         g.straighten(view.geometry.angle, film.frame);
         if (geo.aspects[aspect].ratio) |r| g.setAspect(if (g.crop.width() >= g.crop.height()) r else 1 / r);
         g.tilt(tilted);
-        return aspect;
     }
 
     /// Distance of the lens from the film when it was exposed, in diagonals of

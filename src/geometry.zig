@@ -370,6 +370,13 @@ pub fn nearestAspect(r: Rect) usize {
     return best;
 }
 
+/// The listed ratio that `r` has been cropped to, or 0 (free).
+pub fn exactAspect(r: Rect) usize {
+    const i = nearestAspect(r);
+    const ratio = @max(r.width(), r.height()) / @max(1e-6, @min(r.width(), r.height()));
+    return if (@abs(ratio / (aspects[i].ratio orelse return 0) - 1) < 0.001) i else 0;
+}
+
 pub const Geometry = struct {
     src_w: f32 = 1,
     src_h: f32 = 1,
@@ -960,6 +967,21 @@ test "the nearest ratio is found either way up" {
     try std.testing.expectEqualStrings("4:5", name(120, 95));
     try std.testing.expectEqualStrings("2:3", name(24, 36.5));
     try std.testing.expectEqualStrings("Free", name(65, 24));
+}
+
+test "a crop tells which ratio it was made with" {
+    for (aspects, 0..) |a, i| {
+        const ratio = a.ratio orelse continue;
+        var g: Geometry = .init(8278, 6208, 0);
+        g.setAspect(ratio);
+        g.straighten(3, g.crop);
+        g.punchIn(1.37, g);
+        try std.testing.expectEqual(i, exactAspect(g.crop));
+        g.rotateClockwise();
+        try std.testing.expectEqual(i, exactAspect(g.crop));
+    }
+    try std.testing.expectEqual(0, exactAspect(.centered(4000, 3950)));
+    try std.testing.expectEqual(0, exactAspect(.centered(4000, 1300)));
 }
 
 test "strong corrections can be undone" {
