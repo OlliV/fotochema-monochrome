@@ -172,11 +172,12 @@ pub const Document = struct {
         // Negatives are normally copied emulsion side up, which mirrors them.
         // Scanners turn them the right way round themselves.
         geometry.mirror = !info.scanner;
-        const start: Edit = .{
+        var start: Edit = .{
             .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b },
             .geometry = geometry,
             .lens = if (first) |f| f.lenses.settingsFor(&source.info) else .{},
         };
+        filmFromFile(&start, info.polarity);
         const d = try gpa.create(Document);
         errdefer gpa.destroy(d);
         errdefer d.arena.deinit();
@@ -226,6 +227,8 @@ pub const Document = struct {
             }
             d.settleOriginal(f.io, &d.start, false);
         }
+        // What the scanner was told about the film outweighs a default.
+        filmFromFile(&d.start, d.source.info.polarity);
     }
 
     /// The default preset may have changed. Returns whether the picture did.
@@ -678,3 +681,12 @@ pub const Document = struct {
         d.edit = v.history.items[v.position];
     }
 };
+
+/// Whether the film is a negative, if the scanner that made the file says so.
+pub fn filmFromFile(e: *Edit, polarity: c_int) void {
+    switch (polarity) {
+        c.FC_NEGATIVE => e.tone.invert = true,
+        c.FC_POSITIVE => e.tone.invert = false,
+        else => {},
+    }
+}

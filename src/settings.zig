@@ -180,9 +180,15 @@ pub const usual: Set = blk: {
 /// monochrome.
 pub const sensor_bound: Set = Section.parts(.source).unionWith(Section.parts(.flat));
 
+/// What only means something for a camera, or only for a scanner. A scanner
+/// evens out its own light, and its lens has no profile.
+pub const scan_bound: Set = sensor_bound.unionWith(Section.parts(.lens));
+
 /// Those of `parts` that can't go from one picture to the other.
 pub fn unfit(from: *const Edit, to: *const Edit, parts: Set) Set {
-    return if (from.source.sensor == to.source.sensor) .empty else parts.intersectWith(sensor_bound);
+    if (from.source.sensor == to.source.sensor) return .empty;
+    const scan = from.source.sensor == .scan or to.source.sensor == .scan;
+    return parts.intersectWith(if (scan) scan_bound else sensor_bound);
 }
 
 /// What a preset is made of unless the user says otherwise. The lens profile
@@ -484,6 +490,23 @@ test "what is made for a colour sensor stays away from a monochrome one" {
     try std.testing.expectEqual(color.source, back.source);
     try std.testing.expectEqual(color.flat, back.flat);
     try std.testing.expectEqual(untouched.tone.exposure, back.tone.exposure);
+}
+
+test "the light and the lens of a camera stay away from a scan, but not those of the film" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var mono: Edit = changed(.{ .geometry = .init(300, 200, 0) });
+    mono.source.sensor = .mono;
+    var scan: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .scan } };
+    const untouched = scan;
+    try std.testing.expectEqual(scan_bound, unfit(&mono, &scan, .full));
+    try std.testing.expectEqual(scan_bound, unfit(&scan, &mono, .full));
+    try std.testing.expect(scan_bound.contains(.lens_profile) and !scan_bound.contains(.original_profile));
+    try transfer(arena.allocator(), &scan, &mono, .full);
+    try std.testing.expectEqual(untouched.flat, scan.flat);
+    try std.testing.expectEqual(untouched.lens, scan.lens);
+    try std.testing.expectEqual(mono.original, scan.original);
+    try std.testing.expectEqual(mono.tone.exposure, scan.tone.exposure);
 }
 
 test "repairs and masks fit a scan of another size" {

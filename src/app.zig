@@ -1343,9 +1343,13 @@ pub const App = struct {
             a.other_paper = false;
             a.notify("This is version {d} now", .{d.version().number});
         } else if (unfit.count() > 0) {
-            const kind = if (d.source.info.mono) "colour" else "monochrome";
-            if (unfit.eql(what.parts)) a.notify("What is in {s} only suits a {s} sensor", .{ name, kind }) //
-            else a.notify("{s} {s}, except what only suits a {s} sensor", .{ if (pasted) "Pasted from" else "Applied", name, kind });
+            const kind = switch (what.from.?.source.sensor) {
+                .color => "a colour sensor",
+                .mono => "a monochrome sensor",
+                .scan => "a scanner",
+            };
+            if (unfit.eql(what.parts)) a.notify("What is in {s} only suits {s}", .{ name, kind }) //
+            else a.notify("{s} {s}, except what only suits {s}", .{ if (pasted) "Pasted from" else "Applied", name, kind });
         } else if (pasted) a.notify("Pasted from {s}", .{name}) else a.notify("Applied {s}", .{name});
         a.commit();
     }
@@ -1699,7 +1703,7 @@ pub const App = struct {
         } else if (p.change.add) {
             a.notify("Started a new version of {d} {s} · {s}", .{ p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", undo });
         } else if (p.partly > 0) {
-            a.notify("{s} {s} to {d} {s}. {d} kept what depends on the sensor, which is of another kind · {s}", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", p.partly, undo });
+            a.notify("{s} {s} to {d} {s}. {d} kept what depends on the sensor or scanner, which is of another kind · {s}", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", p.partly, undo });
         } else a.notify("{s} {s} to {d} {s} · {s}", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", undo });
         if (p.done.items.len == 0) return p.destroy();
         if (a.pasted) |old| old.destroy();
@@ -4323,6 +4327,8 @@ pub const App = struct {
         var gaps: [panels.count + 1]f32 = undefined;
         for (a.panels.order, gaps[0..panels.count]) |s, *gap| {
             gap.* = col.y;
+            // A scanner evens out its own light, and its lens has no profile.
+            if (d.source.sensor() == .scan and (s == .flat or s == .lens)) continue;
             u.tips = tips.of(s);
             const open_before = !a.panels.collapsed.contains(s);
             a.heading(&col, s, d);

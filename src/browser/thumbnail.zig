@@ -14,7 +14,8 @@ const analysis = @import("../analysis.zig");
 const sidecar = @import("../sidecar.zig");
 const files = @import("../files.zig");
 const Toning = @import("../toning.zig").Toning;
-const Edit = @import("../document.zig").Edit;
+const document = @import("../document.zig");
+const Edit = document.Edit;
 const Start = @import("../start.zig").Start;
 
 pub const side: u32 = c.FC_THUMB_SIZE;
@@ -112,14 +113,22 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
     // The preview stands in for a scan `Proxy.factor` times its size.
     const full: geo.Vec = .{ .x = @floatFromInt(w * mono.Proxy.factor), .y = @floatFromInt(h * mono.Proxy.factor) };
     var edit: Edit = .{ .geometry = .init(full.x, full.y, @intCast(turns & 3)) };
-    edit.geometry.mirror = true;
+    // As `Document.open` starts a picture.
+    var scanner = false;
+    var polarity: c_int = c.FC_POLARITY_UNKNOWN;
+    _ = c.fc_raw_scanned(path.ptr, &scanner, &polarity);
+    edit.geometry.mirror = !scanner;
+    if (scanner) edit.source.sensor = .scan;
     const view = edit.view();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const saved = sidecar.peek(arena.allocator(), io, path) orelse sidecar.Saved{};
     if (saved.edit()) |e| {
         edit = e.*;
-    } else if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
+    } else {
+        if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
+        document.filmFromFile(&edit, polarity);
+    }
     flat.evenPreview(gpa, edit.flat.use(), data, w, h);
     const film = try analysis.measureFilm(gpa, &proxy, view);
     // The camera's preview has its own tone curve, so film values measured in
@@ -135,7 +144,7 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
 
 const Header = extern struct {
     magic: [4]u8 = "FCMT".*,
-    version: u32 = 4,
+    version: u32 = 5,
     stamp: Stamp,
     w: u32,
     h: u32,

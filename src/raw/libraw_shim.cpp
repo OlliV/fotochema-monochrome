@@ -67,6 +67,39 @@ static bool scanned(LibRaw &lib) {
            (strcasestr(p.make, "Nikon") && strncmp(p.model, "LS-", 3) == 0);
 }
 
+// Whether the scanner was told the film is a negative or a positive, if it
+// says so. Nikon Scan puts it in its maker note as a padded text, near the
+// start of the file; SilverFast in its XMP.
+static int polarity(LibRaw &lib, const char *path) {
+    const libraw_iparams_t &p = lib.imgdata.idata;
+    if (p.xmpdata) {
+        if (strstr(p.xmpdata, "General_NegativeMode&gt;TRUE")) return FC_NEGATIVE;
+        if (strstr(p.xmpdata, "General_NegativeMode&gt;FALSE")) return FC_POSITIVE;
+    }
+    if (!lib.is_coolscan_nef() && strncmp(p.software, "Nikon Scan", 10) != 0) return FC_POLARITY_UNKNOWN;
+    FILE *f = fopen(path, "rb");
+    if (!f) return FC_POLARITY_UNKNOWN;
+    static const size_t n = 1 << 17;
+    std::unique_ptr<char[]> head(new (std::nothrow) char[n]);
+    const size_t got = head ? fread(head.get(), 1, n, f) : 0;
+    fclose(f);
+    for (size_t i = 0; i + 16 <= got; i++) {
+        // Upper case, then spaces up to 15 characters and a zero.
+        const char *at = head.get() + i;
+        const bool positive = memcmp(at, "POSITIVE ", 9) == 0, negative = memcmp(at, "NEGATIVE", 8) == 0;
+        if ((positive || negative) && at[15] == 0) return positive ? FC_POSITIVE : FC_NEGATIVE;
+    }
+    return FC_POLARITY_UNKNOWN;
+}
+
+extern "C" bool fc_raw_scanned(const char *path, bool *scanner, int *film) {
+    std::unique_ptr<LibRaw> lib(new (std::nothrow) LibRaw);
+    if (!lib || lib->open_file(path) != LIBRAW_SUCCESS) return false;
+    *scanner = scanned(*lib);
+    *film = *scanner ? polarity(*lib, path) : FC_POLARITY_UNKNOWN;
+    return true;
+}
+
 static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
     snprintf(err, n, "%s", msg);
     delete raw;
@@ -116,6 +149,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->white = float(c.maximum);
     info->rgb = rgb;
     info->scanner = scanned(lib);
+    info->polarity = info->scanner ? polarity(lib, path) : FC_POLARITY_UNKNOWN;
     if (rgb && !fold(raw, info)) return fail(raw, err, n, "Out of memory");
 
     const float g = c.cam_mul[1] > 0 ? c.cam_mul[1] : 1.0f;

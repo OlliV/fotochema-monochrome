@@ -10,6 +10,8 @@ extern "C" {
 
 typedef struct FcRaw FcRaw;
 
+enum { FC_POLARITY_UNKNOWN, FC_NEGATIVE, FC_POSITIVE };
+
 typedef struct {
     uint32_t width, height;  // active area, in photosites
     uint32_t stride;         // in uint16_t elements
@@ -17,6 +19,7 @@ typedef struct {
     bool mono;               // the sensor has no colour filters; cfa is all green
     bool rgb;                // and mono: red, green and blue at every pixel, averaged
     bool scanner;            // made by a film scanner, not a camera
+    int polarity;            // FC_NEGATIVE or FC_POSITIVE if the scanner says so
     uint8_t cfa[4];          // colour (0=R 1=G 2=B) at (row&1)*2 + (col&1)
     float black[4];          // black level for the same four positions
     float white;             // saturation level, same scale as data
@@ -38,6 +41,10 @@ typedef struct {
 // Returns 0 on success. On failure `err` holds a human-readable reason.
 int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char *err, size_t err_len);
 void fc_raw_close(FcRaw *raw);
+
+// Only what is needed for a thumbnail, without decoding the picture: whether a
+// scanner made it, and if so its polarity. False if it can't be read.
+bool fc_raw_scanned(const char *path, bool *scanner, int *polarity);
 
 #ifdef __cplusplus
 }

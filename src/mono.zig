@@ -25,8 +25,9 @@ const flat = @import("flat.zig");
 
 pub const Mode = enum { neutral, color };
 
-/// What the photosites of a camera can tell apart.
-pub const Sensor = enum { color, mono };
+/// What the photosites of a camera can tell apart. A scanner's file counts as a
+/// kind of its own, as the light and the lens were the scanner's business.
+pub const Sensor = enum { color, mono, scan };
 
 pub const Settings = struct {
     /// Not a setting, but what the others were made for. They mean nothing for
@@ -66,7 +67,7 @@ pub const Source = struct {
     }
 
     pub fn sensor(s: *const Source) Sensor {
-        return if (s.info.mono) .mono else .color;
+        return if (s.info.scanner) .scan else if (s.info.mono) .mono else .color;
     }
 
     inline fn value(s: *const Source, x: usize, y: usize) f32 {

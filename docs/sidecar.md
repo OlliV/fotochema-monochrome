@@ -49,7 +49,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 
 | Field | What it holds | Defined in |
 |---|---|---|
-| `source` | RAW to monochrome. `sensor` is a fact about the RAW, not a setting: `color` or `mono` (also for a scan in colour, which is averaged), and `color` if missing | `src/mono.zig` |
+| `source` | RAW to monochrome. `sensor` is a fact about the RAW, not a setting: `color`, `mono` or `scan`, and `color` if missing. Older apps refuse files with `scan` | `src/mono.zig` |
 | `flat` | Flat field, with the measured light itself | `src/flat.zig` |
 | `tone` | Film base and range, grade, point curve | `src/tone.zig` |
 | `geometry` | Size of the RAW, orientation, perspective, straightening, crop. `crop` is the final one, with `punch` applied; `punch` only says how to get back | `src/geometry.zig` |
