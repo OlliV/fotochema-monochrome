@@ -68,8 +68,12 @@ enum { FC_FONT_BODY = 0, FC_FONT_STRONG = 1, FC_FONT_TITLE = 2, FC_FONT_COUNT = 
 void fc_run(const char *shaders);
 bool fc_headless_init(const char *shaders);
 bool fc_headless_render(const char *png_path, float width, float height, float scale);
+bool fc_headless_clip(const char *png_path); // the picture that was copied; script runs have a clipboard of their own
 
 void fc_submit(const FcFrame *frame);  // only valid inside fc_app_render
+// Draw the picture that was last uploaded in this size and put it on the
+// clipboard. Not inside fc_app_render.
+bool fc_copy_picture(const FcImageView *view, uint32_t width, uint32_t height);
 void fc_request_redraw(void);          // main thread
 void fc_request_redraw_in(double seconds);
 void fc_wake(void);                    // any thread; leads to fc_app_wake
@@ -253,6 +257,7 @@ enum {
     FC_CMD_FLAT_FILE,
     FC_CMD_INFO_LENS,
     FC_CMD_KEYS,
+    FC_CMD_COPY_PICTURE,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

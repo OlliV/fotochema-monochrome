@@ -18,6 +18,7 @@ static const MTLPixelFormat kFormat = MTLPixelFormatRGBA16Float;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
+static NSPasteboard *pasteboard; // nil for the usual one
 static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, paletteTexture, beforeTexture;
 static id<MTLTexture> layerTextures[FC_LAYERS];
 static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer;
@@ -116,6 +117,60 @@ void fc_submit(const FcFrame *f) {
     [encoder setFragmentTexture:thumbTexture atIndex:2];
     [encoder setFragmentTexture:paletteTexture atIndex:3];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
+}
+
+/// What was drawn, once that is done.
+static NSData *pngOf(id<MTLTexture> target, id<MTLCommandBuffer> commands) {
+    [commands commit];
+    [commands waitUntilCompleted];
+    if (commands.error) { NSLog(@"%@", commands.error); return nil; }
+    const size_t w = target.width, h = target.height;
+    NSMutableData *half = [NSMutableData dataWithLength:w * h * 8];
+    [target getBytes:half.mutableBytes bytesPerRow:w * 8 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+    NSMutableData *rgba = [NSMutableData dataWithLength:w * h * 4];
+    const __fp16 *src = half.bytes;
+    uint8_t *dst = rgba.mutableBytes;
+    for (size_t i = 0; i < w * h * 4; i++) dst[i] = (uint8_t)(MIN(MAX((float)src[i], 0), 1) * 255 + 0.5f);
+
+    CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, data, NULL, false, kCGRenderingIntentDefault);
+    NSMutableData *png = [NSMutableData new];
+    CGImageDestinationRef file = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+    CGImageDestinationAddImage(file, image, NULL);
+    const bool ok = CGImageDestinationFinalize(file);
+    CFRelease(file);
+    CGImageRelease(image);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(data);
+    return ok ? png : nil;
+}
+
+bool fc_copy_picture(const FcImageView *view, uint32_t w, uint32_t h) {
+    @autoreleasepool {
+        id<MTLTexture> target = newTexture(kFormat, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        if (!target) return false;
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = target;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        encoder = [commands renderCommandEncoderWithDescriptor:pass];
+        screen = (Screen){{w, h}, 1, 0};
+        fc_submit(&(FcFrame){.has_image = true, .image = *view});
+        [encoder endEncoding];
+        encoder = nil;
+        NSData *png = pngOf(target, commands);
+        // Older programs only take TIFF.
+        NSData *tiff = png ? [NSBitmapImageRep imageRepWithData:png].TIFFRepresentation : nil;
+        if (!tiff) return false;
+        NSPasteboard *board = pasteboard ?: NSPasteboard.generalPasteboard;
+        [board clearContents];
+        NSPasteboardItem *item = [NSPasteboardItem new];
+        [item setData:png forType:NSPasteboardTypePNG];
+        [item setData:tiff forType:NSPasteboardTypeTIFF];
+        return [board writeObjects:@[ item ]];
+    }
 }
 
 static id<MTLTexture> newImage(const void *pixels, uint32_t w, uint32_t h) {
@@ -1270,6 +1325,7 @@ static void buildMenus(void) {
     [edit addItem:NSMenuItem.separatorItem];
     addCommand(edit, @"Copy Settings…", FC_CMD_COPY, @"c", cmd);
     addCommand(edit, @"Paste Settings", FC_CMD_PASTE, @"v", cmd);
+    addCommand(edit, @"Copy Preview", FC_CMD_COPY_PICTURE, @"", 0);
     [edit addItem:NSMenuItem.separatorItem];
     addCommand(edit, @"Select All", FC_CMD_SELECT_ALL, @"a", cmd);
 
@@ -1367,38 +1423,23 @@ void fc_run(const char *shaders) {
 
 // ---- headless rendering, for automated checks --------------------------------
 
-bool fc_headless_init(const char *shaders) { return gpuInit(shaders); }
+bool fc_headless_init(const char *shaders) {
+    pasteboard = [NSPasteboard pasteboardWithUniqueName]; // leave the user's alone
+    return gpuInit(shaders);
+}
 
 bool fc_headless_render(const char *path, float w, float h, float scale) {
     @autoreleasepool {
-        const size_t pw = w * scale, ph = h * scale;
-        id<MTLTexture> target = newTexture(kFormat, pw, ph, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        id<MTLTexture> target = newTexture(kFormat, w * scale, h * scale, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         drawInto(target, commands, w, h, scale);
-        [commands commit];
-        [commands waitUntilCompleted];
-        if (commands.error) { NSLog(@"%@", commands.error); return false; }
+        NSData *png = pngOf(target, commands);
+        return [png writeToFile:@(path) atomically:NO];
+    }
+}
 
-        NSMutableData *half = [NSMutableData dataWithLength:pw * ph * 8];
-        [target getBytes:half.mutableBytes bytesPerRow:pw * 8 fromRegion:MTLRegionMake2D(0, 0, pw, ph) mipmapLevel:0];
-        NSMutableData *rgba = [NSMutableData dataWithLength:pw * ph * 4];
-        const __fp16 *src = half.bytes;
-        uint8_t *dst = rgba.mutableBytes;
-        for (size_t i = 0; i < pw * ph * 4; i++) dst[i] = (uint8_t)(MIN(MAX((float)src[i], 0), 1) * 255 + 0.5f);
-
-        CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGImageRef image = CGImageCreate(pw, ph, 8, 32, pw * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, data, NULL, false, kCGRenderingIntentDefault);
-        CGImageDestinationRef file = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:@(path)], (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
-        bool ok = false;
-        if (file) {
-            CGImageDestinationAddImage(file, image, NULL);
-            ok = CGImageDestinationFinalize(file);
-            CFRelease(file);
-        }
-        CGImageRelease(image);
-        CGColorSpaceRelease(space);
-        CGDataProviderRelease(data);
-        return ok;
+bool fc_headless_clip(const char *path) {
+    @autoreleasepool {
+        return [[pasteboard dataForType:NSPasteboardTypePNG] writeToFile:@(path) atomically:NO];
     }
 }

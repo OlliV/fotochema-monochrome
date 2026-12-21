@@ -1850,6 +1850,7 @@ pub const App = struct {
                 d.redo();
                 a.selectHeal(null);
             },
+            c.FC_CMD_COPY_PICTURE => a.copyPicture(d),
             c.FC_CMD_FULLSCREEN => a.setSolo(!a.solo),
             c.FC_CMD_FIT => a.fit = true,
             c.FC_CMD_SPLIT => {
@@ -2002,57 +2003,84 @@ pub const App = struct {
         if (a.doc) |d| if (!a.inGrid()) {
             frame.has_image = true;
             const look = a.shown(d);
-            const g = look.geometry;
-            const seen = look.view();
-            const warp = seen.warp;
-            const film = seen.film;
-            const v = a.viewer();
             const k = a.scale / a.zoom;
+            const v = a.viewer();
             const m = v.center();
-            const to_frame: geo.Projection = .{ .a = k, .d = k, .tx = a.center.x - m.x * k, .ty = a.center.y - m.y * k };
-            const t = g.frameToSource().after(to_frame);
-            const crop = a.rectToScreen(g.crop);
-            const edges = (if (a.compare) Vignette{} else look.vignette).over(crop);
-            frame.image = .{
-                .vignette_at = .{ edges.center.x, edges.center.y, edges.scale.x, edges.scale.y },
-                .vignette = .{ edges.from, edges.to, edges.stops, 0 },
-                .view = .{ v.x0, v.y0, v.x1, v.y1 },
-                .to_source_x = .{ t.a / g.src_w, t.b / g.src_w, t.tx / g.src_w, 0 },
-                .to_source_y = .{ t.c / g.src_h, t.d / g.src_h, t.ty / g.src_h, 0 },
-                .to_source_w = .{ t.gx, t.gy, t.w, 0 },
-                .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
-                .background = if (a.solo) .{ 0, 0, 0, 1 } else theme.viewer,
-                .outside = if (a.tool == .crop) 0.3 else 0,
-                .nearest = if (a.zoom >= 2) 1 else 0,
-                .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
-                .lens_k = .{ warp.k[0], warp.k[1], warp.k[2], warp.fill },
-                .undistort = if (warp.active) 1 else 0,
-                .film_center = .{ film.center.x, film.center.y, film.middle.x, film.middle.y },
-                .film_k = .{ film.k[0], film.k[1], film.k[2], film.fill },
-                .film_r = .{ film.inv_r2, film.limit, if (film.active) 1 else 0, 0 },
-                .overlay = if (a.redMask(&look)) |i| @floatFromInt(i + 1) else 0,
-                .mask_scale = .{ g.src_w / (@as(f32, @floatFromInt(a.raster.w)) * a.raster.factor), g.src_h / (@as(f32, @floatFromInt(a.raster.h)) * a.raster.factor) },
-                .mask_count = @floatFromInt(a.curves.count),
-                .split = if (a.splitArea()) |r| std.math.lerp(v.x0, v.x1, a.splitIn(r)) else -1e6,
-            };
-            const s = a.curves.shape;
-            const l = &a.layers;
-            if (a.curves.any_local and l.bands.len > 0) {
-                frame.image.detail = .{ s.masking, s.keep_edges, if (s.invert) 1 else 0, 1 };
-                frame.image.detail_tone = .{ s.base, s.range, g.src_w / (@as(f32, @floatFromInt(l.w)) * l.factor), g.src_h / (@as(f32, @floatFromInt(l.h)) * l.factor) };
-                for (a.curves.mixes[0 .. a.curves.count + 1], 0..) |x, i| {
-                    frame.image.mix_a[i] = .{ x.sharpen, x.blur, x.texture, x.clarity };
-                    frame.image.mix_b[i] = .{ x.dehaze, 0, 0, 0 };
-                }
-            }
-            if (a.curves.any_fog) {
-                frame.image.detail_tone[0] = s.base;
-                frame.image.mix_b[0][1] = 1;
-                for (a.curves.fogs[0..a.curves.count], frame.image.mix_b[1..][0..a.curves.count]) |f, *x| x[1] = f;
-            }
+            frame.image = a.picture(&look, v, k, a.center.x - m.x * k, a.center.y - m.y * k);
             frame.own_before = a.shown_before != null and a.ownBefore(&look);
         };
         c.fc_submit(&frame);
+    }
+
+    /// How to draw the picture into `v`, in points of `k` pixels of the frame,
+    /// the first of them at `tx`, `ty`.
+    fn picture(a: *const App, look: *const Edit, v: Rect, k: f32, tx: f32, ty: f32) c.FcImageView {
+        const g = look.geometry;
+        const seen = look.view();
+        const warp = seen.warp;
+        const film = seen.film;
+        const to_frame: geo.Projection = .{ .a = k, .d = k, .tx = tx, .ty = ty };
+        const t = g.frameToSource().after(to_frame);
+        const crop: Rect = .{ .x0 = (g.crop.x0 - tx) / k, .y0 = (g.crop.y0 - ty) / k, .x1 = (g.crop.x1 - tx) / k, .y1 = (g.crop.y1 - ty) / k };
+        const edges = (if (a.compare) Vignette{} else look.vignette).over(crop);
+        var image: c.FcImageView = .{
+            .vignette_at = .{ edges.center.x, edges.center.y, edges.scale.x, edges.scale.y },
+            .vignette = .{ edges.from, edges.to, edges.stops, 0 },
+            .view = .{ v.x0, v.y0, v.x1, v.y1 },
+            .to_source_x = .{ t.a / g.src_w, t.b / g.src_w, t.tx / g.src_w, 0 },
+            .to_source_y = .{ t.c / g.src_h, t.d / g.src_h, t.ty / g.src_h, 0 },
+            .to_source_w = .{ t.gx, t.gy, t.w, 0 },
+            .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
+            .background = if (a.solo) .{ 0, 0, 0, 1 } else theme.viewer,
+            .outside = if (a.tool == .crop) 0.3 else 0,
+            .nearest = if (a.scale / k >= 2) 1 else 0,
+            .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
+            .lens_k = .{ warp.k[0], warp.k[1], warp.k[2], warp.fill },
+            .undistort = if (warp.active) 1 else 0,
+            .film_center = .{ film.center.x, film.center.y, film.middle.x, film.middle.y },
+            .film_k = .{ film.k[0], film.k[1], film.k[2], film.fill },
+            .film_r = .{ film.inv_r2, film.limit, if (film.active) 1 else 0, 0 },
+            .overlay = if (a.redMask(look)) |i| @floatFromInt(i + 1) else 0,
+            .mask_scale = .{ g.src_w / (@as(f32, @floatFromInt(a.raster.w)) * a.raster.factor), g.src_h / (@as(f32, @floatFromInt(a.raster.h)) * a.raster.factor) },
+            .mask_count = @floatFromInt(a.curves.count),
+            .split = if (a.splitArea()) |r| std.math.lerp(v.x0, v.x1, a.splitIn(r)) else -1e6,
+        };
+        const s = a.curves.shape;
+        const l = &a.layers;
+        if (a.curves.any_local and l.bands.len > 0) {
+            image.detail = .{ s.masking, s.keep_edges, if (s.invert) 1 else 0, 1 };
+            image.detail_tone = .{ s.base, s.range, g.src_w / (@as(f32, @floatFromInt(l.w)) * l.factor), g.src_h / (@as(f32, @floatFromInt(l.h)) * l.factor) };
+            for (a.curves.mixes[0 .. a.curves.count + 1], 0..) |x, i| {
+                image.mix_a[i] = .{ x.sharpen, x.blur, x.texture, x.clarity };
+                image.mix_b[i] = .{ x.dehaze, 0, 0, 0 };
+            }
+        }
+        if (a.curves.any_fog) {
+            image.detail_tone[0] = s.base;
+            image.mix_b[0][1] = 1;
+            for (a.curves.fogs[0..a.curves.count], image.mix_b[1..][0..a.curves.count]) |f, *x| x[1] = f;
+        }
+        return image;
+    }
+
+    /// Put the picture on the clipboard as it is shown, whole and without
+    /// anything drawn on top.
+    fn copyPicture(a: *App, d: *const Document) void {
+        a.refresh();
+        const longest = 2048;
+        const look = a.shown(d);
+        const crop = look.geometry.crop;
+        const k = @max(1, @max(crop.width(), crop.height()) / longest);
+        const w = @max(1, @round(crop.width() / k));
+        const h = @max(1, @round(crop.height() / k));
+        const all: Rect = .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h };
+        var image = a.picture(&look, all, k, crop.x0, crop.y0);
+        image.crop = .{ -1, -1, w + 1, h + 1 }; // rounding leaves no line at the edges
+        image.outside = 0;
+        image.nearest = 0;
+        image.overlay = 0;
+        image.split = -1e6;
+        if (c.fc_copy_picture(&image, @intFromFloat(w), @intFromFloat(h))) a.notify("Copied the preview, {d:.0} × {d:.0} pixels", .{ w, h }) else a.notify("The preview could not be copied", .{});
     }
 
     /// Bring everything derived from the edit up to date.
