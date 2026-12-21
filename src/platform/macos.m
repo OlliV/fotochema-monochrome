@@ -436,7 +436,12 @@ static uint32_t modifiers(NSEvent *e) {
 - (void)mouseMoved:(NSEvent *)e { [self send:FC_EVENT_MOVE event:e fill:nil]; }
 - (void)mouseDragged:(NSEvent *)e { [self send:FC_EVENT_MOVE event:e fill:nil]; }
 - (void)mouseExited:(NSEvent *)e { [self send:FC_EVENT_LEAVE event:e fill:nil]; }
+- (void)rightMouseDown:(NSEvent *)e {
+    fc_end_text();
+    [self send:FC_EVENT_MENU event:e fill:nil];
+}
 - (void)mouseDown:(NSEvent *)e {
+    if (e.modifierFlags & NSEventModifierFlagControl) return [self rightMouseDown:e];
     fc_end_text(); // a click elsewhere keeps what was typed
     [self send:FC_EVENT_DOWN event:e fill:^(FcEvent *o) { o->clicks = (int)e.clickCount; }];
 }
@@ -729,7 +734,14 @@ static NSMenu *submenu(NSMenu *menu, NSMutableDictionary<NSString *, NSMenu *> *
 }
 
 void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
-    if (!view) return;
+    if (!view) {
+        for (size_t i = 0; i < count; i++) {
+            const FcMenuItem it = items[i];
+            if (!it.title) { fprintf(stderr, "  --\n"); continue; }
+            fprintf(stderr, "  %d %s%s%s%s%s\n", it.command, it.group ?: "", it.group ? " > " : "", it.title, it.checked ? " [checked]" : "", it.disabled ? " [disabled]" : "");
+        }
+        return;
+    }
     NSMenu *menu = [NSMenu new];
     NSMutableDictionary<NSString *, NSMenu *> *known = [NSMutableDictionary new];
     for (size_t i = 0; i < count; i++) {
@@ -745,6 +757,7 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
         item.target = NSApp.delegate;
         item.tag = it.command;
         item.state = it.checked;
+        if (it.disabled) item.action = nil; // which AppKit shows as disabled
         if (it.value) item.representedObject = [NSData dataWithBytes:it.value length:strlen(it.value) + 1];
     }
     // Leave the current event handler before the menu takes over.
@@ -1097,6 +1110,25 @@ bool fc_trash(const char *path) {
     @autoreleasepool {
         NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
         return [NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:nil];
+    }
+}
+
+void fc_show_in_finder(const char *const *paths, size_t count) {
+    @autoreleasepool {
+        NSMutableArray<NSURL *> *urls = [NSMutableArray new];
+        for (size_t i = 0; i < count; i++) {
+            if (!view) fprintf(stderr, "Show in Finder: %s\n", paths[i]);
+            [urls addObject:[NSURL fileURLWithFileSystemRepresentation:paths[i] isDirectory:NO relativeToURL:nil]];
+        }
+        if (view && urls.count) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:urls];
+    }
+}
+
+void fc_copy_text(const char *text) {
+    if (!view) { fprintf(stderr, "Copied: %s\n", text); return; }
+    @autoreleasepool {
+        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard setString:@(text) ?: @"" forType:NSPasteboardTypeString];
     }
 }
 

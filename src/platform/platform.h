@@ -94,12 +94,13 @@ void fc_keep_settings(void);
 void fc_set_setting(const char *key, const char *value);
 // Pops up a menu at a point of the window; a choice leads to fc_app_menu.
 // Items with a group go into that submenu, and into `subgroup` within it.
-// An item without a title is a separator. Everything is copied.
+// An item without a title is a separator. Everything is copied. Without a
+// window the items are printed instead.
 typedef struct {
     const char *title, *group, *subgroup;  // the last two may be null
     const char *value;                     // passed back, may be null
     int command;
-    bool checked;
+    bool checked, disabled;
 } FcMenuItem;
 void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y);
 // A small window with fields to fill in, one under the other; what is filled in
@@ -162,6 +163,10 @@ void fc_show_batch_dialog(const char *directory, const char *message);
 // answer is yes. Without a window the answer is yes.
 void fc_confirm(const char *title, const char *message, const char *action);
 bool fc_trash(const char *path);
+// Selects files in the Finder. Without a window neither this nor fc_copy_text
+// does anything but print what it was given.
+void fc_show_in_finder(const char *const *paths, size_t count);
+void fc_copy_text(const char *text);
 // Calls fc_app_save after a pause, restarting the wait if already pending.
 void fc_save_soon(void);
 void fc_set_title(const char *title, const char *path);
@@ -220,7 +225,8 @@ void fc_upload_waveform(const uint8_t *values, uint32_t width, uint32_t height);
 
 // ---- application entry points, implemented in Zig --------------------------
 
-enum { FC_EVENT_MOVE, FC_EVENT_DOWN, FC_EVENT_UP, FC_EVENT_SCROLL, FC_EVENT_MAGNIFY, FC_EVENT_KEY, FC_EVENT_KEY_UP, FC_EVENT_LEAVE };
+enum { FC_EVENT_MOVE, FC_EVENT_DOWN, FC_EVENT_UP, FC_EVENT_SCROLL, FC_EVENT_MAGNIFY, FC_EVENT_KEY, FC_EVENT_KEY_UP, FC_EVENT_LEAVE,
+       FC_EVENT_MENU }; // a click for the context menu
 enum { FC_MOD_SHIFT = 1, FC_MOD_CMD = 2, FC_MOD_ALT = 4 };
 enum { FC_KEY_ENTER = 13, FC_KEY_ESCAPE = 27, FC_KEY_SPACE = 32, FC_KEY_DELETE = 127,
        FC_KEY_UP = 0xF700, FC_KEY_DOWN, FC_KEY_LEFT, FC_KEY_RIGHT };
@@ -258,6 +264,7 @@ enum {
     FC_CMD_INFO_LENS,
     FC_CMD_KEYS,
     FC_CMD_COPY_PICTURE,
+    FC_CMD_OPEN, FC_CMD_SHOW_IN_FINDER, FC_CMD_COPY_NAME,  // for what was right-clicked in the browser
 };
 
 // A text field over the interface, for as long as it is asked for: the first

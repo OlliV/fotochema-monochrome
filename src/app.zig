@@ -286,6 +286,11 @@ pub const App = struct {
     pasted: ?*Paste = null,
     /// Files to move to the Trash once that is confirmed.
     pending: Pending = .{},
+    /// What the export dialog for several was opened for.
+    to_export: [][:0]u8 = &.{},
+    /// The picture in the pane on the left that a command is for, while it is
+    /// carried out, if that isn't the open one. Always "" in the grid.
+    aim: []const u8 = "",
     /// Where scripts put what would go to the Trash.
     trash_folder: []const u8 = "",
     /// Only the picture, in full screen.
@@ -682,6 +687,18 @@ pub const App = struct {
             c.FC_CMD_PRESET_DELETE => a.askPreset(value),
             c.FC_CMD_DEFAULT_SAVE, c.FC_CMD_DEFAULT_RESET, c.FC_CMD_VERSION_NEW, c.FC_CMD_VERSION_DELETE => a.command(cmd),
             c.FC_CMD_VERSION_USE => a.useVersion(std.fmt.parseInt(u32, value, 10) catch return),
+            // From the context menu of the browser.
+            c.FC_CMD_OPEN,
+            c.FC_CMD_EDIT,
+            c.FC_CMD_SHOW_IN_FINDER,
+            c.FC_CMD_COPY_NAME,
+            c.FC_CMD_RATE_0...c.FC_CMD_RATE_5,
+            c.FC_CMD_COPY,
+            c.FC_CMD_PASTE,
+            c.FC_CMD_EXPORT,
+            c.FC_CMD_TRASH,
+            c.FC_CMD_TRASH_EDITS,
+            => return a.commandFor(cmd, value),
             else => {},
         }
         a.commit();
@@ -899,9 +916,17 @@ pub const App = struct {
         try sidecar.setRating(a.gpa, a.io, path, rating);
     }
 
+    /// Whether a command is for this item. `any`: something is selected in the grid.
+    fn isMeant(a: *const App, i: usize, any: bool) bool {
+        const b = &a.browser;
+        const item = b.listing.?.items[i];
+        if (item.folder) return false;
+        if (a.inGrid()) return b.isTarget(i, any);
+        return std.mem.eql(u8, item.name, if (a.aim.len > 0) std.fs.path.basename(a.aim) else b.selected);
+    }
+
     /// Paths of the selected pictures, or of the open one outside the grid.
-    /// With `edited`, only those that have a sidecar.
-    fn targets(a: *App, edited: bool) ![][:0]u8 {
+    fn targets(a: *App) ![][:0]u8 {
         var list: std.ArrayList([:0]u8) = .empty;
         errdefer {
             for (list.items) |p| a.gpa.free(p);
@@ -909,10 +934,8 @@ pub const App = struct {
         }
         const b = &a.browser;
         const any = a.inGrid() and b.picked() > 0;
-        if (b.listing) |l| for (l.items, 0..) |item, i| {
-            if (item.folder or edited and !item.sidecar) continue;
-            const hit = if (a.inGrid()) b.isTarget(i, any) else std.mem.eql(u8, item.name, b.selected);
-            if (!hit) continue;
+        if (b.listing) |l| for (0..l.items.len) |i| {
+            if (!a.isMeant(i, any)) continue;
             var buf: [4096]u8 = undefined;
             const path = b.pathOf(i, &buf) orelse continue;
             try list.ensureUnusedCapacity(a.gpa, 1);
@@ -939,7 +962,7 @@ pub const App = struct {
         if (a.loader != null or a.exporting != null or a.batch != null or a.pasting != null) return a.notify("Wait until the files have been read or written", .{});
         // So that edits made a moment ago are there to be deleted.
         if (!whole) a.save();
-        const paths = a.targets(false) catch return;
+        const paths = a.targets() catch return;
         if (paths.len == 0) return a.freePaths(paths);
         a.freePaths(a.pending.paths);
         a.pending = .{ .paths = paths, .whole = whole };
@@ -1036,11 +1059,15 @@ pub const App = struct {
     }
 
     fn showBatch(a: *App) void {
-        const n = a.targetCount();
-        if (n == 0 or a.batch != null or a.exporting != null or a.pasting != null) return;
+        if (a.batch != null or a.exporting != null or a.pasting != null) return;
+        const paths = a.targets() catch return;
+        const n = paths.len;
+        a.freePaths(a.to_export);
+        a.to_export = paths;
+        if (n == 0) return;
         var offline: usize = 0;
         for (a.browser.tiles, 0..) |t, i| {
-            if (t.state == .offline and a.browser.isTarget(i, a.browser.picked() > 0)) offline += 1;
+            if (t.state == .offline and a.isMeant(i, a.browser.picked() > 0)) offline += 1;
         }
         var text: [256]u8 = undefined;
         const s = if (n == 1) "" else "s";
@@ -1056,7 +1083,8 @@ pub const App = struct {
     pub fn exportAll(a: *App, folder: []const u8, options: exporter.Options) void {
         if (a.batch != null or a.exporting != null or a.pasting != null) return;
         a.save();
-        const paths = a.targets(false) catch return;
+        const paths = if (a.to_export.len > 0) a.to_export else a.targets() catch return;
+        a.to_export = &.{};
         if (paths.len == 0) return a.freePaths(paths);
         a.batch = Batch.start(a.gpa, a.io, paths, folder, options, &a.start) catch {
             a.freePaths(paths);
@@ -1094,7 +1122,7 @@ pub const App = struct {
         const parts = if (old) |o| o.parts else if (purpose == .copy) a.copy_parts else settings.look;
         const clip = a.gather(parts) catch |e| return switch (e) {
             error.Opening => a.notify("Wait until the picture has been opened", .{}),
-            error.NoEdits => a.notify("{s} has no saved edits to take settings from", .{a.browser.selected}),
+            error.NoEdits => a.notify("{s} has no saved edits to take settings from", .{if (a.aim.len > 0) std.fs.path.basename(a.aim) else a.browser.selected}),
             error.OutOfMemory => a.notify("Not enough memory", .{}),
         };
         a.form = .{ .clip = clip, .purpose = purpose, .name = .of(preset), .taken = preset.len > 0 and old != null, .typing = purpose == .preset and preset.len == 0 };
@@ -1103,7 +1131,7 @@ pub const App = struct {
     fn gather(a: *App, parts: settings.Set) !*clipboard.Clip {
         const b = &a.browser;
         var buf: [4096]u8 = undefined;
-        const path: ?[]const u8 = if (!a.inGrid()) null else if (b.current()) |i| b.pathOf(i, &buf) else return error.NoEdits;
+        const path: ?[]const u8 = if (a.aim.len > 0) a.aim else if (!a.inGrid()) null else if (b.current()) |i| b.pathOf(i, &buf) else return error.NoEdits;
         if (path == null and a.loader != null) return error.Opening;
         if (a.doc) |d| if (path == null or std.mem.eql(u8, path.?, d.path)) {
             return clipboard.Clip.create(a.gpa, &d.edit, std.fs.path.basename(d.path), parts, settings.differences(&d.edit, &d.initial));
@@ -1159,7 +1187,7 @@ pub const App = struct {
 
     /// Do something to the open picture, or to what is selected in the grid.
     fn change(a: *App, what: Change, name: []const u8, pasted: bool) void {
-        if (a.inGrid()) return a.changeAll(what, name, pasted);
+        if (a.inGrid() or a.aim.len > 0) return a.changeAll(what, name, pasted);
         // The picture on the screen may already be on its way out.
         if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
         const d = a.doc orelse return;
@@ -1258,6 +1286,10 @@ pub const App = struct {
                 .group = group,
                 .checked = checked,
             });
+        }
+        /// The item added last can't be chosen if `when`.
+        fn disable(m: *Menu, when: bool) void {
+            m.items.items[m.items.items.len - 1].disabled = when;
         }
         fn separator(m: *Menu) !void {
             try m.items.append(m.arena, std.mem.zeroes(c.FcMenuItem));
@@ -1473,7 +1505,7 @@ pub const App = struct {
 
     fn changeAll(a: *App, what: Change, name: []const u8, pasted: bool) void {
         if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
-        const paths = a.targets(false) catch return;
+        const paths = a.targets() catch return;
         defer a.freePaths(paths);
         if (paths.len == 0) return;
         a.pasting = Paste.create(a.gpa, a.io, what, name, pasted, paths, &a.start) catch return a.notify("Not enough memory", .{});
@@ -1490,13 +1522,14 @@ pub const App = struct {
         if (p.at != at) a.browser.refresh();
         if (!finished) return;
         a.pasting = null;
+        const undo = if (a.inGrid()) "Cmd Z to undo" else "Cmd Z in the grid to undo";
         if (p.failed > 0) {
             a.notify("Changed {d} of {d}. {d} could not be changed, the first was {s}", .{ p.done.items.len, p.paths.len, p.failed, std.fs.path.basename(p.paths[p.first_failed]) });
         } else if (p.done.items.len < p.paths.len) {
-            a.notify("Stopped after {d} of {d} · Cmd Z to undo", .{ p.done.items.len, p.paths.len });
+            a.notify("Stopped after {d} of {d} · {s}", .{ p.done.items.len, p.paths.len, undo });
         } else if (p.change.add) {
-            a.notify("Started a new version of {d} {s} · Cmd Z to undo", .{ p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures" });
-        } else a.notify("{s} {s} to {d} {s} · Cmd Z to undo", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures" });
+            a.notify("Started a new version of {d} {s} · {s}", .{ p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", undo });
+        } else a.notify("{s} {s} to {d} {s} · {s}", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", undo });
         if (p.done.items.len == 0) return p.destroy();
         if (a.pasted) |old| old.destroy();
         a.pasted = p;
@@ -1538,6 +1571,7 @@ pub const App = struct {
         if (a.form) |f| f.clip.destroy();
         if (a.copied) |clip| clip.destroy();
         a.freePaths(a.pending.paths);
+        a.freePaths(a.to_export);
         a.recent.deinit();
         a.forgetDust();
         if (a.measuring) |j| j.destroy();
@@ -1570,7 +1604,7 @@ pub const App = struct {
 
     pub fn event(a: *App, e: c.FcEvent) void {
         const u = &a.ui;
-        if (a.info != null and (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_KEY)) return c.fc_attend_fields();
+        if (a.info != null and (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_MENU or e.type == c.FC_EVENT_KEY)) return c.fc_attend_fields();
         var in: ui_mod.Input = .{
             .shift = e.mods & c.FC_MOD_SHIFT != 0,
             .cmd = e.mods & c.FC_MOD_CMD != 0,
@@ -1579,7 +1613,7 @@ pub const App = struct {
         const p: Vec = .{ .x = e.x, .y = e.y };
         if (u.down) in.delta = .{ .x = p.x - u.mouse.x, .y = p.y - u.mouse.y };
         u.mouse = p;
-        if (a.show_keys and e.type == c.FC_EVENT_DOWN) {
+        if (a.show_keys and (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_MENU)) {
             a.show_keys = false;
             return;
         }
@@ -1596,6 +1630,7 @@ pub const App = struct {
             },
             c.FC_EVENT_SCROLL => in.scroll = .{ .x = e.dx, .y = e.dy },
             c.FC_EVENT_MAGNIFY => in.magnify = e.magnify,
+            c.FC_EVENT_MENU => in.menu = !u.down,
             c.FC_EVENT_KEY => if (!in.cmd) a.key(e.key, in.shift),
             c.FC_EVENT_KEY_UP => switch (e.key) {
                 '\\' => a.compare = false,
@@ -1769,6 +1804,111 @@ pub const App = struct {
         items.append(arena, std.mem.zeroes(c.FcMenuItem)) catch return;
         items.append(arena, .{ .title = "Choose Folder…", .command = c.FC_CMD_FOLDER }) catch return;
         c.fc_popup_menu(items.items.ptr, items.items.len, at.x0, at.y1 + 4);
+    }
+
+    /// What can be done with an item of the browser, or with all that are
+    /// selected if it is one of them.
+    fn showItemMenu(a: *App, i: usize, at: Vec) void {
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        a.buildItemMenu(arena.allocator(), i, at) catch a.notify("Not enough memory for the menu", .{});
+    }
+
+    fn buildItemMenu(a: *App, arena: std.mem.Allocator, i: usize, at: Vec) !void {
+        const b = &a.browser;
+        const items = (b.listing orelse return).items;
+        const item = items[i];
+        var buf: [4096]u8 = undefined;
+        const path = b.pathOf(i, &buf) orelse return;
+        var m: Menu = .{ .arena = arena };
+        const place: Rect = .{ .x0 = at.x, .y0 = at.y, .x1 = at.x, .y1 = at.y - 4 };
+        if (item.folder) {
+            try m.add("Open", c.FC_CMD_FOLDER, path, null, false);
+            try m.separator();
+            try m.add("Show in Finder", c.FC_CMD_SHOW_IN_FINDER, path, null, false);
+            try m.add("Copy Folder Name", c.FC_CMD_COPY_NAME, path, null, false);
+            return m.show(place);
+        }
+
+        const many = if (a.inGrid()) b.picked() else 0;
+        const count = if (many > 1) try std.fmt.allocPrint(arena, "{d} ", .{many}) else "";
+        const s = if (many > 1) "s" else "";
+        const live = if (a.doc) |d| if (std.mem.eql(u8, d.path, path)) d else null else null;
+        // The files may not say yet what was just changed.
+        const edited = if (live) |d| d.has_edits or d.needsSaving() else false;
+        var same = true;
+        var saved = edited or item.sidecar;
+        if (many > 1) for (items, b.tiles) |other, tile| if (tile.picked) {
+            same = same and other.rating == item.rating;
+            saved = saved or other.sidecar;
+        };
+        const busy = a.batch != null or a.exporting != null or a.pasting != null;
+
+        if (a.inGrid()) {
+            try m.add("Edit", c.FC_CMD_EDIT, path, null, false);
+        } else {
+            try m.add("Open", c.FC_CMD_OPEN, path, null, false);
+            m.disable(std.mem.eql(u8, item.name, b.selected));
+        }
+        try m.separator();
+        try m.add("Show in Finder", c.FC_CMD_SHOW_IN_FINDER, path, null, false);
+        try m.add(try std.fmt.allocPrint(arena, "Copy {s}File Name{s}", .{ count, s }), c.FC_CMD_COPY_NAME, path, null, false);
+        try m.separator();
+        for ([_][]const u8{ "None", "★", "★★", "★★★", "★★★★", "★★★★★" }, 0..) |stars, n| {
+            try m.add(stars, c.FC_CMD_RATE_0 + @as(c_int, @intCast(n)), path, "Rating", same and item.rating == n);
+        }
+        try m.add("Copy Settings…", c.FC_CMD_COPY, path, null, false);
+        m.disable(live == null and item.stamp.edits == 0);
+        try m.add("Paste Settings", c.FC_CMD_PASTE, path, null, false);
+        m.disable(a.copied == null or busy);
+        try m.separator();
+        try m.add(if (many > 1) try std.fmt.allocPrint(arena, "Export {d} Pictures…", .{many}) else "Export…", c.FC_CMD_EXPORT, path, null, false);
+        m.disable(busy);
+        try m.separator();
+        try m.add("Delete Saved Edits…", c.FC_CMD_TRASH_EDITS, path, null, false);
+        m.disable(!saved);
+        try m.add(if (many > 1) try std.fmt.allocPrint(arena, "Move {d} Pictures to Trash…", .{many}) else "Move to Trash…", c.FC_CMD_TRASH, path, null, false);
+        m.show(place);
+    }
+
+    /// Carry out a choice from that menu. `path` is the item it was opened for.
+    fn commandFor(a: *App, cmd: c_int, path: []const u8) void {
+        const b = &a.browser;
+        const l = b.listing orelse return;
+        if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "", l.path)) return;
+        const i = l.find(std.fs.path.basename(path)) orelse return;
+        const folder = l.items[i].folder;
+        if (!folder and !a.inGrid() and !std.mem.eql(u8, l.items[i].name, b.selected)) a.aim = path;
+        defer a.aim = "";
+        switch (cmd) {
+            c.FC_CMD_OPEN => a.open(path),
+            c.FC_CMD_SHOW_IN_FINDER, c.FC_CMD_COPY_NAME => a.passOn(cmd, if (folder) i else null) catch a.notify("Not enough memory", .{}),
+            c.FC_CMD_RATE_0...c.FC_CMD_RATE_5 => a.rate(i, @intCast(cmd - c.FC_CMD_RATE_0)),
+            c.FC_CMD_EXPORT => if (a.aim.len > 0) a.showBatch() else a.command(cmd),
+            else => a.command(cmd),
+        }
+    }
+
+    /// Show files in the Finder, or copy their names, one on each line.
+    fn passOn(a: *App, cmd: c_int, folder: ?usize) !void {
+        var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const b = &a.browser;
+        const any = a.inGrid() and b.picked() > 0;
+        var paths: std.ArrayList([*:0]const u8) = .empty;
+        var names: std.ArrayList([]const u8) = .empty;
+        for (b.listing.?.items, 0..) |item, i| {
+            if (if (folder) |f| i != f else !a.isMeant(i, any)) continue;
+            var buf: [4096]u8 = undefined;
+            const path = b.pathOf(i, &buf) orelse continue;
+            try paths.append(arena, (try arena.dupeSentinel(u8, path, 0)).ptr);
+            try names.append(arena, item.label);
+        }
+        if (names.items.len == 0) return;
+        if (cmd == c.FC_CMD_SHOW_IN_FINDER) return c.fc_show_in_finder(paths.items.ptr, paths.items.len);
+        c.fc_copy_text((try std.mem.joinZ(arena, "\n", names.items)).ptr);
+        if (names.items.len == 1) a.notify("Copied {s}", .{names.items[0]}) else a.notify("Copied {d} file names", .{names.items.len});
     }
 
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
@@ -2388,6 +2528,7 @@ pub const App = struct {
             .rate => |r| a.rate(r.item, r.rating),
             .choose_folder => a.chooseFolder(),
             .folder_menu => |at| a.showFolderMenu(at),
+            .menu => |i| a.showItemMenu(i, mouse),
         };
     }
 

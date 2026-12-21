@@ -251,6 +251,8 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             const mods: u32 = @intFromFloat(n[2]);
             send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = clicks, .mods = mods });
             send(.{ .type = c.FC_EVENT_UP, .x = n[0], .y = n[1], .mods = mods });
+        } else if (std.mem.eql(u8, verb, "context")) { // context:x,y clicks with the right button and prints the menu
+            send(.{ .type = c.FC_EVENT_MENU, .x = n[0], .y = n[1] });
         } else if (std.mem.eql(u8, verb, "drag") or std.mem.eql(u8, verb, "hold")) { // hold keeps the button down
             send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = 1 });
             for (1..9) |i| {

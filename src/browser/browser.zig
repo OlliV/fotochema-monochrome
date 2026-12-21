@@ -39,6 +39,8 @@ pub const Action = union(enum) {
     folder_menu: Rect,
     /// Stars clicked on an item.
     rate: struct { item: usize, rating: u8 },
+    /// The context menu of an item, at the pointer.
+    menu: usize,
 };
 
 pub const Filter = struct {
@@ -677,6 +679,7 @@ pub const Browser = struct {
             folderIcon(u, f.x0 + 8, (f.y0 + f.y1) / 2, if (hot) theme.text else theme.dim);
             u.label(.{ .x0 = f.x0 + 30, .x1 = f.x1, .y0 = f.y0, .y1 = f.y1 }, u.shortened(&short, .body, item.label, f.width() - 36), .body, theme.text, .left);
             if (hot and u.active == who and u.in.released) enter = i;
+            if (hot and u.in.menu) action = .{ .menu = i };
         }
         for (shown, 0..) |i, at| {
             const place = area.picture(at);
@@ -687,6 +690,7 @@ pub const Browser = struct {
             if (u.hot(place, who) and u.active == who and u.in.released) {
                 if (b.arenaPath(i)) |path| action = .{ .open = path };
             }
+            if (u.hot(place, who) and u.in.menu) action = .{ .menu = i };
         }
         b.ahead(area, shown);
         u.clip = .{ .x0 = -1e6, .y0 = -1e6, .x1 = 1e6, .y1 = 1e6 };
@@ -726,6 +730,11 @@ pub const Browser = struct {
             if (place.y1 < area.body.y0 or place.y0 > area.body.y1) continue;
             const who = tileId(l.items[i]);
             if (b.drawTile(u, i, place, area.picture_h, true, false)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
+            if (u.hot(place, who) and u.in.menu) {
+                // One that is selected stands for all of them.
+                if (!b.tiles[i].picked) b.click(i, false, false) else b.setCurrent(i);
+                action = .{ .menu = i };
+            }
             if (!u.grab(place, who)) continue;
             if (u.in.clicks >= 2) {
                 b.pickNone();

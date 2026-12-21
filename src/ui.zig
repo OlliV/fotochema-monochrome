@@ -54,6 +54,8 @@ pub fn inset(r: Rect, d: f32) Rect {
 pub const Input = struct {
     pressed: bool = false,
     released: bool = false,
+    /// Clicked for the context menu.
+    menu: bool = false,
     clicks: i32 = 0,
     delta: Vec = .{ .x = 0, .y = 0 },
     scroll: Vec = .{ .x = 0, .y = 0 },
