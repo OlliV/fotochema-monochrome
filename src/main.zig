@@ -44,8 +44,8 @@ export fn fc_app_export_token(i: usize, name: *[*:0]const u8, what: *[*:0]const 
 export fn fc_app_export_example(options: *const c.FcExportOptions, out: [*]u8, size: usize) bool {
     return app.exportExample(.fromC(options.*), out[0..size]);
 }
-export fn fc_app_export_preset(name: [*:0]const u8, options: ?*const c.FcExportOptions) ?[*:0]const u8 {
-    return app.changeExportPreset(std.mem.span(name), if (options) |o| .fromC(o.*) else null);
+export fn fc_app_export_preset(name: [*:0]const u8, options: ?*const c.FcExportOptions, replace: bool) ?[*:0]const u8 {
+    return app.changeExportPreset(std.mem.span(name), if (options) |o| .fromC(o.*) else null, replace);
 }
 export fn fc_app_field(field: usize, value: [*:0]const u8) bool {
     return app.fillIn(@fromBackingInt(@intCast(field)), std.mem.span(value));
@@ -196,7 +196,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             o.format = try std.fmt.parseInt(c_int, it.first(), 10);
             o.resize = try std.fmt.parseInt(c_int, it.next() orelse return error.BadStep, 10);
             o.size = try std.fmt.parseFloat(f32, it.next() orelse return error.BadStep);
-            if (app.changeExportPreset(it.rest(), .fromC(o))) |why| std.debug.print("{s}\n", .{why});
+            if (app.changeExportPreset(it.rest(), .fromC(o), false)) |why| std.debug.print("{s}\n", .{why});
         } else if (std.mem.eql(u8, verb, "exportshot")) { // exportshot:out.png[,preset name] of the options
             const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
             var path: [1024]u8 = undefined;

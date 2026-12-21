@@ -332,9 +332,10 @@ bool fc_app_export_example(const FcExportOptions *options, char *out, size_t siz
 // What a file name can be made from, for the i-th: `{name}`, and what it is.
 // False past the last.
 bool fc_app_export_token(size_t i, const char **name, const char **what);
-// Saves a preset, or deletes it if `options` is null. Leads to fc_export_presets.
+// Saves a preset, or deletes it if `options` is null. One of the same name is only
+// replaced if `replace`. Leads to fc_export_presets.
 // Returns null, or what is wrong.
-const char *fc_app_export_preset(const char *name, const FcExportOptions *options);
+const char *fc_app_export_preset(const char *name, const FcExportOptions *options, bool replace);
 bool fc_app_field(size_t field, const char *value); // false if it makes no sense
 void fc_app_fields_done(bool ok);
 void fc_app_save(void);

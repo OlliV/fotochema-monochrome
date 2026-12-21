@@ -896,11 +896,12 @@ static NSMutableIndexSet *presetsFixed;
 @property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength, *color, *place, *insert, *existing;
 @property(nonatomic) NSButton *lossless, *enlarge, *chooseFolder, *inSubfolder;
 @property(nonatomic) NSSlider *quality;
-@property(nonatomic) NSTextField *qualityLabel, *size, *unit, *folderLabel, *subfolder, *pattern, *example;
+@property(nonatomic) NSTextField *qualityLabel, *size, *unit, *folderLabel, *subfolder, *pattern, *example, *presetNote;
 @property(nonatomic) NSGridRow *folderRow;
 @property(nonatomic) NSString *folder;             // for FC_PLACE_FOLDER
 @property(nonatomic) NSArray<NSButton *> *include; // in the order of the FC_INCLUDE_ bits
 @property(nonatomic) NSString *chosen;             // preset, nil once something was changed
+@property(nonatomic) NSString *base;               // preset the options started from, changed or not
 @property(nonatomic) NSInteger unitShown;
 @property(nonatomic) BOOL keeps; // in the Settings window: every change is remembered at once
 @end
@@ -1003,14 +1004,27 @@ static void copyText(char *to, size_t size, NSString *s) {
         s.detachesHiddenViews = YES;
         return s;
     };
+    _presetNote = [NSTextField wrappingLabelWithString:@""];
+    _presetNote.textColor = NSColor.secondaryLabelColor;
+    _presetNote.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    [_presetNote.widthAnchor constraintEqualToConstant:350].active = YES;
+    NSTextField *(^heading)(NSString *) = ^(NSString *s) {
+        NSTextField *t = [NSTextField labelWithString:s];
+        t.font = [NSFont boldSystemFontOfSize:NSFont.smallSystemFontSize];
+        t.textColor = NSColor.secondaryLabelColor;
+        return t;
+    };
     NSGridView *grid = [NSGridView gridViewWithViews:@[
         @[ name(@"Preset:"), _preset ],
+        @[ NSGridCell.emptyContentView, _presetNote ],
+        @[ NSGridCell.emptyContentView, heading(@"WHERE FILES GO") ],
         @[ name(@"Export to:"), _place ],
         @[ NSGridCell.emptyContentView, row(@[ _folderLabel, _chooseFolder ]) ],
         @[ NSGridCell.emptyContentView, row(@[ _inSubfolder, _subfolder ]) ],
         @[ name(@"File name:"), row(@[ _pattern, _insert ]) ],
         @[ NSGridCell.emptyContentView, _example ],
         @[ name(@"If it exists:"), _existing ],
+        @[ NSGridCell.emptyContentView, heading(@"FILES") ],
         @[ name(@"Format:"), row(@[ _format, _lossless ]) ],
         @[ name(@"Quality:"), row(@[ _quality, _qualityLabel ]) ],
         @[ name(@"Colour:"), _color ],
@@ -1018,8 +1032,8 @@ static void copyText(char *to, size_t size, NSString *s) {
         @[ name(@"Sharpen for:"), row(@[ _sharpen, _strength ]) ],
         @[ name(@"Metadata:"), row(include) ],
     ]];
-    _folderRow = [grid rowAtIndex:2];
-    [grid rowAtIndex:1].topPadding = [grid rowAtIndex:7].topPadding = 10;
+    _folderRow = [grid rowAtIndex:4];
+    [grid rowAtIndex:2].topPadding = [grid rowAtIndex:9].topPadding = 12;
     [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
     grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
     grid.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1060,6 +1074,7 @@ static void copyText(char *to, size_t size, NSString *s) {
     copyText(o.pattern, sizeof o.pattern, [saved stringForKey:@"exportPattern"]);
     [self show:o];
     _chosen = [saved stringForKey:@"exportPreset"];
+    _base = [saved stringForKey:@"exportBase"] ?: _chosen;
     [self listPresets];
 }
 static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX(i, 0), p.numberOfItems - 1)]; }
@@ -1180,21 +1195,28 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
 // ---- presets
 - (void)listPresets {
     if (_chosen && ![presetNames containsObject:_chosen]) _chosen = nil;
+    if (_base && ![presetNames containsObject:_base]) _base = nil;
     NSMenu *menu = [NSMenu new];
-    if (!_chosen) [menu addItemWithTitle:@"Custom" action:nil keyEquivalent:@""];
+    if (!_chosen) [menu addItemWithTitle:_base ? [NSString stringWithFormat:@"%@ (changed)", _base] : @"Custom" action:nil keyEquivalent:@""];
     for (NSUInteger i = 0; i < presetNames.count; i++) {
         if (i > 0 && [presetsFixed containsIndex:i - 1] && ![presetsFixed containsIndex:i]) [menu addItem:NSMenuItem.separatorItem];
         NSMenuItem *item = [menu addItemWithTitle:presetNames[i] action:nil keyEquivalent:@""];
         item.tag = i + 1;
     }
     [menu addItem:NSMenuItem.separatorItem];
+    const NSUInteger base = _base ? [presetNames indexOfObject:_base] : NSNotFound;
+    const bool own = base != NSNotFound && ![presetsFixed containsIndex:base];
+    if (own && !_chosen) [menu addItemWithTitle:[NSString stringWithFormat:@"Update “%@”", _base] action:nil keyEquivalent:@""].tag = -3;
     [menu addItemWithTitle:@"Save as Preset…" action:nil keyEquivalent:@""].tag = -1;
+    if (own) [menu addItemWithTitle:[NSString stringWithFormat:@"Delete “%@”…", _base] action:nil keyEquivalent:@""].tag = -2;
     const NSUInteger at = _chosen ? [presetNames indexOfObject:_chosen] : NSNotFound;
-    if (at != NSNotFound && ![presetsFixed containsIndex:at]) {
-        [menu addItemWithTitle:[NSString stringWithFormat:@"Delete “%@”…", _chosen] action:nil keyEquivalent:@""].tag = -2;
-    }
     _preset.menu = menu;
     if (_chosen) [_preset selectItemWithTag:at + 1]; else [_preset selectItemAtIndex:0];
+    // Those that come with the app have only the files; one's own has both.
+    if (at != NSNotFound && [presetsFixed containsIndex:at]) _presetNote.stringValue = @"Sets only what is under Files. Where files go stays as it is.";
+    else if (_chosen) _presetNote.stringValue = @"Keeps everything below, where files go and the files.";
+    else if (own) _presetNote.stringValue = [NSString stringWithFormat:@"Changed since “%@” was chosen. Update saves everything below into it.", _base];
+    else _presetNote.stringValue = @"Save as Preset keeps everything below, where files go and the files.";
 }
 // Shows a preset. Those that come with the app leave the place and names alone.
 - (void)showPreset:(NSUInteger)at {
@@ -1213,43 +1235,52 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
 - (void)choosePreset:(id)sender {
     const NSInteger tag = _preset.selectedItem.tag;
     if (tag > 0) {
-        _chosen = presetNames[tag - 1];
+        _chosen = _base = presetNames[tag - 1];
         [self showPreset:tag - 1];
     }
     [self listPresets]; // the menu shows the preset again, rather than the action
     if (tag == -1) [self savePreset];
     if (tag == -2) [self deletePreset];
+    if (tag == -3) [self updatePreset];
     if (_keeps) [self remember];
 }
 - (void)savePreset {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Save these export settings as a preset";
-    alert.informativeText = @"One with the same name is replaced.";
+    alert.informativeText = @"To change a preset you have, use Update in the menu instead.";
     [alert addButtonWithTitle:@"Save"];
     [alert addButtonWithTitle:@"Cancel"];
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 230, 24)];
     field.placeholderString = @"Name";
-    const NSUInteger at = _chosen ? [presetNames indexOfObject:_chosen] : NSNotFound;
-    if (at != NSNotFound && ![presetsFixed containsIndex:at]) field.stringValue = _chosen;
     alert.accessoryView = field;
     alert.window.initialFirstResponder = field;
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
     NSString *name = [field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!name.length) return;
     FcExportOptions o = self.options;
-    const char *why = fc_app_export_preset(name.UTF8String, &o);
+    const char *why = fc_app_export_preset(name.UTF8String, &o, false);
     if (why) return [self complain:@(why)];
-    for (NSString *n in presetNames) if ([n caseInsensitiveCompare:name] == NSOrderedSame) _chosen = n;
+    for (NSString *n in presetNames) if ([n caseInsensitiveCompare:name] == NSOrderedSame) _chosen = _base = n;
     [self listPresets];
+    if (_keeps) [self remember];
+}
+- (void)updatePreset {
+    FcExportOptions o = self.options;
+    NSString *name = _base;
+    const char *why = fc_app_export_preset(name.UTF8String, &o, true);
+    if (why) return [self complain:@(why)];
+    _chosen = _base = name;
+    [self listPresets];
+    if (_keeps) [self remember];
 }
 - (void)deletePreset {
     NSAlert *alert = [NSAlert new];
-    alert.messageText = [NSString stringWithFormat:@"Delete the preset “%@”?", _chosen];
+    alert.messageText = [NSString stringWithFormat:@"Delete the preset “%@”?", _base];
     alert.informativeText = @"It is moved to the Trash.";
     [alert addButtonWithTitle:@"Delete"].hasDestructiveAction = YES;
     [alert addButtonWithTitle:@"Cancel"];
     if ([alert runModal] != NSAlertFirstButtonReturn) return;
-    const char *why = fc_app_export_preset(_chosen.UTF8String, NULL);
+    const char *why = fc_app_export_preset(_base.UTF8String, NULL, false);
     if (why) [self complain:@(why)];
 }
 - (void)complain:(NSString *)why {
@@ -1277,6 +1308,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     [saved setObject:@(o.pattern) forKey:@"exportPattern"];
     [saved setInteger:o.existing forKey:@"exportExisting"];
     [saved setObject:_chosen forKey:@"exportPreset"];
+    [saved setObject:_base forKey:@"exportBase"];
 }
 @end
 

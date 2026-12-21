@@ -85,10 +85,11 @@ pub const ExportPresets = struct {
         return p.list.items[p.find(name) orelse return null].options;
     }
 
-    /// Save one, in place of one with the same name.
-    pub fn add(p: *ExportPresets, name: []const u8, options: Options) !void {
+    /// Save one. One with the same name is only replaced if `replace`.
+    pub fn add(p: *ExportPresets, name: []const u8, options: Options, replace: bool) !void {
         if (p.folder.len == 0) return error.NoFolder;
         if (name.len == 0 or isBuiltIn(name)) return error.NameTaken;
+        if (!replace and p.find(name) != null) return error.Exists;
         const arena = p.arena.allocator();
         const path = if (p.find(name)) |i| p.list.items[i].file else try p.freeFile(arena, name);
         const bytes = try std.json.Stringify.valueAlloc(arena, Contents{ .version = version, .name = name, .options = options }, .{ .whitespace = .indent_2 });
@@ -150,10 +151,11 @@ test "export presets are saved, replaced and read again" {
     web.subfolder = @TypeOf(web.subfolder).from("out/web").?;
     web.pattern = @TypeOf(web.pattern).from("{folder}_{seq:3}").?;
     web.existing = .skip;
-    try p.add("Web/small", .{ .format = .jxl });
-    try p.add("web/small", web);
-    try p.add("A", .{ .format = .tiff });
-    try std.testing.expectError(error.NameTaken, p.add("tiff, full size", web));
+    try p.add("Web/small", .{ .format = .jxl }, false);
+    try std.testing.expectError(error.Exists, p.add("web/small", web, false));
+    try p.add("web/small", web, true);
+    try p.add("A", .{ .format = .tiff }, false);
+    try std.testing.expectError(error.NameTaken, p.add("tiff, full size", web, true));
     var q: ExportPresets = .init(std.testing.allocator, io);
     defer q.deinit();
     q.folder = folder;

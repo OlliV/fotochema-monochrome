@@ -333,6 +333,8 @@ pub const App = struct {
     to_export: [][:0]u8 = &.{},
     /// Whether it was opened for the open picture alone.
     export_open: bool = false,
+    /// Why a preset could not be saved, for the export dialog to show.
+    preset_problem: [320]u8 = @splat(0),
     /// The picture in the pane on the left that a command is for, while it is
     /// carried out, if that isn't the open one. Always "" in the grid.
     aim: []const u8 = "",
@@ -996,8 +998,9 @@ pub const App = struct {
         a.gpa.destroy(e);
     }
 
-    /// Save a way of exporting, or delete it. Returns what is wrong, if anything.
-    pub fn changeExportPreset(a: *App, name: []const u8, options: ?exporter.Options) ?[*:0]const u8 {
+    /// Save a way of exporting, or delete it. Only `replace` changes one that
+    /// is there. Returns what is wrong, if anything.
+    pub fn changeExportPreset(a: *App, name: []const u8, options: ?exporter.Options, replace: bool) ?[*:0]const u8 {
         const p = &a.export_presets;
         defer p.show();
         const o = options orelse {
@@ -1012,8 +1015,10 @@ pub const App = struct {
             p.load();
             return if (gone) null else "The preset could not be moved to the Trash.";
         };
-        p.add(std.mem.trim(u8, name, " "), o) catch |e| return switch (e) {
+        const trimmed = std.mem.trim(u8, name, " ");
+        p.add(trimmed, o, replace) catch |e| return switch (e) {
             error.NameTaken => "Choose another name. This one belongs to a preset that can’t be changed.",
+            error.Exists => if (std.fmt.bufPrintSentinel(&a.preset_problem, "There is already a preset called “{s}”. Choose another name, or Update “{s}” in the menu to change it.", .{ trimmed, trimmed }, 0)) |why| why.ptr else |_| "There is already a preset of that name.",
             else => "The preset could not be saved.",
         };
         return null;
