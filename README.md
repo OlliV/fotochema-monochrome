@@ -105,7 +105,7 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG. *Size* sets the long or short edge, megapixels or percent, and never enlarges unless told to. *Sharpen for* a screen, matte or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the dialog keeps all of these choices under a name, also for exporting several; they are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead. At full size, without straightening, perspective or distortion correction, pixels are copied without interpolation.
 
-**Copying a preview.** *Edit > Copy Preview* puts the picture on the clipboard as you see it, ready to paste into a message or document, without exporting a file. It is always the whole crop, at up to 2048 pixels on the long side, whatever the zoom, and without outlines or masks in red. Tools hidden with the eye are left out, as on the screen. It carries no metadata.
+**Copying a preview.** *Edit > Copy Preview* puts the picture on the clipboard as you see it, ready to paste into a message or document, without exporting a file. It is always the whole crop, at up to 2048 pixels on the long side, whatever the zoom, and without outlines. Tools hidden with the eye are left out, as on the screen. *Compare*, *Proof* and its warnings, and masks shown in red are all in the copy when they are on. It carries no metadata.
 
 ## Keys
 

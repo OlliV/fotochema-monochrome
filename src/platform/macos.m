@@ -149,7 +149,7 @@ static NSData *pngOf(id<MTLTexture> target, id<MTLCommandBuffer> commands) {
     return ok ? png : nil;
 }
 
-bool fc_copy_picture(const FcImageView *view, uint32_t w, uint32_t h) {
+bool fc_copy_picture(const FcImageView *view, bool own_before, uint32_t w, uint32_t h) {
     @autoreleasepool {
         id<MTLTexture> target = newTexture(kFormat, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
         if (!target) return false;
@@ -160,7 +160,7 @@ bool fc_copy_picture(const FcImageView *view, uint32_t w, uint32_t h) {
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         encoder = [commands renderCommandEncoderWithDescriptor:pass];
         screen = (Screen){{w, h}, 1, 0};
-        fc_submit(&(FcFrame){.has_image = true, .image = *view});
+        fc_submit(&(FcFrame){.has_image = true, .own_before = own_before, .image = *view});
         [encoder endEncoding];
         encoder = nil;
         NSData *png = pngOf(target, commands);

@@ -2340,8 +2340,8 @@ pub const App = struct {
         return image;
     }
 
-    /// Put the picture on the clipboard as it is shown, whole and without
-    /// anything drawn on top.
+    /// Put the picture on the clipboard as it is shown, with what is marked
+    /// in red, but whole and without anything drawn on top.
     fn copyPicture(a: *App, d: *const Document) void {
         a.refresh();
         const longest = 2048;
@@ -2355,9 +2355,13 @@ pub const App = struct {
         image.crop = .{ -1, -1, w + 1, h + 1 }; // rounding leaves no line at the edges
         image.outside = 0;
         image.nearest = 0;
-        image.overlay = 0;
-        image.split = -1e6;
-        if (c.fc_copy_picture(&image, @intFromFloat(w), @intFromFloat(h))) a.notify("Copied the preview, {d:.0} × {d:.0} pixels", .{ w, h }) else a.notify("The preview could not be copied", .{});
+        if (a.splitArea()) |r| {
+            const v = a.viewer();
+            const x = std.math.lerp(v.x0, v.x1, a.splitIn(r));
+            image.split = (a.center.x + (x - v.center().x) * a.scale / a.zoom - crop.x0) / k;
+        }
+        const own_before = a.shown_before != null and a.ownBefore(&look);
+        if (c.fc_copy_picture(&image, own_before, @intFromFloat(w), @intFromFloat(h))) a.notify("Copied the preview, {d:.0} × {d:.0} pixels", .{ w, h }) else a.notify("The preview could not be copied", .{});
     }
 
     /// Bring everything derived from the edit up to date.
