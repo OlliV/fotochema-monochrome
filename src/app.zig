@@ -2950,8 +2950,9 @@ pub const App = struct {
         const least = 8 * std.math.pow(f32, dust.least_score / 8.0, a.dust_sense / 100);
         if (s.score < least) return false;
         const g = &a.doc.?.edit.geometry;
-        const xy = s.spots[0].points.xy;
-        return g.crop.contains(g.toFrame(masks.vec(xy[xy.len / 2])));
+        // A scratch may well go on beyond the frame.
+        for (s.spots) |q| for (q.points.xy) |p| if (g.crop.contains(g.toFrame(masks.vec(p)))) return true;
+        return false;
     }
 
     /// How many would be repaired.
