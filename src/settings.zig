@@ -63,6 +63,15 @@ pub const Section = enum {
     }
 };
 
+/// Whether `parts` cover a field of one of the structs in `Edit`.
+pub fn includes(parts: Set, comptime of: []const u8, field: []const u8) bool {
+    for (std.enums.values(Part)) |p| if (parts.contains(p)) for (p.info().fields) |name| {
+        if (std.mem.eql(u8, name, of)) return true;
+        if (std.mem.startsWith(u8, name, of ++ ".") and std.mem.eql(u8, name[of.len + 1 ..], field)) return true;
+    };
+    return false;
+}
+
 /// What can be copied on its own. The names are saved in the app's settings.
 pub const Part = enum {
     method,
@@ -491,4 +500,10 @@ test "before keeps the frame, the polarity and the lens" {
     e.heal = &.{.{}};
     _ = e.masks.append(.{});
     try std.testing.expectEqual(framed, before(&e, &initial));
+}
+
+test "which parts include a field" {
+    const mine: Set = .initMany(&.{ .crop, .info_film });
+    try std.testing.expect(includes(mine, "info", "film") and includes(mine, "info", "iso"));
+    try std.testing.expect(!includes(mine, "info", "creator") and !includes(.empty, "info", "film"));
 }

@@ -1558,12 +1558,30 @@ pub const App = struct {
         return if (p.header.lensName().len > 0) p else null;
     }
 
-    /// What was used before comes first.
     fn suggest(a: *App, arena: std.mem.Allocator, f: metadata.Field) !void {
+        if (f.info().kind == .line or f.info().kind == .paragraph) return;
+        const list = try a.suggestions(arena, f);
+        c.fc_suggest(@backingInt(f), list.ptr, list.len);
+    }
+
+    /// What was used before comes first, then what the default settings and
+    /// the presets fill in, then what is known anyway.
+    pub fn suggestions(a: *const App, arena: std.mem.Allocator, f: metadata.Field) ![]const [*:0]const u8 {
         var list: std.ArrayList([*:0]const u8) = .empty;
         var seen: std.StringHashMapUnmanaged(void) = .empty;
-        if (f.info().kind == .line or f.info().kind == .paragraph) return;
         for (a.recent.items.items) |it| if (it.field == f and !(try seen.getOrPut(arena, it.text)).found_existing) try list.append(arena, it.text.ptr);
+        if (f.info().kind == .suggest) {
+            const default: []const *clipboard.Clip = if (a.start.preset) |*p| p[0..1] else &.{};
+            for ([_][]const *clipboard.Clip{ default, a.presets.list.items }) |clips| for (clips) |clip| {
+                if (!settings.includes(clip.parts, "info", @tagName(f))) continue;
+                var buf: [64]u8 = undefined;
+                const text = clip.edit.info.get(f, &buf);
+                if (text.len == 0 or seen.contains(text)) continue;
+                const own = try arena.dupeSentinel(u8, text, 0);
+                try seen.put(arena, own, {});
+                try list.append(arena, own.ptr);
+            };
+        }
         const known: []const [:0]const u8 = switch (f) {
             .camera_make => &metadata.camera_makers,
             .lens_make => &metadata.lens_makers,
@@ -1583,7 +1601,7 @@ pub const App = struct {
             std.mem.sort([]const u8, names.items, {}, natural.lessThan);
             for (names.items) |name| try list.append(arena, (try arena.dupeSentinel(u8, name, 0)).ptr);
         };
-        c.fc_suggest(@backingInt(f), list.items.ptr, list.items.len);
+        return list.items;
     }
 
     /// A field of the window was filled in. False if it makes no sense. Without

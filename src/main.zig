@@ -203,6 +203,11 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "infodone")) { // infodone:ok or infodone:cancel after cmd opened the window
             c.fc_close_fields();
             app.finishInfo(std.mem.eql(u8, arg, "ok"));
+        } else if (std.mem.eql(u8, verb, "infomenu")) { // infomenu:creator prints what the window suggests for a field
+            const field = std.meta.stringToEnum(@import("metadata.zig").Field, arg) orelse return error.BadStep;
+            var arena: std.heap.ArenaAllocator = .init(app.gpa);
+            defer arena.deinit();
+            for (try app.suggestions(arena.allocator(), field)) |text| std.debug.print("{s}\n", .{text});
         } else if (std.mem.eql(u8, verb, "infoshot")) { // infoshot:out.png of the metadata window
             if (app.info == null) app.command(c.FC_CMD_INFO);
             if (!c.fc_headless_fields(arg.ptr)) return error.RenderFailed;
