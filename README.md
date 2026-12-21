@@ -81,6 +81,8 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 
 ## Grading
 
+**Test strip.** *Test strip* in *Grade* (`T`) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7 or 9 of them, ⅓, ½ or 1 stop apart, around the exposure you have. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails and saved edits are as before. *Copy Preview* includes the bands, without their labels.
+
 **Point curve.** A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
 **Presence and detail.** *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
@@ -188,6 +190,7 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 | `Y` | Before and after, side by side |
 | `P` | As printed on paper |
 | `J`, `Shift J` | Mark pure black and white, show the zones |
+| `T` | Test strip of exposures (click a band to use it) |
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
 

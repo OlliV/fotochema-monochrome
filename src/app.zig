@@ -34,6 +34,8 @@ const Recent = @import("recent.zig").Recent;
 const flat = @import("flat.zig");
 const tips = @import("tips.zig");
 const Vignette = @import("vignette.zig").Vignette;
+const strip_mod = @import("strip.zig");
+const Strip = strip_mod.Strip;
 const keys = @import("keys.zig");
 const cap = keys.cap;
 const FlatJob = @import("flat_file.zig").Job;
@@ -79,7 +81,7 @@ const Pending = struct {
     other: union(enum) { none, preset: masks.Name, default, version: u32 } = .none,
 };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, pick_tone, heal, guide };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, pick_tone, heal, guide, strip };
 /// Drawn over the picture to read its tones by. The numbers are the shader's.
 const Marks = enum(u8) { none = 0, clipping = 1, zones = 2 };
 
@@ -231,6 +233,13 @@ pub const App = struct {
     guide_count: usize = 0,
     /// The one being drawn, or an end of one being moved.
     guide_drag: ?struct { line: usize, second: bool } = null,
+    /// The test strip, kept while the app runs.
+    strip: Strip = .{},
+    /// Where the pointer went down on the picture with the test strip, and
+    /// whether it has moved far enough since to lay the strip anew.
+    strip_press: ?Vec = null,
+    strip_laying: bool = false,
+    strip_text: [9][16]u8 = undefined,
     /// The geometry before its perspective was corrected, and what came of it.
     /// Trying other corrections starts from there as long as nothing else was
     /// changed, or the crop would shrink each time.
@@ -1887,6 +1896,7 @@ pub const App = struct {
             'k' => a.newMask(.brush),
             'n' => if (a.tool == .heal) a.healAgain(),
             'h' => a.command(c.FC_CMD_HEAL),
+            't' => a.setTool(if (a.tool == .strip) .view else .strip),
             'a' => if (a.tool == .heal) a.toggleDust(),
             'l' => if (a.tool == .heal) a.setDrying(!a.drying),
             'o' => if (a.tool == .heal) {
@@ -2245,6 +2255,10 @@ pub const App = struct {
                 a.guide_count = 0;
                 a.guide_drag = null;
             },
+            .strip => {
+                a.hide(.grade, false);
+                a.strip_press = null;
+            },
         }
         a.selectHeal(null);
         a.forgetDust();
@@ -2378,6 +2392,11 @@ pub const App = struct {
             .mask_count = @floatFromInt(a.curves.count),
             .split = if (a.splitArea()) |r| std.math.lerp(v.x0, v.x1, a.splitIn(r)) else -1e6,
         };
+        if (a.tool == .strip and !a.compare) {
+            const s = a.strip;
+            image.strip_line = .{ s.from.x, s.from.y, s.to.x, s.to.y };
+            image.strip = .{ @floatFromInt(s.steps), strip_mod.shift(s.step, look.tone.invert), 0, 0 };
+        }
         const s = a.curves.shape;
         const l = &a.layers;
         if (a.curves.any_local and l.bands.len > 0) {
@@ -2776,6 +2795,7 @@ pub const App = struct {
                 .pick_base, .pick_white, .pick_wb => .film,
                 .heal => .heal,
                 .mask, .pick_tone => .masks,
+                .strip => .film,
             },
         }, &a.keys_scroll);
     }
@@ -2986,7 +3006,10 @@ pub const App = struct {
         const coarse = a.layers.coarse();
         const look = a.shown(d);
         const edges = (if (a.compare) Vignette{} else look.vignette).over(look.geometry.crop);
-        const value = edges.apply(a.curves.eval(&a.raster, &coarse, t, a.sourceAt(u.mouse)), a.toFrame(u.mouse));
+        // In a band of the test strip, as it shows.
+        const band: ?usize = if (a.tool == .strip and !a.compare) a.strip.band(a.rectToScreen(look.geometry.crop), u.mouse) else null;
+        const lit = if (band) |i| t * @exp2(strip_mod.shift(a.strip.offset(i), look.tone.invert)) else t;
+        const value = edges.apply(a.curves.eval(&a.raster, &coarse, lit, a.sourceAt(u.mouse)), a.toFrame(u.mouse));
         var in_print: [32]u8 = undefined;
         const print = if (a.printed()) |p| std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{p.lightOf(value) * 100}) catch "" else "";
         if (a.marks == .zones) a.pointer_zone = @round(curve.zone(value));
@@ -3018,6 +3041,7 @@ pub const App = struct {
             .pick_wb => "Click something that should be neutral",
             .mask => a.maskHint(),
             .pick_tone => "Click the tone that the mask should keep to",
+            .strip => "Click a step to use its exposure · drag across the picture from dark to light to lay the strip · " ++ finish,
             .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish else "Drag the ends of a line to adjust · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish,
             .heal => if (a.dust != null)
                 cap(.repair_dust) ++ " repair what is outlined in red · click one to leave it alone · `Esc` forget them"
@@ -3069,7 +3093,7 @@ pub const App = struct {
         } else if (picking) {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
-        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else a.cropOverlay(who);
+        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else a.cropOverlay(who);
         if (a.show_grid) a.drawGrid();
     }
 
@@ -3303,6 +3327,56 @@ pub const App = struct {
             outline(u, p, q, 1, pale);
             for ([_]Vec{ p, q }) |e| drawPin(u, e, false);
         }
+    }
+
+    /// Drag to lay the test strip, click a band to use its exposure.
+    fn stripPane(a: *App, v: Rect, who: ui_mod.Id) void {
+        const u = &a.ui;
+        const d = a.doc.?;
+        const crop = a.rectToScreen(a.shown(d).geometry.crop);
+        const s = &a.strip;
+        if (u.hot(v, who)) u.cursor = if (a.strip_laying) c.FC_CURSOR_CROSSHAIR else c.FC_CURSOR_ARROW;
+        if (u.grab(v, who)) {
+            a.strip_press = u.mouse;
+            a.strip_laying = false;
+        } else if (u.active == who) if (a.strip_press) |from| {
+            if (masks.length(masks.sub(u.mouse, from)) > 12) a.strip_laying = true;
+            if (a.strip_laying) {
+                s.from = Strip.share(crop, from);
+                s.to = Strip.share(crop, u.mouse);
+            }
+            if (u.in.released) {
+                if (!a.strip_laying and crop.contains(u.mouse)) {
+                    const i = s.band(crop, u.mouse);
+                    if (s.offset(i) != 0) {
+                        d.edit.tone.exposure += s.offset(i);
+                        a.notify("Exposure {s} · the strip is around it now", .{a.stripValue((s.steps - 1) / 2)});
+                    }
+                }
+                a.strip_press = null;
+                a.strip_laying = false;
+            }
+        };
+        if (a.compare) return;
+        const under: ?usize = if (crop.contains(u.mouse) and !a.strip_laying) s.band(crop, u.mouse) else null;
+        if (a.strip_laying) outline(u, a.strip_press.?, u.mouse, 1, pale);
+        for (0..s.steps) |i| {
+            const m = s.middle(crop, i);
+            const text = a.stripValue(i);
+            const w = u.textWidth(.body, text) + 14;
+            const tag = rect(m.x - w / 2, m.y - 10, w, 20);
+            const chosen = under == i;
+            u.box(tag, if (chosen) theme.accent else .{ 0, 0, 0, 0.65 }, 4);
+            u.label(tag, text, .body, theme.text, .center);
+        }
+    }
+
+    /// The exposure that band `i` of the test strip shows.
+    fn stripValue(a: *App, i: usize) []const u8 {
+        const value = a.doc.?.edit.tone.exposure + a.strip.offset(i);
+        const r = @round(value * 100) / 100 + 0.0;
+        const sign = if (r < 0) "−" else if (r > 0) "+" else "";
+        return std.fmt.bufPrint(&a.strip_text[i], "{s}{d:.2}", .{ sign, @abs(r) }) catch "";
     }
 
     fn drawGrid(a: *App) void {
@@ -4880,6 +4954,20 @@ pub const App = struct {
         const u = &a.ui;
         const t = &d.edit.tone;
         const pct: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true };
+        const testing = a.tool == .strip;
+        if (u.button(col.row(24), "Test strip", .{ .on = testing })) a.setTool(if (testing) .view else .strip);
+        if (testing) {
+            col.y += 6;
+            const s = &a.strip;
+            for (Column.cells(col.row(24), Strip.counts.len), Strip.counts, [_][]const u8{ "5 steps", "7 steps", "9 steps" }) |r, n, name| {
+                if (u.button(r, name, .{ .on = s.steps == n })) s.steps = n;
+            }
+            col.y += 6;
+            for (Column.cells(col.row(24), Strip.sizes.len), Strip.sizes, [_][]const u8{ "1/3 stop", "1/2 stop", "1 stop" }) |r, size, name| {
+                if (u.button(r, name, .{ .on = s.step == size })) s.step = size;
+            }
+        }
+        col.y += 6;
         _ = u.slider(col.row(24), "Exposure", &t.exposure, .{ .min = -3, .max = 3, .default = 0, .signed = true });
         _ = u.slider(col.row(24), "Contrast", &t.contrast, pct);
         _ = u.slider(col.row(24), "Pivot", &t.pivot, .{ .min = 0.1, .max = 0.9, .default = 0.5, .scale = 100, .decimals = 0, .unit = "%" });

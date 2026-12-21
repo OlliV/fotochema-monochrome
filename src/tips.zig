@@ -137,6 +137,13 @@ pub fn of(s: Section) []const Tip {
         },
         .grade => &.{
             .{ .name = "Reset", .text = "Sets everything in Grade back. Film base, range and point curve stay.", .keys = cap(.reset_grade) },
+            .{ .name = "Test strip", .text = "Shows the picture in bands a step of exposure apart, as a test strip under an enlarger. Click a band to use its exposure. Only for looking: nothing is saved until you click.", .keys = cap(.strip) },
+            .{ .name = "5 steps", .text = "Number of bands in the test strip." },
+            .{ .name = "7 steps", .text = "Number of bands in the test strip." },
+            .{ .name = "9 steps", .text = "Number of bands in the test strip." },
+            .{ .name = "1/3 stop", .text = "Exposure between the bands, for fine tuning." },
+            .{ .name = "1/2 stop", .text = "Exposure between the bands." },
+            .{ .name = "1 stop", .text = "Exposure between the bands, for a first try." },
             .{ .name = "Exposure", .text = "Makes the whole picture brighter or darker, in stops." },
             .{ .name = "Contrast", .text = "Pushes tones away from the pivot, or pulls them towards it." },
             .{ .name = "Pivot", .text = "The tone that Contrast leaves as it is. Lower keeps the shadows in place, higher the highlights." },

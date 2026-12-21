@@ -47,6 +47,8 @@ typedef struct {
     float vignette[4];    // where it begins and ends, and its stops
     float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then
     float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones; the zone to show in red, or -1
+    float strip_line[4];  // test strip: its darkest and its lightest end, as shares of the crop
+    float strip[4];       // its number of bands, 0 for none, and the light that each band adds
 } FcImageView;
 
 typedef struct {

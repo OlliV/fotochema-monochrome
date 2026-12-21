@@ -10,7 +10,7 @@ struct ImageView {
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
-    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof, marks;
+    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof, marks, strip_line, strip;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -96,6 +96,16 @@ static float vignette(constant ImageView &v, float x, float2 p) {
     return gain <= 1 ? x * gain : x * gain / (1 + x * (gain - 1));
 }
 
+// Must match Strip.band and strip.shift in strip.zig.
+static float strip_shift(constant ImageView &v, float2 p) {
+    float n = v.strip.x;
+    if (n < 0.5) return 0;
+    float2 size = v.crop.zw - v.crop.xy;
+    float2 from = v.crop.xy + v.strip_line.xy * size, along = (v.strip_line.zw - v.strip_line.xy) * size;
+    float i = clamp(floor(dot(p - from, along) / max(dot(along, along), 1e-6f) * n), 0.0f, n - 1);
+    return (i - (n - 1) * 0.5) * v.strip.y;
+}
+
 // Must match toning.Table.
 static float3 toned(constant float4 *tint, float v) {
     float f = v * 255;
@@ -163,7 +173,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         for (int m = 0; m < int(v.mask_count); m++) fog += v.mix_b[m + 1].y * masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
         light = unfogged(light, fog, v.detail_tone.x);
     }
-    float g = edited ? vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
+    float g = edited ? vignette(v, tone(lut, light + strip_shift(v, in.point), masks, uv * v.mask_scale, int(v.mask_count)), in.point) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
     float3 value = edited ? toned(proof && right ? print : tint, g) : float3(g);
     if (v.marks.x > 0.5) value = marked(v, g, value);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
