@@ -899,9 +899,11 @@ static NSMutableIndexSet *presetsFixed;
 @property(nonatomic) NSArray<NSButton *> *include; // in the order of the FC_INCLUDE_ bits
 @property(nonatomic) NSString *chosen;             // preset, nil once something was changed
 @property(nonatomic) NSInteger unitShown;
+@property(nonatomic) BOOL keeps; // in the Settings window: every change is remembered at once
 @end
 
 static __weak ExportOptions *openOptions;
+static ExportOptions *exportDefaults; // shown in the Settings window
 
 @implementation ExportOptions
 - (NSPopUpButton *)popup:(NSArray<NSString *> *)titles {
@@ -979,7 +981,12 @@ static __weak ExportOptions *openOptions;
     ]];
     box.frame = NSMakeRect(0, 0, 520, box.fittingSize.height);
     panel.accessoryView = box;
-
+    [self reload];
+    if (panel) openOptions = self;
+    return self;
+}
+- (void)reload {
+    NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
     const float size = [saved floatForKey:@"exportSize"];
     [self show:(FcExportOptions){
         .format = (int)[saved integerForKey:@"exportFormat"],
@@ -995,8 +1002,6 @@ static __weak ExportOptions *openOptions;
     }];
     _chosen = [saved stringForKey:@"exportPreset"];
     [self listPresets];
-    openOptions = self;
-    return self;
 }
 static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX(i, 0), p.numberOfItems - 1)]; }
 - (void)show:(FcExportOptions)o {
@@ -1041,6 +1046,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     }
     [self update:sender];
     [self listPresets];
+    if (_keeps) [self remember];
 }
 - (void)update:(id)sender {
     const NSInteger f = _format.indexOfSelectedItem, r = _resize.indexOfSelectedItem;
@@ -1085,6 +1091,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     [self listPresets]; // the menu shows the preset again, rather than the action
     if (tag == -1) [self savePreset];
     if (tag == -2) [self deletePreset];
+    if (_keeps) [self remember];
 }
 - (void)savePreset {
     NSAlert *alert = [NSAlert new];
@@ -1149,7 +1156,17 @@ void fc_export_presets(const FcExportPreset *presets, size_t count) {
         if (presets[i].fixed) [presetsFixed addIndex:i];
     }
     [openOptions listPresets];
+    [exportDefaults listPresets];
 }
+
+NSView *fc_export_defaults_view(void) {
+    if (!exportDefaults) exportDefaults = [[ExportOptions alloc] initWithPanel:nil];
+    NSView *root = exportDefaults.format;
+    while (root.superview) root = root.superview;
+    return root;
+}
+void fc_export_defaults_reload(void) { [exportDefaults reload]; }
+void fc_export_defaults_keep(void) { exportDefaults.keeps = YES; }
 
 bool fc_headless_export(const char *path, const char *preset) {
     @autoreleasepool {
@@ -1383,6 +1400,7 @@ void fc_set_fullscreen(bool on) {
     view.dirty = YES;
 }
 - (void)open:(id)sender { fc_show_open_dialog(); }
+- (void)settings:(id)sender { fc_show_settings(); }
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action != @selector(command:) || fc_app_command_enabled((int)item.tag); }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (void)applicationDidBecomeActive:(NSNotification *)n { fc_app_folder_changed(); }
@@ -1438,7 +1456,7 @@ static void buildMenus(void) {
     NSMenu *app = addMenu(bar, @"Fotochema Monochrome");
     [app addItemWithTitle:@"About Fotochema Monochrome" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
-    addCommand(app, @"Lens Profile Folder…", FC_CMD_LENS_FOLDER, @"", 0);
+    [app addItemWithTitle:@"Settings…" action:@selector(settings:) keyEquivalent:@","];
     [app addItem:NSMenuItem.separatorItem];
     NSApp.servicesMenu = addMenu(app, @"Services");
     [app addItem:NSMenuItem.separatorItem];

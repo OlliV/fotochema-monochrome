@@ -171,6 +171,11 @@ typedef struct {
 void fc_export_presets(const FcExportPreset *presets, size_t count);
 // Draws the options of the export dialog, without changing what is remembered.
 bool fc_headless_export(const char *png_path, const char *preset);
+// The Settings window (src/platform/settings.m). Choices in it are kept with
+// fc_set_setting, or go to the app through fc_app_menu.
+void fc_show_settings(void);
+// One of its tabs, by name ("General" if none matches), without showing it.
+bool fc_headless_settings(const char *png_path, const char *tab);
 
 // Asks where and how to export; leads to fc_app_export. `name` has no extension.
 void fc_show_export_dialog(const char *directory, const char *name);
