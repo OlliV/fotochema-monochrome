@@ -45,6 +45,7 @@ typedef struct {
     float mix_b[FC_MASKS + 1][4];    // dehaze, fog; the first says whether there is any fog
     float vignette_at[4]; // its centre, in points, and what makes a distance from there relative
     float vignette[4];    // where it begins and ends, and its stops
+    float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then
 } FcImageView;
 
 typedef struct {
@@ -127,6 +128,19 @@ void fc_attend_fields(void);  // the user has to deal with it first
 void fc_close_fields(void);   // without telling the app
 bool fc_headless_fields(const char *png_path);
 
+// Profiles of printers and papers.
+typedef struct { char path[1024], name[128]; } FcPaper;
+// Those that are installed, at most `max`. Returns how many.
+size_t fc_installed_papers(FcPaper *out, size_t max);
+// The name of one. False if the file isn't a profile of a printer.
+bool fc_paper_name(const char *path, char *name, size_t size);
+// Asks for one; leads to fc_app_menu(command, path).
+void fc_choose_paper(int command, const char *message);
+// What `count` colours look like in print, with the paper as white. Both are
+// display-encoded sRGB, three numbers each, and may be the same memory. `white`
+// becomes the XYZ of the paper. Any thread. False if the profile can't be used.
+bool fc_proof(const char *path, bool relative, const float *rgb, size_t count, float *out, float *white);
+
 // Which metadata to write into exported files.
 enum { FC_INCLUDE_INFO = 1, FC_INCLUDE_LOCATION = 2, FC_INCLUDE_COPYRIGHT = 4 };
 
@@ -192,6 +206,8 @@ bool fc_upload_before(const void *half_floats, uint32_t width, uint32_t height);
 void fc_upload_before_curve(const float *values, size_t count);
 // What toning adds to each tone: red, green, blue and nothing. `count` floats.
 void fc_upload_toning(const float *values, size_t count);
+// The same to show the picture as in print, toning included.
+void fc_upload_proof(const float *values, size_t count);
 // What local contrast (four 16-bit floats per sample), sharpening and blur
 // (one per pixel) are made of. Null frees the memory.
 enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYERS };
@@ -265,6 +281,10 @@ enum {
     FC_CMD_KEYS,
     FC_CMD_COPY_PICTURE,
     FC_CMD_OPEN, FC_CMD_SHOW_IN_FINDER, FC_CMD_COPY_NAME,  // for what was right-clicked in the browser
+    FC_CMD_PROOF,
+    FC_CMD_PAPER,       // the value is a kind of paper, or the path of a profile
+    FC_CMD_PAPER_FILE,
+    FC_CMD_PAPER_VERSION,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

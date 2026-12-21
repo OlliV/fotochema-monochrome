@@ -10,7 +10,7 @@ struct ImageView {
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
-    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette;
+    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -105,7 +105,7 @@ static float3 toned(constant float4 *tint, float v) {
 
 fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant float *lut [[buffer(2)]], constant float *before_lut [[buffer(3)]],
-                               constant float4 *tint [[buffer(4)]],
+                               constant float4 *tint [[buffer(4)]], constant float4 *print [[buffer(5)]],
                                texture2d<float> image [[texture(0)]], texture2d<float> before [[texture(2)]],
                                texture2d_array<float> masks [[texture(1)]], texture2d<float> bands [[texture(3)]],
                                texture2d<float> fine [[texture(4)]], texture2d<float> soft [[texture(5)]]) {
@@ -124,7 +124,8 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     if (missing) return v.background;
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
     if (!inside && v.outside <= 0) return v.background;
-    bool edited = in.point.x >= v.split;
+    bool right = in.point.x >= v.split, proof = v.proof.x > 0.5;
+    bool edited = right || proof;
     float light = log2(max(t, 1e-7));
     if (edited && v.detail.w > 0.5) {
         float4 a = v.mix_a[0], b = v.mix_b[0];
@@ -140,7 +141,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         for (int m = 0; m < int(v.mask_count); m++) fog += v.mix_b[m + 1].y * masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
         light = unfogged(light, fog, v.detail_tone.x);
     }
-    float3 value = edited ? toned(tint, vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point)) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
+    float3 value = edited ? toned(proof && right ? print : tint, vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point)) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }

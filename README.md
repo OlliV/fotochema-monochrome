@@ -87,6 +87,18 @@ Crop to the picture first, and set the film base, as fog is measured from it. Th
 
 **Versions.** A picture can have several numbered versions, each a complete edit of its own with its own undo history. The *Version* menu switches between them, and starts a new one from the version in use or from a preset. One started from a preset begins with the default look and keeps the film base and range, frame and repairs. In the grid, `Cmd '` starts a new version of every selected picture, to which a preset can then be applied. The grid, pasting and exports use the version chosen last; thumbnails and exported files say which one if there are several. The rating belongs to the picture. All versions are in the sidecar. Versions of the app from before this feature can't read a sidecar with several.
 
+## Proofing for paper
+
+*Proof* (`P`) shows the picture as it would look in print, surrounded by the white of the paper. It is only for looking: exports, thumbnails and saved edits stay as they are. All tools keep working, so you can edit for the paper, and the histogram and waveform go on showing the picture itself. Cropping shows the picture without it.
+
+While it is on, the paper is chosen above the *Version* menu in the side panel. The list has the printer profiles installed on the Mac, and *Choose a Profile…* takes any other `.icc` or `.icm` file for a printer and paper. *Matte*, *Glossy* and *Baryta* are for when you have no profile. They are typical papers, not yours, so take them as a rough guide. For a profile, choose *Perceptual* or *Relative* as you will when printing; *Relative* is with black point compensation.
+
+*Paper white* shows how dark and tinted the paper is. The picture looks dull at first, until your eyes get used to it. *Warnings* marks shadows in red that differ in the picture but will look the same as black in print. What is pure black already isn't marked. With the pointer on the picture, the status bar also shows how light that spot will be in print.
+
+With *Compare* on as well, the line divides the edited picture on the left from the print on the right.
+
+*New version for this paper* starts a version named after the paper to make changes in, so that the other versions stay as they are. Whenever you go back to it, it is proofed on that paper. Choosing another paper there is only for looking, and is forgotten when you leave.
+
 ## Metadata and export
 
 **Metadata.** *Metadata…* (`Cmd Shift I`) opens a small window for what a scan can't know: camera, lens, film, ISO, exposure, date, GPS location, caption, creator and copyright. Exported files contain what is in this window and nothing about the camera that copied the negative. If the RAW is the original, *Copy from RAW* takes over what it says. *Copy from Taking lens* fills in the lens from the profile chosen there, with its maker and focal length if they are known; a zoom leaves the focal length to you. Lenses are suggested from the lens profiles, and everything typed before is suggested again, but any text will do. Nothing changes until *OK*, and *Cancel* (`Esc`) gives up all of it; until then the picture can be zoomed but not edited. Dates can be partial (`1998-10`), and locations can be pasted from a map as decimals or degrees. All of it belongs to the edit: it can be undone, copied, pasted and saved in presets. *Save as Default…* with only *Creator and copyright* ticked puts your copyright on every picture without saved edits. The export dialog has checkboxes to leave out the camera and caption, the location or the copyright. The film is also written as a keyword, so that Lightroom and others can search for it.
@@ -128,6 +140,7 @@ Crop to the picture first, and set the film base, as fog is measured from it. Th
 | `Cmd Shift I` | Metadata |
 | `Cmd E` | Export |
 | `Y` | Before and after, side by side |
+| `P` | As printed on paper |
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
 

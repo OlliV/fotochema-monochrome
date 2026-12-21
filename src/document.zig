@@ -19,6 +19,7 @@ const Start = @import("start.zig").Start;
 const Original = @import("lens/original.zig").Original;
 const Name = masks.Name;
 const Metadata = @import("metadata.zig").Metadata;
+const Paper = @import("proof.zig").Paper;
 
 /// What the pixels depend on.
 pub const Rendered = struct { source: mono.Settings, flat: flat.Use, optics: lens.Optics, heal: heal.List };
@@ -88,6 +89,8 @@ pub const Edit = struct {
 pub const Version = struct {
     number: u32 = 1,
     name: Name = .{},
+    /// What it is made to be printed on.
+    paper: ?Paper = null,
     /// Out of date for the version being used; that is `Document.edit`.
     edit: Edit,
     history: std.ArrayList(Edit) = .empty,
@@ -105,6 +108,7 @@ pub const Change = struct {
     /// In a new version, rather than to the one being used.
     add: bool = false,
     name: Name = .{},
+    paper: ?Paper = null,
 };
 
 pub const Document = struct {
@@ -516,7 +520,7 @@ pub const Document = struct {
             var number: u32 = 0;
             for (d.versions.items) |v| number = @max(number, v.number);
             try d.versions.ensureUnusedCapacity(d.gpa, 1);
-            var new: Version = .{ .number = number + 1, .name = change.name, .edit = e };
+            var new: Version = .{ .number = number + 1, .name = change.name, .paper = change.paper, .edit = e };
             try new.history.append(d.gpa, e);
             d.versions.appendAssumeCapacity(new);
             d.use(d.versions.items.len - 1);
@@ -546,7 +550,7 @@ pub const Document = struct {
     /// All versions, for saving. The list is made in `arena`.
     pub fn snapshot(d: *const Document, arena: std.mem.Allocator) !sidecar.Saved {
         const list = try arena.alloc(sidecar.Version, d.versions.items.len);
-        for (list, d.versions.items, 0..) |*to, v, i| to.* = .{ .number = v.number, .name = v.name, .edit = if (i == d.current) d.edit else v.edit };
+        for (list, d.versions.items, 0..) |*to, v, i| to.* = .{ .number = v.number, .name = v.name, .paper = v.paper, .edit = if (i == d.current) d.edit else v.edit };
         return .{ .rating = d.rating, .current = d.version().number, .versions = list };
     }
 
@@ -567,7 +571,7 @@ pub const Document = struct {
         var current: usize = 0;
         for (wanted, 0..) |w, i| {
             if (w.number == saved.current) current = i;
-            var v: Version = .{ .number = w.number, .name = w.name, .edit = try settings.dupe(arena, w.edit) };
+            var v: Version = .{ .number = w.number, .name = w.name, .paper = w.paper, .edit = try settings.dupe(arena, w.edit) };
             v.edit.lens.coefficients = v.edit.lens.coefficients.sane();
             v.edit.original.coefficients = v.edit.original.coefficients.sane();
             for (d.versions.items) |old| if (old.number == w.number) {

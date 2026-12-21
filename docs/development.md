@@ -27,6 +27,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/lens/` | Lens profile parser, index and matching, corrections |
 | `src/tone.zig` | Inversion and grading curve |
 | `src/toning.zig` | Tints for shadows and highlights |
+| `src/proof.zig` | Soft proofing: papers, and how they change each tone |
 | `src/vignette.zig` | Vignette of the finished picture |
 | `src/curve.zig` | Point curve and paper zones |
 | `src/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
@@ -64,6 +65,8 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 
 **Tone.** The scan is converted to density above film base and inverted first. The whole chain after that is one 1D curve, baked into a table that both the GPU viewer and the scopes read.
 
+**Proofing.** Each tone has one colour once it is toned, so the whole effect of a paper is a table like that of toning, and takes its place in the shader. ColorSync converts the 256 colours to the profile and back with the paper as white; the white of the paper comes from the `wtpt` tag afterwards. Black point compensation is done in `src/proof.zig`, since ColorSync's own gets white wrong on the way back to the screen. The warnings are just red entries in the table.
+
 **Geometry.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once.
 
 **Repairs.** They are made on the light values, before any grading.
@@ -94,7 +97,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, and a k
 | Vignette | `vignette` | `Field.apply` in `src/vignette.zig` |
 | Toning | `toned` | `Table` in `src/toning.zig` |
 
-**A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Scopes.update` in `src/analysis.zig`, the tone under the pointer in the status bar (`src/app.zig`), `src/browser/thumbnail.zig` and `src/export/export.zig`. What only tints, like toning, can skip the scopes and the pointer. `App.refresh` has to notice when its settings change.
+**A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Scopes.update` in `src/analysis.zig`, the tone under the pointer in the status bar (`src/app.zig`), `src/browser/thumbnail.zig` and `src/export/export.zig`. What only tints, like toning, can skip the scopes and the pointer. Proofing comes after everything and is only in `image_fragment` and the status bar; its table is made from that of toning, so a step after toning has to go into `Table.of` in `src/proof.zig` as well. `App.refresh` has to notice when its settings change.
 
 **Structs and numbers shared with Metal and C.** The shader has its own copies of these, with the same fields in the same order. A mismatch isn't reported; the picture is just wrong.
 

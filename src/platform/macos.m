@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <ColorSync/ColorSync.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
@@ -21,7 +22,7 @@ static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
 static NSPasteboard *pasteboard; // nil for the usual one
 static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, paletteTexture, beforeTexture;
 static id<MTLTexture> layerTextures[FC_LAYERS];
-static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer;
+static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer;
 
 // State of the frame being drawn; set only while fc_app_render runs.
 static id<MTLRenderCommandEncoder> encoder;
@@ -73,6 +74,7 @@ static bool gpuInit(const char *shaders) {
     paletteTexture = newTexture(MTLPixelFormatRGBA8Unorm, 256, FC_THUMB_SLOTS, false, MTLTextureUsageShaderRead);
     static const float untoned[256 * 4];
     fc_upload_toning(untoned, 256 * 4);
+    fc_upload_proof(untoned, 256 * 4);
     return imagePipeline && uiPipeline;
 }
 
@@ -99,6 +101,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentBuffer:curveBuffer offset:0 atIndex:2];
         [encoder setFragmentBuffer:beforeCurve ?: curveBuffer offset:0 atIndex:3];
         [encoder setFragmentBuffer:toningBuffer offset:0 atIndex:4];
+        [encoder setFragmentBuffer:proofBuffer offset:0 atIndex:5];
         [encoder setFragmentTexture:imageTexture atIndex:0];
         [encoder setFragmentTexture:f->own_before && beforeTexture ? beforeTexture : imageTexture atIndex:2];
         [encoder setFragmentTexture:maskTexture atIndex:1];
@@ -231,6 +234,10 @@ void fc_upload_before_curve(const float *values, size_t count) {
 
 void fc_upload_toning(const float *values, size_t count) {
     toningBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+void fc_upload_proof(const float *values, size_t count) {
+    proofBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t w, uint32_t h) {
@@ -661,6 +668,114 @@ void fc_cache_folder(char *out, size_t size) {
 void fc_preset_folder(char *out, size_t size) {
     NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
     if (![[support URLByAppendingPathComponent:@"Fotochema Monochrome/Presets"] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
+}
+
+// ---- printer profiles
+
+static ColorSyncProfileRef open_paper(NSURL *url) {
+    ColorSyncProfileRef profile = ColorSyncProfileCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!profile) return NULL;
+    NSData *kind = nil, *header = CFBridgingRelease(ColorSyncProfileCopyHeader(profile));
+    if (header.length >= 16) kind = [header subdataWithRange:NSMakeRange(12, 4)];
+    // The header comes in the byte order of this machine.
+    const uint32_t printer = 'prtr';
+    if (kind && memcmp(kind.bytes, &printer, 4) == 0) return profile;
+    CFRelease(profile);
+    return NULL;
+}
+
+typedef struct { FcPaper *out; size_t max, count; } Papers;
+static bool add_paper(CFDictionaryRef dictionary, void *into) {
+    Papers *p = into;
+    NSDictionary *info = (__bridge NSDictionary *)dictionary;
+    NSURL *url = info[(__bridge id)kColorSyncProfileURL];
+    NSString *name = info[(__bridge id)kColorSyncProfileDescription];
+    if (![info[(__bridge id)kColorSyncProfileClass] isEqual:(__bridge id)kColorSyncSigOutputClass] || !url.isFileURL) return true;
+    if (p->count == p->max) return false;
+    FcPaper *out = &p->out[p->count];
+    if (![url getFileSystemRepresentation:out->path maxLength:sizeof out->path]) return true;
+    if (!name.length || ![name getCString:out->name maxLength:sizeof out->name encoding:NSUTF8StringEncoding])
+        strlcpy(out->name, url.lastPathComponent.UTF8String, sizeof out->name);
+    p->count++;
+    return true;
+}
+
+size_t fc_installed_papers(FcPaper *out, size_t max) {
+    @autoreleasepool {
+        Papers p = {out, max, 0};
+        uint32_t seed = 0;
+        ColorSyncIterateInstalledProfilesWithOptions(add_paper, &seed, &p, (__bridge CFDictionaryRef) @{(__bridge id)kColorSyncWaitForCacheReply : @YES}, NULL);
+        return p.count;
+    }
+}
+
+bool fc_paper_name(const char *path, char *name, size_t size) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        ColorSyncProfileRef profile = open_paper(url);
+        if (!profile) return false;
+        NSString *title = CFBridgingRelease(ColorSyncProfileCopyDescriptionString(profile));
+        CFRelease(profile);
+        if (!title.length || ![title getCString:name maxLength:size encoding:NSUTF8StringEncoding]) strlcpy(name, url.lastPathComponent.UTF8String, size);
+        return true;
+    }
+}
+
+void fc_choose_paper(int command, const char *message) {
+    if (!view) return;
+    NSString *text = @(message);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        NSMutableArray<UTType *> *types = [NSMutableArray new];
+        for (NSString *ext in @[ @"icc", @"icm" ]) {
+            UTType *t = [UTType typeWithFilenameExtension:ext];
+            if (t) [types addObject:t];
+        }
+        panel.allowedContentTypes = types;
+        panel.message = text;
+        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            if (r != NSModalResponseOK) return;
+            fc_app_menu(command, panel.URL.fileSystemRepresentation);
+            view.dirty = YES;
+        }];
+    });
+}
+
+static NSDictionary *step(ColorSyncProfileRef profile, CFStringRef intent, CFStringRef way) {
+    return @{
+        (__bridge id)kColorSyncProfile : (__bridge id)profile,
+        (__bridge id)kColorSyncRenderingIntent : (__bridge id)intent,
+        (__bridge id)kColorSyncTransformTag : (__bridge id)way,
+    };
+}
+
+bool fc_proof(const char *path, bool relative, const float *rgb, size_t count, float *out, float *white) {
+    @autoreleasepool {
+        ColorSyncProfileRef paper = open_paper([NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil]);
+        if (!paper) return false;
+        ColorSyncProfileRef screen_ = ColorSyncProfileCreateWithName(kColorSyncSRGBProfile);
+        // Three numbers of 16.16 bits after eight bytes, big-endian.
+        NSData *tag = CFBridgingRelease(ColorSyncProfileCopyTag(paper, CFSTR("wtpt")));
+        const uint8_t *b = tag.bytes;
+        for (int i = 0; i < 3; i++) white[i] = tag.length < 20 ? 0 : (int32_t)((uint32_t)b[8 + i * 4] << 24 | b[9 + i * 4] << 16 | b[10 + i * 4] << 8 | b[11 + i * 4]) / 65536.0f;
+        CFStringRef into = relative ? kColorSyncRenderingIntentRelative : kColorSyncRenderingIntentPerceptual;
+        ColorSyncTransformRef transform = screen_ ? ColorSyncTransformCreate((__bridge CFArrayRef) @[
+            step(screen_, into, kColorSyncTransformDeviceToPCS),
+            step(paper, into, kColorSyncTransformPCSToDevice),
+            step(paper, kColorSyncRenderingIntentRelative, kColorSyncTransformDeviceToPCS),
+            step(screen_, kColorSyncRenderingIntentRelative, kColorSyncTransformPCSToDevice),
+        ], NULL) : NULL;
+        bool ok = false;
+        if (transform) {
+            const ColorSyncDataLayout layout = kColorSyncByteOrder32Little | kColorSyncAlphaNone;
+            NSData *in = [NSData dataWithBytes:rgb length:count * 3 * sizeof(float)];
+            ok = ColorSyncTransformConvert(transform, count, 1, out, kColorSync32BitFloat, layout, in.length, in.bytes, kColorSync32BitFloat, layout, in.length, NULL);
+            CFRelease(transform);
+        }
+        if (screen_) CFRelease(screen_);
+        CFRelease(paper);
+        return ok;
+    }
 }
 
 // ---- lens profiles
@@ -1396,6 +1511,7 @@ static void buildMenus(void) {
     addCommand(viewMenu, @"Zoom Out", FC_CMD_ZOOM_OUT, @"-", cmd);
     [viewMenu addItem:NSMenuItem.separatorItem];
     addCommand(viewMenu, @"Before and After  (key Y)", FC_CMD_SPLIT, @"", 0);
+    addCommand(viewMenu, @"Proof for Paper  (key P)", FC_CMD_PROOF, @"", 0);
     addCommand(viewMenu, @"Picture in Full Screen", FC_CMD_FULLSCREEN, @"f", cmd);
     addCommand(viewMenu, @"File Browser", FC_CMD_BROWSER, @"b", cmd);
     addCommand(viewMenu, @"Reset Panel Layout", FC_CMD_RESET_PANELS, @"", 0);

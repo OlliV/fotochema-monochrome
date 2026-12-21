@@ -122,17 +122,17 @@ fn colour(light: f32, l: f32, a: f32, b: f32) [3]f32 {
     return rgb;
 }
 
-fn lightOf(rgb: [3]f32) f32 {
+pub fn lightOf(rgb: [3]f32) f32 {
     return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
 }
 
 fn cube(v: f32) f32 {
     return v * v * v;
 }
-fn toLight(v: f32) f32 {
+pub fn toLight(v: f32) f32 {
     return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
 }
-fn toTone(v: f32) f32 {
+pub fn toTone(v: f32) f32 {
     return if (v <= 0.0031308) v * 12.92 else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055;
 }
 

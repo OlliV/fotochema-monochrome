@@ -31,7 +31,7 @@ flowchart TB
     subgraph cpu3["CPU, prepared from the edit"]
         curves["Tone tables<br/>inversion, grade, curve,<br/>one for each mask"]
         raster["Masks drawn<br/>at 1/4 size"]
-        tint["Toning table"]
+        tint["Toning table,<br/>and one as in print"]
         view["Frame, zoom, vignette<br/>as a few numbers"]
     end
 
@@ -42,7 +42,7 @@ flowchart TB
         fog["Take away fog"]
         tone["Tone, with masks"]
         edges["Vignette"]
-        toning["Toning"]
+        toning["Toning,<br/>or as in print"]
         ui["Interface on top"]
         place --> sample --> detail --> fog --> tone --> edges --> toning --> ui
     end
@@ -82,6 +82,8 @@ Opening a file happens on a worker thread. While editing, the CPU steps run on t
 
 *Before and after* has a second set: a tone table of its own, and a texture of its own if the light differs. It gets no detail, masks, vignette or toning.
 
+*Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, with a table each. Exports know nothing of it.
+
 ## Exporting
 
 All of it on the CPU, on a worker thread, with the large steps split over all cores. It starts again from the decoded RAW, at full size. The order differs from the viewer in one way: tones are finished before the picture is turned and straightened, because interpolating light instead leaves halos in dense film.
@@ -117,7 +119,8 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Change | Done again on the CPU | Sent to the GPU |
 |---|---|---|
 | Zoom, pan | Nothing | A few numbers |
-| Toning | Toning table | 256 colours |
+| Toning | Toning table, and proof table while proofing | 256 colours, or twice that |
+| Proofing, its paper | Proof table | 256 colours |
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
 | Vignette | Tone tables, scopes | A few numbers, and the tables |
 | Grade, point curve, film base and range | Tone tables, scopes | Tables of 4096 values |
@@ -144,6 +147,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Tone tables, masks | `Curves` and `Raster` in `src/masks.zig`, `Lut` in `src/tone.zig` |
 | Vignette | `Field` in `src/vignette.zig` |
 | Toning | `Table` in `src/toning.zig` |
+| Proofing | `Table` in `src/proof.zig`, `fc_proof` in `src/platform/macos.m` |
 | Deciding what to do again | `App.refresh` in `src/app.zig` |
 | GPU | `image_fragment` in `src/platform/shaders.metal`; uploads in `src/platform/macos.m` |
 | Scopes | `Scopes` in `src/analysis.zig` |

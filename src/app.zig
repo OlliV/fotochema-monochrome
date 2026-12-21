@@ -41,6 +41,7 @@ const Section = settings.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
 const toning = @import("toning.zig");
+const proof = @import("proof.zig");
 const sidecar = @import("sidecar.zig");
 const batch = @import("export/batch.zig");
 const Batch = batch.Batch;
@@ -171,6 +172,9 @@ pub const App = struct {
     before_tone: ?tone.Params = null,
     shown_toning: ?toning.Toning = null,
     shown_view: ?geo.View = null,
+    /// What `proof_table` was made from. There is no table if that failed.
+    shown_proof: ?proof.Key = null,
+    proof_table: ?proof.Table = null,
 
     tool: Tool = .view,
     aspect: usize = 0,
@@ -230,6 +234,13 @@ pub const App = struct {
     split: bool = false,
     /// divided here, as a fraction of the viewer.
     split_at: f32 = 0.5,
+    /// Show the picture as in print, and on what.
+    proofing: bool = false,
+    proof: proof.Choice = .{},
+    /// Another paper was chosen than the one the version was made for.
+    other_paper: bool = false,
+    /// Profiles that were chosen from files, the latest first.
+    papers: std.ArrayList([:0]u8) = .empty,
     space: bool = false,
     inspector_scroll: f32 = 0,
     panels: panels.Layout = .{},
@@ -399,6 +410,7 @@ pub const App = struct {
             a.storeThumb();
             if (a.doc) |old| old.close();
             a.doc = doc;
+            a.other_paper = false;
             _ = doc.restart(&a.start); // if the default changed meanwhile
             a.showAll();
             a.forgetMasks();
@@ -663,6 +675,120 @@ pub const App = struct {
         c.fc_popup_menu(items.items.ptr, items.items.len, at.x0, at.y1 + 4);
     }
 
+    // ---- papers
+
+    /// The one to proof on: that of the version, unless another was chosen since.
+    fn paper(a: *const App) proof.Paper {
+        if (!a.other_paper) if (a.doc) |d| if (d.versions.items[d.current].paper) |p| return p;
+        return a.proof.paper;
+    }
+
+    /// Go on from the paper of the version, before changing something about it.
+    fn keepPaper(a: *App) void {
+        a.proof.paper = a.paper();
+        a.other_paper = true;
+    }
+
+    fn usePaper(a: *App, value: []const u8) void {
+        const kind = std.meta.stringToEnum(proof.Kind, value) orelse .profile;
+        var new: proof.Paper = .{ .kind = kind, .intent = a.paper().intent };
+        if (kind == .profile) {
+            const path = a.gpa.dupeSentinel(u8, value, 0) catch return;
+            defer a.gpa.free(path);
+            var name: [128]u8 = @splat(0);
+            new.path = @TypeOf(new.path).from(value) orelse return a.notify("The path of this profile is too long", .{});
+            if (!c.fc_paper_name(path.ptr, &name, name.len)) return a.notify("{s} is not the profile of a printer", .{std.fs.path.basename(value)});
+            new.name = .of(std.mem.sliceTo(&name, 0));
+        }
+        a.proof.paper = new;
+        a.other_paper = true;
+        a.proofing = true;
+        a.savePapers();
+    }
+
+    /// Use a profile from a file, and offer it from now on.
+    fn addPaper(a: *App, path: []const u8) void {
+        a.usePaper(path);
+        const now = a.paper();
+        if (now.kind != .profile or !std.mem.eql(u8, now.path.slice(), path)) return;
+        const copy = a.gpa.dupeSentinel(u8, path, 0) catch return;
+        for (a.papers.items, 0..) |p, i| if (std.mem.eql(u8, p, path)) {
+            a.gpa.free(a.papers.orderedRemove(i));
+            break;
+        };
+        a.papers.insert(a.gpa, 0, copy) catch return a.gpa.free(copy);
+        while (a.papers.items.len > 12) a.gpa.free(a.papers.pop().?);
+        a.savePapers();
+    }
+
+    const SavedPapers = struct { choice: proof.Choice = .{}, files: []const []const u8 = &.{} };
+
+    fn savePapers(a: *App) void {
+        var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const list = arena.alloc([]const u8, a.papers.items.len) catch return;
+        for (list, a.papers.items) |*to, p| to.* = p;
+        const text = std.json.Stringify.valueAlloc(arena, SavedPapers{ .choice = a.proof, .files = list }, .{}) catch return;
+        c.fc_set_setting("papers", (arena.dupeSentinel(u8, text, 0) catch return).ptr);
+    }
+
+    pub fn loadPapers(a: *App) void {
+        var buf: [16 * 1024]u8 = undefined;
+        buf[0] = 0;
+        c.fc_get_setting("papers", &buf, buf.len);
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        const saved = std.json.parseFromSliceLeaky(SavedPapers, arena.allocator(), std.mem.sliceTo(&buf, 0), .{ .ignore_unknown_fields = true }) catch return;
+        a.proof = saved.choice;
+        for (saved.files) |path| {
+            const copy = a.gpa.dupeSentinel(u8, path, 0) catch return;
+            a.papers.append(a.gpa, copy) catch return a.gpa.free(copy);
+        }
+    }
+
+    fn paperVersion(a: *App) void {
+        const now = a.paper();
+        a.change(.{ .add = true, .name = .of(now.title()), .paper = now }, now.title(), false);
+    }
+
+    fn showPaperMenu(a: *App, at: Rect) void {
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        a.buildPaperMenu(arena.allocator(), at) catch a.notify("Not enough memory for the menu", .{});
+    }
+
+    fn buildPaperMenu(a: *App, arena: std.mem.Allocator, at: Rect) !void {
+        var m: Menu = .{ .arena = arena };
+        const now = a.paper();
+        for ([_]proof.Kind{ .matte, .glossy, .baryta }) |kind| {
+            const p: proof.Paper = .{ .kind = kind };
+            try m.add(try std.fmt.allocPrint(arena, "{s} (approximate)", .{p.title()}), c.FC_CMD_PAPER, @tagName(kind), null, now.kind == kind);
+        }
+        const installed = try arena.alloc(c.FcPaper, 512);
+        const found = installed[0..c.fc_installed_papers(installed.ptr, installed.len)];
+        if (found.len > 0) try m.separator();
+        for (found) |*p| {
+            const path = std.mem.sliceTo(&p.path, 0);
+            try m.add(std.mem.sliceTo(&p.name, 0), c.FC_CMD_PAPER, path, null, now.kind == .profile and std.mem.eql(u8, path, now.path.slice()));
+        }
+        var first = true;
+        for (a.papers.items) |path| {
+            for (found) |*p| {
+                if (std.mem.eql(u8, std.mem.sliceTo(&p.path, 0), path)) break;
+            } else {
+                var name: [128]u8 = @splat(0);
+                if (!c.fc_paper_name(path.ptr, &name, name.len)) continue;
+                if (first) try m.separator();
+                first = false;
+                try m.add(std.mem.sliceTo(&name, 0), c.FC_CMD_PAPER, path, null, now.kind == .profile and std.mem.eql(u8, path, now.path.slice()));
+            }
+        }
+        try m.separator();
+        try m.add("Choose a Profile…", c.FC_CMD_PAPER_FILE, "", null, false);
+        m.show(at);
+    }
+
     /// A choice from a popup menu.
     pub fn menu(a: *App, cmd: c_int, value: []const u8) void {
         if (a.form != null or a.info != null) return;
@@ -679,6 +805,8 @@ pub const App = struct {
             c.FC_CMD_LENS_FOLDER => if (value.len > 0) a.setLensFolder(value) else a.chooseLensFolder(),
             c.FC_CMD_FOLDER => if (value.len > 0) a.browser.go(value, "") else a.chooseFolder(),
             c.FC_CMD_FLAT_FILE => if (value.len > 0) a.measureFlat(value) else a.chooseFlat(),
+            c.FC_CMD_PAPER => a.usePaper(value),
+            c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
             c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
             c.FC_CMD_LENS_RELOAD => a.setLensFolder(a.lens_folder),
             c.FC_CMD_PRESET_APPLY => a.applyPreset(value, false),
@@ -1001,6 +1129,7 @@ pub const App = struct {
                 if (p.paths.len != 1 or !std.mem.eql(u8, p.paths[0], d.path) or d.version().number != number) return;
                 const frame = d.edit.geometry;
                 d.removeVersion();
+                a.other_paper = false;
                 a.afterReplacing(frame);
                 return a.commit();
             },
@@ -1195,6 +1324,7 @@ pub const App = struct {
         d.apply(a.io, what) catch return a.notify("Not enough memory", .{});
         a.afterReplacing(frame);
         if (what.add) {
+            a.other_paper = false;
             a.notify("This is version {d} now", .{d.version().number});
         } else if (pasted) a.notify("Pasted from {s}", .{name}) else a.notify("Applied {s}", .{name});
         a.commit();
@@ -1258,6 +1388,7 @@ pub const App = struct {
         const frame = d.edit.geometry;
         for (d.versions.items, 0..) |v, i| if (v.number == number) {
             d.use(i);
+            a.other_paper = false;
             return a.afterReplacing(frame);
         };
     }
@@ -1378,7 +1509,7 @@ pub const App = struct {
     /// Whether a command has to wait for the metadata window.
     fn waitsForInfo(a: *const App, cmd: c_int) bool {
         return a.info != null and switch (cmd) {
-            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_INFO_LENS, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => false,
+            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_INFO_LENS, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT, c.FC_CMD_PROOF => false,
             else => true,
         };
     }
@@ -1575,6 +1706,8 @@ pub const App = struct {
         a.recent.deinit();
         a.forgetDust();
         if (a.measuring) |j| j.destroy();
+        for (a.papers.items) |p| a.gpa.free(p);
+        a.papers.deinit(a.gpa);
         for (a.flats.items) |f| a.gpa.free(f);
         a.flats.deinit(a.gpa);
         a.waitForScan();
@@ -1695,6 +1828,7 @@ pub const App = struct {
         switch (k) {
             '\\' => a.compare = true,
             'y' => a.command(c.FC_CMD_SPLIT),
+            'p' => a.command(c.FC_CMD_PROOF),
             c.FC_KEY_SPACE => a.space = true,
             'c', 'r' => a.command(c.FC_CMD_CROP),
             'i' => a.command(c.FC_CMD_INVERT),
@@ -1997,6 +2131,8 @@ pub const App = struct {
                 a.split = !a.split;
                 a.split_at = 0.5;
             },
+            c.FC_CMD_PROOF => a.proofing = !a.proofing,
+            c.FC_CMD_PAPER_VERSION => return a.paperVersion(),
             c.FC_CMD_ACTUAL => a.zoomTo(1, a.viewer().center()),
             c.FC_CMD_ZOOM_IN => a.zoomTo(a.zoom * 1.5, a.viewer().center()),
             c.FC_CMD_ZOOM_OUT => a.zoomTo(a.zoom / 1.5, a.viewer().center()),
@@ -2171,7 +2307,8 @@ pub const App = struct {
             .to_source_y = .{ t.c / g.src_h, t.d / g.src_h, t.ty / g.src_h, 0 },
             .to_source_w = .{ t.gx, t.gy, t.w, 0 },
             .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
-            .background = if (a.solo) .{ 0, 0, 0, 1 } else theme.viewer,
+            .proof = .{ if (a.printed() != null) 1 else 0, 0, 0, 0 },
+            .background = if (a.printed()) |p| .{ p.paper[0], p.paper[1], p.paper[2], 1 } else if (a.solo) .{ 0, 0, 0, 1 } else theme.viewer,
             .outside = if (a.tool == .crop) 0.3 else 0,
             .nearest = if (a.scale / k >= 2) 1 else 0,
             .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
@@ -2277,6 +2414,7 @@ pub const App = struct {
             c.fc_upload_toning(&table.data[0], toning.Table.size * 4);
             a.shown_toning = tint;
         }
+        if (a.proofing) a.refreshProof(look.toning);
         for (local.slice(), 0..) |m, i| {
             const live: ?masks.Stroke = if (a.painting and a.mask == i) a.liveStroke() else null;
             if (!(a.raster.draw(i, m, live) catch continue)) continue;
@@ -2293,6 +2431,15 @@ pub const App = struct {
             a.scopes.update(&d.proxy, &a.curves, &a.raster, &coarse, view, params.vignette);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
+    }
+
+    fn refreshProof(a: *App, tint: toning.Toning) void {
+        var want: proof.Key = .{ .choice = a.proof, .toning = if (tint.isNeutral()) .{} else tint };
+        want.choice.paper = a.paper();
+        if (a.shown_proof) |now| if (std.meta.eql(now, want)) return;
+        a.shown_proof = want;
+        a.proof_table = proof.Table.of(want) catch null;
+        if (a.proof_table) |*t| c.fc_upload_proof(&t.data[0], proof.Table.size * 4);
     }
 
     /// Returns whether anything that can be seen from afar did change.
@@ -2358,6 +2505,12 @@ pub const App = struct {
         return if (out.x0 < out.x1 and out.y0 < out.y1) out else null;
     }
 
+    /// How the picture is changed by the paper, if it is shown on one now.
+    fn printed(a: *const App) ?*const proof.Table {
+        if (!a.proofing or a.compare or a.tool == .crop or a.inGrid()) return null;
+        return if (a.proof_table) |*t| t else null;
+    }
+
     /// Where the split is, kept on the picture.
     fn splitIn(a: *const App, r: Rect) f32 {
         const v = a.viewer();
@@ -2402,7 +2555,8 @@ pub const App = struct {
             u.line(.{ .x = x + side * 4, .y = y - 4 }, .{ .x = x + side * 8, .y = y }, grey(0.1), 1.5);
             u.line(.{ .x = x + side * 8, .y = y }, .{ .x = x + side * 4, .y = y + 4 }, grey(0.1), 1.5);
         }
-        for ([_][]const u8{ "Before", "After" }, 0..) |name, i| {
+        const names: [2][]const u8 = if (a.printed() != null) .{ "Edited", "Printed" } else .{ "Before", "After" };
+        for (names, 0..) |name, i| {
             const w = u.textWidth(.body, name) + 16;
             const chip = rect(if (i == 0) r.x0 + 10 else r.x1 - 10 - w, r.y0 + 10, w, 20);
             if (if (i == 0) chip.x1 > x - 4 else chip.x0 < x + 4) continue;
@@ -2619,7 +2773,7 @@ pub const App = struct {
         const d = a.doc orelse return;
 
         var short: [256]u8 = undefined;
-        const name = u.shortened(&short, .strong, std.fs.path.basename(d.path), a.size.x - inspector_w - 372 - 128);
+        const name = u.shortened(&short, .strong, std.fs.path.basename(d.path), a.size.x - inspector_w - 434 - 128);
         u.text(.strong, 128, 24, name, theme.text);
         var buf: [256]u8 = undefined;
         const i = d.source.info;
@@ -2638,15 +2792,16 @@ pub const App = struct {
         }) catch "";
         const meta_x = 128 + u.textWidth(.strong, name) + 18;
         const end = a.size.x - inspector_w;
-        if (meta_x + u.textWidth(.body, meta) < end - 376) u.text(.body, meta_x, 24, meta, theme.dim);
+        if (meta_x + u.textWidth(.body, meta) < end - 438) u.text(.body, meta_x, 24, meta, theme.dim);
 
         const zoom = std.fmt.bufPrint(buf[0..32], "{d:.0}%", .{a.zoom * 100}) catch "";
-        u.label(rect(end - 234, 8, 54, 24), zoom, .body, theme.dim, .right);
-        a.copyButtons(end - 360, true);
-        if (u.button(rect(end - 170, 8, 40, 24), "Fit", .{})) a.command(c.FC_CMD_FIT);
-        if (u.button(rect(end - 126, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
+        u.label(rect(end - 296, 8, 54, 24), zoom, .body, theme.dim, .right);
+        a.copyButtons(end - 422, true);
+        if (u.button(rect(end - 232, 8, 40, 24), "Fit", .{})) a.command(c.FC_CMD_FIT);
+        if (u.button(rect(end - 188, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
         a.exportButton("Export…", true);
-        if (u.button(rect(end - 82, 8, 70, 24), "Compare", .{ .on = a.split })) a.command(c.FC_CMD_SPLIT);
+        if (u.button(rect(end - 144, 8, 70, 24), "Compare", .{ .on = a.split })) a.command(c.FC_CMD_SPLIT);
+        if (u.button(rect(end - 70, 8, 58, 24), "Proof", .{ .on = a.proofing })) a.command(c.FC_CMD_PROOF);
     }
 
     fn copyButtons(a: *App, x: f32, can_paste: bool) void {
@@ -2733,7 +2888,7 @@ pub const App = struct {
             // Leaves the densitometer its place, so that nothing changes when
             // the pointer gets to the picture.
             const all = a.toolHint(d);
-            var part = u.richFit(all, room - 250);
+            var part = u.richFit(all, room - @as(f32, if (a.printed() != null) 330 else 250));
             if (part.len == 0 and !a.viewer().contains(u.mouse)) part = u.richFit(all, room);
             u.rich(left + 12, (bar.y0 + bar.y1) / 2, part, theme.dim);
         }
@@ -2742,14 +2897,16 @@ pub const App = struct {
         if (!a.viewer().contains(u.mouse)) return;
         const t = a.sampleAt(u.mouse) orelse return;
         // It measures the edited picture.
-        if (a.splitArea()) |r| if (u.mouse.x < std.math.lerp(a.viewer().x0, a.viewer().x1, a.splitIn(r))) return;
+        if (a.printed() == null) if (a.splitArea()) |r| if (u.mouse.x < std.math.lerp(a.viewer().x0, a.viewer().x1, a.splitIn(r))) return;
         var buf: [128]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
         const coarse = a.layers.coarse();
         const look = a.shown(d);
         const edges = (if (a.compare) Vignette{} else look.vignette).over(look.geometry.crop);
         const value = edges.apply(a.curves.eval(&a.raster, &coarse, t, a.sourceAt(u.mouse)), a.toFrame(u.mouse));
-        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%   Zone {s}", .{ density, value * 100, curve.zoneName(value) }) catch return;
+        var in_print: [32]u8 = undefined;
+        const print = if (a.printed()) |p| std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{p.lightOf(value) * 100}) catch "" else "";
+        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%   Zone {s}{s}", .{ density, value * 100, curve.zoneName(value), print }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
     }
 
@@ -2763,6 +2920,8 @@ pub const App = struct {
                 "`0` – `5` rate · `←` `→` next picture · " ++ cap(.back) ++ " grid · " ++ cap(.edit) ++ " edit · " ++ cap(.overview) ++ " all keys"
             else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit)
                 "Hidden tools are only hidden here · exports still use them"
+            else if (a.printed() != null)
+                "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side"
             else
                 cap(.overview) ++ " all keys · " ++ cap(.split) ++ " before and after · double-click for 1:1 · scroll to pan · pinch to zoom",
             .crop => "Drag a handle to resize · drag outside to rotate · " ++ finish,
@@ -3882,6 +4041,12 @@ pub const App = struct {
 
         const d = a.doc orelse return;
         top.y += 9;
+        if (a.proofing) {
+            a.paperControls(&top, d);
+            top.y += 9;
+            u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
+            top.y += 9;
+        }
         a.versionButtons(top.row(24));
         top.y += 8;
         u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
@@ -3931,6 +4096,46 @@ pub const App = struct {
         }
         const overflow = @max(0, col.y + a.inspector_scroll + 12 - body.y0 - body.height());
         a.inspector_scroll = std.math.clamp(a.inspector_scroll, 0, overflow);
+    }
+
+    /// What the picture is printed on. Only there while proofing.
+    fn paperControls(a: *App, col: *Column, d: *const Document) void {
+        const u = &a.ui;
+        const now = a.paper();
+        const failed = a.shown_proof != null and a.proof_table == null;
+        const row = col.row(24);
+        u.label(row, "Paper", .body, theme.dim, .left);
+        const at = rect(row.x0 + 46, row.y0, row.width() - 46, 24);
+        var short: [256]u8 = undefined;
+        var buf: [300]u8 = undefined;
+        const name = std.fmt.bufPrint(&buf, "{s} ▾", .{u.shortened(&short, .body, now.title(), at.width() - 34)}) catch "Paper ▾";
+        u.explain(at, "Paper");
+        if (u.button(at, name, .{})) a.showPaperMenu(at);
+        col.y += 6;
+        if (failed) {
+            u.label(col.row(20), "This profile is gone or can’t be used", .body, theme.accent, .left);
+            return;
+        }
+        if (now.kind == .profile) {
+            if (u.segmented(col.row(26), &.{ "Perceptual", "Relative" }, @backingInt(now.intent))) |i| {
+                a.keepPaper();
+                a.proof.paper.intent = @fromBackingInt(@intCast(i));
+                a.savePapers();
+            }
+            col.y += 6;
+        }
+        const boxes = Column.cells(col.row(20), 2);
+        if (u.checkbox(boxes[0], "Paper white", a.proof.white)) {
+            a.proof.white = !a.proof.white;
+            a.savePapers();
+        }
+        if (u.checkbox(boxes[1], "Warnings", a.proof.warnings)) {
+            a.proof.warnings = !a.proof.warnings;
+            a.savePapers();
+        }
+        col.y += 6;
+        const made_for = if (d.versions.items[d.current].paper) |*p| p.same(&now) else false;
+        if (u.button(col.row(24), "New version for this paper", .{ .enabled = !made_for })) a.command(c.FC_CMD_PAPER_VERSION);
     }
 
     const heading_h = 36;

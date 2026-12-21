@@ -76,6 +76,7 @@ pub fn main(init: std.process.Init) !void {
     app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0), settings.usual);
     app.loadRecent();
     app.loadFlats();
+    app.loadPapers();
     var presets: [4096]u8 = @splat(0);
     c.fc_preset_folder(&presets, presets.len);
     app.setPresetFolder(std.mem.sliceTo(&presets, 0));
@@ -286,6 +287,7 @@ test {
     _ = @import("detail.zig");
     _ = @import("curve.zig");
     _ = @import("toning.zig");
+    _ = @import("proof.zig");
     _ = @import("export/icc.zig");
     _ = @import("ui.zig");
     _ = @import("tips.zig");

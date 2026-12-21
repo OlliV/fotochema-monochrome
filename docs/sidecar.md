@@ -40,7 +40,8 @@ Anything else is saved as format version 2:
 | `edit` | The edit. Missing if the picture has only been rated. |
 | `current` | `number` of the version in use, which has to exist. |
 | `number` | What the user knows the version by: at least 1, and different for each. |
-| `name` | The preset it was started with, or empty. |
+| `name` | The preset or paper it was started with, or empty. |
+| `paper` | The paper it was made for, as `Paper` in `src/proof.zig`. Missing if there is none. |
 
 ### An edit
 
@@ -68,7 +69,7 @@ Some are not written the way the struct looks:
 - `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`. So is the `map` of a found mask; see `Map` in `src/fog.zig`.
 - JSON has no infinity, so a focus distance of 0 stands for it.
 
-What an edit depends on is stored in it, not looked up again: the lens coefficients, the measured light and the fog that was found, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise.
+What an edit depends on is stored in it, not looked up again: the lens coefficients, the measured light and the fog that was found, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise. `paper` is an exception: it holds only the path of the profile, as it is for looking and changes nothing in the picture.
 
 ## Reading and writing
 

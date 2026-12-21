@@ -34,6 +34,12 @@ pub const eye = "Click to see the picture without this, or hold for a moment. Ex
 pub const top = [_]Tip{
     .{ .name = "Histogram", .text = "How much of the picture has each tone, black on the left and white on the right. A red dot in a corner means that more than 0.1% is pure black or white." },
     .{ .name = "Waveform", .text = "The tones found at each place across the picture, from left to right. 0 is black, 100 is white." },
+    .{ .name = "Paper", .text = "What the picture is shown on. Papers called approximate are typical ones, for when there is no profile. Exports stay the same.", .keys = cap(.proof) ++ " proof on or off" },
+    .{ .name = "Perceptual", .text = "Fits all tones into those of the paper as its profile suggests. Choose the same when printing." },
+    .{ .name = "Relative", .text = "Moves black to that of the paper and keeps the rest as close as it gets. Choose the same when printing, with black point compensation." },
+    .{ .name = "Paper white", .text = "Shows how dark and tinted the paper is. Without it, the paper is as white as the screen, but black stays that of the ink." },
+    .{ .name = "Warnings", .text = "Marks shadows in red that differ in the picture but will look the same as black in print." },
+    .{ .name = "New version for this paper", .text = "Starts a version named after the paper, to edit for it. It shows on this paper again whenever you go back to it." },
     .{ .name = "Version", .text = "Switch between versions of this picture, or start a new one. Each has its own edits and undo history." },
     .{ .name = "Presets ▾", .text = "Apply saved settings, or save the current ones under a name." },
     .{ .name = "Metadata…", .text = "Camera, lens, film, date, place and caption, for exported files.", .keys = cap(.metadata) },

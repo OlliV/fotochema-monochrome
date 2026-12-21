@@ -4,6 +4,7 @@
 const std = @import("std");
 const Edit = @import("document.zig").Edit;
 const Name = @import("masks.zig").Name;
+const Paper = @import("proof.zig").Paper;
 const files = @import("files.zig");
 
 pub const extension = ".fcm";
@@ -16,6 +17,8 @@ pub const Version = struct {
     number: u32 = 1,
     /// The preset it was started with, if any.
     name: Name = .{},
+    /// What it was made to be printed on, if that was said.
+    paper: ?Paper = null,
     edit: Edit = .{},
 };
 
@@ -255,7 +258,7 @@ fn serialize(gpa: std.mem.Allocator, saved: Saved) ![]u8 {
     const options: std.json.Stringify.Options = .{ .whitespace = .indent_2, .emit_null_optional_fields = false };
     const v = saved.versions;
     if (v.len == 0) return std.json.Stringify.valueAlloc(gpa, One{ .rating = saved.rating, .edit = null }, options);
-    if (v.len == 1 and v[0].number == 1 and v[0].name.slice().len == 0) return std.json.Stringify.valueAlloc(gpa, One{ .rating = saved.rating, .edit = v[0].edit }, options);
+    if (v.len == 1 and v[0].number == 1 and v[0].name.slice().len == 0 and v[0].paper == null) return std.json.Stringify.valueAlloc(gpa, One{ .rating = saved.rating, .edit = v[0].edit }, options);
     return std.json.Stringify.valueAlloc(gpa, Several{ .rating = saved.rating, .current = saved.current, .versions = v }, options);
 }
 
@@ -400,8 +403,12 @@ test "several versions survive saving and loading" {
     const arena = arena_state.allocator();
     var other = example();
     other.tone.exposure = 1;
-    const saved: Saved = .{ .rating = 2, .current = 4, .versions = &.{ .{ .edit = example() }, .{ .number = 4, .name = .of("Hard"), .edit = other } } };
-    const back = parse(arena, try serialize(arena, saved)).?;
+    const paper: Paper = .{ .kind = .profile, .path = @FieldType(Paper, "path").from("/a/Rag.icc").?, .name = .of("Rag"), .intent = .relative };
+    const saved: Saved = .{ .rating = 2, .current = 4, .versions = &.{ .{ .edit = example() }, .{ .number = 4, .name = .of("Hard"), .paper = paper, .edit = other } } };
+    const bytes = try serialize(arena, saved);
+    const back = parse(arena, bytes).?;
+    // Only where there is one, so that other files stay as they were.
+    try std.testing.expectEqual(1, std.mem.count(u8, bytes, "\"paper\""));
     try std.testing.expectEqualDeep(saved, back);
     try std.testing.expectEqual(@as(f32, 1), back.edit().?.tone.exposure);
     // Not without the version in use, nor two with the same number.
