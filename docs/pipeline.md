@@ -43,7 +43,7 @@ flowchart TB
         fog["Take away fog"]
         tone["Tone, with masks"]
         edges["Vignette"]
-        toning["Toning,<br/>or as in print"]
+        toning["Toning,<br/>or as in print;<br/>clipping or zones"]
         ui["Interface on top"]
         place --> sample --> detail --> fog --> tone --> edges --> toning --> ui
     end
@@ -76,7 +76,7 @@ flowchart TB
     class cpu1,cpu2,cpu3,gpu group
 ```
 
-The histogram and waveform go through the same tone, with masks, detail and vignette, but on the small copy. The interface is laid out on the CPU as a list of simple shapes.
+The histogram and waveform go through the same tone, with masks, detail and vignette, but on the small copy. The test strip only shifts the light before *Tone, with masks* in each of its bands, on the screen; the scopes, exports and thumbnails never see it. The interface is laid out on the CPU as a list of simple shapes.
 
 *Find* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs.
 

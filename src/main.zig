@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const App = @import("app.zig").App;
 const settings = @import("settings.zig");
+const preferences = @import("preferences.zig");
 const exporter = @import("export/export.zig");
 
 const shaders = @embedFile("platform/shaders.metal");
@@ -60,6 +61,16 @@ export fn fc_app_save() void {
 export fn fc_app_quit() void {
     app.quit();
 }
+export fn fc_app_preferences_changed() void {
+    usePreferences();
+}
+
+/// What the Settings window chose for the Zig side to start with.
+fn usePreferences() void {
+    const strip = preferences.stripStart();
+    app.strip.steps = strip.steps;
+    app.strip.step = strip.step;
+}
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -75,6 +86,7 @@ pub fn main(init: std.process.Init) !void {
     c.fc_get_setting("copy", &copy, copy.len);
     app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0), settings.usual);
     app.loadRecent();
+    usePreferences();
     app.loadFlats();
     app.loadPapers();
     var presets: [4096]u8 = @splat(0);
@@ -115,7 +127,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info")) {
+        if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -211,6 +223,11 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "infoshot")) { // infoshot:out.png of the metadata window
             if (app.info == null) app.command(c.FC_CMD_INFO);
             if (!c.fc_headless_fields(arg.ptr)) return error.RenderFailed;
+        } else if (std.mem.eql(u8, verb, "settingsshot")) { // settingsshot:out.png[,tab] of the Settings window
+            const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
+            var path: [1024]u8 = undefined;
+            const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
+            if (!c.fc_headless_settings(out.ptr, arg[@min(comma + 1, arg.len)..].ptr)) return error.RenderFailed;
         } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength[,colour]]]]] or export:out.jpg,preset name
             var it = std.mem.splitScalar(u8, arg, ',');
             const path = it.first();
@@ -247,7 +264,9 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             app.finishText(arg, true);
         } else if (std.mem.eql(u8, verb, "key")) {
             const k: u32 = if (std.mem.eql(u8, arg, "up")) c.FC_KEY_UP else if (std.mem.eql(u8, arg, "down")) c.FC_KEY_DOWN else if (std.mem.eql(u8, arg, "left")) c.FC_KEY_LEFT else if (std.mem.eql(u8, arg, "right")) c.FC_KEY_RIGHT else if (std.mem.eql(u8, arg, "enter")) c.FC_KEY_ENTER else if (std.mem.eql(u8, arg, "escape")) c.FC_KEY_ESCAPE else arg[0];
-            send(.{ .type = c.FC_EVENT_KEY, .key = k, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
+            // A capital letter is that key with Shift, as the window sends it.
+            const shifted = arg.len == 1 and std.ascii.isUpper(arg[0]);
+            send(.{ .type = c.FC_EVENT_KEY, .key = if (shifted) std.ascii.toLower(arg[0]) else k, .mods = if (shifted) c.FC_MOD_SHIFT else 0, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
         } else if (std.mem.eql(u8, verb, "move")) {
             send(.{ .type = c.FC_EVENT_MOVE, .x = n[0], .y = n[1] });
         } else if (std.mem.eql(u8, verb, "scroll")) {
@@ -299,11 +318,13 @@ test {
     _ = @import("ui.zig");
     _ = @import("tips.zig");
     _ = @import("vignette.zig");
+    _ = @import("strip.zig");
     _ = @import("keys.zig");
     _ = @import("sidecar.zig");
     _ = @import("panels.zig");
     _ = @import("bypass.zig");
     _ = @import("settings.zig");
+    _ = @import("preferences.zig");
     _ = @import("presets.zig");
     _ = @import("metadata.zig");
     _ = @import("lens/original.zig");

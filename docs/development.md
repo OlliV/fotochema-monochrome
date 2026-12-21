@@ -29,6 +29,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/toning.zig` | Tints for shadows and highlights |
 | `src/proof.zig` | Soft proofing: papers, and how they change each tone |
 | `src/vignette.zig` | Vignette of the finished picture |
+| `src/strip.zig` | Test strip: which band a point is in, and the light each band adds |
 | `src/curve.zig` | Point curve and paper zones |
 | `src/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
 | `src/heal.zig` | Dust and scratch repairs |
@@ -54,7 +55,8 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/bypass.zig` | Hiding tools and masks with the eye |
 | `src/parallel.zig`, `src/files.zig`, `src/natural.zig` | Splitting work over the cores, safe writing of files, sorting by number |
-| `src/platform/` | AppKit window, Metal drawing, fonts, menus |
+| `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m` |
+| `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()` and `stripStart()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
 
 ## How some of it works
@@ -103,9 +105,10 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, and a k
 | Tone table: its range and size | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
 | Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/masks.zig` |
 | Vignette | `vignette` | `Field.apply` in `src/vignette.zig` |
+| Bands of the test strip | `strip_shift` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar |
 | Toning | `toned` | `Table` in `src/toning.zig` |
 
-**A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Scopes.update` in `src/analysis.zig`, the tone under the pointer in the status bar (`src/app.zig`), `src/browser/thumbnail.zig` and `src/export/export.zig`. What only tints, like toning, can skip the scopes and the pointer. Proofing comes after everything and is only in `image_fragment` and the status bar; its table is made from that of toning, so a step after toning has to go into `Table.of` in `src/proof.zig` as well. `App.refresh` has to notice when its settings change.
+**A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Scopes.update` in `src/analysis.zig`, the tone under the pointer in the status bar (`src/app.zig`), `src/browser/thumbnail.zig` and `src/export/export.zig`. What only tints, like toning, can skip the scopes and the pointer. Proofing comes after everything and is only in `image_fragment` and the status bar; its table is made from that of toning, so a step after toning has to go into `Table.of` in `src/proof.zig` as well. Clipping and zones (`marked` in the shader) are only in `image_fragment`; the zones there must match `zone` and `toneOfZone` in `src/curve.zig`, and clipping the ends of the histogram in `Scopes.update`. `App.refresh` has to notice when its settings change.
 
 **Structs and numbers shared with Metal and C.** The shader has its own copies of these, with the same fields in the same order. A mismatch isn't reported; the picture is just wrong.
 
@@ -134,4 +137,4 @@ To check that the screen and an export agree, use `shot` and `export` from the s
 "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome" --script open:scan.3FR click:1187,631 shot:out.png
 ```
 
-Steps: `wait:ms` (rest, such as for a tooltip), `tips:1` (print controls without one), `frame:0` (find the exposed frame and print it), `axis:1` (keep it in sight), `info:lens=Planar` (fill in metadata), `infoshot:out.png` (its window), `infomenu:creator` (print what it suggests for a field), `infodone:ok` or `infodone:cancel`, `open`, `openflat:light.3FR` (use it as the flat field), `size:w,h,scale`, `click`, `double`, `context:x,y` (a right click), `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key`, `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu; menus print their items and commands when they open), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder[,preset]`, `exportsave:format,resize,size,name` (save an export preset), `exportshot:out.png[,preset]` (the export options), `settle:0` (wait for background work), `shot`, `clip:out.png` (the picture that was copied; script runs have a clipboard of their own), `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`, or the name of an export preset; after it metadata bits, resize, size, sharpening, strength and colour as numbers). Edits are only saved when `save:` is given.
+Steps: `wait:ms` (rest, such as for a tooltip), `tips:1` (print controls without one), `frame:0` (find the exposed frame and print it), `axis:1` (keep it in sight), `info:lens=Planar` (fill in metadata), `infoshot:out.png` (its window), `infomenu:creator` (print what it suggests for a field), `infodone:ok` or `infodone:cancel`, `settingsshot:out.png[,tab]` (a tab of the Settings window, `General` unless named), `open`, `openflat:light.3FR` (use it as the flat field), `size:w,h,scale`, `click`, `double`, `context:x,y` (a right click), `drag:x0,y0,x1,y1`, `hold:…` (a drag without letting go), `release:ms` (let go after that long), `move`, `scroll:x,y,dx,dy`, `key` (a capital letter is with Shift), `cmd`, `browse:folder`, `cache:folder` (for thumbnails), `presets:folder` (where presets are kept; none otherwise), `menu:command,value` (a choice from a popup menu; menus print their items and commands when they open), `trash:folder` (where deleted files go instead of the Trash; set it first), `exportall:folder[,preset]`, `exportsave:format,resize,size,name` (save an export preset), `exportshot:out.png[,preset]` (the export options), `settle:0` (wait for background work), `shot`, `clip:out.png` (the picture that was copied; script runs have a clipboard of their own), `save`, `lenses:[folder]` (find profiles), `lens:auto` or `lens:profile.lcp`, `panels:[layout]`, `export:out.jxl,90` (or `,lossless`, or the name of an export preset; after it metadata bits, resize, size, sharpening, strength and colour as numbers). Edits are only saved when `save:` is given.

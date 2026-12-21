@@ -41,7 +41,7 @@ pub fn build(b: *std.Build) void {
     root.linkLibrary(libraw);
     root.linkLibrary(libjxl.build(b, target));
     root.addCSourceFiles(.{
-        .files = &.{ "src/platform/macos.m", "src/platform/fields.m" },
+        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/settings.m" },
         .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" },
     });
     for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "ColorSync", "UniformTypeIdentifiers" }) |name| {

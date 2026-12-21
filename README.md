@@ -62,6 +62,8 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 
 **Before and after.** *Compare* (`Y`) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field and lens profile. Before has none of the rest: grade, toning, vignette, repairs and masks are off, and the film base and range are as first measured. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
 
+**Clipping and zones.** *View › Show Clipping* (`J`) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (`Shift J`) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails and saved edits are not affected.
+
 ## From scan to positive
 
 **RAW to monochrome.** Silver film on a light panel has no colour, so red, green and blue photosites all measure the same density apart from a channel gain. *Every photosite* measures those gains from the scan and uses each photosite directly: no demosaic, and no white balance to set. *Channel mix* does a normal demosaic with white balance and a mixer, for stained or tinted film. With a monochrome camera there is nothing to convert, so neither is offered.
@@ -70,7 +72,7 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 
 **Flat field.** Evens out the light panel and the falloff of the lens with a picture of the light alone: the empty film holder, taken with the same lens, aperture, focus and distance as the scans, and bright but not overexposed. Choose it once, then *Copy* and *Paste* to the rest of the roll. It also removes the shadows of dust on the sensor or panel, and adds no grain. Clear film works too, but then its own dust is in the picture, so *Remove shadows of dust* starts switched off. Film with a picture on it is refused. It replaces the vignetting part of a lens profile, and is saved with the edit (up to a few hundred kilobytes), so the picture of the light can be moved or deleted afterwards.
 
-**Lens profiles.** Reads Adobe's `.lcp` files: the ones installed with Lightroom or Camera Raw, your own in `~/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0`, and those in one extra folder (app menu › *Lens Profile Folder…*). The lens named in the RAW is matched automatically; any other is picked by hand. Correction is on from the start when a profile matches. Pictures that already have saved edits stay as they were saved. The focus distance starts at the closest the profile was measured at, since negatives are copied close up. The correction is stored with the edit, so it looks the same if the profile later disappears. Fisheye profiles, and those made for JPEGs, are left out.
+**Lens profiles.** Reads Adobe's `.lcp` files: the ones installed with Lightroom or Camera Raw, your own in `~/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0`, and those in one extra folder, chosen in *Settings* or from the lens tool’s menu. The lens named in the RAW is matched automatically; any other is picked by hand. Correction is on from the start when a profile matches. Pictures that already have saved edits stay as they were saved. The focus distance starts at the closest the profile was measured at, since negatives are copied close up. The correction is stored with the edit, so it looks the same if the profile later disappears. Fisheye profiles, and those made for JPEGs, are left out.
 
 **Two lenses.** A copied negative went through a lens twice, so there are two corrections, undone in reverse order. *Scanning lens* is the one above, centred on the sensor. *Taking lens* is for the one in the camera that exposed the film, centred on the film: turning it on looks for the exposed frame, by the opening of the holder and then the clear border if one shows. *Centre X* and *Y* move the centre by hand, in millimetres on the film, for a lens that was shifted or a frame that is partly covered; a cross and the outline of the frame show while you do. *Find Frame* looks again. Use a profile, with focal length and aperture from *Metadata…*, or *Distortion* and *Vignetting* by hand, as most lenses for film have no profile. The film format says how much of the lens was used, and is guessed from the shape of the frame. Vignetting is in stops of light in the camera, and allows for the contrast of film. It is off until you turn it on, and each scan gets its own centre when pasted or used in a preset.
 
@@ -81,6 +83,12 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 **Perspective.** Corrects converging lines, from a camera that was tilted when the film was exposed or wasn't parallel to it when it was copied. It works like turning the camera, so proportions stay right. *Auto* straightens uprights but not all the way, *Level* only turns the picture, *Vertical* makes uprights parallel and *Full* does the same for horizontals. They go by the straight lines in the picture and leave it alone when there are too few. With *Guided* you draw along two to four lines that ought to be upright or level; `Delete` removes the last one. The result ends up in the sliders, to adjust by hand. If *Metadata…* has the focal length of the taking lens it is used; otherwise a normal lens is assumed. The crop shrinks as needed to leave no empty corners.
 
 ## Grading
+
+**Test strip.** *Test strip* in *Grade* (`T`) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7 or 9 of them, ⅓, ½ or 1 stop apart, around the exposure you have. *Settings* chooses which it starts with. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails and saved edits are as before. *Copy Preview* includes the bands, without their labels.
+
+![A plaster head lit from the side, in seven upright bands that get lighter from left to right](docs/strip.jpg)
+
+*Seven bands half a stop apart, from 1½ stops darker on the left to 1½ stops lighter on the right. The middle band is the exposure the picture had.*
 
 **Point curve.** A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
@@ -151,7 +159,9 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG. *Size* sets the long or short edge, megapixels or percent, and never enlarges unless told to. *Sharpen for* a screen, matte or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the dialog keeps all of these choices under a name, also for exporting several; they are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead. At full size, without straightening, perspective or distortion correction, pixels are copied without interpolation.
 
-**Copying a preview.** *Edit > Copy Preview* puts the picture on the clipboard as you see it, ready to paste into a message or document, without exporting a file. It is always the whole crop, at up to 2048 pixels on the long side, whatever the zoom, and without outlines. Tools hidden with the eye are left out, as on the screen. *Compare*, *Proof* and its warnings, and masks shown in red are all in the copy when they are on. It carries no metadata.
+**Settings.** *Fotochema Monochrome › Settings…* (`Cmd ,`) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, and how many steps the test strip starts with and how far apart. *Export* has what the export dialogs start with; each export also keeps what it used for the next one.
+
+**Copying a preview.** *Edit > Copy Preview* puts the picture on the clipboard as you see it, ready to paste into a message or document, without exporting a file. It is always the whole crop, at up to 2048 pixels on the long side, whatever the zoom, and without outlines. Tools hidden with the eye are left out, as on the screen. *Compare*, *Proof* and its warnings, clipping and zones, and masks shown in red are all in the copy when they are on; the zone under the pointer is not. It carries no metadata.
 
 ## Keys
 
@@ -186,8 +196,11 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 | `Cmd Shift N` | Save a preset |
 | `Cmd Shift I` | Metadata |
 | `Cmd E` | Export |
+| `Cmd ,` | Settings |
 | `Y` | Before and after, side by side |
 | `P` | As printed on paper |
+| `J`, `Shift J` | Mark pure black and white, show the zones |
+| `T` | Test strip of exposures (click a band to use it) |
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
 

@@ -46,6 +46,9 @@ typedef struct {
     float vignette_at[4]; // its centre, in points, and what makes a distance from there relative
     float vignette[4];    // where it begins and ends, and its stops
     float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then
+    float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones; the zone to show in red, or -1
+    float strip_line[4];  // test strip: its darkest and its lightest end, as shares of the crop
+    float strip[4];       // its number of bands, 0 for none, and the light that each band adds
 } FcImageView;
 
 typedef struct {
@@ -168,6 +171,11 @@ typedef struct {
 void fc_export_presets(const FcExportPreset *presets, size_t count);
 // Draws the options of the export dialog, without changing what is remembered.
 bool fc_headless_export(const char *png_path, const char *preset);
+// The Settings window (src/platform/settings.m). Choices in it are kept with
+// fc_set_setting, or go to the app through fc_app_menu.
+void fc_show_settings(void);
+// One of its tabs, by name ("General" if none matches), without showing it.
+bool fc_headless_settings(const char *png_path, const char *tab);
 
 // Asks where and how to export; leads to fc_app_export. `name` has no extension.
 void fc_show_export_dialog(const char *directory, const char *name);
@@ -285,6 +293,7 @@ enum {
     FC_CMD_PAPER,       // the value is a kind of paper, or the path of a profile
     FC_CMD_PAPER_FILE,
     FC_CMD_PAPER_VERSION,
+    FC_CMD_CLIPPING, FC_CMD_ZONES,
 };
 
 // A text field over the interface, for as long as it is asked for: the first
@@ -312,3 +321,4 @@ bool fc_app_field(size_t field, const char *value); // false if it makes no sens
 void fc_app_fields_done(bool ok);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export
+void fc_app_preferences_changed(void);  // something in the Settings window

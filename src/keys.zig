@@ -18,6 +18,7 @@ pub const Key = enum {
     folder,
     @"export",
     trash,
+    preferences,
     overview,
     zoom,
     fit,
@@ -25,6 +26,8 @@ pub const Key = enum {
     pan,
     split,
     proof,
+    clipping,
+    zones,
     scan,
     solo,
     undo,
@@ -47,6 +50,7 @@ pub const Key = enum {
     pick_highlight,
     auto,
     reset_grade,
+    strip,
     crop,
     flip_h,
     flip_v,
@@ -94,6 +98,7 @@ fn info(k: Key) Info {
         .folder => .{ .caps = "⇧⌘O", .what = "Browse a folder" },
         .@"export" => .{ .caps = "⌘E", .what = "Export" },
         .trash => .{ .caps = "⌘Delete", .what = "Move to the Trash" },
+        .preferences => .{ .caps = "⌘,", .what = "Settings" },
         .overview => .{ .caps = "?", .what = "This overview" },
 
         .zoom => .{ .caps = "Z", .what = "1:1 and back" },
@@ -102,6 +107,8 @@ fn info(k: Key) Info {
         .pan => .{ .caps = "Space", .what = "Hold to pan with any tool" },
         .split => .{ .caps = "Y", .what = "Before and after" },
         .proof => .{ .caps = "P", .what = "As printed on paper" },
+        .clipping => .{ .caps = "J", .what = "Mark pure black and white" },
+        .zones => .{ .caps = "⇧J", .what = "Show the zones" },
         .scan => .{ .caps = "\\", .what = "Hold to see the untouched scan" },
         .solo => .{ .caps = "⌘F", .what = "Only the picture, full screen" },
 
@@ -127,6 +134,7 @@ fn info(k: Key) Info {
         .pick_highlight => .{ .caps = "W", .what = "Pick a highlight" },
         .auto => .{ .caps = "⌘U", .what = "Auto levels" },
         .reset_grade => .{ .caps = "⇧⌘R", .what = "Reset the grade" },
+        .strip => .{ .caps = "T", .what = "Test strip of exposures" },
 
         .crop => .{ .caps = "C", .what = "Crop" },
         .flip_h => .{ .caps = "⇧⌘H", .what = "Flip left and right" },
@@ -200,12 +208,12 @@ fn title(g: Group) []const u8 {
 
 fn keysOf(g: Group) []const Key {
     return switch (g) {
-        .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .open, .folder, .browser, .@"export", .trash, .overview },
-        .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .scan, .solo },
+        .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .open, .folder, .browser, .@"export", .trash, .preferences, .overview },
+        .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .clipping, .zones, .scan, .solo },
         .settings => &.{ .undo, .copy, .paste, .version, .preset, .metadata, .fine },
         .grid => &.{ .move, .extend, .select_all, .select_none, .look, .trash_here },
         .loupe => &.{ .back, .trash_loupe },
-        .film => &.{ .invert, .pick_base, .pick_highlight, .auto, .reset_grade },
+        .film => &.{ .invert, .pick_base, .pick_highlight, .auto, .reset_grade, .strip },
         .frame => &.{ .crop, .flip_h, .flip_v, .turn_left, .turn_right, .guide_remove, .done },
         .heal => &.{ .heal, .smaller, .larger, .outlines, .other_film, .heal_remove, .drying, .find_dust, .repair_dust },
         .masks => &.{ .gradient, .radial, .brush, .level, .mask_smaller, .mask_larger, .erase, .red, .mask_remove, .mask_done },
