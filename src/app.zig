@@ -2898,6 +2898,12 @@ pub const App = struct {
         u.box(rect(left, bar.y0, bar.width(), 1), theme.line, 0);
         var progress: [1200]u8 = undefined;
         const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
+        const finished: ?[2]usize = if (a.batch) |b| .{ b.at.load(.acquire), b.paths.len } else if (a.pasting) |p| .{ p.at, p.paths.len } else null;
+        if (finished) |f| {
+            const part = @as(f32, @floatFromInt(@min(f[0], f[1]))) / @as(f32, @floatFromInt(@max(1, f[1])));
+            u.box(rect(left, bar.y0, bar.width(), 2), theme.control, 0);
+            if (part > 0) u.box(rect(left, bar.y0, bar.width() * part, 2), theme.accent, 0);
+        }
         if (a.inGrid()) {
             if (exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null) |text| return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
             const hint = "`0` – `5` rate · " ++ cap(.look) ++ " look closer · `⇧` or `⌘` click to select several · " ++ cap(.overview) ++ " all keys · pinch to resize";
