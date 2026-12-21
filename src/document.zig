@@ -332,8 +332,14 @@ pub const Document = struct {
         return try d.addHeals(&.{.{ .radius = radius, .points = .{ .xy = points } }}) == 1;
     }
 
-    /// Make several repairs, whose sources are still to be found. Returns for
-    /// how many there was film.
+    /// Take away what drying left along a line. Returns false if there is no line
+    /// to be seen under the stroke.
+    pub fn addDrying(d: *Document, radius: f32, points: []const [2]i32) !bool {
+        return try d.addHeals(&.{.{ .kind = .drying, .radius = radius, .points = .{ .xy = points } }}) == 1;
+    }
+
+    /// Make several repairs, whose sources are still to be found. Returns how
+    /// many could be made: there has to be film for them, or a line to take away.
     pub fn addHeals(d: *Document, wanted: heal.List) !usize {
         const arena = d.arena.allocator();
         d.renderSource();
@@ -344,6 +350,18 @@ pub const Document = struct {
         try list.appendSlice(d.gpa, d.edit.heal);
         var made: usize = 0;
         next: for (wanted) |w| {
+            if (w.kind == .drying) {
+                var spot = w;
+                spot.points.xy = try arena.dupe([2]i32, w.points.xy);
+                try list.append(d.gpa, spot);
+                d.repair(list.items);
+                if (d.patches.items.len < list.items.len) return error.OutOfMemory;
+                if (d.patches.getLast().found) made += 1 else {
+                    _ = list.pop();
+                    d.repair(list.items);
+                }
+                continue;
+            }
             var rest = w.points.xy;
             while (true) {
                 const n = heal.pieceLength(rest);

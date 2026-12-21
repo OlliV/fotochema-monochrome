@@ -91,6 +91,8 @@ Crop to the picture first, and set the film base, as fog is measured from it. Th
 
 *Find dust* found the three scratches and five specks here by itself. Only the pale smudge at the upper right was painted over by hand.
 
+**Drying marks.** Where drops or runs of the last bath dried on the film, they leave faint outlines, best seen in an even sky. Bubbles leave faint round spots. *Find dust* doesn't see them, as they are fainter than the grain. Choose *Drying marks* under *Heal* (or press `L`) and paint along the outline, or click a spot. The app looks for the line or spot under the brush and takes away only the density it adds, so grain stays as it is, and so does whatever crosses it, such as a wire. You needn't follow the line exactly: use a brush three or four times as wide as the line, and keep the line inside it. Paint longer stretches of a line, as a short dab is taken for a click on a spot, and each outline on its own where two run side by side. If nothing stands out, nothing is changed and the status bar says so. A higher contrast for a moment makes the marks easier to see.
+
 ## Working on many pictures
 
 **Saved edits.** Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) and come back when you reopen it. The RAW is never written to. A sidecar that can't be read is kept as `.fcm.bak`. Undo history is not saved.
@@ -135,6 +137,7 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 | `H` | Heal dust and scratches (`Enter` when done) |
 | `N`, `Delete` (repair selected) | Copy from other film, remove the repair |
 | `A` (healing) | Find dust (`Enter` to repair it, `Esc` to drop it) |
+| `L` (healing) | Switch the brush between dust and drying marks |
 | `O` (healing) | Show or hide the outlines of repairs |
 | `M`, `Shift M`, `K` | New gradient, radial or brush mask |
 | `O` | Show the selected mask in red |

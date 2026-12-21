@@ -22,7 +22,7 @@ pub fn about(s: Section) []const u8 {
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
-        .heal => "Replaces dust and scratches with film from nearby. The scan itself is not touched.",
+        .heal => "Replaces dust and scratches with film from nearby, and takes away drying marks. The scan itself is not touched.",
         .masks => "Up to sixteen parts of the picture, each with a grade of its own on top of the main one.",
         .info => "",
     };
@@ -187,8 +187,10 @@ pub fn of(s: Section) []const Tip {
         .heal => &.{
             .{ .name = "Heal", .text = "Click a speck, or paint along a hair or scratch.", .keys = cap(.heal) },
             .{ .name = "Done", .text = done, .keys = cap(.done) },
+            .{ .name = "Dust", .text = "The brush replaces specks, hairs and scratches with film from nearby.", .keys = cap(.drying) },
+            .{ .name = "Drying marks", .text = "The brush looks for a faint line or round spot where water dried, and takes away only the density it adds. Paint along a line, click a spot; it needn’t be exact.", .keys = cap(.drying) },
             .{ .name = "Show repairs", .text = "Shows outlines, to select and change repairs. Without them a click always makes a new one.", .keys = cap(.outlines) },
-            .{ .name = "Size", .text = "Width of the repair, in pixels of the scan. A little wider than the speck is best.", .keys = sizes },
+            .{ .name = "Size", .text = "Width of the repair, in pixels of the scan. A little wider than the speck is best, and three or four times as wide as a drying mark’s line.", .keys = sizes },
             .{ .name = "Other film", .text = "Tries another place to copy from for the selected repair.", .keys = cap(.other_film) },
             .{ .name = "Remove", .text = "Removes the selected repair.", .keys = cap(.heal_remove) },
             .{ .name = "Remove all", .text = "Removes every repair in this picture." },

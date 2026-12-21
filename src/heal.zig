@@ -3,12 +3,16 @@
 //! Works on the scan's light values, before tone. What is copied keeps its own
 //! grain; only its density is shifted, smoothly, to meet what surrounds the
 //! repair. Repairs are made one after the other, so a later one may copy from
-//! an earlier one.
+//! an earlier one. Drying marks are repaired in another way, in `drying.zig`.
 const std = @import("std");
+const drying = @import("drying.zig");
 const masks = @import("masks.zig");
 const Vec = @import("geometry.zig").Vec;
 
 pub const Spot = struct {
+    /// Copy film from elsewhere, or only take away what drying left along a line,
+    /// see `drying.zig`. The latter needs no `from`.
+    kind: enum { film, drying } = .film,
     radius: f32 = 20,
     /// From the repair to the film it is made with, in whole source pixels.
     from: [2]i32 = .{ 0, 0 },
@@ -73,7 +77,7 @@ pub const Area = struct {
     }
 
     /// What lies within `reach` of the repair.
-    fn around(s: Spot, reach: f32, w: usize, h: usize) Area {
+    pub fn around(s: Spot, reach: f32, w: usize, h: usize) Area {
         if (s.points.xy.len == 0) return .{};
         var lo = masks.vec(s.points.xy[0]);
         var hi = lo;
@@ -100,6 +104,8 @@ pub const Patch = struct {
     spot: Spot,
     area: Area,
     before: []f16,
+    /// False if there was nothing to take away.
+    found: bool = true,
 
     pub fn undo(p: Patch, pixels: []f16, w: usize) void {
         const n = p.area.width();
@@ -177,8 +183,9 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
     const n = area.width();
     const before = try gpa.alloc(f16, n * area.height());
     errdefer gpa.free(before);
-    if (area.isEmpty()) return .{ .spot = s, .area = area, .before = before };
+    if (area.isEmpty()) return .{ .spot = s, .area = area, .before = before, .found = s.kind == .film };
     for (area.y0..area.y1, 0..) |y, i| @memcpy(before[i * n ..][0..n], pixels[y * w + area.x0 ..][0..n]);
+    if (s.kind == .drying) return .{ .spot = s, .area = area, .before = before, .found = try drying.apply(gpa, pixels, w, s, area, before) };
 
     const outer: Area = .around(s, reach, w, h);
     const dist = try distances(gpa, s, outer, reach);

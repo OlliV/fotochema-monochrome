@@ -142,7 +142,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 |---|---|
 | Decode | `src/raw/libraw_shim.cpp` |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
-| Repairs | `apply` in `src/heal.zig` |
+| Repairs | `apply` in `src/heal.zig`, and in `src/drying.zig` for drying marks |
 | Finding dust | `find` in `src/dust.zig`, `Document.addHeals` to repair it |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |

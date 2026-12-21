@@ -60,6 +60,7 @@ pub const Key = enum {
     outlines,
     other_film,
     heal_remove,
+    drying,
     find_dust,
     repair_dust,
     gradient,
@@ -141,6 +142,7 @@ fn info(k: Key) Info {
         .outlines => .{ .caps = "O", .what = "Show or hide outlines" },
         .other_film => .{ .caps = "N", .what = "Copy from other film" },
         .heal_remove => .{ .caps = "Delete", .what = "Remove the repair" },
+        .drying => .{ .caps = "L", .what = "Brush for drying marks, or for dust" },
         .find_dust => .{ .caps = "A", .what = "Find dust, and drop what was found" },
         .repair_dust => .{ .caps = "Enter", .what = "Repair the dust that was found" },
 
@@ -205,7 +207,7 @@ fn keysOf(g: Group) []const Key {
         .loupe => &.{ .back, .trash_loupe },
         .film => &.{ .invert, .pick_base, .pick_highlight, .auto, .reset_grade },
         .frame => &.{ .crop, .flip_h, .flip_v, .turn_left, .turn_right, .guide_remove, .done },
-        .heal => &.{ .heal, .smaller, .larger, .outlines, .other_film, .heal_remove, .find_dust, .repair_dust },
+        .heal => &.{ .heal, .smaller, .larger, .outlines, .other_film, .heal_remove, .drying, .find_dust, .repair_dust },
         .masks => &.{ .gradient, .radial, .brush, .level, .mask_smaller, .mask_larger, .erase, .red, .mask_remove, .mask_done },
     };
 }

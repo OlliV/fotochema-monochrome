@@ -285,6 +285,7 @@ test {
     _ = @import("tone.zig");
     _ = @import("masks.zig");
     _ = @import("heal.zig");
+    _ = @import("drying.zig");
     _ = @import("dust.zig");
     _ = @import("geometry.zig");
     _ = @import("analysis.zig");

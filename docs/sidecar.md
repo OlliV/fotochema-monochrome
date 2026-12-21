@@ -65,6 +65,7 @@ Some are not written the way the struct looks:
 
 - Points of strokes and repairs are one string of whole source pixels: `"5,-6 700,8"`.
 - The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.
+- A repair with the `kind` `drying` has no use for `from`, which stays `[0, 0]`. Apps from before there were kinds copy the film onto itself then, which changes nothing.
 - The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial`, `brush` or `found`. The last holds what the search for fog and bands saw, as `box`, the part of the scan it covers, and `map`.
 - `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`. So is the `map` of a found mask; see `Map` in `src/fog.zig`.
 - JSON has no infinity, so a focus distance of 0 stands for it.
