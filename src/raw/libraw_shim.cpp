@@ -3,18 +3,68 @@
 #include "libraw/libraw.h"
 
 #include <atomic>
+#include <memory>
 #include <new>
 #include <stdio.h>
+#include <string.h>
 
 struct FcRaw {
     LibRaw lib;
     std::atomic<bool> damaged{false};
+    // Red, green and blue of a file that has all three at every pixel, such
+    // as a film scanner's, averaged into one plane.
+    std::unique_ptr<uint16_t[]> folded;
 };
+
+// Silver film has no colour, so the three colours of a scan only differ by the
+// colour of the light, and their average is as linear as each of them. It is
+// also less noisy than any one of them.
+static bool fold(FcRaw *raw, FcRawInfo *info) {
+    const libraw_data_t &d = raw->lib.imgdata;
+    const uint16_t(*four)[4] = d.rawdata.color4_image;
+    const uint16_t(*three)[3] = d.rawdata.color3_image;
+    const size_t w = d.sizes.width, h = d.sizes.height;
+    const size_t pitch = d.sizes.raw_pitch / (four ? sizeof *four : sizeof *three);
+    raw->folded.reset(new (std::nothrow) uint16_t[w * h]);
+    if (!raw->folded) return false;
+    for (size_t y = 0; y < h; y++) {
+        const size_t row = (y + d.sizes.top_margin) * pitch + d.sizes.left_margin;
+        uint16_t *out = &raw->folded[y * w];
+        for (size_t x = 0; x < w; x++) {
+            const uint16_t *p = four ? four[row + x] : three[row + x];
+            out[x] = uint16_t((unsigned(p[0]) + p[1] + p[2] + 1) / 3);
+        }
+    }
+    const libraw_colordata_t &c = d.rawdata.color;
+    const float black = float(c.black) + (float(c.cblack[0]) + float(c.cblack[1]) + float(c.cblack[2])) / 3;
+    for (float &b : info->black) b = black;
+    // Coolscan NEFs are scaled to 16 bits whatever their depth, and the level
+    // in the file is that of the depth.
+    info->white = raw->lib.is_coolscan_nef() ? 65535.0f : float(c.maximum);
+    info->data = raw->folded.get();
+    info->stride = uint32_t(w);
+    return true;
+}
 
 // LibRaw reports corrupt/truncated streams through this callback and then
 // happily carries on, so without it a half-copied file opens as a black frame.
 static void on_data_error(void *ctx, const char *, INT64) {
     static_cast<FcRaw *>(ctx)->damaged = true;
+}
+
+// Whether a film scanner made it rather than a camera. They name themselves
+// in different places, so any of these will do. A file with colour filters
+// came from a camera, whatever wrote it: FlexColor also took pictures with
+// Hasselblad and Imacon backs.
+static bool scanned(LibRaw &lib) {
+    const libraw_iparams_t &p = lib.imgdata.idata;
+    if (p.filters != 0) return false;
+    for (const char *s : {"VueScan", "SilverFast", "Nikon Scan", "FlexColor", "Epson Scan"})
+        if (strstr(p.software, s)) return true;
+    for (const char *s : {"Plustek", "Reflecta", "Pacific Image", "Imacon"})
+        if (strcasestr(p.make, s)) return true;
+    return lib.is_coolscan_nef() || strcasestr(p.model, "COOLSCAN") || strcasestr(p.model, "Flextight") ||
+           (strcasestr(p.make, "Nikon") && strncmp(p.model, "LS-", 3) == 0);
 }
 
 static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
@@ -37,10 +87,12 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     if (raw->damaged) return fail(raw, err, n, "The file is damaged or incomplete");
 
     const libraw_data_t &d = lib.imgdata;
-    const bool mono = d.idata.filters == 0 && d.idata.colors == 1;
-    const bool bayer = d.idata.filters >= 1000 && d.idata.colors == 3;
-    if (!d.rawdata.raw_image || !(mono || bayer))
-        return fail(raw, err, n, "Only RAW files from Bayer and monochrome sensors are supported so far");
+    const bool rgb = d.idata.filters == 0 && d.idata.colors == 3 && !lib.is_sraw() &&
+                     (d.rawdata.color4_image || d.rawdata.color3_image);
+    const bool mono = rgb || (d.idata.filters == 0 && d.idata.colors == 1 && d.rawdata.raw_image);
+    const bool bayer = d.idata.filters >= 1000 && d.idata.colors == 3 && d.rawdata.raw_image;
+    if (!(mono || bayer))
+        return fail(raw, err, n, "Only RAW files from Bayer and monochrome sensors, and RGB scans, are supported so far");
 
     const unsigned pitch = d.sizes.raw_pitch / 2;
     *info = {};
@@ -48,7 +100,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->width = d.sizes.width;
     info->height = d.sizes.height;
     info->stride = pitch;
-    info->data = d.rawdata.raw_image + size_t(d.sizes.top_margin) * pitch + d.sizes.left_margin;
+    if (!rgb) info->data = d.rawdata.raw_image + size_t(d.sizes.top_margin) * pitch + d.sizes.left_margin;
 
     const libraw_colordata_t &c = d.rawdata.color;
     for (int i = 0; i < 4; i++) {
@@ -62,6 +114,9 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
         info->black[i] = black;
     }
     info->white = float(c.maximum);
+    info->rgb = rgb;
+    info->scanner = scanned(lib);
+    if (rgb && !fold(raw, info)) return fail(raw, err, n, "Out of memory");
 
     const float g = c.cam_mul[1] > 0 ? c.cam_mul[1] : 1.0f;
     for (int i = 0; i < 3; i++) info->as_shot[i] = !mono && c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;
@@ -97,6 +152,9 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->has_gps = gps.gpsparsed && (gps.latref == 'N' || gps.latref == 'S') && (gps.longref == 'E' || gps.longref == 'W');
     info->latitude = (gps.latitude[0] + gps.latitude[1] / 60.0 + gps.latitude[2] / 3600.0) * (gps.latref == 'S' ? -1 : 1);
     info->longitude = (gps.longitude[0] + gps.longitude[1] / 60.0 + gps.longitude[2] / 3600.0) * (gps.longref == 'W' ? -1 : 1);
+    // Everything needed is copied, and the four colours of a scan would take
+    // four times the memory of the plane made from them.
+    if (rgb) lib.recycle();
     *out = raw;
     return 0;
 }

@@ -170,7 +170,8 @@ pub const Document = struct {
 
         var geometry: geo.Geometry = .init(@floatFromInt(info.width), @floatFromInt(info.height), @intCast(info.orientation & 3));
         // Negatives are normally copied emulsion side up, which mirrors them.
-        geometry.mirror = true;
+        // Scanners turn them the right way round themselves.
+        geometry.mirror = !info.scanner;
         const start: Edit = .{
             .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b },
             .geometry = geometry,

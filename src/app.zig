@@ -4524,7 +4524,7 @@ pub const App = struct {
     fn sourceSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.source;
-        if (d.source.info.mono) return u.label(col.row(18), "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
+        if (d.source.info.mono) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in colour. The colours are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
         if (u.segmented(col.row(26), &.{ "Every photosite", "Channel mix" }, @backingInt(s.mode))) |i| {
             s.mode = @fromBackingInt(@intCast(i));
             if (s.mode == .neutral and a.tool == .pick_wb) a.tool = .view;
