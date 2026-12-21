@@ -120,6 +120,7 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "5:7", .text = ratio },
             .{ .name = "2:3", .text = ratio },
             .{ .name = "Straighten", .text = "Turns the picture a little, for a horizon that isn’t level. The crop gets smaller to leave no empty corners." },
+            .{ .name = "Punch in", .text = "Crops closer around the middle and keeps the shape. Go back to 1× for the crop as it was. To choose another spot, use Crop and drag inside the frame." },
         },
         .perspective => &.{
             .{ .name = "Auto", .text = "Straightens uprights by the lines in the picture, but not all the way, which tends to look more natural." },

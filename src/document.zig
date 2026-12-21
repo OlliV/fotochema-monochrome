@@ -437,6 +437,7 @@ pub const Document = struct {
         if (film.frame.width() <= 64 or film.frame.height() <= 64) return null;
         const g = &d.edit.geometry;
         g.perspective = .{};
+        g.punch = 1;
         const aspect = geo.nearestAspect(film.frame);
         g.straighten(view.geometry.angle, film.frame);
         if (geo.aspects[aspect].ratio) |r| g.setAspect(if (g.crop.width() >= g.crop.height()) r else 1 / r);

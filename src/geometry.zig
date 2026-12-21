@@ -34,6 +34,10 @@ pub const Rect = struct {
     pub fn centered(w: f32, h: f32) Rect {
         return .{ .x0 = -w / 2, .y0 = -h / 2, .x1 = w / 2, .y1 = h / 2 };
     }
+    /// Moved by `p`.
+    pub fn at(r: Rect, p: Vec) Rect {
+        return .{ .x0 = r.x0 + p.x, .y0 = r.y0 + p.y, .x1 = r.x1 + p.x, .y1 = r.y1 + p.y };
+    }
     pub fn contains(r: Rect, p: Vec) bool {
         return p.x >= r.x0 and p.x < r.x1 and p.y >= r.y0 and p.y < r.y1;
     }
@@ -377,6 +381,13 @@ pub const Geometry = struct {
     /// Straighten angle in degrees; positive turns the picture clockwise.
     angle: f32 = 0,
     crop: Rect = .centered(1, 1),
+    /// How far the crop is punched in, from 1. `crop` has it applied already;
+    /// this is for going back.
+    punch: f32 = 1,
+
+    pub const most_punch = 4;
+    /// Of either side of a crop.
+    pub const least_crop = 64;
 
     pub fn init(w: f32, h: f32, turns: u2) Geometry {
         var g: Geometry = .{ .src_w = w, .src_h = h, .turns = turns };
@@ -610,6 +621,35 @@ pub const Geometry = struct {
         g.crop = .lerp(from, reference, g.furthest(from, reference));
     }
 
+    /// Punch in to `amount`, or back out, keeping the shape and the middle.
+    /// Where a crop that grows would stick out of the image it moves inwards,
+    /// and gets smaller only if it fits nowhere. `from` is the frame at the
+    /// start of a drag, so that going back and forth changes nothing.
+    pub fn punchIn(g: *Geometry, amount: f32, from: Geometry) void {
+        const w = from.crop.width();
+        const h = from.crop.height();
+        g.crop = from.crop;
+        g.punch = @min(amount, from.punch * @max(1, @min(w, h) / least_crop));
+        if (g.punch == from.punch) return;
+        const k = from.punch / g.punch;
+        const whole = g.full();
+        const c = from.crop.center();
+        const m = whole.center();
+        const want = Rect.centered(w * k, h * k).at(c);
+        if (g.cropFits(want)) g.crop = want else {
+            const middle = Rect.centered(w * k, h * k).at(m);
+            const point = Rect.centered(0, 0).at(m);
+            g.crop = .lerp(point, middle, g.furthest(point, middle));
+            // One axis at a time, so it stays as close as it can.
+            const size: Rect = .centered(g.crop.width(), g.crop.height());
+            g.dragCrop(size.at(.{ .x = c.x, .y = m.y }));
+            g.dragCrop(size.at(.{ .x = g.crop.center().x, .y = c.y }));
+        }
+        // Without what was rounded, or it would count as cropped.
+        const r = g.crop;
+        if (@max(@abs(r.x0 - whole.x0), @abs(r.x1 - whole.x1), @abs(r.y0 - whole.y0), @abs(r.y1 - whole.y1)) < 0.5 and g.cropFits(whole)) g.crop = whole;
+    }
+
     /// Set the angle without changing what is at the centre of the crop, which
     /// grows to hold all it did before. It may stick out of the image.
     pub fn turnAround(g: *Geometry, angle: f32) void {
@@ -649,6 +689,7 @@ pub const Geometry = struct {
             const r: Rect = .centered(want.width(), want.height());
             want = .{ .x0 = r.x0 + c.x, .y0 = r.y0 + c.y, .x1 = r.x1 + c.x, .y1 = r.y1 + c.y };
         }
+        if (parts.crop) g.punch = from.punch;
         g.straighten(angle, want);
         if (g.cropFits(want)) g.crop = want; // without rounding
     }
@@ -671,6 +712,7 @@ pub const Geometry = struct {
 
     /// Largest rectangle of the given aspect (w/h) inside the current crop.
     pub fn setAspect(g: *Geometry, aspect: f32) void {
+        g.punch = 1;
         const c = g.crop.center();
         const w = @min(g.crop.width(), g.crop.height() * aspect);
         const h = w / aspect;
@@ -711,6 +753,46 @@ test "orientation edits do what they look like on screen" {
         r.rotateCounterClockwise();
         if (tilted) try std.testing.expectApproxEqAbs(g.perspective.vertical, r.perspective.vertical, 1e-3) else try std.testing.expectEqual(g, r);
     };
+}
+
+test "punching in keeps the shape and can be taken back" {
+    var g: Geometry = .init(800, 600, 0);
+    const whole = g;
+    g.punchIn(1.7, whole);
+    try std.testing.expectApproxEqRel(800.0 / 1.7, g.crop.width(), 1e-4);
+    try std.testing.expectApproxEqRel(800.0 / 600.0, g.crop.width() / g.crop.height(), 1e-4);
+    const before = g;
+    g.punchIn(1, before);
+    try std.testing.expectEqual(whole, g);
+    g.punchIn(1.7, before);
+    try std.testing.expectEqual(before, g);
+
+    // Moved into a corner, it has to come back from there.
+    g.dragCrop(g.crop.at(.{ .x = 1000, .y = 0 }));
+    g.dragCrop(g.crop.at(.{ .x = 0, .y = 1000 }));
+    const corner = g;
+    g.punchIn(1.3, corner);
+    try std.testing.expect(g.cropFits(g.crop));
+    try std.testing.expectApproxEqAbs(400, g.crop.x1, 0.2);
+    try std.testing.expectApproxEqAbs(300, g.crop.y1, 0.2);
+    try std.testing.expectApproxEqRel(800.0 / 1.3, g.crop.width(), 1e-3);
+    g.punchIn(1, corner);
+    try std.testing.expectEqual(whole.crop, g.crop);
+
+    // Turned, the whole does not fit any more.
+    g = before;
+    g.straighten(8, g.crop);
+    const turned = g;
+    g.punchIn(1, turned);
+    try std.testing.expect(g.cropFits(g.crop) and g.crop.width() > turned.crop.width() and g.crop.width() < 800);
+    try std.testing.expectApproxEqRel(800.0 / 600.0, g.crop.width() / g.crop.height(), 1e-3);
+
+    // Not down to nothing.
+    g = .init(800, 600, 0);
+    g.crop = .centered(150, 100);
+    const small = g;
+    g.punchIn(4, small);
+    try std.testing.expectApproxEqAbs(64, g.crop.height(), 0.01);
 }
 
 test "straightening keeps the crop inside and is reversible" {

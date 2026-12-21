@@ -272,6 +272,8 @@ pub const App = struct {
 
     drag_handle: Handle = .{},
     drag_rect: Rect = .centered(0, 0),
+    /// The frame when dragging Punch in began.
+    punch_from: geo.Geometry = .{},
     drag_mouse: Vec = .{ .x = 0, .y = 0 },
     drag_angle: f32 = 0,
 
@@ -3131,7 +3133,8 @@ pub const App = struct {
             g.dragCrop(.{ .x0 = g.crop.x0, .x1 = g.crop.x1, .y0 = start.y0 + d.y, .y1 = start.y1 + d.y });
             return;
         }
-        const min = 64;
+        const min = geo.Geometry.least_crop;
+        g.punch = 1; // this is the crop now
         var want = start;
         if (h.left) want.x0 = @min(start.x0 + d.x, start.x1 - min);
         if (h.right) want.x1 = @max(start.x1 + d.x, start.x0 + min);
@@ -4641,6 +4644,7 @@ pub const App = struct {
         if (u.button(e[2], "Reset", .{ .enabled = g.isCropped() })) {
             g.angle = 0;
             g.crop = g.full();
+            g.punch = 1;
         }
         if (a.tool == .crop) {
             col.y += 6;
@@ -4654,6 +4658,10 @@ pub const App = struct {
         if (u.in.pressed and u.hovering(row)) a.drag_rect = g.crop;
         var angle = g.angle;
         if (u.slider(row, "Straighten", &angle, .{ .min = -45, .max = 45, .default = 0, .signed = true, .unit = "°" })) g.straighten(angle, a.drag_rect);
+        const closer = col.row(24);
+        if (u.in.pressed and u.hovering(closer)) a.punch_from = g.*;
+        var punch = g.punch;
+        if (u.slider(closer, "Punch in", &punch, .{ .min = 1, .max = geo.Geometry.most_punch, .default = 1, .unit = "×" })) g.punchIn(punch, a.punch_from);
     }
 
     fn perspectiveSection(a: *App, col: *Column, d: *Document) void {

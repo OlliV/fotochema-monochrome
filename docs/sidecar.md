@@ -52,7 +52,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | `source` | RAW to monochrome | `src/mono.zig` |
 | `flat` | Flat field, with the measured light itself | `src/flat.zig` |
 | `tone` | Film base and range, grade, point curve | `src/tone.zig` |
-| `geometry` | Size of the RAW, orientation, perspective, straightening, crop | `src/geometry.zig` |
+| `geometry` | Size of the RAW, orientation, perspective, straightening, crop. `crop` is the final one, with `punch` applied; `punch` only says how to get back | `src/geometry.zig` |
 | `lens` | Scanning lens, with the coefficients from its profile | `src/lens/correction.zig` |
 | `original` | Taking lens, and where the exposed frame is | `src/lens/original.zig` |
 | `vignette`, `toning` | Finishing | `src/vignette.zig`, `src/toning.zig` |

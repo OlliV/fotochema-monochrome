@@ -137,7 +137,7 @@ pub const Part = enum {
             .original_center => .{ .section = .original, .title = "Centre", .fields = &.{ "original.offset", "original.film" }, .usual = false },
             .orientation => .{ .section = .frame, .title = "Orientation", .fields = &.{ "geometry.turns", "geometry.mirror" }, .usual = false },
             .straighten => .{ .section = .frame, .title = "Straighten", .fields = &.{"geometry.angle"}, .usual = false },
-            .crop => .{ .section = .frame, .title = "Crop", .fields = &.{"geometry.crop"}, .usual = false },
+            .crop => .{ .section = .frame, .title = "Crop", .fields = &.{ "geometry.crop", "geometry.punch" }, .usual = false },
             .perspective => .{ .section = .perspective, .title = "Perspective", .fields = &.{"geometry.perspective"}, .usual = false },
             .exposure => .{ .section = .grade, .title = "Exposure", .fields = &.{"tone.exposure"} },
             .contrast => .{ .section = .grade, .title = "Contrast and pivot", .fields = &.{ "tone.contrast", "tone.pivot" } },
@@ -289,6 +289,7 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
         .frame => {
             // The whole scan, but still the right way up.
             e.geometry.angle = 0;
+            e.geometry.punch = 1;
             e.geometry.crop = e.geometry.full();
         },
         .perspective => {
@@ -405,6 +406,7 @@ fn changed(initial: Edit) Edit {
     e.geometry.angle = 2;
     e.geometry.perspective = .{ .vertical = 5, .rotate = 1 };
     e.geometry.crop = .{ .x0 = -30, .y0 = -20, .x1 = 10, .y1 = 40 };
+    e.geometry.punch = 1.5;
     for (std.enums.values(@import("metadata.zig").Field)) |f| std.debug.assert(e.info.set(f, switch (f) {
         .status => "Copyrighted",
         .date => "2020",

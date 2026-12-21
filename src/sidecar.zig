@@ -207,7 +207,7 @@ fn parse(arena: std.mem.Allocator, bytes: []const u8) ?Saved {
 /// Whether nothing in it would upset the rest of the program.
 pub fn usable(e: *const Edit) bool {
     const g = e.geometry;
-    return finite(e.*) and g.src_w >= 1 and g.src_h >= 1 and g.crop.width() >= 1 and g.crop.height() >= 1 and g.cropFits(g.crop);
+    return finite(e.*) and g.src_w >= 1 and g.src_h >= 1 and g.punch >= 1 and g.crop.width() >= 1 and g.crop.height() >= 1 and g.cropFits(g.crop);
 }
 
 fn finite(v: anytype) bool {
