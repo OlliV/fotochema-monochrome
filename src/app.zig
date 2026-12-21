@@ -23,6 +23,7 @@ const bypass = @import("bypass.zig");
 const masks = @import("masks.zig");
 const heal = @import("heal.zig");
 const dust = @import("dust.zig");
+const residue = @import("residue.zig");
 const fog = @import("fog.zig");
 const perspective = @import("perspective.zig");
 const settings = @import("settings.zig");
@@ -119,7 +120,7 @@ const heal_max = 8;
 const drying_usual = 5.8;
 const dust_usual = 75;
 
-/// Marks to go through before they are repaired.
+/// Marks to go through before they are repaired, from dust or from drying.
 const Dust = struct {
     arena: std.heap.ArenaAllocator,
     specks: []dust.Speck,
@@ -220,6 +221,7 @@ pub const App = struct {
     /// What was found and is not repaired yet.
     dust: ?Dust = null,
     dust_sense: f32 = dust_usual,
+    drying_sense: f32 = dust_usual,
     /// The point of the curve being dragged.
     curve_point: ?usize = null,
     /// Lines that should be upright or level.
@@ -2998,7 +3000,7 @@ pub const App = struct {
             else if (a.selectedHeal() != null and a.selectedCopy() == null)
                 cap(.heal_remove) ++ " remove · " ++ sizes ++ finish
             else if (a.drying and a.selectedHeal() == null)
-                "Click a spot or paint along a line left by drying · " ++ sizes ++ cap(.drying) ++ " dust · " ++ finish ++ " · click a repair to select it"
+                "Click a spot or paint along a line left by drying · " ++ cap(.find_dust) ++ " find them · " ++ sizes ++ cap(.drying) ++ " dust · " ++ finish ++ " · click a repair to select it"
             else if (a.selectedHeal() == null)
                 "Click a speck or paint along a hair · " ++ cap(.find_dust) ++ " find dust · " ++ cap(.drying) ++ " drying marks · " ++ sizes ++ finish ++ " · click a repair to select it"
             else
@@ -3355,6 +3357,10 @@ pub const App = struct {
         return if (std.meta.eql(now, f.scan)) f else null;
     }
 
+    fn healSense(a: *App) *f32 {
+        return if (a.drying) &a.drying_sense else &a.dust_sense;
+    }
+
     fn toggleDust(a: *App) void {
         if (a.foundDust() != null) a.forgetDust() else a.findDust();
     }
@@ -3367,11 +3373,13 @@ pub const App = struct {
     fn findDust(a: *App) void {
         const d = a.doc orelse return;
         if (a.tool != .heal) a.setTool(.heal);
-        a.setDrying(false);
+        a.forgetDust();
+        a.selectHeal(null);
         d.renderSource();
         var arena: std.heap.ArenaAllocator = .init(a.gpa);
         a.dust = found: {
-            const specks = dust.find(a.gpa, arena.allocator(), d.pixels, d.source.info.width) catch break :found null;
+            const find = if (a.drying) &residue.find else &dust.find;
+            const specks = find(a.gpa, arena.allocator(), d.pixels, d.source.info.width) catch break :found null;
             const left = arena.allocator().alloc(bool, specks.len) catch break :found null;
             @memset(left, false);
             break :found .{ .arena = arena, .specks = specks, .left = left, .scan = d.edit.rendered() };
@@ -3384,9 +3392,16 @@ pub const App = struct {
 
     /// Whether a mark is clear enough and in the part of the scan that is used.
     fn showsDust(a: *const App, s: dust.Speck) bool {
-        const least = 8 * std.math.pow(f32, dust.least_score / 8.0, a.dust_sense / 100);
+        const least = 8 * std.math.pow(f32, dust.least_score / 8.0, (if (a.drying) a.drying_sense else a.dust_sense) / 100);
         if (s.score < least) return false;
         const g = &a.doc.?.edit.geometry;
+        if (a.drying) {
+            // Beyond the frame are the edges of the film, which look much the same.
+            var inside: usize = 0;
+            const xy = s.spots[0].points.xy;
+            for (xy) |p| inside += @intFromBool(g.crop.contains(g.toFrame(masks.vec(p))));
+            return 2 * inside > xy.len;
+        }
         // A scratch may well go on beyond the frame.
         for (s.spots) |q| for (q.points.xy) |p| if (g.crop.contains(g.toFrame(masks.vec(p)))) return true;
         return false;
@@ -3409,7 +3424,8 @@ pub const App = struct {
         const made = d.addHeals(spots.items) catch return a.notify("Not enough memory", .{});
         a.forgetDust();
         a.selectHeal(null);
-        if (made < spots.items.len) a.notify("No film nearby to repair {d} of them with", .{spots.items.len - made});
+        // What was taken away with another mark is no loss.
+        if (made < spots.items.len and !a.drying) a.notify("No film nearby to repair {d} of them with", .{spots.items.len - made});
     }
 
     /// The mark at a position in the scan.
@@ -3579,12 +3595,12 @@ pub const App = struct {
         const found = a.countDust();
         const finding = on and a.foundDust() != null;
         const f = Column.cells(col.row(24), 2);
-        if (u.button(f[0], if (finding) "Forget dust" else "Find dust", .{ .on = finding })) a.toggleDust();
-        u.explain(f[1], "Repair dust");
+        if (u.button(f[0], if (finding) "Forget" else "Find", .{ .on = finding })) a.toggleDust();
+        u.explain(f[1], "Repair");
         var sense_buf: [16]u8 = undefined;
-        const repair_text = if (finding) std.fmt.bufPrint(&buf, "Repair {d}", .{found}) catch "" else "Repair dust";
+        const repair_text = if (finding) std.fmt.bufPrint(&buf, "Repair {d}", .{found}) catch "" else "Repair";
         if (u.button(f[1], repair_text, .{ .enabled = finding and found > 0 })) a.repairDust();
-        _ = u.slider(col.row(24), "Sensitivity", &a.dust_sense, .{ .min = 0, .max = 100, .default = dust_usual, .text = std.fmt.bufPrint(&sense_buf, "{d:.0}", .{a.dust_sense}) catch "" });
+        _ = u.slider(col.row(24), "Sensitivity", a.healSense(), .{ .min = 0, .max = 100, .default = dust_usual, .text = std.fmt.bufPrint(&sense_buf, "{d:.0}", .{a.healSense().*}) catch "" });
         col.y += 4;
         const text = if (finding) (if (found == 0) "Nothing found" else "Click a red outline to leave it alone") else if (count == 0) (if (a.drying) "Click spots, paint along lines" else "Click specks, paint along hairs and scratches") else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
         u.label(col.row(20), text, .body, theme.dim, .left);

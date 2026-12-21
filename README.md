@@ -83,15 +83,19 @@ Crop to the picture first, and set the film base, as fog is measured from it. Th
 
 ## Dust and scratches
 
-**Heal.** Click a speck, or paint along a hair or scratch, and it is replaced with film from nearby that has similar surroundings and no dust of its own. The copy keeps its own grain and only its density is shifted to fit. Click a repair to select it, then drag the dashed outline to copy from elsewhere, or press `N` to let the app try other film. With the outlines hidden, clicking always makes a new repair. *Find dust* (`A`) looks for specks, hairs, scratches and pinholes by itself and outlines them in red. Click one to leave it alone, move *Sensitivity* to see fewer or more, and press `Enter` to repair the rest in one undoable step. Long scratches along the film are followed from end to end, even where they are fainter than the grain. It compares every small mark with the grain and with what surrounds it, so leaves and grass are mostly left alone, but look through the outlines: a lone highlight looks just like dust. Broad faint shadows may be missed. Repairs are saved as edits, so the scan is not touched.
+**Heal.** Click a speck, or paint along a hair or scratch, and it is replaced with film from nearby that has similar surroundings and no dust of its own. The copy keeps its own grain and only its density is shifted to fit. Click a repair to select it, then drag the dashed outline to copy from elsewhere, or press `N` to let the app try other film. With the outlines hidden, clicking always makes a new repair. *Find* (`A`) looks for specks, hairs, scratches and pinholes by itself and outlines them in red. Click one to leave it alone, move *Sensitivity* to see fewer or more, and press `Enter` to repair the rest in one undoable step. Long scratches along the film are followed from end to end, even where they are fainter than the grain. It compares every small mark with the grain and with what surrounds it, so leaves and grass are mostly left alone, but look through the outlines: a lone highlight looks just like dust. Broad faint shadows may be missed. Repairs are saved as edits, so the scan is not touched.
 
 | Before | After |
 |---|---|
 | ![A wide landscape under a pale sky, with three long white scratches running down the picture and a few specks in the sky](docs/dust-before.jpg) | ![The same picture without the scratches and specks](docs/dust-after.jpg) |
 
-*Find dust* found the three scratches and five specks here by itself. Only the pale smudge at the upper right was painted over by hand.
+*Find* found the three scratches and five specks here by itself. Only the pale smudge at the upper right was painted over by hand.
 
-**Drying marks.** Where drops or runs of the last bath dried on the film, they leave faint outlines, best seen in an even sky. Bubbles leave faint round spots. *Find dust* doesn't see them, as they are fainter than the grain. Choose *Drying marks* under *Heal* (or press `L`) and paint along the outline, or click a spot. The app looks for the line or spot under the brush and takes away only the density it adds, so grain stays as it is, and so does whatever crosses it, such as a wire. You needn't follow the line exactly: use a brush three or four times as wide as the line, and keep the line inside it. Paint longer stretches of a line, as a short dab is taken for a click on a spot, and each outline on its own where two run side by side. If nothing stands out, nothing is changed and the status bar says so. A higher contrast for a moment makes the marks easier to see.
+**Drying marks.** Where drops or runs of the last bath dried on the film, they leave faint outlines, best seen in an even sky. They are fainter than the grain, so they need a tool of their own: choose *Drying marks* under *Heal* (or press `L`). *Find* (`A`) then looks for such lines, and for faint round spots, and outlines them in red. Go through them as with dust and press `Enter` to repair the rest. It is made for even areas; elsewhere a fold, a fence or a soft highlight can look the same, so click those to leave them alone, or lower *Sensitivity*.
+
+What was missed can be painted: along the line, or with a click on a spot. The app looks for the line or spot under the brush and takes away only the density it adds, so grain stays as it is, and so does whatever crosses it, such as a wire. You needn't follow the line exactly: use a brush three or four times as wide as the line, and keep the line inside it. Paint longer stretches of a line, as a short dab is taken for a click on a spot, and each outline on its own where two run side by side. If nothing stands out, nothing is changed and the status bar says so. A higher contrast for a moment makes the marks easier to see.
+
+Round spots that are in the same place in every scan are not on the film, but shadows of dust on the camera's sensor. They can be repaired like this too, but cleaning the sensor, or a *Flat field* with *Remove shadows of dust*, takes care of the whole roll.
 
 ## Working on many pictures
 
@@ -136,7 +140,7 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 | `C` | Crop (`Enter` when done) |
 | `H` | Heal dust and scratches (`Enter` when done) |
 | `N`, `Delete` (repair selected) | Copy from other film, remove the repair |
-| `A` (healing) | Find dust (`Enter` to repair it, `Esc` to drop it) |
+| `A` (healing) | Find dust or drying marks (`Enter` to repair them, `Esc` to drop them) |
 | `L` (healing) | Switch the brush between dust and drying marks |
 | `O` (healing) | Show or hide the outlines of repairs |
 | `M`, `Shift M`, `K` | New gradient, radial or brush mask |

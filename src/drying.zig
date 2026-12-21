@@ -13,7 +13,9 @@
 //! place is the average over a stretch of it, leaving out what doesn't fit, such as
 //! a wire that crosses it.
 //!
-//! Bubbles leave round spots of the same kind, a few dozen pixels wide. A click
+//! Faint round spots add density in the same way. Some may be from bubbles, but
+//! most are shadows of dust on the camera's sensor, in the same place in every scan;
+//! a flat field takes those away before they get here. For the others, a click
 //! looks for one under the brush, and what it adds is averaged around its middle.
 const std = @import("std");
 const heal = @import("heal.zig");
@@ -37,43 +39,74 @@ fn least(columns: usize) f32 {
 const most_columns = 20_000;
 
 /// Take the line under a stroke away, or the spot under a click. Returns false,
-/// with nothing changed, if there is none. `area` is what the brush covers and `before` a copy of it.
+/// with nothing changed, if there is none. `area` is what the brush covers and
+/// `before` a copy of it.
 pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: heal.Spot, area: heal.Area, before: []const f16) !bool {
     if (area.isEmpty()) return false;
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-
-    const radius = std.math.clamp(s.radius, 1, 2000);
-    const h = pixels.len / w;
-    if (isDab(s.points.xy, radius)) {
-        const spot = try Round.find(arena, .{ .pixels = pixels, .w = w, .h = h }, s, radius) orelse return false;
-        spot.take(pixels, before, w, area, s, radius);
-        return true;
+    const radius = clamped(s.radius);
+    switch (try Mark.under(arena, .{ .pixels = pixels, .w = w, .h = pixels.len / w }, s) orelse return false) {
+        .round => |spot| spot.take(pixels, before, w, area, s, radius),
+        .line => |l| parallel.rows(area.height(), Taking{
+            .pixels = pixels,
+            .before = before,
+            .w = w,
+            .area = area,
+            .outer = l.outer,
+            .places = l.places,
+            .strip = &l.strip,
+            .line = l.line,
+            .added = try l.strip.measure(arena, l.line, radius),
+            .spot = s,
+            .radius = radius,
+        }, Taking.run),
     }
-    const path = try Path.init(arena, s.points.xy, radius, w, h) orelse return false;
-    const outer: heal.Area = .around(s, path.reach + radius, w, h);
-    const places = try arena.alloc(Place, outer.width() * outer.height());
-    parallel.rows(outer.height(), Placing{ .path = &path, .area = outer, .out = places }, Placing.run);
-
-    const strip = try Strip.init(arena, pixels, w, outer, places, &path);
-    const line = try strip.trace(arena) orelse return false;
-    const added = try strip.measure(arena, line, radius);
-    parallel.rows(area.height(), Taking{
-        .pixels = pixels,
-        .before = before,
-        .w = w,
-        .area = area,
-        .outer = outer,
-        .places = places,
-        .strip = &strip,
-        .line = line,
-        .added = added,
-        .spot = s,
-        .radius = radius,
-    }, Taking.run);
     return true;
 }
+
+/// What a repair would find.
+pub const Judged = struct {
+    /// How clear it is. Below 1, nothing would be done.
+    score: f32,
+    /// Stops of light it adds; less than nothing where it is denser.
+    depth: f32,
+    /// How uneven the film beside it is, in how much grain would make it, so
+    /// about 1 where there is nothing else in the picture.
+    rough: f32,
+};
+
+pub fn judge(gpa: std.mem.Allocator, pixels: []const f16, w: usize, s: heal.Spot) !?Judged {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    return switch (try Mark.under(arena_state.allocator(), .{ .pixels = pixels, .w = w, .h = pixels.len / w }, s) orelse return null) {
+        .round => |spot| .{ .score = spot.score, .depth = spot.depth, .rough = spot.rough },
+        .line => |l| .{ .score = l.line.score, .depth = l.line.depth, .rough = l.line.rough },
+    };
+}
+
+fn clamped(radius: f32) f32 {
+    return std.math.clamp(radius, 1, 2000);
+}
+
+const Mark = union(enum) {
+    round: Round,
+    line: struct { outer: heal.Area, places: []const Place, strip: Strip, line: Line },
+
+    fn under(arena: std.mem.Allocator, scan: Scan, s: heal.Spot) !?Mark {
+        if (s.points.xy.len == 0) return null;
+        const radius = clamped(s.radius);
+        if (isDab(s.points.xy, radius)) return .{ .round = try Round.find(arena, scan, s, radius) orelse return null };
+        const path = try Path.init(arena, s.points.xy, radius, scan.w, scan.h) orelse return null;
+        const outer: heal.Area = .around(s, path.reach + radius, scan.w, scan.h);
+        const places = try arena.alloc(Place, outer.width() * outer.height());
+        parallel.rows(outer.height(), Placing{ .path = &path, .area = outer, .out = places }, Placing.run);
+        const strip = try Strip.init(arena, scan.pixels, scan.w, outer, places, &path);
+        const line = try strip.trace(arena) orelse return null;
+        return .{ .line = .{ .outer = outer, .places = places, .strip = strip, .line = line } };
+    }
+};
 
 /// Pixels per column of a line's strip.
 fn columnWidth(radius: f32) f32 {
@@ -107,6 +140,9 @@ const Round = struct {
     /// Pixels between the values of `added`. The last one is 0.
     step: f32,
     added: []f32,
+    score: f32,
+    depth: f32,
+    rough: f32,
 
     /// Radii that are looked for, in cells.
     const radii = [_]f32{ 3, 4.2, 5.8, 8, 11 };
@@ -208,6 +244,28 @@ const Round = struct {
             around = next.solve() orelse break;
         }
         if (!around.known) return null;
+        // In blocks of cells, where grain mostly evens out and a picture doesn't.
+        var squares: f32 = 0;
+        var blocks: f32 = 0;
+        const block = 3;
+        var by = best.y -| 2 * reach;
+        while (by + block <= @min(h, best.y + 2 * reach + 1)) : (by += block) {
+            var bx = best.x -| 2 * reach;
+            while (bx + block <= @min(w, best.x + 2 * reach + 1)) : (bx += block) {
+                const dx = @as(f32, @floatFromInt(bx + 1)) - @as(f32, @floatFromInt(best.x));
+                const dy = @as(f32, @floatFromInt(by + 1)) - @as(f32, @floatFromInt(best.y));
+                const d = @sqrt(dx * dx + dy * dy);
+                if (d < inner * best.r + 1 or d > 1.6 * outer * best.r) continue;
+                var sum: f32 = 0;
+                for (by..by + block) |j| for (bx..bx + block) |i| {
+                    sum += cells[j * w + i];
+                };
+                const off = sum / (block * block) - around.at(dx, dy);
+                squares += off * off;
+                blocks += 1;
+            }
+        }
+        const rough = @sqrt(squares / @max(1, blocks)) * block / noise;
 
         // Rings around its middle, leaving out what doesn't fit.
         const added = try arena.alloc(f32, steps + 2);
@@ -244,6 +302,9 @@ const Round = struct {
             .y = @as(f32, @floatFromInt(a.y0)) + (@as(f32, @floatFromInt(best.y)) + 0.5) * size - 0.5,
             .step = size,
             .added = added,
+            .score = most / clear,
+            .depth = added[0],
+            .rough = rough,
         };
     }
 
@@ -486,6 +547,9 @@ const Line = struct {
     half: f32,
     /// 1 if more light comes through, -1 if less, as what is left of the bath does.
     sign: f32,
+    score: f32 = 0,
+    depth: f32 = 0,
+    rough: f32 = 0,
 };
 
 /// The film along the stroke, laid out straight, in stops.
@@ -609,6 +673,7 @@ const Strip = struct {
             }
         }
         if (most < least(s.w) * @as(f32, @floatFromInt(s.w))) return null;
+        line.score = most / (least(s.w) * @as(f32, @floatFromInt(s.w)));
         try smooth(arena, line.middle, 2);
 
         // Following it works best with less than its whole width. That shows
@@ -625,13 +690,41 @@ const Strip = struct {
                 n += 1;
             }
             if (2 * n < s.w) break;
-            const clear = median(work[0..n]) * @sqrt(half);
+            const depth = median(work[0..n]);
+            const clear = depth * @sqrt(half);
             // A wider one sees more of the picture, so it has to be worth it.
             if (clear <= 1.1 * clearest) continue;
             clearest = clear;
+            line.depth = line.sign * depth;
             line.half = half;
         }
+        line.rough = s.roughness(sums, line, work);
         return line;
+    }
+
+    /// How much the two sides differ from each other along it, in how much that
+    /// changes from one column to the next, which is mostly grain.
+    fn roughness(s: *const Strip, sums: []const [2]f64, line: Line, work: []f32) f32 {
+        const block = 5;
+        var n: usize = 0;
+        for (line.middle, 0..) |y, x| {
+            const c = y + 0.5;
+            const above = s.part(sums, x, c - beyond * line.half, c - beside * line.half) orelse continue;
+            const below = s.part(sums, x, c + beside * line.half, c + beyond * line.half) orelse continue;
+            work[n] = above - below;
+            n += 1;
+        }
+        if (n < 2 * block) return std.math.inf(f32);
+        var grain: f32 = 0;
+        for (work[1..n], work[0 .. n - 1]) |b, a| grain += (b - a) * (b - a) / 2;
+        grain /= @floatFromInt(n - 1);
+        var squares: f32 = 0;
+        const blocks = n / block;
+        for (0..blocks) |i| {
+            const v = mean(work[i * block ..][0..block]);
+            squares += v * v;
+        }
+        return @sqrt(squares / @as(f32, @floatFromInt(blocks)) * block / @max(1e-9, grain));
     }
 
     /// What the line adds, laid out with its middle straight: a row for each of

@@ -15,7 +15,7 @@ flowchart TB
         decode["Decode<br/>LibRaw"]
         light["Flat field, colour error,<br/>to monochrome,<br/>vignetting"]
         heal["Repairs"]
-        dust["Find dust<br/>only when asked"]
+        dust["Find dust or drying marks<br/>only when asked"]
         decode --> light --> heal
         heal -.-> dust
         dust -. "marks you keep" .-> heal
@@ -78,7 +78,7 @@ flowchart TB
 
 The histogram and waveform go through the same tone, with masks, detail and vignette, but on the small copy. The interface is laid out on the CPU as a list of simple shapes.
 
-*Find dust* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs.
+*Find* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs.
 
 Opening a file happens on a worker thread. While editing, the CPU steps run on the main thread, with the large ones split over all cores.
 
@@ -133,7 +133,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Sharpening or blur radius | That layer, tone tables, scopes | That layer |
 | Repair | The film around it, small copy, layers in use, scopes; tones without grain and the masks that go by them | That part of the scan, the layers, and those masks |
 | Find fog and bands | The search; then as for new masks | Those masks, tables |
-| Find dust, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
+| Find dust or drying marks, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
 | Channel mix, white balance, flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |
 
 ## Where to find it
@@ -143,7 +143,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Decode | `src/raw/libraw_shim.cpp` |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
 | Repairs | `apply` in `src/heal.zig`, and in `src/drying.zig` for drying marks |
-| Finding dust | `find` in `src/dust.zig`, `Document.addHeals` to repair it |
+| Finding dust or drying marks | `find` in `src/dust.zig` or `src/residue.zig`, `Document.addHeals` to repair it |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
 | Detail layers | `Layers` in `src/detail.zig` |

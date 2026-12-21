@@ -143,8 +143,8 @@ fn info(k: Key) Info {
         .other_film => .{ .caps = "N", .what = "Copy from other film" },
         .heal_remove => .{ .caps = "Delete", .what = "Remove the repair" },
         .drying => .{ .caps = "L", .what = "Brush for drying marks, or for dust" },
-        .find_dust => .{ .caps = "A", .what = "Find dust, and drop what was found" },
-        .repair_dust => .{ .caps = "Enter", .what = "Repair the dust that was found" },
+        .find_dust => .{ .caps = "A", .what = "Find dust or drying marks, and drop them" },
+        .repair_dust => .{ .caps = "Enter", .what = "Repair what was found" },
 
         .gradient => .{ .caps = "M", .what = "New gradient" },
         .radial => .{ .caps = "⇧M", .what = "New radial" },
