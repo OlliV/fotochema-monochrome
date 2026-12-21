@@ -241,6 +241,21 @@ pub const List = struct {
         l.items[l.len] = .{};
     }
 
+    /// Move a mask to just before the one now at `gap`, or to the end if `gap`
+    /// is `len`. As they add up, the picture stays the same. Returns for each
+    /// place where its mask came from.
+    pub fn move(l: *List, from: usize, gap: usize) [max]usize {
+        var origin: [max]usize = undefined;
+        for (&origin, 0..) |*o, i| o.* = i;
+        const to = if (gap > from) gap - 1 else gap;
+        const first = @min(from, to);
+        const end = @max(from, to) + 1;
+        const by = if (to > from) 1 else from - to;
+        std.mem.rotate(Mask, l.items[first..end], by);
+        std.mem.rotate(usize, origin[first..end], by);
+        return origin;
+    }
+
     /// A copy for a picture of another size, with the middles matched up.
     pub fn fitted(l: *const List, arena: std.mem.Allocator, from: Vec, to: Vec) !List {
         const f: Fit = .init(from, to);
@@ -748,6 +763,27 @@ test "removing keeps lists comparable" {
     try testing.expect(std.meta.eql(one, l));
     l.remove(0);
     try testing.expect(std.meta.eql(List{}, l));
+}
+
+test "moving a mask takes the others along" {
+    var list: List = .{};
+    for ([_]f32{ 0, 1, 2, 3 }) |x| _ = list.append(.{ .grade = .{ .exposure = x } });
+    const start = list;
+    for ([_]struct { usize, usize, [4]f32 }{
+        .{ 0, 4, .{ 1, 2, 3, 0 } },
+        .{ 3, 0, .{ 3, 0, 1, 2 } },
+        .{ 1, 3, .{ 0, 2, 1, 3 } },
+        .{ 2, 1, .{ 0, 2, 1, 3 } },
+        .{ 2, 2, .{ 0, 1, 2, 3 } },
+        .{ 2, 3, .{ 0, 1, 2, 3 } },
+    }) |case| {
+        list = start;
+        const origin = list.move(case[0], case[1]);
+        for (list.slice(), origin[0..4], case[2]) |m, from, x| {
+            try testing.expectEqual(x, m.grade.exposure);
+            try testing.expectEqual(x, @as(f32, @floatFromInt(from)));
+        }
+    }
 }
 
 test "names are trimmed and cut between characters" {

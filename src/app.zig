@@ -252,6 +252,8 @@ pub const App = struct {
     hidden: bypass.Set = .empty,
     /// The same for single masks.
     hidden_masks: bypass.MaskSet = .empty,
+    /// The mask pressed in the list, and whether it is being moved there.
+    held_mask: ?struct { i: usize, from: f32, open: bool, moving: bool = false } = null,
     /// The eye being pressed.
     held_eye: ?struct { of: Eye, was_hidden: bool, since: i64 } = null,
     /// The tooltip: where the pointer is, since when, and whether a click there
@@ -2117,11 +2119,15 @@ pub const App = struct {
         const g = &d.edit.geometry;
         switch (cmd) {
             c.FC_CMD_UNDO => {
+                const before = d.edit.masks;
                 d.undo();
+                a.followMask(&before, &d.edit.masks);
                 a.selectHeal(null);
             },
             c.FC_CMD_REDO => {
+                const before = d.edit.masks;
                 d.redo();
+                a.followMask(&before, &d.edit.masks);
                 a.selectHeal(null);
             },
             c.FC_CMD_COPY_PICTURE => a.copyPicture(d),
@@ -3498,6 +3504,60 @@ pub const App = struct {
         return if (i < d.edit.masks.len) i else null;
     }
 
+    /// Keep the same mask selected if undoing moved it.
+    fn followMask(a: *App, old: *const masks.List, new: *const masks.List) void {
+        const i = a.mask orelse return;
+        for (bypass.origins(old, new), 0..) |from, k| if (from == i) {
+            a.mask = k;
+            return;
+        };
+    }
+
+    /// Move a mask in the list, see `masks.List.move`.
+    fn moveMask(a: *App, from: usize, gap: usize) void {
+        const list = &a.doc.?.edit.masks;
+        // Those without a name are numbered by their place. Moved, they keep
+        // the number they had, or it would seem as if nothing happened.
+        var buf: [80]u8 = undefined;
+        var names: [masks.max]masks.Name = undefined;
+        for (0..list.len) |i| names[i] = .of(maskName(list, i, &buf));
+        const origin = list.move(from, gap);
+        for (0..list.len) |i| {
+            const was = &names[origin[i]];
+            if (!std.mem.eql(u8, was.slice(), maskName(list, i, &buf))) list.items[i].name = was.*;
+        }
+        if (a.mask) |m| a.mask = std.mem.findScalar(usize, &origin, m);
+    }
+
+    /// Show where the held mask would go, and put it there on release. The list
+    /// takes up `area`.
+    fn dragMaskRow(a: *App, area: Rect) void {
+        const u = &a.ui;
+        const held = if (a.held_mask) |*h| h else return;
+        const len = a.doc.?.edit.masks.len;
+        if (held.i >= len or !u.down and !u.in.released) {
+            a.held_mask = null;
+            return;
+        }
+        if (@abs(u.mouse.y - held.from) > 4 and len > 1) held.moving = true;
+        const row = area.height() / @as(f32, @floatFromInt(len));
+        const gap: usize = @intFromFloat(std.math.clamp(@round((u.mouse.y - area.y0) / row), 0, @as(f32, @floatFromInt(len))));
+        if (u.in.released) {
+            const was = held.*;
+            a.held_mask = null;
+            if (was.moving) a.moveMask(was.i, gap) else if (was.open) a.setTool(.view);
+            return;
+        }
+        if (!held.moving) return;
+        u.cursor = c.FC_CURSOR_GRAB;
+        const tag = rect(area.x0, std.math.clamp(u.mouse.y - row / 2, area.y0, area.y1 - row), area.width(), row);
+        u.box(tag, theme.control_hot, 4);
+        var buf: [80]u8 = undefined;
+        var short: [96]u8 = undefined;
+        u.label(.{ .x0 = tag.x0 + 8, .y0 = tag.y0, .x1 = tag.x1, .y1 = tag.y1 }, u.shortened(&short, .body, maskName(&a.doc.?.edit.masks, held.i, &buf), tag.width() - 16), .body, theme.text, .left);
+        u.box(rect(area.x0, area.y0 + row * @as(f32, @floatFromInt(gap)) - 1.5, area.width(), 3), theme.accent, 1.5);
+    }
+
     /// The mask to show in red. That is also how one that does nothing yet can
     /// be seen at all.
     fn redMask(a: *const App, look: *const Edit) ?usize {
@@ -3906,6 +3966,7 @@ pub const App = struct {
         if (u.button(col.row(24), "Find fog and bands", .{ .enabled = d.edit.tone.invert })) a.findFog();
         col.y += 6;
         var remove = false;
+        const top = col.y;
         for (0..list.len) |i| {
             const row = col.row(24);
             const chosen = a.mask == i;
@@ -3921,7 +3982,11 @@ pub const App = struct {
             if (!on_eye and u.grab(row, who)) if (u.in.clicks == 2) {
                 a.selectMask(i);
                 a.renaming = i;
-            } else if (chosen and a.tool == .mask) a.setTool(.view) else a.selectMask(i);
+            } else {
+                const was_open = chosen and a.tool == .mask;
+                a.held_mask = .{ .i = i, .from = u.mouse.y, .open = was_open };
+                if (!was_open) a.selectMask(i);
+            };
             const over = u.hot(row, who);
             const behind = if (chosen) theme.control_hot else if (over) theme.control else theme.panel;
             if (chosen or over) u.box(row, behind, 4);
@@ -3941,6 +4006,7 @@ pub const App = struct {
             if (chosen) u.label(rect(row.x1 - 48, row.y0, 24, 24), "×", .strong, theme.dim, .center);
         }
         if (remove) return a.removeMask();
+        a.dragMaskRow(.{ .x0 = col.x, .y0 = top, .x1 = col.x + col.w, .y1 = col.y });
         const i = a.selectedMask() orelse {
             // The first stroke makes the mask, so the brush is set up before it.
             if (a.tool == .mask and a.placing == .brush) {

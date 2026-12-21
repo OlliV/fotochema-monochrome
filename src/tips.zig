@@ -201,7 +201,7 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "+ Radial", .text = "Drag from the middle of an oval outwards.", .keys = cap(.radial) },
             .{ .name = "+ Brush", .text = "Paint a mask by hand.", .keys = cap(.brush) },
             .{ .name = "Find fog and bands", .text = "Looks for light leaks and for bands left by uneven development or fixing along the edges, and adds masks that correct them." },
-            .{ .name = "Mask", .text = "Click to select this mask, and again to put its tools away. Double-click to rename it." },
+            .{ .name = "Mask", .text = "Click to select this mask, and again to put its tools away. Double-click to rename it, drag to move it in the list." },
             .{ .name = "Remove mask", .text = "Removes this mask.", .keys = cap(.mask_remove) },
             .{ .name = "Shape", .text = "Move, resize and turn the mask by its handles." },
             .{ .name = "Paint", .text = "Paint to add to the mask.", .keys = cap(.erase) ++ " hold to erase" },

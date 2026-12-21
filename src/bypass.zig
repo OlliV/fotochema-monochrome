@@ -25,17 +25,38 @@ pub fn withoutMasks(list: *masks.List, hidden: MaskSet) void {
     };
 }
 
-/// Which masks are still hidden after the list went from `old` to `new`: they
-/// may have moved, and one that was changed is shown again.
-pub fn follow(hidden: MaskSet, old: *const masks.List, new: *const masks.List) MaskSet {
-    var out: MaskSet = .empty;
+/// Where each mask of `new` was in `old`: they may have moved. Null for new
+/// ones and those that look different.
+pub fn origins(old: *const masks.List, new: *const masks.List) [masks.max]?usize {
+    var out: [masks.max]?usize = @splat(null);
+    var taken: MaskSet = .empty;
+    // Those that stayed where they were, from either end, come first, as
+    // there may be several alike.
     const shorter = @min(old.len, new.len);
     var i: usize = 0;
-    while (i < shorter and old.items[i].sameLook(new.items[i])) : (i += 1) out.setValue(i, hidden.isSet(i));
-    var tail: usize = 0;
-    while (tail < shorter - i and old.items[old.len - 1 - tail].sameLook(new.items[new.len - 1 - tail])) : (tail += 1) {
-        out.setValue(new.len - 1 - tail, hidden.isSet(old.len - 1 - tail));
+    while (i < shorter and old.items[i].sameLook(new.items[i])) : (i += 1) {
+        out[i] = i;
+        taken.set(i);
     }
+    var tail: usize = 1;
+    while (tail <= shorter - i and old.items[old.len - tail].sameLook(new.items[new.len - tail])) : (tail += 1) {
+        out[new.len - tail] = old.len - tail;
+        taken.set(old.len - tail);
+    }
+    for (new.slice(), out[0..new.len]) |*m, *o| if (o.* == null) for (old.slice(), 0..) |*was, k| {
+        if (taken.isSet(k) or !was.sameLook(m.*)) continue;
+        o.* = k;
+        taken.set(k);
+        break;
+    };
+    return out;
+}
+
+/// Which masks are still hidden after the list went from `old` to `new`. One
+/// that was changed is shown again.
+pub fn follow(hidden: MaskSet, old: *const masks.List, new: *const masks.List) MaskSet {
+    var out: MaskSet = .empty;
+    for (origins(old, new), 0..) |from, i| if (from) |k| out.setValue(i, hidden.isSet(k));
     return out;
 }
 
@@ -65,6 +86,10 @@ test "hidden masks are followed through the list" {
     new = old;
     new.items[2].name = .of("Sky");
     try std.testing.expect(follow(hidden, &old, &new).isSet(2));
+    new = old;
+    _ = new.move(2, 0);
+    const moved = follow(hidden, &old, &new);
+    try std.testing.expect(moved.isSet(0) and moved.isSet(1) and !moved.isSet(2));
     new = old;
     _ = new.append(.{});
     const added = follow(hidden, &old, &new);
