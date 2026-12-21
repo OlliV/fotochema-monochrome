@@ -2,6 +2,7 @@
 const std = @import("std");
 const c = @import("c");
 const exporter = @import("export.zig");
+const naming = @import("naming.zig");
 const Start = @import("../start.zig").Start;
 const Document = @import("../document.zig").Document;
 
@@ -11,6 +12,7 @@ pub const Batch = struct {
     thread: std.Thread,
     /// The caller's, to free when done.
     paths: [][:0]u8,
+    /// The one asked for after the options, or empty.
     folder: []u8,
     options: exporter.Options,
     first: ?*Start,
@@ -21,7 +23,11 @@ pub const Batch = struct {
     done: std.atomic.Value(bool) = .init(false),
     // Valid once `done`.
     written: usize = 0,
+    /// Left alone because a file of that name was there.
+    skipped: usize = 0,
     failed: usize = 0,
+    /// Where the first one went.
+    first_written: [4096]u8 = @splat(0),
     first_failed: usize = 0,
 
     pub fn start(gpa: std.mem.Allocator, io: std.Io, paths: [][:0]u8, folder: []const u8, options: exporter.Options, first: ?*Start) !*Batch {
@@ -45,11 +51,15 @@ pub const Batch = struct {
     }
 
     fn run(b: *Batch) void {
+        var taken: naming.Taken = .{ .gpa = b.gpa };
+        defer taken.deinit();
         for (b.paths, 0..) |path, i| {
             if (b.cancel.load(.acquire)) break;
             b.at.store(i, .release);
             c.fc_wake();
-            if (b.one(path)) b.written += 1 else |_| {
+            if (b.one(path, i + 1, &taken)) |wrote| {
+                if (wrote) b.written += 1 else b.skipped += 1;
+            } else |_| {
                 if (b.failed == 0) b.first_failed = i;
                 b.failed += 1;
             }
@@ -58,49 +68,32 @@ pub const Batch = struct {
         c.fc_wake();
     }
 
-    fn one(b: *Batch, path: []const u8) !void {
+    /// False if it was skipped.
+    fn one(b: *Batch, path: []const u8, seq: usize, taken: *naming.Taken) !bool {
         var err: [256]u8 = undefined;
         const d = try Document.open(b.gpa, b.io, path, b.first, &err);
         defer d.close();
         // Better to stop here than to export a picture without its edits.
         if (d.foreign_sidecar) return error.UnreadableSidecar;
         var buf: [4096]u8 = undefined;
-        var name: [1100]u8 = undefined;
-        const to = try freeName(&buf, b.folder, try exportName(&name, d), b.options.format.extension());
+        const to = try target(&buf, b.io, d, b.options, b.folder, seq, taken) orelse return false;
         _ = try exporter.run(b.gpa, b.io, &d.source, d.edit, to, b.options);
+        if (b.first_written[0] == 0) _ = std.fmt.bufPrintSentinel(&b.first_written, "{s}", .{to}, 0) catch {};
+        return true;
     }
 };
 
-/// What to call an exported picture, without the extension. Says which version
-/// it is if there are several.
-pub fn exportName(buf: []u8, d: *const Document) ![:0]const u8 {
-    const stem = std.fs.path.stem(d.path);
-    if (d.versions.items.len == 1) return std.fmt.bufPrintSentinel(buf, "{s}", .{stem}, 0);
-    return std.fmt.bufPrintSentinel(buf, "{s}-v{d}", .{ stem, d.version().number }, 0);
+/// The file to export the open version of `d` to, or null to leave it out.
+/// `chosen` is the folder asked for after the options. Makes the subfolder.
+pub fn target(buf: []u8, io: std.Io, d: *const Document, o: exporter.Options, chosen: []const u8, seq: usize, taken: ?*naming.Taken) !?[:0]const u8 {
+    var dir_buf: [4096]u8 = undefined;
+    const dir = try naming.folder(&dir_buf, o.place, o.folder.slice(), if (o.in_subfolder) o.subfolder.slice() else null, d.path, chosen);
+    try std.Io.Dir.cwd().createDirPath(io, dir);
+    var name_buf: [256]u8 = undefined;
+    const name = try naming.fileName(&name_buf, o.pattern.slice(), picture(d, seq));
+    return naming.destination(buf, io, dir, name, o.format.extension(), o.existing, taken);
 }
 
-/// A name in `folder` that isn't taken, numbered if need be.
-pub fn freeName(buf: []u8, folder: []const u8, stem: []const u8, extension: []const u8) ![:0]const u8 {
-    for (1..10000) |n| {
-        const name = if (n == 1)
-            try std.fmt.bufPrintSentinel(buf, "{s}/{s}{s}", .{ folder, stem, extension }, 0)
-        else
-            try std.fmt.bufPrintSentinel(buf, "{s}/{s}-{d}{s}", .{ folder, stem, n, extension }, 0);
-        var modified: i64 = 0;
-        var size: u64 = 0;
-        if (!c.fc_file_info(name.ptr, &modified, &size, null)) return name;
-    }
-    return error.NoFreeName;
-}
-
-test "exports never replace a file" {
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var folder_buf: [256]u8 = undefined;
-    const folder = try std.fmt.bufPrint(&folder_buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-    var buf: [512]u8 = undefined;
-    try std.testing.expectEqualStrings("a.jxl", std.fs.path.basename(try freeName(&buf, folder, "a", ".jxl")));
-    try tmp.dir.writeFile(io, .{ .sub_path = "a.jxl", .data = "x" });
-    try std.testing.expectEqualStrings("a-2.jxl", std.fs.path.basename(try freeName(&buf, folder, "a", ".jxl")));
+pub fn picture(d: *const Document, seq: usize) naming.Picture {
+    return .{ .path = d.path, .info = &d.edit.info, .version = d.version().number, .versions = d.versions.items.len, .seq = seq };
 }

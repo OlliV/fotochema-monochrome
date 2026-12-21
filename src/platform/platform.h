@@ -151,6 +151,8 @@ enum { FC_INCLUDE_INFO = 1, FC_INCLUDE_LOCATION = 2, FC_INCLUDE_COPYRIGHT = 4 };
 enum { FC_RESIZE_OFF, FC_RESIZE_LONG, FC_RESIZE_SHORT, FC_RESIZE_MEGAPIXELS, FC_RESIZE_PERCENT };
 enum { FC_SHARPEN_OFF, FC_SHARPEN_SCREEN, FC_SHARPEN_MATTE, FC_SHARPEN_GLOSSY };
 enum { FC_COLOR_IF_TONED, FC_COLOR_NEVER };
+enum { FC_PLACE_LATER, FC_PLACE_BESIDE, FC_PLACE_FOLDER };            // where files go
+enum { FC_EXISTING_NUMBER, FC_EXISTING_REPLACE, FC_EXISTING_SKIP };  // if one is there
 typedef struct {
     int format;
     float quality;
@@ -161,6 +163,12 @@ typedef struct {
     bool enlarge;
     int sharpen, strength;  // low, standard, high
     int color;
+    int place;
+    char folder[1024];      // for FC_PLACE_FOLDER
+    bool in_subfolder;
+    char subfolder[128];
+    char pattern[256];      // file name without extension, see src/export/naming.zig
+    int existing;
 } FcExportOptions;
 typedef struct {
     const char *name;
@@ -177,10 +185,9 @@ void fc_show_settings(void);
 // One of its tabs, by name ("General" if none matches), without showing it.
 bool fc_headless_settings(const char *png_path, const char *tab);
 
-// Asks where and how to export; leads to fc_app_export. `name` has no extension.
-void fc_show_export_dialog(const char *directory, const char *name);
-// Asks for a folder and format for several pictures; leads to fc_app_export_all.
-void fc_show_batch_dialog(const char *directory, const char *message);
+// Asks where and how to export, then for a folder if the options say so; leads
+// to fc_app_export. `directory` is where that question begins.
+void fc_show_export_dialog(const char *directory, const char *message);
 // Asks before doing something; leads to fc_app_command(FC_CMD_CONFIRMED) if the
 // answer is yes. Without a window the answer is yes.
 void fc_confirm(const char *title, const char *message, const char *action);
@@ -317,8 +324,14 @@ void fc_app_wake(void);
 void fc_app_menu(int command, const char *value);
 void fc_app_left_fullscreen(void); // by any means
 void fc_app_folder_changed(void);  // the watched folder
-void fc_app_export(const char *path, const FcExportOptions *options);
-void fc_app_export_all(const char *folder, const FcExportOptions *options);
+// `folder` is the one asked for after the options, or empty.
+void fc_app_export(const char *folder, const FcExportOptions *options);
+// Where the first picture would go, or what is wrong with the options. False if
+// something is.
+bool fc_app_export_example(const FcExportOptions *options, char *out, size_t size);
+// What a file name can be made from, for the i-th: `{name}`, and what it is.
+// False past the last.
+bool fc_app_export_token(size_t i, const char **name, const char **what);
 // Saves a preset, or deletes it if `options` is null. Leads to fc_export_presets.
 // Returns null, or what is wrong.
 const char *fc_app_export_preset(const char *name, const FcExportOptions *options);

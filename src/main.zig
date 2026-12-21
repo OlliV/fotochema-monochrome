@@ -31,11 +31,18 @@ export fn fc_app_command_enabled(cmd: c_int) bool {
 export fn fc_app_wake() void {
     app.poll();
 }
-export fn fc_app_export(path: [*:0]const u8, options: *const c.FcExportOptions) void {
-    app.exportTo(std.mem.span(path), .fromC(options.*));
+export fn fc_app_export(folder: [*:0]const u8, options: *const c.FcExportOptions) void {
+    app.exportChosen(std.mem.span(folder), .fromC(options.*));
 }
-export fn fc_app_export_all(folder: [*:0]const u8, options: *const c.FcExportOptions) void {
-    app.exportAll(std.mem.span(folder), .fromC(options.*));
+export fn fc_app_export_token(i: usize, name: *[*:0]const u8, what: *[*:0]const u8) bool {
+    const tokens = @import("export/naming.zig").tokens;
+    if (i >= tokens.len) return false;
+    name.* = tokens[i].name.ptr;
+    what.* = tokens[i].what.ptr;
+    return true;
+}
+export fn fc_app_export_example(options: *const c.FcExportOptions, out: [*]u8, size: usize) bool {
+    return app.exportExample(.fromC(options.*), out[0..size]);
 }
 export fn fc_app_export_preset(name: [*:0]const u8, options: ?*const c.FcExportOptions) ?[*:0]const u8 {
     return app.changeExportPreset(std.mem.span(name), if (options) |o| .fromC(o.*) else null);
@@ -166,6 +173,23 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "exportall")) { // exportall:folder[,preset name], as JPEG without one
             const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
             app.exportAll(arg[0..comma], app.export_presets.get(arg[@min(comma + 1, arg.len)..]) orelse .{ .format = .jpeg });
+            while (app.batch != null) {
+                try io.sleep(.fromMilliseconds(5), .awake);
+                app.poll();
+            }
+            std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
+        } else if (std.mem.eql(u8, verb, "exportto")) { // exportto:folder[,preset name] the open picture, named as the preset says
+            const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
+            app.exportOpen(arg[0..comma], app.export_presets.get(arg[@min(comma + 1, arg.len)..]) orelse .{ .format = .jpeg });
+            while (app.exporting != null) {
+                try io.sleep(.fromMilliseconds(5), .awake);
+                app.poll();
+            }
+            if (app.notice[0] != 0) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
+        } else if (std.mem.eql(u8, verb, "exportexample")) { // exportexample:preset name prints where it would go
+            var out: [512]u8 = undefined;
+            const ok = app.exportExample(app.export_presets.get(arg) orelse .{ .format = .jpeg }, &out);
+            std.debug.print("{s}{s}\n", .{ if (ok) "" else "Not usable: ", std.mem.sliceTo(&out, 0) });
         } else if (std.mem.eql(u8, verb, "exportsave")) { // exportsave:format,resize,size,name saves a preset
             var it = std.mem.splitScalar(u8, arg, ',');
             var o: c.FcExportOptions = (exporter.Options{ .format = .tiff }).toC();
@@ -338,6 +362,7 @@ test {
     _ = @import("browser/listing.zig");
     _ = @import("browser/browser.zig");
     _ = @import("export/batch.zig");
+    _ = @import("export/naming.zig");
     _ = @import("lens/lcp.zig");
     _ = @import("lens/library.zig");
     _ = @import("lens/default.zig");

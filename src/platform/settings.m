@@ -114,7 +114,7 @@ static NSViewController *page(NSString *title, NSView *inside) {
         @[ empty, note(@"Its own buttons, in Grade, change it until the app quits.") ],
     ]));
     NSStackView *export = [NSStackView stackViewWithViews:@[
-        note(@"What the export dialogs start with. Each export also keeps what it used, for the next one."),
+        note(@"What the export window starts with. Each export also keeps what it used, for the next one."),
         fc_export_defaults_view(),
     ]];
     export.orientation = NSUserInterfaceLayoutOrientationVertical;

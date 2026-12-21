@@ -889,13 +889,16 @@ static NSMutableArray<NSString *> *presetNames;
 static NSMutableData *presetOptions;
 static NSMutableIndexSet *presetsFixed;
 
-// The options under the save panel. Remembers the last choice.
-@interface ExportOptions : NSObject
-@property(nonatomic) NSSavePanel *panel;
-@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength, *color;
-@property(nonatomic) NSButton *lossless, *enlarge;
+// The options of the export dialog. Remembers the last choice.
+@interface ExportOptions : NSObject <NSTextFieldDelegate>
+@property(nonatomic) NSView *box;
+@property(nonatomic) NSButton *ok;  // enabled while the options can be used
+@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength, *color, *place, *insert, *existing;
+@property(nonatomic) NSButton *lossless, *enlarge, *chooseFolder, *inSubfolder;
 @property(nonatomic) NSSlider *quality;
-@property(nonatomic) NSTextField *qualityLabel, *size, *unit;
+@property(nonatomic) NSTextField *qualityLabel, *size, *unit, *folderLabel, *subfolder, *pattern, *example;
+@property(nonatomic) NSGridRow *folderRow;
+@property(nonatomic) NSString *folder;             // for FC_PLACE_FOLDER
 @property(nonatomic) NSArray<NSButton *> *include; // in the order of the FC_INCLUDE_ bits
 @property(nonatomic) NSString *chosen;             // preset, nil once something was changed
 @property(nonatomic) NSInteger unitShown;
@@ -905,6 +908,17 @@ static NSMutableIndexSet *presetsFixed;
 static __weak ExportOptions *openOptions;
 static ExportOptions *exportDefaults; // shown in the Settings window
 
+static void copyText(char *to, size_t size, NSString *s) {
+    const char *utf8 = s.UTF8String ?: "";
+    size_t n = strlen(utf8);
+    if (n >= size) {
+        n = size - 1;
+        while (n > 0 && ((unsigned char)utf8[n] & 0xc0) == 0x80) n--; // not in the middle of a character
+    }
+    memcpy(to, utf8, n);
+    to[n] = 0;
+}
+
 @implementation ExportOptions
 - (NSPopUpButton *)popup:(NSArray<NSString *> *)titles {
     NSPopUpButton *p = [NSPopUpButton new];
@@ -913,15 +927,46 @@ static ExportOptions *exportDefaults; // shown in the Settings window
     p.action = @selector(changed:);
     return p;
 }
-- (instancetype)initWithPanel:(NSSavePanel *)panel {
+- (NSTextField *)field:(CGFloat)width {
+    NSTextField *f = [NSTextField textFieldWithString:@""];
+    [f.widthAnchor constraintEqualToConstant:width].active = YES;
+    f.delegate = self;
+    return f;
+}
+- (instancetype)init {
     self = [super init];
-    _panel = panel;
     NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
     [saved registerDefaults:@{@"exportFormat" : @(FC_FORMAT_TIFF), @"exportQuality" : @90, @"exportLossless" : @NO, @"exportInclude" : @7,
-                              @"exportSize" : @2048, @"exportStrength" : @1}];
+                              @"exportSize" : @2048, @"exportStrength" : @1, @"exportSubfolder" : @"Exports", @"exportPattern" : @"{name}"}];
     _preset = [NSPopUpButton new];
     _preset.target = self;
     _preset.action = @selector(choosePreset:);
+
+    _place = [self popup:@[ @"Choose folder later", @"Same folder as the RAW", @"Specific folder" ]]; // in FC_PLACE order
+    _folderLabel = [NSTextField labelWithString:@""];
+    _folderLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [_folderLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_folderLabel.widthAnchor constraintLessThanOrEqualToConstant:280].active = YES;
+    _chooseFolder = [NSButton buttonWithTitle:@"Choose…" target:self action:@selector(pickFolder:)];
+    _inSubfolder = [NSButton checkboxWithTitle:@"Put in subfolder:" target:self action:@selector(changed:)];
+    _subfolder = [self field:180];
+    _pattern = [self field:230];
+    _insert = [NSPopUpButton new];
+    _insert.pullsDown = YES;
+    [_insert addItemWithTitle:@"Insert"];
+    const char *token, *what;
+    for (size_t i = 0; fc_app_export_token(i, &token, &what); i++) {
+        NSMenuItem *item = [_insert.menu addItemWithTitle:[NSString stringWithFormat:@"%s   {%s}", what, token] action:nil keyEquivalent:@""];
+        item.representedObject = [NSString stringWithFormat:@"{%s}", token];
+    }
+    _insert.target = self;
+    _insert.action = @selector(insertToken:);
+    _example = [NSTextField wrappingLabelWithString:@""];
+    _example.textColor = NSColor.secondaryLabelColor;
+    _example.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    [_example.widthAnchor constraintEqualToConstant:350].active = YES;
+    _existing = [self popup:@[ @"Add a number to the new one", @"Replace it", @"Skip the picture" ]]; // in FC_EXISTING order
+
     _format = [self popup:@[ @"TIFF, 16-bit", @"JPEG XL, 16-bit", @"JPEG" ]]; // in FC_FORMAT order
     _lossless = [NSButton checkboxWithTitle:@"Lossless" target:self action:@selector(changed:)];
     _quality = [NSSlider sliderWithValue:90 minValue:30 maxValue:99 target:self action:@selector(changed:)];
@@ -960,6 +1005,12 @@ static ExportOptions *exportDefaults; // shown in the Settings window
     };
     NSGridView *grid = [NSGridView gridViewWithViews:@[
         @[ name(@"Preset:"), _preset ],
+        @[ name(@"Export to:"), _place ],
+        @[ NSGridCell.emptyContentView, row(@[ _folderLabel, _chooseFolder ]) ],
+        @[ NSGridCell.emptyContentView, row(@[ _inSubfolder, _subfolder ]) ],
+        @[ name(@"File name:"), row(@[ _pattern, _insert ]) ],
+        @[ NSGridCell.emptyContentView, _example ],
+        @[ name(@"If it exists:"), _existing ],
         @[ name(@"Format:"), row(@[ _format, _lossless ]) ],
         @[ name(@"Quality:"), row(@[ _quality, _qualityLabel ]) ],
         @[ name(@"Colour:"), _color ],
@@ -967,28 +1018,29 @@ static ExportOptions *exportDefaults; // shown in the Settings window
         @[ name(@"Sharpen for:"), row(@[ _sharpen, _strength ]) ],
         @[ name(@"Metadata:"), row(include) ],
     ]];
+    _folderRow = [grid rowAtIndex:2];
+    [grid rowAtIndex:1].topPadding = [grid rowAtIndex:7].topPadding = 10;
     [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
     grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
     grid.translatesAutoresizingMaskIntoConstraints = NO;
-    NSView *box = [NSView new];
-    [box addSubview:grid];
+    _box = [NSView new];
+    _box.translatesAutoresizingMaskIntoConstraints = NO;
+    [_box addSubview:grid];
     [NSLayoutConstraint activateConstraints:@[
-        [grid.topAnchor constraintEqualToAnchor:box.topAnchor constant:14],
-        [grid.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-14],
-        [grid.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
-        [grid.leadingAnchor constraintGreaterThanOrEqualToAnchor:box.leadingAnchor constant:20],
+        [grid.topAnchor constraintEqualToAnchor:_box.topAnchor constant:14],
+        [grid.bottomAnchor constraintEqualToAnchor:_box.bottomAnchor constant:-14],
+        [grid.centerXAnchor constraintEqualToAnchor:_box.centerXAnchor],
+        [grid.leadingAnchor constraintGreaterThanOrEqualToAnchor:_box.leadingAnchor constant:20],
         [grid.widthAnchor constraintEqualToConstant:470],
+        [_box.widthAnchor constraintEqualToConstant:520],
     ]];
-    box.frame = NSMakeRect(0, 0, 520, box.fittingSize.height);
-    panel.accessoryView = box;
     [self reload];
-    if (panel) openOptions = self;
     return self;
 }
 - (void)reload {
     NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
     const float size = [saved floatForKey:@"exportSize"];
-    [self show:(FcExportOptions){
+    FcExportOptions o = {
         .format = (int)[saved integerForKey:@"exportFormat"],
         .quality = [saved floatForKey:@"exportQuality"],
         .lossless = [saved boolForKey:@"exportLossless"],
@@ -999,7 +1051,14 @@ static ExportOptions *exportDefaults; // shown in the Settings window
         .sharpen = (int)[saved integerForKey:@"exportSharpen"],
         .strength = (int)[saved integerForKey:@"exportStrength"],
         .color = (int)[saved integerForKey:@"exportColor"],
-    }];
+        .place = (int)[saved integerForKey:@"exportPlace"],
+        .in_subfolder = [saved boolForKey:@"exportInSubfolder"],
+        .existing = (int)[saved integerForKey:@"exportExisting"],
+    };
+    copyText(o.folder, sizeof o.folder, [saved stringForKey:@"exportFolder"]);
+    copyText(o.subfolder, sizeof o.subfolder, [saved stringForKey:@"exportSubfolder"]);
+    copyText(o.pattern, sizeof o.pattern, [saved stringForKey:@"exportPattern"]);
+    [self show:o];
     _chosen = [saved stringForKey:@"exportPreset"];
     [self listPresets];
 }
@@ -1016,13 +1075,19 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     choose(_strength, o.strength);
     choose(_color, o.color);
     for (NSUInteger i = 0; i < _include.count; i++) _include[i].state = o.include >> i & 1;
+    choose(_place, o.place);
+    _folder = @(o.folder) ?: @"";
+    _inSubfolder.state = o.in_subfolder;
+    _subfolder.stringValue = @(o.subfolder) ?: @"";
+    _pattern.stringValue = @(o.pattern) ?: @"";
+    choose(_existing, o.existing);
     [self update:nil];
 }
 - (FcExportOptions)options {
     [_size validateEditing];
     int bits = 0;
     for (NSUInteger i = 0; i < _include.count; i++) bits |= (_include[i].state == NSControlStateValueOn) << i;
-    return (FcExportOptions){
+    FcExportOptions o = {
         .format = (int)_format.indexOfSelectedItem,
         .quality = _quality.floatValue,
         .lossless = _lossless.state == NSControlStateValueOn,
@@ -1033,16 +1098,60 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
         .sharpen = (int)_sharpen.indexOfSelectedItem,
         .strength = (int)_strength.indexOfSelectedItem,
         .color = (int)_color.indexOfSelectedItem,
+        .place = (int)_place.indexOfSelectedItem,
+        .in_subfolder = _inSubfolder.state == NSControlStateValueOn,
+        .existing = (int)_existing.indexOfSelectedItem,
     };
+    copyText(o.folder, sizeof o.folder, _folder);
+    copyText(o.subfolder, sizeof o.subfolder, _subfolder.stringValue);
+    copyText(o.pattern, sizeof o.pattern, _pattern.stringValue);
+    return o;
+}
+// Where files go and their names aren't part of the presets that come with the app.
+- (bool)aboutPlace:(id)sender {
+    return sender == _place || sender == _inSubfolder || sender == _subfolder || sender == _pattern || sender == _existing || sender == _insert || sender == _chooseFolder;
+}
+- (bool)chosenIsFixed {
+    const NSUInteger at = _chosen ? [presetNames indexOfObject:_chosen] : NSNotFound;
+    return at != NSNotFound && [presetsFixed containsIndex:at];
 }
 - (void)changed:(id)sender {
-    _chosen = nil;
+    if (!([self aboutPlace:sender] && [self chosenIsFixed])) _chosen = nil;
     if (sender == _resize) {
         // Pixels mean nothing as megapixels, so begin with something sensible.
         const NSInteger now = _resize.indexOfSelectedItem;
         const bool pixels = now == FC_RESIZE_LONG || now == FC_RESIZE_SHORT, were = _unitShown == FC_RESIZE_LONG || _unitShown == FC_RESIZE_SHORT;
         if (now != FC_RESIZE_OFF && now != _unitShown && !(pixels && were)) _size.floatValue = pixels ? 2048 : now == FC_RESIZE_PERCENT ? 50 : 12;
         if (now != FC_RESIZE_OFF) _unitShown = now;
+    }
+    if (sender == _place && _place.indexOfSelectedItem == FC_PLACE_FOLDER && !_folder.length) [self pickFolder:sender];
+    [self update:sender];
+    [self listPresets];
+    if (_keeps) [self remember];
+}
+- (void)controlTextDidChange:(NSNotification *)note {
+    [self changed:note.object];
+}
+- (void)insertToken:(id)sender {
+    NSString *token = _insert.selectedItem.representedObject;
+    if (!token) return;
+    NSText *editor = _pattern.currentEditor;
+    if (editor) [editor insertText:token];
+    else _pattern.stringValue = [_pattern.stringValue stringByAppendingString:token];
+    [self changed:_insert];
+}
+- (void)pickFolder:(id)sender {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.canCreateDirectories = YES;
+    panel.prompt = @"Choose";
+    if (_folder.length) panel.directoryURL = [NSURL fileURLWithPath:_folder isDirectory:YES];
+    if ([panel runModal] == NSModalResponseOK) {
+        _folder = @(panel.URL.fileSystemRepresentation);
+        if (![self chosenIsFixed]) _chosen = nil;
+    } else if (!_folder.length) {
+        choose(_place, FC_PLACE_LATER);
     }
     [self update:sender];
     [self listPresets];
@@ -1058,10 +1167,15 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     if (r == FC_RESIZE_PERCENT) _enlarge.state = NSControlStateValueOff;
     _unit.stringValue = r == FC_RESIZE_PERCENT ? @"%" : r == FC_RESIZE_MEGAPIXELS ? @"MP" : @"px";
     _strength.hidden = _sharpen.indexOfSelectedItem == FC_SHARPEN_OFF;
-    if (sender == _quality || !_panel) return;
-    UTType *jxl = [UTType typeWithFilenameExtension:@"jxl"];
-    if ([_panel isKindOfClass:NSOpenPanel.class]) return; // it asks for a folder
-    _panel.allowedContentTypes = @[ f == FC_FORMAT_TIFF ? UTTypeTIFF : f == FC_FORMAT_JXL ? jxl : UTTypeJPEG ];
+    _folderRow.hidden = _place.indexOfSelectedItem != FC_PLACE_FOLDER;
+    _folderLabel.stringValue = _folder.length ? [_folder stringByAbbreviatingWithTildeInPath] : @"No folder chosen";
+    _subfolder.enabled = _inSubfolder.state == NSControlStateValueOn;
+    const FcExportOptions o = self.options;
+    char example[1024];
+    const bool usable = fc_app_export_example(&o, example, sizeof example);
+    _example.stringValue = @(example) ?: @"";
+    _example.textColor = usable ? NSColor.secondaryLabelColor : NSColor.systemRedColor;
+    _ok.enabled = usable;
 }
 // ---- presets
 - (void)listPresets {
@@ -1082,11 +1196,25 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     _preset.menu = menu;
     if (_chosen) [_preset selectItemWithTag:at + 1]; else [_preset selectItemAtIndex:0];
 }
+// Shows a preset. Those that come with the app leave the place and names alone.
+- (void)showPreset:(NSUInteger)at {
+    FcExportOptions o = ((const FcExportOptions *)presetOptions.bytes)[at];
+    if ([presetsFixed containsIndex:at]) {
+        const FcExportOptions now = self.options;
+        o.place = now.place;
+        memcpy(o.folder, now.folder, sizeof o.folder);
+        o.in_subfolder = now.in_subfolder;
+        memcpy(o.subfolder, now.subfolder, sizeof o.subfolder);
+        memcpy(o.pattern, now.pattern, sizeof o.pattern);
+        o.existing = now.existing;
+    }
+    [self show:o];
+}
 - (void)choosePreset:(id)sender {
     const NSInteger tag = _preset.selectedItem.tag;
     if (tag > 0) {
         _chosen = presetNames[tag - 1];
-        [self show:((const FcExportOptions *)presetOptions.bytes)[tag - 1]];
+        [self showPreset:tag - 1];
     }
     [self listPresets]; // the menu shows the preset again, rather than the action
     if (tag == -1) [self savePreset];
@@ -1142,6 +1270,12 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     [saved setInteger:o.sharpen forKey:@"exportSharpen"];
     [saved setInteger:o.strength forKey:@"exportStrength"];
     [saved setInteger:o.color forKey:@"exportColor"];
+    [saved setInteger:o.place forKey:@"exportPlace"];
+    [saved setObject:@(o.folder) forKey:@"exportFolder"];
+    [saved setBool:o.in_subfolder forKey:@"exportInSubfolder"];
+    [saved setObject:@(o.subfolder) forKey:@"exportSubfolder"];
+    [saved setObject:@(o.pattern) forKey:@"exportPattern"];
+    [saved setInteger:o.existing forKey:@"exportExisting"];
     [saved setObject:_chosen forKey:@"exportPreset"];
 }
 @end
@@ -1160,10 +1294,8 @@ void fc_export_presets(const FcExportPreset *presets, size_t count) {
 }
 
 NSView *fc_export_defaults_view(void) {
-    if (!exportDefaults) exportDefaults = [[ExportOptions alloc] initWithPanel:nil];
-    NSView *root = exportDefaults.format;
-    while (root.superview) root = root.superview;
-    return root;
+    if (!exportDefaults) exportDefaults = [ExportOptions new];
+    return exportDefaults.box;
 }
 void fc_export_defaults_reload(void) { [exportDefaults reload]; }
 void fc_export_defaults_keep(void) { exportDefaults.keeps = YES; }
@@ -1174,15 +1306,14 @@ bool fc_headless_export(const char *path, const char *preset) {
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
         window.releasedWhenClosed = NO;
         window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-        ExportOptions *options = [[ExportOptions alloc] initWithPanel:nil];
+        ExportOptions *options = [ExportOptions new];
         const NSUInteger at = [presetNames indexOfObject:@(preset)];
         if (at != NSNotFound) {
             options.chosen = presetNames[at];
-            [options show:((const FcExportOptions *)presetOptions.bytes)[at]];
+            [options showPreset:at];
             [options listPresets];
         }
-        NSView *content = options.format.superview;
-        while (content.superview) content = content.superview;
+        NSView *content = options.box;
         window.contentView = content;
         [content layoutSubtreeIfNeeded];
         NSBitmapImageRep *image = [content bitmapImageRepForCachingDisplayInRect:content.bounds];
@@ -1194,31 +1325,6 @@ bool fc_headless_export(const char *path, const char *preset) {
         }];
         return [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@(path) atomically:YES];
     }
-}
-
-void fc_show_batch_dialog(const char *directory, const char *message) {
-    if (!view) return;
-    NSString *dir = @(directory), *text = @(message);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        static NSURL *last;
-        NSOpenPanel *panel = [NSOpenPanel openPanel];
-        panel.canChooseDirectories = YES;
-        panel.canChooseFiles = NO;
-        panel.canCreateDirectories = YES;
-        panel.directoryURL = last ?: [NSURL fileURLWithPath:dir isDirectory:YES];
-        panel.message = text;
-        panel.prompt = @"Export";
-        ExportOptions *options = [[ExportOptions alloc] initWithPanel:panel];
-        panel.accessoryViewDisclosed = YES;
-        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
-            if (r != NSModalResponseOK) return;
-            [options remember];
-            last = panel.URL;
-            const FcExportOptions o = options.options;
-            fc_app_export_all(panel.URL.fileSystemRepresentation, &o);
-            view.dirty = YES;
-        }];
-    });
 }
 
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value) {
@@ -1283,23 +1389,77 @@ void fc_copy_text(const char *text) {
     }
 }
 
-void fc_show_export_dialog(const char *directory, const char *name) {
+// The window of the export options, as a sheet.
+@interface ExportSheet : NSWindow
+@end
+@implementation ExportSheet
+- (void)cancelExport:(id)sender {
+    [self.sheetParent endSheet:self returnCode:NSModalResponseCancel];
+}
+- (void)confirmExport:(id)sender {
+    [self makeFirstResponder:nil]; // takes what is being typed
+    [self.sheetParent endSheet:self returnCode:NSModalResponseOK];
+}
+@end
+
+// Asks for the folder when the options leave it for later.
+static void exportToChosenFolder(NSString *directory, FcExportOptions o) {
+    static NSURL *last; // this session's choice wins over the RAW's folder
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.canCreateDirectories = YES;
+    panel.directoryURL = last ?: [NSURL fileURLWithPath:directory isDirectory:YES];
+    panel.message = @"Choose a folder for the exported files.";
+    panel.prompt = @"Export";
+    [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        if (r != NSModalResponseOK) return;
+        last = panel.URL;
+        fc_app_export(panel.URL.fileSystemRepresentation, &o);
+        view.dirty = YES;
+    }];
+}
+
+void fc_show_export_dialog(const char *directory, const char *message) {
     if (!view) return;
-    NSString *dir = @(directory), *file = @(name);
+    NSString *dir = @(directory), *text = @(message);
     dispatch_async(dispatch_get_main_queue(), ^{
-        static NSURL *last; // this session's choice wins over the RAW's folder
-        NSSavePanel *panel = [NSSavePanel savePanel];
-        panel.directoryURL = last ?: [NSURL fileURLWithPath:dir isDirectory:YES];
-        panel.nameFieldStringValue = file;
-        panel.prompt = @"Export";
-        panel.canCreateDirectories = YES;
-        ExportOptions *options = [[ExportOptions alloc] initWithPanel:panel];
-        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        ExportOptions *options = [ExportOptions new];
+        openOptions = options;
+        ExportSheet *sheet = [[ExportSheet alloc] initWithContentRect:NSMakeRect(0, 0, 520, 400) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+        sheet.releasedWhenClosed = NO;
+        NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:nil action:nil];
+        cancel.keyEquivalent = @"\e";
+        NSButton *ok = [NSButton buttonWithTitle:@"Export" target:nil action:nil];
+        ok.keyEquivalent = @"\r";
+        options.ok = ok;
+        cancel.target = ok.target = sheet;
+        cancel.action = @selector(cancelExport:);
+        ok.action = @selector(confirmExport:);
+        NSStackView *buttons = [NSStackView stackViewWithViews:@[ cancel, ok ]];
+        NSMutableArray *views = [NSMutableArray new];
+        if (text.length) {
+            NSTextField *title = [NSTextField labelWithString:text];
+            title.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
+            [views addObject:title];
+        }
+        [views addObjectsFromArray:@[ options.box, buttons ]];
+        NSStackView *content = [NSStackView stackViewWithViews:views];
+        content.orientation = NSUserInterfaceLayoutOrientationVertical;
+        content.alignment = NSLayoutAttributeCenterX;
+        content.edgeInsets = NSEdgeInsetsMake(16, 0, 16, 0);
+        content.spacing = 4;
+        [buttons.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20].active = YES;
+        sheet.contentView = content;
+        [options update:nil];
+        [content layoutSubtreeIfNeeded];
+        [sheet setContentSize:content.fittingSize];
+        [view.window beginSheet:sheet completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return; // `options` stays alive through this block
             [options remember];
-            last = panel.URL.URLByDeletingLastPathComponent;
             const FcExportOptions o = options.options;
-            fc_app_export(panel.URL.fileSystemRepresentation, &o);
+            if (o.place == FC_PLACE_LATER) return exportToChosenFolder(dir, o);
+            fc_app_export("", &o);
             view.dirty = YES;
         }];
     });

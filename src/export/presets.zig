@@ -144,7 +144,12 @@ test "export presets are saved, replaced and read again" {
     defer p.deinit();
     p.folder = folder;
     p.load();
-    const web: Options = .{ .format = .jpeg, .quality = 70, .resize = .megapixels, .size = 4, .sharpen = .matte, .strength = .high, .color = .never, .include = .{ .location = false } };
+    var web: Options = .{ .format = .jpeg, .quality = 70, .resize = .megapixels, .size = 4, .sharpen = .matte, .strength = .high, .color = .never, .include = .{ .location = false } };
+    web.place = .beside;
+    web.in_subfolder = true;
+    web.subfolder = @TypeOf(web.subfolder).from("out/web").?;
+    web.pattern = @TypeOf(web.pattern).from("{folder}_{seq:3}").?;
+    web.existing = .skip;
     try p.add("Web/small", .{ .format = .jxl });
     try p.add("web/small", web);
     try p.add("A", .{ .format = .tiff });
@@ -157,5 +162,6 @@ test "export presets are saved, replaced and read again" {
     try std.testing.expectEqual(web, q.get("WEB/small").?);
     try std.testing.expectEqual(web, Options.fromC(web.toC()));
     try std.testing.expectEqual(2048, q.get("JPEG for screens, 2048 px").?.size);
+    try std.testing.expectEqualStrings("{name}", q.get("A").?.pattern.slice());
     try std.testing.expectEqual(null, q.get("B"));
 }

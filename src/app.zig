@@ -47,6 +47,7 @@ const toning = @import("toning.zig");
 const proof = @import("proof.zig");
 const sidecar = @import("sidecar.zig");
 const batch = @import("export/batch.zig");
+const naming = @import("export/naming.zig");
 const Batch = batch.Batch;
 const clipboard = @import("clipboard.zig");
 const Paste = @import("paste.zig").Paste;
@@ -330,6 +331,8 @@ pub const App = struct {
     pending: Pending = .{},
     /// What the export dialog for several was opened for.
     to_export: [][:0]u8 = &.{},
+    /// Whether it was opened for the open picture alone.
+    export_open: bool = false,
     /// The picture in the pane on the left that a command is for, while it is
     /// carried out, if that isn't the open one. Always "" in the grid.
     aim: []const u8 = "",
@@ -1020,11 +1023,80 @@ pub const App = struct {
         const d = a.doc orelse return;
         if (a.exporting != null) return;
         var dir: [4096]u8 = undefined;
-        var name: [1024]u8 = undefined;
-        var stem: [1024]u8 = undefined;
         const dir_z = std.fmt.bufPrintSentinel(&dir, "{s}", .{std.fs.path.dirname(d.path) orelse "."}, 0) catch return;
-        const name_z = std.fmt.bufPrintSentinel(&name, "{s}", .{batch.exportName(&stem, d) catch return}, 0) catch return;
-        c.fc_show_export_dialog(dir_z.ptr, name_z.ptr);
+        a.export_open = true;
+        c.fc_show_export_dialog(dir_z.ptr, "");
+    }
+
+    /// Answer to the export dialog.
+    pub fn exportChosen(a: *App, folder: []const u8, options: exporter.Options) void {
+        if (a.export_open) a.exportOpen(folder, options) else a.exportAll(folder, options);
+        a.export_open = false;
+    }
+
+    /// Export the open picture where `options` say. `folder` is the one asked
+    /// for after them, if it was.
+    pub fn exportOpen(a: *App, folder: []const u8, options: exporter.Options) void {
+        const d = a.doc orelse return;
+        if (a.exporting != null) return;
+        var buf: [4096]u8 = undefined;
+        const found = batch.target(&buf, a.io, d, options, folder, 1, null) catch |e| return a.notify("Export could not start ({s})", .{@errorName(e)});
+        const to = found orelse return a.notify("{s} is there already, so it was left alone", .{std.fs.path.basename(std.mem.sliceTo(&buf, 0))});
+        a.exportTo(to, options);
+    }
+
+    /// Where the first picture the export dialog is for would go, for it to
+    /// show. False and why if the options can't be used.
+    pub fn exportExample(a: *App, o: exporter.Options, out: []u8) bool {
+        var why: [96]u8 = undefined;
+        if (naming.check(o.pattern.slice())) |p| return say(out, naming.describe(&why, p), false);
+        if (o.place == .folder and o.folder.len == 0) return say(out, "Choose the folder", false);
+        if (o.in_subfolder and std.mem.trim(u8, o.subfolder.slice(), " /.").len == 0) return say(out, "Name the subfolder", false);
+        const first: naming.Picture = blk: {
+            if (a.doc) |d| {
+                if (a.export_open or a.to_export.len == 0) break :blk batch.picture(d, 1);
+                for (a.to_export, 1..) |p, i| if (std.mem.eql(u8, p, d.path)) break :blk batch.picture(d, i);
+            }
+            if (a.to_export.len == 0) return say(out, "", true);
+            break :blk .{ .path = a.to_export[0] };
+        };
+        var name_buf: [256]u8 = undefined;
+        const name = naming.fileName(&name_buf, o.pattern.slice(), first) catch return say(out, "", false);
+        // Shown as it is, so that it reads the same for any picture.
+        const base = if (o.place == .folder) o.folder.slice() else ".";
+        var dir_buf: [4096]u8 = undefined;
+        const dir = naming.folder(&dir_buf, .folder, base, if (o.in_subfolder) o.subfolder.slice() else null, first.path, "") catch return say(out, "", false);
+        var path_buf: [4096]u8 = undefined;
+        var path: []const u8 = std.fmt.bufPrint(&path_buf, "{s}/{s}{s}", .{ dir, name, o.format.extension() }) catch return say(out, "", false);
+        var there = false;
+        if (o.place != .later) {
+            var real_buf: [4096]u8 = undefined;
+            const real = naming.folder(&real_buf, o.place, o.folder.slice(), if (o.in_subfolder) o.subfolder.slice() else null, first.path, "") catch return say(out, "", false);
+            var to_buf: [4096]u8 = undefined;
+            if (naming.destination(&to_buf, a.io, real, name, o.format.extension(), o.existing, null) catch null) |to| {
+                path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir, std.fs.path.basename(to) }) catch path;
+            } else there = true;
+        }
+        if (std.mem.startsWith(u8, path, "./")) path = path[2..];
+        const home = std.c.getenv("HOME");
+        const tilde = if (home) |h| std.mem.startsWith(u8, path, std.mem.span(h)) and std.mem.span(h).len > 1 else false;
+        const rest = if (tilde) path[std.mem.span(home.?).len..] else path;
+        _ = std.fmt.bufPrintSentinel(out, "{s}{s}{s}{s}", .{
+            if (tilde) "~" else "",
+            rest,
+            switch (o.place) {
+                .later => ", in the folder you choose next",
+                .beside => ", next to the RAW",
+                .folder => "",
+            },
+            if (there) " · is there already, so it is skipped" else "",
+        }, 0) catch return say(out, "", true);
+        return true;
+    }
+
+    fn say(out: []u8, text: []const u8, ok: bool) bool {
+        _ = std.fmt.bufPrintSentinel(out, "{s}", .{text[0..@min(text.len, out.len - 1)]}, 0) catch {};
+        return ok;
     }
 
     // ---- ratings, the Trash and exporting several
@@ -1234,12 +1306,13 @@ pub const App = struct {
         var text: [256]u8 = undefined;
         const s = if (n == 1) "" else "s";
         const message = if (offline > 0)
-            std.fmt.bufPrintSentinel(&text, "Choose a folder for {d} exported picture{s}. {d} only in the cloud will be downloaded first.", .{ n, s, offline }, 0) catch return
+            std.fmt.bufPrintSentinel(&text, "Export {d} picture{s}. {d} only in the cloud will be downloaded first.", .{ n, s, offline }, 0) catch return
         else
-            std.fmt.bufPrintSentinel(&text, "Choose a folder for {d} exported picture{s}.", .{ n, s }, 0) catch return;
+            std.fmt.bufPrintSentinel(&text, "Export {d} picture{s}.", .{ n, s }, 0) catch return;
         const z = a.gpa.dupeSentinel(u8, a.browser.folder, 0) catch return;
         defer a.gpa.free(z);
-        c.fc_show_batch_dialog(z.ptr, message.ptr);
+        a.export_open = false;
+        c.fc_show_export_dialog(z.ptr, message.ptr);
     }
 
     pub fn exportAll(a: *App, folder: []const u8, options: exporter.Options) void {
@@ -1259,11 +1332,16 @@ pub const App = struct {
         const b = a.batch orelse return;
         b.thread.join();
         const done = b.written;
+        var skipped: [64]u8 = undefined;
+        const left = if (b.skipped == 0) "" else std.fmt.bufPrint(&skipped, ", and left {d} that {s} there already", .{ b.skipped, if (b.skipped == 1) "was" else "were" }) catch "";
+        const first = std.mem.sliceTo(&b.first_written, 0);
         if (b.failed > 0) {
             a.notify("Exported {d} of {d}. {d} failed, the first was {s}", .{ done, b.paths.len, b.failed, std.fs.path.basename(b.paths[b.first_failed]) });
-        } else if (done < b.paths.len) {
-            a.notify("Stopped after {d} of {d}", .{ done, b.paths.len });
-        } else a.notify("Exported {d} {s} to {s}", .{ done, if (done == 1) "picture" else "pictures", std.fs.path.basename(b.folder) });
+        } else if (done + b.skipped < b.paths.len) {
+            a.notify("Stopped after {d} of {d}", .{ done + b.skipped, b.paths.len });
+        } else if (done == 0) {
+            a.notify("Exported nothing{s}", .{left});
+        } else a.notify("Exported {d} {s} to {s}{s}", .{ done, if (done == 1) "picture" else "pictures", std.fs.path.basename(std.fs.path.dirname(first) orelse first), left });
         a.batch = null;
         a.freePaths(b.paths);
         b.destroy();

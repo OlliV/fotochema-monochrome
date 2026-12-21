@@ -17,6 +17,8 @@ const finish = @import("finish.zig");
 const Field = @import("../vignette.zig").Field;
 const icc = @import("icc.zig");
 const toning = @import("../toning.zig");
+const naming = @import("naming.zig");
+const Text = @import("../lens/correction.zig").Text;
 pub const Image = finish.Image;
 
 pub const Format = enum(c_int) {
@@ -60,6 +62,14 @@ pub const Options = struct {
     sharpen: finish.Medium = .off,
     strength: finish.Strength = .standard,
     color: Color = .if_toned,
+    place: naming.Place = .later,
+    /// For `.folder`.
+    folder: Text(1024) = .{},
+    in_subfolder: bool = false,
+    subfolder: Text(128) = Text(128).from("Exports").?,
+    /// Of the file, without extension; see `naming`.
+    pattern: Text(256) = Text(256).from(naming.default_pattern).?,
+    existing: naming.Existing = .number,
 
     pub fn fromC(o: c.FcExportOptions) Options {
         return .{
@@ -77,7 +87,23 @@ pub const Options = struct {
             .sharpen = choice(finish.Medium, o.sharpen),
             .strength = choice(finish.Strength, o.strength),
             .color = choice(Color, o.color),
+            .place = choice(naming.Place, o.place),
+            .folder = text(1024, &o.folder),
+            .in_subfolder = o.in_subfolder,
+            .subfolder = text(128, &o.subfolder),
+            .pattern = text(256, &o.pattern),
+            .existing = choice(naming.Existing, o.existing),
         };
+    }
+    fn text(comptime n: usize, s: []const u8) Text(n) {
+        const used = s[0 .. std.mem.findScalar(u8, s, 0) orelse s.len];
+        return Text(n).from(used[0..@min(used.len, n - 1)]) orelse .{};
+    }
+    fn cString(comptime n: usize, t: anytype) [n]u8 {
+        var out: [n]u8 = @splat(0);
+        const s = t.slice();
+        @memcpy(out[0..@min(s.len, n - 1)], s[0..@min(s.len, n - 1)]);
+        return out;
     }
     fn choice(comptime T: type, v: c_int) T {
         const all = comptime std.enums.values(T);
@@ -97,7 +123,21 @@ pub const Options = struct {
             .sharpen = @backingInt(o.sharpen),
             .strength = @backingInt(o.strength),
             .color = @backingInt(o.color),
+            .place = @backingInt(o.place),
+            .folder = cString(1024, o.folder),
+            .in_subfolder = o.in_subfolder,
+            .subfolder = cString(128, o.subfolder),
+            .pattern = cString(256, o.pattern),
+            .existing = @backingInt(o.existing),
         };
+    }
+
+    /// The same way of making files, but going where `place` sends them and
+    /// named as these are.
+    pub fn withPlace(o: Options, place: Options) Options {
+        var r = o;
+        inline for (.{ "place", "folder", "in_subfolder", "subfolder", "pattern", "existing" }) |f| @field(r, f) = @field(place, f);
+        return r;
     }
 };
 
