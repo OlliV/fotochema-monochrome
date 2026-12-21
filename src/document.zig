@@ -13,6 +13,7 @@ const heal = @import("heal.zig");
 const flat = @import("flat.zig");
 const perspective = @import("perspective.zig");
 const settings = @import("settings.zig");
+const Vignette = @import("vignette.zig").Vignette;
 const lens_default = @import("lens/default.zig");
 const Start = @import("start.zig").Start;
 const Original = @import("lens/original.zig").Original;
@@ -33,7 +34,7 @@ pub const Edit = struct {
     lens: lens.Settings = .{},
     /// ...and of the one that exposed the film.
     original: Original = .{},
-    vignette: lens.Vignette = .{},
+    vignette: Vignette = .{},
     presence: detail.Presence = .{},
     detail: detail.Detail = .{},
     masks: masks.List = .{},
@@ -45,10 +46,15 @@ pub const Edit = struct {
     pub fn optics(e: *const Edit) lens.Optics {
         var o = e.lens.optics();
         // The same lens made the picture of the light.
-        if (e.flat.use().light.text.len > 0) o.vignetting = 0;
-        e.vignette.addTo(&o, e.tone.invert);
+        if (e.isEven()) o.vignetting = 0;
+        e.lens.manual.addTo(&o, e.tone.invert);
         o.film = e.original.light(e.geometry.src_w, e.geometry.src_h, e.tone.invert);
         return o;
+    }
+
+    /// Whether a flat field takes care of uneven light.
+    pub fn isEven(e: *const Edit) bool {
+        return e.flat.use().light.text.len > 0;
     }
 
     pub fn rendered(e: *const Edit) Rendered {

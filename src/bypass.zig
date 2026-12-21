@@ -79,11 +79,12 @@ test "each tool is left out on its own" {
     e.tone.exposure = 1;
     e.flat.enabled = true;
     e.lens.enabled = true;
+    e.lens.manual.amount = 0.3;
     e.original.enabled = true;
     _ = e.tone.curve.insert(.{ 0.4, 0.5 });
     e.presence.clarity = 0.5;
     e.detail.sharpen = 0.5;
-    e.vignette.amount = 0.5;
+    e.vignette.edges = 0.5;
     _ = e.masks.append(.{ .invert = true });
     e.heal = &.{.{}};
     e.geometry.mirror = true;

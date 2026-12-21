@@ -41,6 +41,8 @@ pub const Settings = struct {
     distortion: f32 = 1,
     vignetting: f32 = 1,
     ca: bool = true,
+    /// Works with or without a profile.
+    manual: Falloff = .{},
     /// Resolved from the profile. Kept with the edit so that it looks the same
     /// even if the profile is later changed or removed.
     coefficients: lcp.Coefficients = .{},
@@ -70,8 +72,8 @@ pub const Settings = struct {
 };
 
 /// Edge brightness set by hand, for an uneven light panel or a lens without a
-/// profile. Works with or without one.
-pub const Vignette = struct {
+/// profile.
+pub const Falloff = struct {
     /// Stops of scan light at the corners. Positive always means lighter edges
     /// in the picture, whether the scan is a negative or a positive.
     amount: f32 = 0,
@@ -79,11 +81,11 @@ pub const Vignette = struct {
     midpoint: f32 = 0.2,
 
     /// Whether the picture looks the same with either.
-    pub fn sameLook(a: *const Vignette, b: *const Vignette) bool {
+    pub fn sameLook(a: *const Falloff, b: *const Falloff) bool {
         return a.amount == b.amount and (a.amount == 0 or a.midpoint == b.midpoint);
     }
 
-    pub fn addTo(v: Vignette, o: *Optics, inverted: bool) void {
+    pub fn addTo(v: Falloff, o: *Optics, inverted: bool) void {
         const stops = std.math.clamp(v.amount, -2, 2);
         o.manual = if (inverted) -stops else stops;
         // Without an amount the midpoint changes nothing, so don't let it
@@ -129,8 +131,8 @@ test "falloff is undone, and strength 0 changes nothing" {
     try std.testing.expectEqual(@as(f32, 1), off.gain(1));
 }
 
-test "manual vignette lightens the picture's edges either way round" {
-    const v: Vignette = .{ .amount = 1, .midpoint = 0.5 };
+test "manual vignetting lightens the picture's edges either way round" {
+    const v: Falloff = .{ .amount = 1, .midpoint = 0.5 };
     var negative: Optics = .{};
     v.addTo(&negative, true);
     var positive: Optics = .{};

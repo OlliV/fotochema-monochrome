@@ -29,6 +29,7 @@ const Metadata = metadata.Metadata;
 const Recent = @import("recent.zig").Recent;
 const flat = @import("flat.zig");
 const tips = @import("tips.zig");
+const Vignette = @import("vignette.zig").Vignette;
 const keys = @import("keys.zig");
 const cap = keys.cap;
 const FlatJob = @import("flat_file.zig").Job;
@@ -97,7 +98,7 @@ const Brush = struct {
 };
 
 /// What the tone curves on the GPU were made from.
-const ShownTone = struct { tone: tone.Params, detail: detail.Detail, presence: detail.Presence, count: usize = 0, grades: [masks.max]masks.Grade = @splat(.{}) };
+const ShownTone = struct { tone: tone.Params, detail: detail.Detail, presence: detail.Presence, vignette: Vignette, count: usize = 0, grades: [masks.max]masks.Grade = @splat(.{}) };
 
 const heal_usual = 4.6;
 const heal_min = 1.6;
@@ -1980,7 +1981,10 @@ pub const App = struct {
             const to_frame: geo.Projection = .{ .a = k, .d = k, .tx = a.center.x - m.x * k, .ty = a.center.y - m.y * k };
             const t = g.frameToSource().after(to_frame);
             const crop = a.rectToScreen(g.crop);
+            const edges = (if (a.compare) Vignette{} else look.vignette).over(crop);
             frame.image = .{
+                .vignette_at = .{ edges.center.x, edges.center.y, edges.scale.x, edges.scale.y },
+                .vignette = .{ edges.from, edges.to, edges.stops, 0 },
                 .view = .{ v.x0, v.y0, v.x1, v.y1 },
                 .to_source_x = .{ t.a / g.src_w, t.b / g.src_w, t.tx / g.src_w, 0 },
                 .to_source_y = .{ t.c / g.src_h, t.d / g.src_h, t.ty / g.src_h, 0 },
@@ -2053,6 +2057,7 @@ pub const App = struct {
             .tone = a.visibleTone(&look),
             .detail = if (a.compare) .{} else look.detail,
             .presence = if (a.compare) .{} else look.presence,
+            .vignette = if (a.compare) .{} else look.vignette,
             .count = local.len,
         };
         for (local.slice(), params.grades[0..local.len]) |m, *g| g.* = m.grade;
@@ -2075,7 +2080,7 @@ pub const App = struct {
         }
         if (stale) {
             const coarse = a.layers.coarse();
-            a.scopes.update(&d.proxy, &a.curves, &a.raster, &coarse, view);
+            a.scopes.update(&d.proxy, &a.curves, &a.raster, &coarse, view, params.vignette);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
     }
@@ -2530,7 +2535,9 @@ pub const App = struct {
         var buf: [128]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
         const coarse = a.layers.coarse();
-        const value = a.curves.eval(&a.raster, &coarse, t, a.sourceAt(u.mouse));
+        const look = a.shown(d);
+        const edges = (if (a.compare) Vignette{} else look.vignette).over(look.geometry.crop);
+        const value = edges.apply(a.curves.eval(&a.raster, &coarse, t, a.sourceAt(u.mouse)), a.toFrame(u.mouse));
         const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%   Zone {s}", .{ density, value * 100, curve.zoneName(value) }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
     }
@@ -3807,10 +3814,8 @@ pub const App = struct {
         if (s.enabled) {
             const k = &s.coefficients;
             const strength: Ui.Slider = .{ .min = 0, .max = 2, .default = 1, .scale = 100, .decimals = 0, .unit = "%" };
-            _ = u.slider(col.row(24), "Distortion", &s.distortion, strength);
-            const evened = d.edit.flat.use().light.text.len > 0;
-            if (k.has_vignette and evened) u.label(col.row(20), "The flat field takes care of vignetting", .body, theme.dim, .left);
-            if (k.has_vignette and !evened) _ = u.slider(col.row(24), "Vignetting", &s.vignetting, strength);
+            _ = u.slider(col.row(24), "Profile shape", &s.distortion, strength);
+            if (k.has_vignette and !d.edit.isEven()) _ = u.slider(col.row(24), "Profile light", &s.vignetting, strength);
             if (a.profileAt(.scan, s.path.slice())) |p| {
                 const range = p.distances();
                 if (range[1] > range[0]) {
@@ -3826,6 +3831,15 @@ pub const App = struct {
             }
             if (k.has_ca and u.checkbox(col.row(22), "Align red and blue photosites", s.ca)) s.ca = !s.ca;
         }
+        const m = &s.manual;
+        if (d.edit.isEven()) {
+            if (s.enabled and s.coefficients.has_vignette) u.label(col.row(20), "The flat field takes care of vignetting", .body, theme.dim, .left);
+            // One that is set still works, so it has to be seen.
+            if (m.amount == 0) return;
+        }
+        const defaults: correction.Falloff = .{};
+        _ = u.slider(col.row(24), "Vignetting", &m.amount, .{ .min = -2, .max = 2, .default = 0, .signed = true });
+        if (m.amount != 0) _ = u.slider(col.row(24), "Midpoint", &m.midpoint, .{ .min = 0, .max = 0.9, .default = defaults.midpoint, .scale = 100, .decimals = 0, .unit = "%", .salt = 1 });
     }
 
     fn originalSection(a: *App, col: *Column, d: *Document) void {
@@ -3933,9 +3947,17 @@ pub const App = struct {
     fn vignetteSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const v = &d.edit.vignette;
-        const defaults: correction.Vignette = .{};
-        _ = u.slider(col.row(24), "Edges", &v.amount, .{ .min = -2, .max = 2, .default = 0, .signed = true });
-        _ = u.slider(col.row(24), "Midpoint", &v.midpoint, .{ .min = 0, .max = 0.9, .default = defaults.midpoint, .scale = 100, .decimals = 0, .unit = "%" });
+        const defaults: Vignette = .{};
+        const part: Ui.Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0, .unit = "%", .salt = 3 };
+        _ = u.slider(col.row(24), "Edges", &v.edges, .{ .min = -3, .max = 3, .default = 0, .signed = true });
+        _ = u.slider(col.row(24), "Midpoint", &v.midpoint, with(part, defaults.midpoint));
+        _ = u.slider(col.row(24), "Roundness", &v.roundness, with(part, defaults.roundness));
+        _ = u.slider(col.row(24), "Feather", &v.feather, with(part, defaults.feather));
+    }
+    fn with(slider: Ui.Slider, default: f32) Ui.Slider {
+        var out = slider;
+        out.default = default;
+        return out;
     }
 
     fn filmSection(a: *App, col: *Column, d: *Document) void {

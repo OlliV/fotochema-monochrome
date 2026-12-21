@@ -8,7 +8,7 @@ struct ImageView {
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
-    float4 detail, detail_tone, mix_a[9], mix_b[9];
+    float4 detail, detail_tone, mix_a[9], mix_b[9], vignette_at, vignette;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -80,6 +80,14 @@ static float detail(constant ImageView &v, float l, float4 a, float dehaze, floa
     return o;
 }
 
+// Must match vignette.Field.
+static float vignette(constant ImageView &v, float x, float2 p) {
+    if (v.vignette.z == 0) return x;
+    float t = saturate((length((p - v.vignette_at.xy) * v.vignette_at.zw) - v.vignette.x) / (v.vignette.y - v.vignette.x));
+    float gain = exp2(v.vignette.z / 2.2 * t * t * (3 - 2 * t));
+    return gain <= 1 ? x * gain : x * gain / (1 + x * (gain - 1));
+}
+
 fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant float *lut [[buffer(2)]], constant float *before_lut [[buffer(3)]],
                                texture2d<float> image [[texture(0)]], texture2d<float> before [[texture(2)]],
@@ -111,7 +119,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         }
         light = detail(v, light, a, b.x, bands.sample(smooth, uv * v.detail_tone.zw, level(0)), f, s);
     }
-    float3 value = edited ? tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
+    float3 value = edited ? vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }

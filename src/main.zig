@@ -280,6 +280,7 @@ test {
     _ = @import("curve.zig");
     _ = @import("ui.zig");
     _ = @import("tips.zig");
+    _ = @import("vignette.zig");
     _ = @import("keys.zig");
     _ = @import("sidecar.zig");
     _ = @import("panels.zig");

@@ -14,6 +14,7 @@ const Edit = @import("../document.zig").Edit;
 const Metadata = @import("../metadata.zig").Metadata;
 const tags = @import("tags.zig");
 const finish = @import("finish.zig");
+const Field = @import("../vignette.zig").Field;
 pub const Image = finish.Image;
 
 pub const Format = enum(c_int) {
@@ -141,6 +142,7 @@ fn reframe(gpa: std.mem.Allocator, toned: []const f32, src_w: usize, src_h: usiz
         .w = w,
         .crop = g.crop,
         .map = view.mapping(),
+        .vignette = edit.vignette.over(g.crop),
         .exact = g.angle == 0 and g.perspective.isNone() and !view.warp.active and !view.film.active,
     }, Reframe.run);
     return .{ .w = w, .h = h, .data = out };
@@ -169,17 +171,19 @@ const Reframe = struct {
     w: usize,
     crop: geo.Rect,
     map: geo.Mapping,
+    vignette: Field,
     /// With nothing to straighten or undistort, pixels are copied rather than interpolated.
     exact: bool,
 
     fn run(r: Reframe, y0: usize, y1: usize) void {
         for (y0..y1) |y| for (0..r.w) |x| {
-            const p = r.map.apply(.{
+            const place: geo.Vec = .{
                 .x = r.crop.x0 + @as(f32, @floatFromInt(x)) + 0.5,
                 .y = r.crop.y0 + @as(f32, @floatFromInt(y)) + 0.5,
-            });
+            };
+            const p = r.map.apply(place);
             const v = if (r.exact) r.at(@floor(p.x), @floor(p.y)) else r.bicubic(p.x - 0.5, p.y - 0.5);
-            r.out[y * r.w + x] = @intFromFloat(std.math.clamp(v, 0, 1) * 65535 + 0.5);
+            r.out[y * r.w + x] = @intFromFloat(r.vignette.apply(std.math.clamp(v, 0, 1), place) * 65535 + 0.5);
         };
     }
 

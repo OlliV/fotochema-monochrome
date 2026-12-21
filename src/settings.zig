@@ -70,6 +70,7 @@ pub const Part = enum {
     levels,
     lens_profile,
     lens_strength,
+    lens_edges,
     original_profile,
     original_strength,
     original_center,
@@ -118,6 +119,7 @@ pub const Part = enum {
             .levels => .{ .section = .film, .title = "Film base and range", .fields = &.{ "tone.base", "tone.range" }, .usual = false },
             .lens_profile => .{ .section = .lens, .title = "Profile and focus distance", .fields = &.{ "lens.enabled", "lens.path", "lens.name", "lens.distance", "lens.coefficients" } },
             .lens_strength => .{ .section = .lens, .title = "Amount of correction", .fields = &.{ "lens.distortion", "lens.vignetting", "lens.ca" } },
+            .lens_edges => .{ .section = .lens, .title = "Vignetting by hand", .fields = &.{"lens.manual"} },
             .original_profile => .{ .section = .original, .title = "Profile and film format", .fields = &.{ "original.enabled", "original.path", "original.name", "original.distance", "original.coefficients", "original.format" }, .usual = false },
             .original_strength => .{ .section = .original, .title = "Amount of correction", .fields = &.{ "original.distortion", "original.vignetting", "original.bend", "original.edges" }, .usual = false },
             .original_center => .{ .section = .original, .title = "Centre", .fields = &.{ "original.offset", "original.film" }, .usual = false },
@@ -163,7 +165,7 @@ pub const usual: Set = blk: {
 
 /// What a preset is made of unless the user says otherwise. The lens profile
 /// is found by itself, and the light has to do with how it was scanned.
-pub const look = usual.differenceWith(.initMany(&.{ .lens_profile, .flat }));
+pub const look = usual.differenceWith(.initMany(&.{ .lens_profile, .lens_edges, .flat }));
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
@@ -171,7 +173,7 @@ pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).u
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
-const common: Set = .initMany(&.{ .flat, .polarity, .lens_profile, .lens_strength, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
+const common: Set = .initMany(&.{ .flat, .polarity, .lens_profile, .lens_strength, .lens_edges, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
 
 /// `e` before anything was done to it but turning it into a picture.
 /// `initial` is the untouched starting point of the same picture.
@@ -262,7 +264,10 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
     switch (s) {
         // What is measured or matched at the start is a correction as well.
         .flat => e.flat.enabled = false,
-        .lens => e.lens.enabled = false,
+        .lens => {
+            e.lens.enabled = false;
+            e.lens.manual = .{};
+        },
         .original => e.original.enabled = false,
         .film => {
             e.tone.invert = false;
@@ -374,11 +379,12 @@ fn changed(initial: Edit) Edit {
     e.flat = .{ .enabled = true, .aperture = 8, .light = .{ .text = "light" } };
     e.lens.enabled = true;
     e.lens.distortion = 0.5;
+    e.lens.manual.amount = 0.3;
     e.original = .{ .enabled = true, .bend = 0.02, .offset = .{ 1, -2 }, .format = .f6x6 };
     _ = e.tone.curve.insert(.{ 0.4, 0.5 });
     e.presence = .{ .texture = 0.1, .clarity = 0.2, .dehaze = 0.3 };
     e.detail = .{ .sharpen = 0.5, .blur = 0.1 };
-    e.vignette.amount = 0.5;
+    e.vignette.edges = 0.5;
     _ = e.masks.append(.{ .invert = true, .strokes = &.{.{ .points = .{ .xy = &.{.{ 30, 40 }} } }} });
     e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};
     e.geometry.flipHorizontal();
@@ -464,6 +470,7 @@ test "before keeps the frame, the polarity and the lens" {
     e.flat.enabled = true;
     e.lens.enabled = true;
     e.lens.vignetting = 0.5;
+    e.lens.manual.amount = 0.3;
     e.original = .{ .enabled = true, .bend = 0.02, .film = .whole(300, 200) };
     e.geometry.rotateClockwise();
     e.geometry.straighten(3, .centered(40, 60));
@@ -473,7 +480,7 @@ test "before keeps the frame, the polarity and the lens" {
     e.tone.base = -0.6;
     e.tone.exposure = 1;
     e.source.mode = .color;
-    e.vignette.amount = 0.5;
+    e.vignette.edges = 0.5;
     e.heal = &.{.{}};
     _ = e.masks.append(.{});
     try std.testing.expectEqual(framed, before(&e, &initial));

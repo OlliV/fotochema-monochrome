@@ -150,10 +150,43 @@ pub fn setVersions(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, new
     try write(gpa, io, path, saved);
 }
 
+/// What files from before there were two kinds of vignettes say about theirs,
+/// which is now a part of the scanning lens.
+pub const Old = struct {
+    edit: ?Edited = null,
+    versions: []const struct { edit: Edited = .{} } = &.{},
+
+    pub const Edited = struct {
+        vignette: struct { amount: ?f32 = null, midpoint: f32 = 0.2 } = .{},
+
+        /// Put it where it belongs, so that the picture stays as it was.
+        /// Returns whether there was one, even if it did nothing.
+        pub fn carryOver(o: *const Edited, e: *Edit) bool {
+            const amount = o.vignette.amount orelse return false;
+            e.vignette = .{};
+            e.lens.manual = .{ .amount = amount, .midpoint = o.vignette.midpoint };
+            return true;
+        }
+    };
+
+    pub fn of(arena: std.mem.Allocator, bytes: []const u8) ?Old {
+        if (std.mem.find(u8, bytes, "\"amount\"") == null) return null;
+        return std.json.parseFromSliceLeaky(Old, arena, bytes, .{ .ignore_unknown_fields = true }) catch null;
+    }
+};
+
 /// Settings missing from the file keep their defaults and unknown ones are
 /// ignored, so files survive settings being added later.
 fn parse(arena: std.mem.Allocator, bytes: []const u8) ?Saved {
-    const v = std.json.parseFromSliceLeaky(Contents, arena, bytes, .{ .ignore_unknown_fields = true }) catch return null;
+    var v = std.json.parseFromSliceLeaky(Contents, arena, bytes, .{ .ignore_unknown_fields = true }) catch return null;
+    if (Old.of(arena, bytes)) |old| {
+        if (old.edit) |*o| if (v.edit) |*e| {
+            _ = o.carryOver(e);
+        };
+        const versions = arena.dupe(Version, v.versions) catch return null;
+        for (versions, old.versions) |*new, *o| _ = o.edit.carryOver(&new.edit);
+        v.versions = versions;
+    }
     if (v.rating > 5) return null;
     const out: Saved = switch (v.version) {
         0, 1 => .{ .rating = v.rating, .versions = if (v.edit) |e| arena.dupe(Version, &.{.{ .edit = e }}) catch return null else &.{} },
@@ -250,6 +283,26 @@ test "an edit survives saving and loading exactly" {
     const gpa = arena_state.allocator();
     const bytes = try serialize(gpa, only(4, comptime example()));
     try std.testing.expectEqualDeep(only(4, comptime example()), parse(gpa, bytes).?);
+}
+
+test "an old vignette moves to the scanning lens" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const g = "\"geometry\":{\"src_w\":800,\"src_h\":600,\"crop\":{\"x0\":-10,\"y0\":-10,\"x1\":10,\"y1\":10}}";
+    const old = "{\"version\":1,\"edit\":{" ++ g ++ ",\"vignette\":{\"amount\":-0.75,\"midpoint\":0.3}}}";
+    const one = parse(arena, old).?.edit().?;
+    try std.testing.expectEqual(@TypeOf(one.lens.manual){ .amount = -0.75, .midpoint = 0.3 }, one.lens.manual);
+    try std.testing.expectEqual(@TypeOf(one.vignette){}, one.vignette);
+    // It stays there, and the new one is left alone.
+    var again = one.*;
+    again.vignette = .{ .edges = 1, .midpoint = 0.4 };
+    const saved = parse(arena, try serialize(arena, .{ .versions = &.{.{ .edit = again }} })).?;
+    try std.testing.expectEqualDeep(again, saved.edit().?.*);
+
+    const several = "{\"version\":2,\"current\":2,\"versions\":[{\"number\":1,\"edit\":{" ++ g ++ "}},{\"number\":2,\"edit\":{" ++ g ++ ",\"vignette\":{\"amount\":1,\"midpoint\":0.2}}}]}";
+    const both = parse(arena, several).?;
+    try std.testing.expect(both.versions[0].edit.lens.manual.amount == 0 and both.edit().?.lens.manual.amount == 1);
 }
 
 test "masks survive saving and loading" {

@@ -72,7 +72,12 @@ pub const Presets = struct {
         const v = try std.json.parseFromSliceLeaky(Contents, arena, bytes, .{ .ignore_unknown_fields = true });
         if (v.version > version or !sidecar.usable(&v.edit)) return error.Unusable;
         // A part that did not exist yet has nothing to say.
-        const clip: *Clip = try .create(p.gpa, &v.edit, v.name, settings.parse(v.parts, .empty), null);
+        var parts = settings.parse(v.parts, .empty);
+        var edit = v.edit;
+        if (sidecar.Old.of(arena, bytes)) |old| if (old.edit) |o| {
+            if (o.carryOver(&edit) and parts.contains(.vignette)) parts.insert(.lens_edges);
+        };
+        const clip: *Clip = try .create(p.gpa, &edit, v.name, parts, null);
         errdefer clip.destroy();
         clip.file = try clip.arena.allocator().dupeSentinel(u8, path, 0);
         return clip;

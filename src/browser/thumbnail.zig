@@ -48,6 +48,7 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const
     out.w = @intFromFloat(std.math.clamp(@round(crop.width() * k), 1, limit));
     out.h = @intFromFloat(std.math.clamp(@round(crop.height() * k), 1, limit));
     const m = view.mapping();
+    const edges = edit.vignette.over(crop);
     const n = 2; // samples each way; the proxy is hardly larger
     for (0..out.h) |y| for (0..out.w) |x| {
         var sum: f32 = 0;
@@ -65,7 +66,8 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const
             }
         };
         const v = if (hits > 0) curves.eval(raster, layers, sum / hits, place) else 0;
-        out.pixels[y * out.w + x] = @intFromFloat(std.math.clamp(v, 0, 1) * 255 + 0.5);
+        const middle: geo.Vec = .{ .x = std.math.lerp(crop.x0, crop.x1, at(x, out.w)), .y = std.math.lerp(crop.y0, crop.y1, at(y, out.h)) };
+        out.pixels[y * out.w + x] = @intFromFloat(edges.apply(std.math.clamp(v, 0, 1), middle) * 255 + 0.5);
     };
 }
 fn at(i: usize, n: usize) f32 {

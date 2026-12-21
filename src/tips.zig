@@ -20,7 +20,7 @@ pub fn about(s: Section) []const u8 {
         .curve => "A tone curve of your own on top of everything in Grade.",
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
-        .vignette => "Lightens or darkens the edges of the scan by hand.",
+        .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
         .heal => "Replaces dust and scratches with film from nearby. The scan itself is not touched.",
         .masks => "Up to eight parts of the picture, each with a grade of its own on top of the main one.",
         .info => "",
@@ -57,7 +57,7 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Blue mix", .text = "How much blue counts. Only the proportion to red and green matters. Yellow or brown stain shows up most here." },
         },
         .flat => &.{
-            .{ .name = "Even out the light", .text = "Corrects the scan by a picture of the empty film holder. Replaces the vignetting part of the lens profile." },
+            .{ .name = "Even out the light", .text = "Corrects the scan by a picture of the empty film holder. Replaces the light falloff correction of the lens profile." },
             .{ .name = "Picture", .text = "Choose a picture of the empty film holder, taken with the same lens, aperture, focus and distance as the scan. Bright, but not overexposed." },
             .{ .name = "Remove shadows of dust", .text = "Also removes dust on the sensor or light panel that was there in both pictures. Turn it off if it leaves bright marks where the dust has moved." },
         },
@@ -75,8 +75,10 @@ pub fn of(s: Section) []const Tip {
         .lens => &.{
             .{ .name = "Use a lens profile", .text = "Corrects distortion, vignetting and colour fringes with an Adobe lens profile." },
             .{ .name = "Profile", .text = "Choose the profile. The lens named in the file comes first, if there is a profile for it." },
-            .{ .name = "Distortion", .text = "How much of the distortion in the profile to correct. 100% is as measured." },
-            .{ .name = "Vignetting", .text = "How much of the light falloff in the profile to correct. 100% is as measured." },
+            .{ .name = "Profile shape", .text = "How much of the distortion in the profile to correct. 100% is as measured." },
+            .{ .name = "Profile light", .text = "How much of the light falloff in the profile to correct. 100% is as measured." },
+            .{ .name = "Vignetting", .text = "Evens out the edges of the scan by hand, for a lens without a profile or an uneven light panel. Plus makes them lighter. Adds to the profile." },
+            .{ .name = "Midpoint", .text = "How far from the middle of the scan the correction by hand begins." },
             .{ .name = "Focused at", .text = "Distance the lens was focused at. It starts at the closest the profile knows, as negatives are copied close up." },
             .{ .name = "Align red and blue photosites", .text = "Corrects lateral colour fringes, which blur the corners in black and white." },
         },
@@ -156,8 +158,10 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Keep edges", .text = "Leaves contours out of the blur, so that it mostly smooths grain." },
         },
         .vignette => &.{
-            .{ .name = "Edges", .text = "Lightens or darkens towards the corners, in stops. It is centred on the scan, not the crop." },
-            .{ .name = "Midpoint", .text = "How far from the middle the effect begins." },
+            .{ .name = "Edges", .text = "Minus burns the edges in, plus lightens them, in stops at the corners." },
+            .{ .name = "Midpoint", .text = "How far out half of the effect is reached. 100% is the corners." },
+            .{ .name = "Roundness", .text = "From an oval with the proportions of the crop to a circle." },
+            .{ .name = "Feather", .text = "How gradually the edges change. 0 gives a hard line." },
         },
         .heal => &.{
             .{ .name = "Heal", .text = "Click a speck, or paint along a hair or scratch.", .keys = cap(.heal) },
