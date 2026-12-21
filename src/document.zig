@@ -325,21 +325,36 @@ pub const Document = struct {
     /// Repair a speck, or along a line. Returns whether film was found to do
     /// it with.
     pub fn addHeal(d: *Document, radius: f32, points: []const [2]i32) !bool {
+        return try d.addHeals(&.{.{ .radius = radius, .points = .{ .xy = points } }}) == 1;
+    }
+
+    /// Make several repairs, whose sources are still to be found. Returns for
+    /// how many there was film.
+    pub fn addHeals(d: *Document, wanted: heal.List) !usize {
         const arena = d.arena.allocator();
-        var rest = points;
-        while (true) {
-            const n = heal.pieceLength(rest);
-            var spot: heal.Spot = .{ .radius = radius, .points = .{ .xy = rest[0..n] } };
-            d.renderSource(); // with the repairs so far
-            spot.from = try heal.findSource(d.gpa, d.pixels, d.source.info.width, spot, &.{}) orelse return false;
-            spot.points.xy = try arena.dupe([2]i32, spot.points.xy);
-            const list = try arena.alloc(heal.Spot, d.edit.heal.len + 1);
-            @memcpy(list[0 .. list.len - 1], d.edit.heal);
-            list[list.len - 1] = spot;
-            d.edit.heal = list;
-            if (n == rest.len) return true;
-            rest = rest[n - 1 ..];
+        d.renderSource();
+        // Undo what was done to the pixels only.
+        errdefer d.repair(d.edit.heal);
+        var list: std.ArrayList(heal.Spot) = .empty;
+        defer list.deinit(d.gpa);
+        try list.appendSlice(d.gpa, d.edit.heal);
+        var made: usize = 0;
+        next: for (wanted) |w| {
+            var rest = w.points.xy;
+            while (true) {
+                const n = heal.pieceLength(rest);
+                var spot: heal.Spot = .{ .radius = w.radius, .points = .{ .xy = rest[0..n] } };
+                spot.from = try heal.findSource(d.gpa, d.pixels, d.source.info.width, spot, &.{}) orelse continue :next;
+                spot.points.xy = try arena.dupe([2]i32, spot.points.xy);
+                try list.append(d.gpa, spot);
+                d.repair(list.items); // the next one may copy from it
+                if (n == rest.len) break;
+                rest = rest[n - 1 ..];
+            }
+            made += 1;
         }
+        d.edit.heal = try arena.dupe(heal.Spot, list.items);
+        return made;
     }
 
     pub fn removeHeal(d: *Document, index: usize) !void {

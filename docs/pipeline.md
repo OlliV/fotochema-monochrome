@@ -15,7 +15,10 @@ flowchart TB
         decode["Decode<br/>LibRaw"]
         light["Flat field, colour error,<br/>to monochrome,<br/>vignetting"]
         heal["Repairs"]
+        dust["Find dust<br/>only when asked"]
         decode --> light --> heal
+        heal -.-> dust
+        dust -. "marks you keep" .-> heal
     end
 
     trans[("Light through the film<br/>full size, 16-bit float")]
@@ -63,7 +66,7 @@ flowchart TB
     classDef cpu fill:#cfe2f7,stroke:#2f6da8,color:#0b2c4a
     classDef gpu fill:#fbdcb8,stroke:#b8671a,color:#4a2706
     classDef data fill:#e4e4e4,stroke:#777777,color:#222222
-    class decode,light,heal,layers,proxy,curves,raster,tint,view,scopes cpu
+    class decode,light,heal,dust,layers,proxy,curves,raster,tint,view,scopes cpu
     class place,sample,detail,tone,edges,toning,ui gpu
     class raw,edit,trans,screen data
     classDef group fill:none,stroke:#888888,stroke-dasharray:4 3
@@ -71,6 +74,8 @@ flowchart TB
 ```
 
 The histogram and waveform go through the same tone, with masks, detail and vignette, but on the small copy. The interface is laid out on the CPU as a list of simple shapes.
+
+*Find dust* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs.
 
 Opening a file happens on a worker thread. While editing, the CPU steps run on the main thread, with the large ones split over all cores.
 
@@ -120,6 +125,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Texture, clarity, dehaze, sharpening and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
 | Sharpening or blur radius | That layer, tone tables, scopes | That layer |
 | Repair | The film around it, small copy, layers in use, scopes | That part of the scan, and the layers |
+| Find dust, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
 | Channel mix, white balance, flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |
 
 ## Where to find it
@@ -129,6 +135,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Decode | `src/raw/libraw_shim.cpp` |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
 | Repairs | `apply` in `src/heal.zig` |
+| Finding dust | `find` in `src/dust.zig`, `Document.addHeals` to repair it |
 | Small copy | `Proxy` in `src/mono.zig` |
 | Detail layers | `Layers` in `src/detail.zig` |
 | Tone tables, masks | `Curves` and `Raster` in `src/masks.zig`, `Lut` in `src/tone.zig` |

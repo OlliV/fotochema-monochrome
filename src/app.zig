@@ -8,7 +8,8 @@ const curve = @import("curve.zig");
 const geo = @import("geometry.zig");
 const analysis = @import("analysis.zig");
 const ui_mod = @import("ui.zig");
-const Document = @import("document.zig").Document;
+const document = @import("document.zig");
+const Document = document.Document;
 const Edit = @import("document.zig").Edit;
 const Rendered = @import("document.zig").Rendered;
 const exporter = @import("export/export.zig");
@@ -21,6 +22,7 @@ const lens_default = @import("lens/default.zig");
 const bypass = @import("bypass.zig");
 const masks = @import("masks.zig");
 const heal = @import("heal.zig");
+const dust = @import("dust.zig");
 const perspective = @import("perspective.zig");
 const settings = @import("settings.zig");
 const Format = @import("lens/original.zig").Format;
@@ -104,6 +106,17 @@ const ShownTone = struct { tone: tone.Params, detail: detail.Detail, presence: d
 const heal_usual = 4.6;
 const heal_min = 1.6;
 const heal_max = 8;
+const dust_usual = 75;
+
+/// Marks to go through before they are repaired.
+const Dust = struct {
+    arena: std.heap.ArenaAllocator,
+    specks: []dust.Speck,
+    /// Those to leave alone.
+    left: []bool,
+    /// The scan they were found in.
+    scan: document.Rendered,
+};
 
 const Handle = packed struct(u4) { left: bool = false, right: bool = false, top: bool = false, bottom: bool = false };
 
@@ -183,6 +196,9 @@ pub const App = struct {
     /// Sources the selected repair has had.
     heal_tried: [32][2]i32 = undefined,
     heal_tries: usize = 0,
+    /// What was found and is not repaired yet.
+    dust: ?Dust = null,
+    dust_sense: f32 = dust_usual,
     /// The point of the curve being dragged.
     curve_point: ?usize = null,
     /// Lines that should be upright or level.
@@ -1515,6 +1531,7 @@ pub const App = struct {
         if (a.copied) |clip| clip.destroy();
         a.freePaths(a.pending.paths);
         a.recent.deinit();
+        a.forgetDust();
         if (a.measuring) |j| j.destroy();
         for (a.flats.items) |f| a.gpa.free(f);
         a.flats.deinit(a.gpa);
@@ -1646,6 +1663,7 @@ pub const App = struct {
             'k' => a.newMask(.brush),
             'n' => if (a.tool == .heal) a.healAgain(),
             'h' => a.command(c.FC_CMD_HEAL),
+            'a' => if (a.tool == .heal) a.toggleDust(),
             'o' => if (a.tool == .heal) {
                 a.heal_outlines = !a.heal_outlines;
             } else {
@@ -1663,7 +1681,9 @@ pub const App = struct {
             c.FC_KEY_UP => a.step(-browser.columns),
             c.FC_KEY_DOWN => a.step(browser.columns),
             c.FC_KEY_ENTER, c.FC_KEY_ESCAPE => {
-                if (a.held_section != null) a.held_section = null else if (a.solo) a.setSolo(false) else a.setTool(.view);
+                if (a.tool == .heal and a.foundDust() != null) {
+                    if (k == c.FC_KEY_ENTER) a.repairDust() else a.forgetDust();
+                } else if (a.held_section != null) a.held_section = null else if (a.solo) a.setSolo(false) else a.setTool(.view);
             },
             else => {},
         }
@@ -1888,6 +1908,7 @@ pub const App = struct {
             },
         }
         a.selectHeal(null);
+        a.forgetDust();
         a.heal_drag = .none;
         a.tool = tool;
     }
@@ -2568,8 +2589,10 @@ pub const App = struct {
             .pick_wb => "Click something that should be neutral",
             .mask => a.maskHint(),
             .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish else "Drag the ends of a line to adjust · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish,
-            .heal => if (a.selectedHeal() == null)
-                "Click a speck or paint along a hair · " ++ sizes ++ finish ++ " · click a repair to select it"
+            .heal => if (a.dust != null)
+                cap(.repair_dust) ++ " repair what is outlined in red · click one to leave it alone · `Esc` forget them"
+            else if (a.selectedHeal() == null)
+                "Click a speck or paint along a hair · " ++ cap(.find_dust) ++ " find dust · " ++ sizes ++ finish ++ " · click a repair to select it"
             else
                 "Drag the outline to copy from elsewhere · " ++ sizes ++ cap(.other_film) ++ " other film · " ++ cap(.heal_remove) ++ " remove · " ++ finish,
         };
@@ -2830,7 +2853,7 @@ pub const App = struct {
         for (a.guides[0..a.guide_count]) |l| {
             const p = a.toScreen(g.toFrame(l.a));
             const q = a.toScreen(g.toFrame(l.b));
-            outline(u, p, q, 1);
+            outline(u, p, q, 1, pale);
             for ([_]Vec{ p, q }) |e| drawPin(u, e, false);
         }
     }
@@ -2885,6 +2908,82 @@ pub const App = struct {
         d.setHealSource(i, from) catch a.notify("Not enough memory", .{});
     }
 
+    /// What was found, unless the scan has changed since.
+    fn foundDust(a: *App) ?*Dust {
+        const f = if (a.dust) |*f| f else return null;
+        const d = a.doc orelse return null;
+        var now = d.edit.rendered();
+        now.heal = f.scan.heal;
+        return if (std.meta.eql(now, f.scan)) f else null;
+    }
+
+    fn toggleDust(a: *App) void {
+        if (a.foundDust() != null) a.forgetDust() else a.findDust();
+    }
+
+    fn forgetDust(a: *App) void {
+        if (a.dust) |*f| f.arena.deinit();
+        a.dust = null;
+    }
+
+    fn findDust(a: *App) void {
+        const d = a.doc orelse return;
+        if (a.tool != .heal) a.setTool(.heal);
+        a.forgetDust();
+        a.selectHeal(null);
+        d.renderSource();
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        a.dust = found: {
+            const specks = dust.find(a.gpa, arena.allocator(), d.pixels, d.source.info.width) catch break :found null;
+            const left = arena.allocator().alloc(bool, specks.len) catch break :found null;
+            @memset(left, false);
+            break :found .{ .arena = arena, .specks = specks, .left = left, .scan = d.edit.rendered() };
+        };
+        if (a.dust == null) {
+            arena.deinit();
+            a.notify("Not enough memory", .{});
+        }
+    }
+
+    /// Whether a mark is clear enough and in the part of the scan that is used.
+    fn showsDust(a: *const App, s: dust.Speck) bool {
+        const least = 8 * std.math.pow(f32, dust.least_score / 8.0, a.dust_sense / 100);
+        if (s.score < least) return false;
+        const g = &a.doc.?.edit.geometry;
+        const xy = s.spots[0].points.xy;
+        return g.crop.contains(g.toFrame(masks.vec(xy[xy.len / 2])));
+    }
+
+    /// How many would be repaired.
+    fn countDust(a: *App) usize {
+        const f = a.foundDust() orelse return 0;
+        var n: usize = 0;
+        for (f.specks, f.left) |s, left| n += @intFromBool(!left and a.showsDust(s));
+        return n;
+    }
+
+    fn repairDust(a: *App) void {
+        const f = a.foundDust() orelse return;
+        const d = a.doc.?;
+        var spots: std.ArrayList(heal.Spot) = .empty;
+        defer spots.deinit(a.gpa);
+        for (f.specks, f.left) |s, left| if (!left and a.showsDust(s)) spots.appendSlice(a.gpa, s.spots) catch return a.notify("Not enough memory", .{});
+        const made = d.addHeals(spots.items) catch return a.notify("Not enough memory", .{});
+        a.forgetDust();
+        a.selectHeal(null);
+        if (made < spots.items.len) a.notify("No film nearby to repair {d} of them with", .{spots.items.len - made});
+    }
+
+    /// The mark at a position in the scan.
+    fn dustAt(a: *App, p: Vec) ?usize {
+        const f = a.foundDust() orelse return null;
+        for (f.specks, 0..) |s, i| {
+            if (!a.showsDust(s)) continue;
+            for (s.spots) |q| if (q.distance(p, false) <= a.healReach(q)) return i;
+        }
+        return null;
+    }
+
     /// The repair at a position in the scan. The last one made is on top.
     fn healAt(a: *const App, p: Vec) ?usize {
         const list = a.doc.?.edit.heal;
@@ -2907,7 +3006,8 @@ pub const App = struct {
         const over = u.hot(v, who);
         const at = a.sourceAt(u.mouse);
         const on_source = if (a.selectedHeal()) |i| d.edit.heal[i].distance(at, true) <= a.healReach(d.edit.heal[i]) else false;
-        const on_spot = a.heal_outlines and a.healAt(at) != null;
+        const mark = a.dustAt(at);
+        const on_spot = mark != null or (a.heal_outlines and a.healAt(at) != null);
         if (over) u.cursor = if (a.heal_drag == .source) c.FC_CURSOR_GRAB else if (a.heal_drag == .none and (on_source or on_spot)) c.FC_CURSOR_HAND else c.FC_CURSOR_CROSSHAIR;
 
         if (u.grab(v, who)) {
@@ -2936,7 +3036,10 @@ pub const App = struct {
                 const still = masks.length(masks.sub(u.mouse, a.drag_mouse)) < 3;
                 if (still and a.stroke.items.len > 1) a.stroke.shrinkRetainingCapacity(1);
                 const hit = if (still and a.heal_outlines) a.healAt(at) else null;
-                if (hit) |i| a.selectHeal(if (a.healed == i) null else i) else if (a.stroke.items.len > 0) {
+                if (still and mark != null) {
+                    const left = &a.dust.?.left[mark.?];
+                    left.* = !left.*;
+                } else if (hit) |i| a.selectHeal(if (a.healed == i) null else i) else if (a.stroke.items.len > 0) {
                     const p = masks.vec(a.stroke.items[0]);
                     const g = &d.edit.geometry;
                     a.selectHeal(null);
@@ -2954,12 +3057,15 @@ pub const App = struct {
             for (a.stroke.items, 0..) |q, i| u.line(a.sourceToScreen(masks.vec(a.stroke.items[i -| 1])), a.sourceToScreen(masks.vec(q)), .{ 1, 1, 1, 0.35 }, width);
         }
         if (a.heal_outlines) for (d.edit.heal, 0..) |s, i| {
-            if (a.healed != i) a.drawHeal(s, false, 0.55);
+            if (a.healed != i) a.drawHeal(s, false, 0.55, pale);
+        };
+        if (a.foundDust()) |f| for (f.specks, f.left) |s, left| if (a.showsDust(s)) {
+            for (s.spots) |q| a.drawHeal(q, left, if (left) 0.4 else 1, if (left) pale else theme.accent);
         };
         if (a.selectedHeal()) |i| {
             const s = d.edit.heal[i];
-            a.drawHeal(s, false, 1);
-            a.drawHeal(s, true, 0.8);
+            a.drawHeal(s, false, 1, pale);
+            a.drawHeal(s, true, 0.8, pale);
             if (s.points.xy.len > 0) {
                 const p = masks.vec(s.points.xy[0]);
                 const from = a.sourceToScreen(add(p, masks.vec(s.from)));
@@ -2967,14 +3073,14 @@ pub const App = struct {
                 const gap = masks.sub(to, from);
                 const r = a.healReach(s) * a.zoom / a.scale;
                 const len = masks.length(gap);
-                if (len > 2 * r) outline(u, add(from, scaled(gap, r / len)), masks.sub(to, scaled(gap, r / len)), 0.5);
+                if (len > 2 * r) outline(u, add(from, scaled(gap, r / len)), masks.sub(to, scaled(gap, r / len)), 0.5, pale);
             }
         }
         if (over and a.heal_drag != .source and !(a.heal_drag == .none and (on_source or on_spot))) circle(u, u.mouse, @max(2, a.healRadius() * a.zoom / a.scale), 0.9);
     }
 
     /// The outline of a repair or, dashed, of what it is made with.
-    fn drawHeal(a: *App, s: heal.Spot, source: bool, strength: f32) void {
+    fn drawHeal(a: *App, s: heal.Spot, source: bool, strength: f32, colour: ui_mod.Color) void {
         const u = &a.ui;
         const xy = s.points.xy;
         if (xy.len == 0) return;
@@ -2985,14 +3091,14 @@ pub const App = struct {
         // Nothing to draw for those far out of sight.
         const v = inset(u.clip, -r - 2);
         if (xy.len == 1 and !v.contains(last)) return;
-        if (xy.len == 1) return arc(u, last, r, 0, std.math.tau, source, strength);
+        if (xy.len == 1) return arc(u, last, r, 0, std.math.tau, source, strength, colour);
         for (xy[1..], 0..) |q, i| {
             const p = a.sourceToScreen(add(masks.vec(q), by));
             const along = masks.sub(p, last);
             const len = masks.length(along);
             if (len < 1) continue;
             const side = scaled(.{ .x = -along.y, .y = along.x }, r / len);
-            if (!source or i % 2 == 0) for ([_]f32{ -1, 1 }) |k| outline(u, add(last, scaled(side, k)), add(p, scaled(side, k)), strength);
+            if (!source or i % 2 == 0) for ([_]f32{ -1, 1 }) |k| outline(u, add(last, scaled(side, k)), add(p, scaled(side, k)), strength, colour);
             last = p;
         }
         const first = a.sourceToScreen(add(masks.vec(xy[0]), by));
@@ -3000,8 +3106,8 @@ pub const App = struct {
         const before = a.sourceToScreen(add(masks.vec(xy[xy.len - 2]), by));
         const a0 = std.math.atan2(first.y - second.y, first.x - second.x);
         const a1 = std.math.atan2(end.y - before.y, end.x - before.x);
-        arc(u, first, r, a0 - std.math.pi / 2.0, a0 + std.math.pi / 2.0, source, strength);
-        arc(u, end, r, a1 - std.math.pi / 2.0, a1 + std.math.pi / 2.0, source, strength);
+        arc(u, first, r, a0 - std.math.pi / 2.0, a0 + std.math.pi / 2.0, source, strength, colour);
+        arc(u, end, r, a1 - std.math.pi / 2.0, a1 + std.math.pi / 2.0, source, strength, colour);
     }
 
     fn healSection(a: *App, col: *Column, d: *Document) void {
@@ -3023,7 +3129,17 @@ pub const App = struct {
             a.selectHeal(null);
         }
         col.y += 4;
-        const text = if (count == 0) "Click specks, paint along hairs and scratches" else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
+        const found = a.countDust();
+        const finding = on and a.foundDust() != null;
+        const f = Column.cells(col.row(24), 2);
+        if (u.button(f[0], if (finding) "Forget dust" else "Find dust", .{ .on = finding })) a.toggleDust();
+        u.explain(f[1], "Repair dust");
+        var sense_buf: [16]u8 = undefined;
+        const repair_text = if (finding) std.fmt.bufPrint(&buf, "Repair {d}", .{found}) catch "" else "Repair dust";
+        if (u.button(f[1], repair_text, .{ .enabled = finding and found > 0 })) a.repairDust();
+        _ = u.slider(col.row(24), "Sensitivity", &a.dust_sense, .{ .min = 0, .max = 100, .default = dust_usual, .text = std.fmt.bufPrint(&sense_buf, "{d:.0}", .{a.dust_sense}) catch "" });
+        col.y += 4;
+        const text = if (finding) (if (found == 0) "Nothing found" else "Click a red outline to leave it alone") else if (count == 0) "Click specks, paint along hairs and scratches" else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
         u.label(col.row(20), text, .body, theme.dim, .left);
     }
 
@@ -3053,6 +3169,7 @@ pub const App = struct {
         a.mask = null;
         a.renaming = null;
         a.selectHeal(null);
+        a.forgetDust();
         a.heal_drag = .none;
         a.placing = null;
         a.mask_handle = .none;
@@ -3362,7 +3479,7 @@ pub const App = struct {
                 const along = masks.sub(to, from);
                 const far = a.size.x + a.size.y;
                 const side = scaled(.{ .x = -along.y, .y = along.x }, far / @max(1, masks.length(along)));
-                for ([_]Vec{ from, .lerp(from, to, 0.5), to }, [_]f32{ 0.9, 0.35, 0.6 }) |p, strength| outline(u, masks.sub(p, side), add(p, side), strength);
+                for ([_]Vec{ from, .lerp(from, to, 0.5), to }, [_]f32{ 0.9, 0.35, 0.6 }) |p, strength| outline(u, masks.sub(p, side), add(p, side), strength, pale);
             },
             .radial => |s| {
                 const b = s.second();
@@ -3373,7 +3490,7 @@ pub const App = struct {
                     for (0..steps + 1) |i| {
                         const t = @as(f32, @floatFromInt(i)) / steps * std.math.tau;
                         const p = a.sourceToScreen(add(s.center, add(scaled(s.axis, size * @cos(t)), scaled(b, size * @sin(t)))));
-                        if (i > 0) outline(u, last, p, strength);
+                        if (i > 0) outline(u, last, p, strength, pale);
                         last = p;
                     }
                 }
@@ -4254,9 +4371,10 @@ fn scaled(p: Vec, k: f32) Vec {
 }
 
 /// A line that shows on any tone.
-fn outline(u: *Ui, p: Vec, q: Vec, strength: f32) void {
+const pale = grey(1);
+fn outline(u: *Ui, p: Vec, q: Vec, strength: f32, colour: ui_mod.Color) void {
     u.line(p, q, .{ 0, 0, 0, 0.35 * strength }, 3);
-    u.line(p, q, .{ 1, 1, 1, strength }, 1);
+    u.line(p, q, .{ colour[0], colour[1], colour[2], strength }, 1);
 }
 fn circle(u: *Ui, m: Vec, r: f32, strength: f32) void {
     u.border(rect(m.x - r - 1, m.y - r - 1, 2 * r + 2, 2 * r + 2), .{ 0, 0, 0, 0.4 * strength }, r + 1, 1);
@@ -4269,13 +4387,13 @@ fn drawPin(u: *Ui, m: Vec, chosen: bool) void {
 }
 
 /// Part of a circle, in dashes if asked for.
-fn arc(u: *Ui, m: Vec, r: f32, from: f32, to: f32, dashed: bool, strength: f32) void {
+fn arc(u: *Ui, m: Vec, r: f32, from: f32, to: f32, dashed: bool, strength: f32, colour: ui_mod.Color) void {
     const steps: usize = @intFromFloat(std.math.clamp(@abs(to - from) * @sqrt(r) * 1.6, 8, 64));
     var last: Vec = undefined;
     for (0..steps + 1) |i| {
         const t = std.math.lerp(from, to, @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps)));
         const p: Vec = .{ .x = m.x + r * @cos(t), .y = m.y + r * @sin(t) };
-        if (i > 0 and (!dashed or i % 2 == 0)) outline(u, last, p, strength);
+        if (i > 0 and (!dashed or i % 2 == 0)) outline(u, last, p, strength, colour);
         last = p;
     }
 }
