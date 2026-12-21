@@ -83,6 +83,12 @@ Crop to the picture first, and set the film base, as fog is measured from it. Th
 
 **Heal.** Click a speck, or paint along a hair or scratch, and it is replaced with film from nearby that has similar surroundings and no dust of its own. The copy keeps its own grain and only its density is shifted to fit. Click a repair to select it, then drag the dashed outline to copy from elsewhere, or press `N` to let the app try other film. With the outlines hidden, clicking always makes a new repair. *Find dust* (`A`) looks for specks, hairs, scratches and pinholes by itself and outlines them in red. Click one to leave it alone, move *Sensitivity* to see fewer or more, and press `Enter` to repair the rest in one undoable step. Long scratches along the film are followed from end to end, even where they are fainter than the grain. It compares every small mark with the grain and with what surrounds it, so leaves and grass are mostly left alone, but look through the outlines: a lone highlight looks just like dust. Broad faint shadows may be missed. Repairs are saved as edits, so the scan is not touched.
 
+| Before | After |
+|---|---|
+| ![A wide landscape under a pale sky, with three long white scratches running down the picture and a few specks in the sky](docs/dust-before.jpg) | ![The same picture without the scratches and specks](docs/dust-after.jpg) |
+
+*Find dust* found the three scratches and five specks here by itself. Only the pale smudge at the upper right was painted over by hand.
+
 ## Working on many pictures
 
 **Saved edits.** Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) and come back when you reopen it. The RAW is never written to. A sidecar that can't be read is kept as `.fcm.bak`. Undo history is not saved.
