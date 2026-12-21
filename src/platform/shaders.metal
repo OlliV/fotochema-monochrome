@@ -10,7 +10,7 @@ struct ImageView {
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
-    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof;
+    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof, marks;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -103,6 +103,28 @@ static float3 toned(constant float4 *tint, float v) {
     return v + mix(tint[i].rgb, tint[i + 1].rgb, f - i);
 }
 
+// Must match curve.zone and curve.toneOfZone.
+static float zone_of(float v) {
+    float y = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+    return y > 0.008856 ? 11.6 * pow(y, 1.0 / 3) - 1.6 : 90.33 * y;
+}
+static float tone_of_zone(float z) {
+    float l = (z + 1.6) / 11.6, y = z > 0.8 ? l * l * l : z / 90.33;
+    return y <= 0.0031308 ? y * 12.92 : 1.055 * pow(y, 1.0 / 2.4) - 0.055;
+}
+
+constant float3 marked_red = float3(0.93, 0.2, 0.12);
+
+// Only for looking: what is clipped as in the histogram, or the zones.
+static float3 marked(constant ImageView &v, float t, float3 value) {
+    if (v.marks.x < 1.5) {
+        if (t < 0.5 / 255) return float3(0.2, 0.45, 1);
+        return t >= 254.5 / 255 ? marked_red : value;
+    }
+    float z = clamp(round(zone_of(t)), 0.0f, 10.0f);
+    return z == v.marks.y ? marked_red : float3(tone_of_zone(z));
+}
+
 fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant float *lut [[buffer(2)]], constant float *before_lut [[buffer(3)]],
                                constant float4 *tint [[buffer(4)]], constant float4 *print [[buffer(5)]],
@@ -141,7 +163,9 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         for (int m = 0; m < int(v.mask_count); m++) fog += v.mix_b[m + 1].y * masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
         light = unfogged(light, fog, v.detail_tone.x);
     }
-    float3 value = edited ? toned(proof && right ? print : tint, vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point)) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
+    float g = edited ? vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
+    float3 value = edited ? toned(proof && right ? print : tint, g) : float3(g);
+    if (v.marks.x > 0.5) value = marked(v, g, value);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }

@@ -43,7 +43,7 @@ flowchart TB
         fog["Take away fog"]
         tone["Tone, with masks"]
         edges["Vignette"]
-        toning["Toning,<br/>or as in print"]
+        toning["Toning,<br/>or as in print;<br/>clipping or zones"]
         ui["Interface on top"]
         place --> sample --> detail --> fog --> tone --> edges --> toning --> ui
     end

@@ -1512,6 +1512,8 @@ static void buildMenus(void) {
     [viewMenu addItem:NSMenuItem.separatorItem];
     addCommand(viewMenu, @"Before and After  (key Y)", FC_CMD_SPLIT, @"", 0);
     addCommand(viewMenu, @"Proof for Paper  (key P)", FC_CMD_PROOF, @"", 0);
+    addCommand(viewMenu, @"Show Clipping  (key J)", FC_CMD_CLIPPING, @"", 0);
+    addCommand(viewMenu, @"Show Zones  (key Shift J)", FC_CMD_ZONES, @"", 0);
     addCommand(viewMenu, @"Picture in Full Screen", FC_CMD_FULLSCREEN, @"f", cmd);
     addCommand(viewMenu, @"File Browser", FC_CMD_BROWSER, @"b", cmd);
     addCommand(viewMenu, @"Reset Panel Layout", FC_CMD_RESET_PANELS, @"", 0);

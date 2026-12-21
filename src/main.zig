@@ -247,7 +247,9 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             app.finishText(arg, true);
         } else if (std.mem.eql(u8, verb, "key")) {
             const k: u32 = if (std.mem.eql(u8, arg, "up")) c.FC_KEY_UP else if (std.mem.eql(u8, arg, "down")) c.FC_KEY_DOWN else if (std.mem.eql(u8, arg, "left")) c.FC_KEY_LEFT else if (std.mem.eql(u8, arg, "right")) c.FC_KEY_RIGHT else if (std.mem.eql(u8, arg, "enter")) c.FC_KEY_ENTER else if (std.mem.eql(u8, arg, "escape")) c.FC_KEY_ESCAPE else arg[0];
-            send(.{ .type = c.FC_EVENT_KEY, .key = k, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
+            // A capital letter is that key with Shift, as the window sends it.
+            const shifted = arg.len == 1 and std.ascii.isUpper(arg[0]);
+            send(.{ .type = c.FC_EVENT_KEY, .key = if (shifted) std.ascii.toLower(arg[0]) else k, .mods = if (shifted) c.FC_MOD_SHIFT else 0, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
         } else if (std.mem.eql(u8, verb, "move")) {
             send(.{ .type = c.FC_EVENT_MOVE, .x = n[0], .y = n[1] });
         } else if (std.mem.eql(u8, verb, "scroll")) {

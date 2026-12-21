@@ -32,7 +32,7 @@ pub const eye = "Click to see the picture without this, or hold for a moment. Ex
 
 /// Above the sections.
 pub const top = [_]Tip{
-    .{ .name = "Histogram", .text = "How much of the picture has each tone, black on the left and white on the right. A red dot in a corner means that more than 0.1% is pure black or white." },
+    .{ .name = "Histogram", .text = "How much of the picture has each tone, black on the left and white on the right. A red dot in a corner means that more than 0.1% is pure black or white.", .keys = cap(.clipping) ++ " show where   " ++ cap(.zones) ++ " show the zones" },
     .{ .name = "Waveform", .text = "The tones found at each place across the picture, from left to right. 0 is black, 100 is white." },
     .{ .name = "Paper", .text = "What the picture is shown on. Papers called approximate are typical ones, for when there is no profile. Exports stay the same.", .keys = cap(.proof) ++ " proof on or off" },
     .{ .name = "Perceptual", .text = "Fits all tones into those of the paper as its profile suggests. Choose the same when printing." },

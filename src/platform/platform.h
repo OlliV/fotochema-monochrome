@@ -46,6 +46,7 @@ typedef struct {
     float vignette_at[4]; // its centre, in points, and what makes a distance from there relative
     float vignette[4];    // where it begins and ends, and its stops
     float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then
+    float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones; the zone to show in red, or -1
 } FcImageView;
 
 typedef struct {
@@ -285,6 +286,7 @@ enum {
     FC_CMD_PAPER,       // the value is a kind of paper, or the path of a profile
     FC_CMD_PAPER_FILE,
     FC_CMD_PAPER_VERSION,
+    FC_CMD_CLIPPING, FC_CMD_ZONES,
 };
 
 // A text field over the interface, for as long as it is asked for: the first

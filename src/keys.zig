@@ -25,6 +25,8 @@ pub const Key = enum {
     pan,
     split,
     proof,
+    clipping,
+    zones,
     scan,
     solo,
     undo,
@@ -102,6 +104,8 @@ fn info(k: Key) Info {
         .pan => .{ .caps = "Space", .what = "Hold to pan with any tool" },
         .split => .{ .caps = "Y", .what = "Before and after" },
         .proof => .{ .caps = "P", .what = "As printed on paper" },
+        .clipping => .{ .caps = "J", .what = "Mark pure black and white" },
+        .zones => .{ .caps = "⇧J", .what = "Show the zones" },
         .scan => .{ .caps = "\\", .what = "Hold to see the untouched scan" },
         .solo => .{ .caps = "⌘F", .what = "Only the picture, full screen" },
 
@@ -201,7 +205,7 @@ fn title(g: Group) []const u8 {
 fn keysOf(g: Group) []const Key {
     return switch (g) {
         .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .open, .folder, .browser, .@"export", .trash, .overview },
-        .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .scan, .solo },
+        .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .clipping, .zones, .scan, .solo },
         .settings => &.{ .undo, .copy, .paste, .version, .preset, .metadata, .fine },
         .grid => &.{ .move, .extend, .select_all, .select_none, .look, .trash_here },
         .loupe => &.{ .back, .trash_loupe },

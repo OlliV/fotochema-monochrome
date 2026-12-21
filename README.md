@@ -59,6 +59,8 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 
 **Before and after.** *Compare* (`Y`) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field and lens profile. Before has none of the rest: grade, toning, vignette, repairs and masks are off, and the film base and range are as first measured. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
 
+**Clipping and zones.** *View › Show Clipping* (`J`) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (`Shift J`) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails and saved edits are not affected.
+
 ## From scan to positive
 
 **RAW to monochrome.** Silver film on a light panel has no colour, so red, green and blue photosites all measure the same density apart from a channel gain. *Every photosite* measures those gains from the scan and uses each photosite directly: no demosaic, and no white balance to set. *Channel mix* does a normal demosaic with white balance and a mixer, for stained or tinted film. With a monochrome camera there is nothing to convert, so neither is offered.
@@ -148,7 +150,7 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG. *Size* sets the long or short edge, megapixels or percent, and never enlarges unless told to. *Sharpen for* a screen, matte or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the dialog keeps all of these choices under a name, also for exporting several; they are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead. At full size, without straightening, perspective or distortion correction, pixels are copied without interpolation.
 
-**Copying a preview.** *Edit > Copy Preview* puts the picture on the clipboard as you see it, ready to paste into a message or document, without exporting a file. It is always the whole crop, at up to 2048 pixels on the long side, whatever the zoom, and without outlines. Tools hidden with the eye are left out, as on the screen. *Compare*, *Proof* and its warnings, and masks shown in red are all in the copy when they are on. It carries no metadata.
+**Copying a preview.** *Edit > Copy Preview* puts the picture on the clipboard as you see it, ready to paste into a message or document, without exporting a file. It is always the whole crop, at up to 2048 pixels on the long side, whatever the zoom, and without outlines. Tools hidden with the eye are left out, as on the screen. *Compare*, *Proof* and its warnings, clipping and zones, and masks shown in red are all in the copy when they are on; the zone under the pointer is not. It carries no metadata.
 
 ## Keys
 
@@ -185,6 +187,7 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 | `Cmd E` | Export |
 | `Y` | Before and after, side by side |
 | `P` | As printed on paper |
+| `J`, `Shift J` | Mark pure black and white, show the zones |
 | `\` (hold) | Show the untouched scan |
 | `Space` (hold) | Pan with any tool |
 

@@ -80,6 +80,8 @@ const Pending = struct {
 };
 
 const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, pick_tone, heal, guide };
+/// Drawn over the picture to read its tones by. The numbers are the shader's.
+const Marks = enum(u8) { none = 0, clipping = 1, zones = 2 };
 
 const MaskKind = std.meta.Tag(masks.Shape);
 comptime {
@@ -247,6 +249,10 @@ pub const App = struct {
     split_at: f32 = 0.5,
     /// Show the picture as in print, and on what.
     proofing: bool = false,
+    /// Mark what is clipped, or show the zones, only for looking.
+    marks: Marks = .none,
+    /// The zone under the pointer this frame, for `marks`.
+    pointer_zone: ?f32 = null,
     proof: proof.Choice = .{},
     /// Another paper was chosen than the one the version was made for.
     other_paper: bool = false,
@@ -1529,7 +1535,7 @@ pub const App = struct {
     /// Whether a command has to wait for the metadata window.
     fn waitsForInfo(a: *const App, cmd: c_int) bool {
         return a.info != null and switch (cmd) {
-            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_INFO_LENS, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT, c.FC_CMD_PROOF => false,
+            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_INFO_LENS, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT, c.FC_CMD_PROOF, c.FC_CMD_CLIPPING, c.FC_CMD_ZONES => false,
             else => true,
         };
     }
@@ -1869,6 +1875,7 @@ pub const App = struct {
             '\\' => a.compare = true,
             'y' => a.command(c.FC_CMD_SPLIT),
             'p' => a.command(c.FC_CMD_PROOF),
+            'j' => a.command(if (shift) c.FC_CMD_ZONES else c.FC_CMD_CLIPPING),
             c.FC_KEY_SPACE => a.space = true,
             'c', 'r' => a.command(c.FC_CMD_CROP),
             'i' => a.command(c.FC_CMD_INVERT),
@@ -2177,6 +2184,8 @@ pub const App = struct {
                 a.split_at = 0.5;
             },
             c.FC_CMD_PROOF => a.proofing = !a.proofing,
+            c.FC_CMD_CLIPPING => a.marks = if (a.marks == .clipping) .none else .clipping,
+            c.FC_CMD_ZONES => a.marks = if (a.marks == .zones) .none else .zones,
             c.FC_CMD_PAPER_VERSION => return a.paperVersion(),
             c.FC_CMD_ACTUAL => a.zoomTo(1, a.viewer().center()),
             c.FC_CMD_ZOOM_IN => a.zoomTo(a.zoom * 1.5, a.viewer().center()),
@@ -2315,6 +2324,7 @@ pub const App = struct {
         a.scale = scale;
         a.ui.ensureFonts(scale);
         a.refresh();
+        a.pointer_zone = null;
         if (a.browser.shown and !a.ui.down) a.updateThumb();
         a.layout(.{});
 
@@ -2353,6 +2363,7 @@ pub const App = struct {
             .to_source_w = .{ t.gx, t.gy, t.w, 0 },
             .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
             .proof = .{ if (a.printed() != null) 1 else 0, 0, 0, 0 },
+            .marks = .{ @floatFromInt(@backingInt(a.marks)), a.pointer_zone orelse -1, 0, 0 },
             .background = if (a.printed()) |p| .{ p.paper[0], p.paper[1], p.paper[2], 1 } else if (a.solo) .{ 0, 0, 0, 1 } else theme.viewer,
             .outside = if (a.tool == .crop) 0.3 else 0,
             .nearest = if (a.scale / k >= 2) 1 else 0,
@@ -2400,6 +2411,7 @@ pub const App = struct {
         image.crop = .{ -1, -1, w + 1, h + 1 }; // rounding leaves no line at the edges
         image.outside = 0;
         image.nearest = 0;
+        image.marks[1] = -1; // where the pointer happens to be
         if (a.splitArea()) |r| {
             const v = a.viewer();
             const x = std.math.lerp(v.x0, v.x1, a.splitIn(r));
@@ -2977,6 +2989,7 @@ pub const App = struct {
         const value = edges.apply(a.curves.eval(&a.raster, &coarse, t, a.sourceAt(u.mouse)), a.toFrame(u.mouse));
         var in_print: [32]u8 = undefined;
         const print = if (a.printed()) |p| std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{p.lightOf(value) * 100}) catch "" else "";
+        if (a.marks == .zones) a.pointer_zone = @round(curve.zone(value));
         const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%   Zone {s}{s}", .{ density, value * 100, curve.zoneName(value), print }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
     }
@@ -2991,6 +3004,10 @@ pub const App = struct {
                 "`0` – `5` rate · `←` `→` next picture · " ++ cap(.back) ++ " grid · " ++ cap(.edit) ++ " edit · " ++ cap(.overview) ++ " all keys"
             else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit)
                 "Hidden tools are only hidden here · exports still use them"
+            else if (a.marks == .clipping)
+                "Pure black in blue, pure white in red · exports are not affected · " ++ cap(.clipping) ++ " back to normal"
+            else if (a.marks == .zones)
+                "Each zone in its own grey, the one under the pointer in red · exports are not affected · " ++ cap(.zones) ++ " back to normal"
             else if (a.printed() != null)
                 "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side"
             else
