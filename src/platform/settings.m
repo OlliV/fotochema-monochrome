@@ -15,7 +15,7 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSWindow *window;
 @property(nonatomic) NSTextField *lensFolder;
 @property(nonatomic) NSButton *lensStop;
-@property(nonatomic) NSPopUpButton *roll;
+@property(nonatomic) NSPopUpButton *roll, *stripSteps, *stripStop;
 @end
 
 static SettingsController *settings;
@@ -88,6 +88,17 @@ static NSViewController *page(NSString *title, NSView *inside) {
     _roll.target = self;
     _roll.action = @selector(chooseRoll:);
 
+    // As in src/preferences.zig.
+    _stripSteps = [NSPopUpButton new];
+    [_stripSteps addItemsWithTitles:@[ @"5 steps", @"7 steps", @"9 steps" ]];
+    _stripStop = [NSPopUpButton new];
+    [_stripStop addItemsWithTitles:@[ @"⅓ stop apart", @"½ stop apart", @"1 stop apart" ]];
+    for (NSPopUpButton *p in @[ _stripSteps, _stripStop ]) {
+        p.target = self;
+        p.action = @selector(chooseStrip:);
+    }
+    NSStackView *strip = [NSStackView stackViewWithViews:@[ _stripSteps, _stripStop ]];
+
     NSTextField *(^name)(NSString *) = ^(NSString *s) { return [NSTextField labelWithString:s]; };
     NSView *empty = NSGridCell.emptyContentView;
     NSViewController *general = page(@"General", grid(@[
@@ -98,6 +109,9 @@ static NSViewController *page(NSString *title, NSView *inside) {
         @[ heading(@"Roll") ],
         @[ name(@"When measuring a roll:"), _roll ],
         @[ empty, note(@"Frames measured as one roll always share the film base. They can share the range from the thinnest to the densest frame as well, so that they print alike.") ],
+        @[ heading(@"Test Strip") ],
+        @[ name(@"Starts with:"), strip ],
+        @[ empty, note(@"Its own buttons, in Grade, change it until the app quits.") ],
     ]));
     NSStackView *export = [NSStackView stackViewWithViews:@[
         note(@"What the export dialogs start with. Each export also keeps what it used, for the next one."),
@@ -139,6 +153,13 @@ static NSViewController *page(NSString *title, NSView *inside) {
     fc_get_setting("roll", roll, sizeof roll);
     const NSInteger at = [@[ @"ask", @"both", @"base" ] indexOfObject:@(roll)];
     [_roll selectItemAtIndex:at == NSNotFound ? 0 : at];
+    char strip[16];
+    fc_get_setting("strip", strip, sizeof strip);
+    NSArray<NSString *> *parts = [@(strip) componentsSeparatedByString:@","];
+    const NSInteger steps = [@[ @"5", @"7", @"9" ] indexOfObject:parts[0]];
+    const NSInteger stop = parts.count > 1 ? [@[ @"1/3", @"1/2", @"1" ] indexOfObject:parts[1]] : NSNotFound;
+    [_stripSteps selectItemAtIndex:steps == NSNotFound ? 1 : steps];
+    [_stripStop selectItemAtIndex:stop == NSNotFound ? 1 : stop];
 }
 
 - (void)chooseLensFolder:(id)sender {
@@ -166,6 +187,14 @@ static NSViewController *page(NSString *title, NSView *inside) {
 
 - (void)chooseRoll:(NSPopUpButton *)sender {
     fc_set_setting("roll", (const char *[]){"ask", "both", "base"}[MIN(MAX(sender.indexOfSelectedItem, 0), 2)]);
+}
+
+- (void)chooseStrip:(id)sender {
+    NSString *value = [NSString stringWithFormat:@"%@,%@", @[ @"5", @"7", @"9" ][MAX(_stripSteps.indexOfSelectedItem, 0)],
+                                                 @[ @"1/3", @"1/2", @"1" ][MAX(_stripStop.indexOfSelectedItem, 0)]];
+    fc_set_setting("strip", value.UTF8String);
+    fc_app_preferences_changed();
+    fc_request_redraw();
 }
 
 // An export may have changed what the export dialogs start with.

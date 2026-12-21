@@ -56,7 +56,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/bypass.zig` | Hiding tools and masks with the eye |
 | `src/parallel.zig`, `src/files.zig`, `src/natural.zig` | Splitting work over the cores, safe writing of files, sorting by number |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m` |
-| `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()` |
+| `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()` and `stripStart()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
 
 ## How some of it works

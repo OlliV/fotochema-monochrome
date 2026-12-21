@@ -321,3 +321,4 @@ bool fc_app_field(size_t field, const char *value); // false if it makes no sens
 void fc_app_fields_done(bool ok);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export
+void fc_app_preferences_changed(void);  // something in the Settings window

@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const App = @import("app.zig").App;
 const settings = @import("settings.zig");
+const preferences = @import("preferences.zig");
 const exporter = @import("export/export.zig");
 
 const shaders = @embedFile("platform/shaders.metal");
@@ -60,6 +61,16 @@ export fn fc_app_save() void {
 export fn fc_app_quit() void {
     app.quit();
 }
+export fn fc_app_preferences_changed() void {
+    usePreferences();
+}
+
+/// What the Settings window chose for the Zig side to start with.
+fn usePreferences() void {
+    const strip = preferences.stripStart();
+    app.strip.steps = strip.steps;
+    app.strip.step = strip.step;
+}
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -75,6 +86,7 @@ pub fn main(init: std.process.Init) !void {
     c.fc_get_setting("copy", &copy, copy.len);
     app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0), settings.usual);
     app.loadRecent();
+    usePreferences();
     app.loadFlats();
     app.loadPapers();
     var presets: [4096]u8 = @splat(0);
