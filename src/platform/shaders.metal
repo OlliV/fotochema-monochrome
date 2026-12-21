@@ -88,8 +88,16 @@ static float vignette(constant ImageView &v, float x, float2 p) {
     return gain <= 1 ? x * gain : x * gain / (1 + x * (gain - 1));
 }
 
+// Must match toning.Table.
+static float3 toned(constant float4 *tint, float v) {
+    float f = v * 255;
+    int i = min(int(f), 254);
+    return v + mix(tint[i].rgb, tint[i + 1].rgb, f - i);
+}
+
 fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant float *lut [[buffer(2)]], constant float *before_lut [[buffer(3)]],
+                               constant float4 *tint [[buffer(4)]],
                                texture2d<float> image [[texture(0)]], texture2d<float> before [[texture(2)]],
                                texture2d_array<float> masks [[texture(1)]], texture2d<float> bands [[texture(3)]],
                                texture2d<float> fine [[texture(4)]], texture2d<float> soft [[texture(5)]]) {
@@ -119,7 +127,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         }
         light = detail(v, light, a, b.x, bands.sample(smooth, uv * v.detail_tone.zw, level(0)), f, s);
     }
-    float3 value = edited ? vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
+    float3 value = edited ? toned(tint, vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point)) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
@@ -170,7 +178,7 @@ static float star(float2 p, float r) {
 
 fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buffer(0)]], constant Screen &s [[buffer(1)]],
                             texture2d<float> glyphs [[texture(0)]], texture2d<float> waveform [[texture(1)]],
-                            texture2d<float> thumbs [[texture(2)]]) {
+                            texture2d<float> thumbs [[texture(2)]], texture2d<float> palettes [[texture(3)]]) {
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     constant Instance &i = list[in.id];
     float glyph = glyphs.sample(smooth, in.uv).r;
@@ -189,7 +197,11 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
         break;
     }
     case 4: alpha = wave; break;
-    case 5: return float4(float3(thumb), 1);
+    case 5: {
+        // A row for each slot of the atlas, 16 by 16.
+        float2 slot = floor(in.uv * 16);
+        return float4(palettes.sample(smooth, float2((thumb * 255 + 0.5) / 256, (slot.y * 16 + slot.x + 0.5) / 256)).rgb, 1);
+    }
     case 6: alpha = saturate(0.5 - star(in.point - (i.rect.xy + i.rect.zw) * 0.5, (i.rect.z - i.rect.x) * 0.5) * s.scale); break;
     }
     alpha *= i.color.a;

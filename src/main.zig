@@ -205,7 +205,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         } else if (std.mem.eql(u8, verb, "infoshot")) { // infoshot:out.png of the metadata window
             if (app.info == null) app.command(c.FC_CMD_INFO);
             if (!c.fc_headless_fields(arg.ptr)) return error.RenderFailed;
-        } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength]]]] or export:out.jpg,preset name
+        } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength[,colour]]]]] or export:out.jpg,preset name
             var it = std.mem.splitScalar(u8, arg, ',');
             const path = it.first();
             const format = exporter.Format.fromPath(path) orelse return error.BadStep;
@@ -221,6 +221,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
                 if (it.next()) |v| o.size = try std.fmt.parseFloat(f32, v);
                 if (it.next()) |v| o.sharpen = try std.fmt.parseInt(c_int, v, 10);
                 if (it.next()) |v| o.strength = try std.fmt.parseInt(c_int, v, 10);
+                if (it.next()) |v| o.color = try std.fmt.parseInt(c_int, v, 10);
                 app.exportTo(path, .fromC(o));
             }
             while (app.exporting != null) {
@@ -278,6 +279,8 @@ test {
     _ = @import("perspective.zig");
     _ = @import("detail.zig");
     _ = @import("curve.zig");
+    _ = @import("toning.zig");
+    _ = @import("export/icc.zig");
     _ = @import("ui.zig");
     _ = @import("tips.zig");
     _ = @import("vignette.zig");

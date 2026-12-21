@@ -13,6 +13,7 @@ const geo = @import("../geometry.zig");
 const analysis = @import("../analysis.zig");
 const sidecar = @import("../sidecar.zig");
 const files = @import("../files.zig");
+const Toning = @import("../toning.zig").Toning;
 const Edit = @import("../document.zig").Edit;
 const Start = @import("../start.zig").Start;
 
@@ -21,6 +22,8 @@ pub const side: u32 = c.FC_THUMB_SIZE;
 pub const Thumb = struct {
     w: u32,
     h: u32,
+    /// Colours the pixels when they are shown.
+    toning: Toning = .{},
     /// Display-encoded grey, `w` by `h`, packed.
     pixels: [side * side]u8,
 };
@@ -80,6 +83,7 @@ pub fn fromEdit(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, e
 }
 
 fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster, scale: geo.Vec) !void {
+    out.toning = edit.toning;
     const curves = try gpa.create(masks.Curves);
     defer gpa.destroy(curves);
     curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
@@ -130,10 +134,12 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
 
 const Header = extern struct {
     magic: [4]u8 = "FCMT".*,
-    version: u32 = 3,
+    version: u32 = 4,
     stamp: Stamp,
     w: u32,
     h: u32,
+    toning: Toning,
+    unused: u32 = 0,
 };
 
 fn cachePath(buf: []u8, dir: []const u8, path: []const u8) ![]const u8 {
@@ -148,7 +154,7 @@ pub fn store(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, path: []const 
     const n = t.w * t.h;
     const bytes = try gpa.alloc(u8, @sizeOf(Header) + n);
     defer gpa.free(bytes);
-    const header: Header = .{ .stamp = stamp, .w = t.w, .h = t.h };
+    const header: Header = .{ .stamp = stamp, .w = t.w, .h = t.h, .toning = t.toning };
     @memcpy(bytes[0..@sizeOf(Header)], std.mem.asBytes(&header));
     @memcpy(bytes[@sizeOf(Header)..], t.pixels[0..n]);
     var buf: [4096]u8 = undefined;
@@ -164,12 +170,13 @@ pub fn fetch(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, path: []const 
     if (bytes.len < @sizeOf(Header)) return false;
     var header: Header = undefined;
     @memcpy(std.mem.asBytes(&header), bytes[0..@sizeOf(Header)]);
-    const want: Header = .{ .stamp = stamp, .w = header.w, .h = header.h };
+    const want: Header = .{ .stamp = stamp, .w = header.w, .h = header.h, .toning = header.toning };
     if (!std.meta.eql(header, want) or header.w > side or header.h > side) return false;
     const n = header.w * header.h;
     if (n == 0 or bytes.len != @sizeOf(Header) + n) return false;
     out.w = header.w;
     out.h = header.h;
+    out.toning = header.toning;
     @memcpy(out.pixels[0..n], bytes[@sizeOf(Header)..]);
     return true;
 }
@@ -205,13 +212,14 @@ test "cached thumbnails are only used for the same version of a file" {
     const dir = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/thumbs", .{tmp.sub_path});
     const t = try gpa.create(Thumb);
     defer gpa.destroy(t);
-    t.* = .{ .w = 3, .h = 2, .pixels = @splat(7) };
+    t.* = .{ .w = 3, .h = 2, .toning = .{ .balance = 0.5 }, .pixels = @splat(7) };
     const stamp: Stamp = .{ .modified = 5, .size = 6, .edits = 7 };
     try store(gpa, io, dir, "/a/b.3FR", stamp, t);
     const got = try gpa.create(Thumb);
     defer gpa.destroy(got);
     try std.testing.expect(fetch(gpa, io, dir, "/a/b.3FR", stamp, got));
     try std.testing.expectEqual(3, got.w);
+    try std.testing.expectEqual(t.toning, got.toning);
     try std.testing.expectEqualSlices(u8, t.pixels[0..6], got.pixels[0..6]);
     try std.testing.expect(!fetch(gpa, io, dir, "/a/b.3FR", .{ .modified = 5, .size = 6, .edits = 8 }, got));
     try std.testing.expect(!fetch(gpa, io, dir, "/a/c.3FR", stamp, got));

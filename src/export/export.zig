@@ -15,6 +15,8 @@ const Metadata = @import("../metadata.zig").Metadata;
 const tags = @import("tags.zig");
 const finish = @import("finish.zig");
 const Field = @import("../vignette.zig").Field;
+const icc = @import("icc.zig");
+const toning = @import("../toning.zig");
 pub const Image = finish.Image;
 
 pub const Format = enum(c_int) {
@@ -39,6 +41,13 @@ pub const Format = enum(c_int) {
     }
 };
 
+pub const Color = enum(c_int) {
+    /// Greyscale files, but RGB for a picture with toning.
+    if_toned = c.FC_COLOR_IF_TONED,
+    /// Always greyscale, without the toning.
+    never = c.FC_COLOR_NEVER,
+};
+
 pub const Options = struct {
     format: Format,
     quality: f32 = 90, // 1..100, ignored for TIFF
@@ -50,6 +59,7 @@ pub const Options = struct {
     enlarge: bool = false,
     sharpen: finish.Medium = .off,
     strength: finish.Strength = .standard,
+    color: Color = .if_toned,
 
     pub fn fromC(o: c.FcExportOptions) Options {
         return .{
@@ -66,6 +76,7 @@ pub const Options = struct {
             .enlarge = o.enlarge,
             .sharpen = choice(finish.Medium, o.sharpen),
             .strength = choice(finish.Strength, o.strength),
+            .color = choice(Color, o.color),
         };
     }
     fn choice(comptime T: type, v: c_int) T {
@@ -85,6 +96,7 @@ pub const Options = struct {
             .enlarge = o.enlarge,
             .sharpen = @backingInt(o.sharpen),
             .strength = @backingInt(o.strength),
+            .color = @backingInt(o.color),
         };
     }
 };
@@ -208,6 +220,30 @@ const Reframe = struct {
     }
 };
 
+/// The colours of a toned picture, three samples per pixel, or null if grey is
+/// all there is to it.
+fn colored(gpa: std.mem.Allocator, image: Image, edit: *const Edit, color: Color) !?[]u16 {
+    if (color == .never or edit.toning.isNeutral()) return null;
+    const table: toning.Table = .of(edit.toning);
+    const out = try gpa.alloc(u16, image.data.len * 3);
+    parallel.rows(image.h, Tone{ .table = &table, .grey = image, .out = out }, Tone.run);
+    return out;
+}
+
+const Tone = struct {
+    table: *const toning.Table,
+    grey: Image,
+    out: []u16,
+
+    fn run(t: Tone, y0: usize, y1: usize) void {
+        const w: usize = t.grey.w;
+        for (t.grey.data[y0 * w .. y1 * w], y0 * w..) |v, i| {
+            const rgb = t.table.apply(@as(f32, @floatFromInt(v)) / 65535);
+            for (t.out[i * 3 ..][0..3], rgb) |*o, x| o.* = @intFromFloat(std.math.clamp(x, 0, 1) * 65535 + 0.5);
+        }
+    }
+};
+
 /// Render, encode and write. Returns the size of the file.
 pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
     var image = try render(gpa, source, edit);
@@ -226,10 +262,16 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit:
         xmp = try tags.xmp(arena, &info);
     }
     var len: usize = 0;
-    const icc = &@import("icc.zig").grey_srgb;
+    // Last of all, so that everything before it only has grey to deal with.
+    const pages = std.heap.page_allocator;
+    const rgb = try colored(pages, image, &edit, options.color);
+    defer if (rgb) |x| pages.free(x);
+    const samples = rgb orelse image.data;
+    const channels: c_int = if (rgb != null) 3 else 1;
+    const profile: []const u8 = if (rgb != null) &icc.srgb else &icc.grey_srgb;
     const encoded = switch (options.format) {
-        .jxl => c.fc_jxl_encode(image.data.ptr, image.w, image.h, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, exif.ptr, exif.len, xmp.ptr, xmp.len, &len),
-        .tiff, .jpeg => c.fc_encode_image(image.data.ptr, image.w, image.h, @backingInt(options.format), options.quality, icc, icc.len, &len),
+        .jxl => c.fc_jxl_encode(samples.ptr, image.w, image.h, channels, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, exif.ptr, exif.len, xmp.ptr, xmp.len, &len),
+        .tiff, .jpeg => c.fc_encode_image(samples.ptr, image.w, image.h, channels, @backingInt(options.format), options.quality, profile.ptr, profile.len, &len),
     };
     if (encoded == null) return error.EncodingFailed;
     defer std.c.free(encoded);
@@ -289,4 +331,22 @@ test "straightened export reproduces a smooth ramp" {
         const want = (0.2 + 0.02 * (p.x - 0.5)) / 1.6;
         try std.testing.expectApproxEqAbs(want, @as(f32, @floatFromInt(image.data[y * image.w + x])) / 65535, 2e-3);
     };
+}
+
+test "only a toned picture is exported in colour" {
+    const gpa = std.testing.allocator;
+    var data = [_]u16{ 0, 20000, 40000, 65535 };
+    const image: Image = .{ .w = 2, .h = 2, .data = &data };
+    var edit: Edit = .{};
+    try std.testing.expectEqual(null, try colored(gpa, image, &edit, .if_toned));
+    edit.toning.balance = 0.5; // has nothing to work on
+    try std.testing.expectEqual(null, try colored(gpa, image, &edit, .if_toned));
+    edit.toning = toning.looks[1].toning;
+    try std.testing.expectEqual(null, try colored(gpa, image, &edit, .never));
+    const rgb = (try colored(gpa, image, &edit, .if_toned)).?;
+    defer gpa.free(rgb);
+    try std.testing.expectEqual(12, rgb.len);
+    for (rgb[0..3]) |v| try std.testing.expect(v < 10);
+    for (rgb[9..12]) |v| try std.testing.expect(v > 65525);
+    try std.testing.expect(rgb[6] > 40000 and rgb[8] < 40000); // warm
 }

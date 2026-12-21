@@ -18,9 +18,9 @@ static const MTLPixelFormat kFormat = MTLPixelFormatRGBA16Float;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
-static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, beforeTexture;
+static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, paletteTexture, beforeTexture;
 static id<MTLTexture> layerTextures[FC_LAYERS];
-static id<MTLBuffer> curveBuffer, beforeCurve;
+static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer;
 
 // State of the frame being drawn; set only while fc_app_render runs.
 static id<MTLRenderCommandEncoder> encoder;
@@ -69,6 +69,9 @@ static bool gpuInit(const char *shaders) {
     fc_upload_mask(0, (const uint16_t[]){0}, 1, 1);
     for (int i = 0; i < FC_LAYERS; i++) fc_upload_layer(i, NULL, 1, 1);
     thumbTexture = newTexture(MTLPixelFormatR8Unorm, FC_THUMB_SIZE * FC_THUMB_ACROSS, FC_THUMB_SIZE * FC_THUMB_ACROSS, false, MTLTextureUsageShaderRead);
+    paletteTexture = newTexture(MTLPixelFormatRGBA8Unorm, 256, FC_THUMB_SLOTS, false, MTLTextureUsageShaderRead);
+    static const float untoned[256 * 4];
+    fc_upload_toning(untoned, 256 * 4);
     return imagePipeline && uiPipeline;
 }
 
@@ -94,6 +97,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setFragmentBuffer:curveBuffer offset:0 atIndex:2];
         [encoder setFragmentBuffer:beforeCurve ?: curveBuffer offset:0 atIndex:3];
+        [encoder setFragmentBuffer:toningBuffer offset:0 atIndex:4];
         [encoder setFragmentTexture:imageTexture atIndex:0];
         [encoder setFragmentTexture:f->own_before && beforeTexture ? beforeTexture : imageTexture atIndex:2];
         [encoder setFragmentTexture:maskTexture atIndex:1];
@@ -110,6 +114,7 @@ void fc_submit(const FcFrame *f) {
     [encoder setFragmentTexture:glyphTexture atIndex:0];
     [encoder setFragmentTexture:waveTexture atIndex:1];
     [encoder setFragmentTexture:thumbTexture atIndex:2];
+    [encoder setFragmentTexture:paletteTexture atIndex:3];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
 }
 
@@ -169,6 +174,10 @@ void fc_upload_before_curve(const float *values, size_t count) {
     beforeCurve = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
+void fc_upload_toning(const float *values, size_t count) {
+    toningBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t w, uint32_t h) {
     if (maskTexture.width != w || maskTexture.height != h) {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm width:w height:h mipmapped:NO];
@@ -185,7 +194,8 @@ void fc_upload_waveform(const uint8_t *values, uint32_t w, uint32_t h) {
     [waveTexture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:values bytesPerRow:w];
 }
 
-void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t w, uint32_t h) {
+void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t w, uint32_t h, const uint8_t *palette) {
+    [paletteTexture replaceRegion:MTLRegionMake2D(0, slot, 256, 1) mipmapLevel:0 withBytes:palette bytesPerRow:256 * 4];
     const NSUInteger x = slot % FC_THUMB_ACROSS, y = slot / FC_THUMB_ACROSS;
     [thumbTexture replaceRegion:MTLRegionMake2D(x * FC_THUMB_SIZE, y * FC_THUMB_SIZE, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w];
 }
@@ -686,7 +696,7 @@ static NSMutableIndexSet *presetsFixed;
 // The options under the save panel. Remembers the last choice.
 @interface ExportOptions : NSObject
 @property(nonatomic) NSSavePanel *panel;
-@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength;
+@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength, *color;
 @property(nonatomic) NSButton *lossless, *enlarge;
 @property(nonatomic) NSSlider *quality;
 @property(nonatomic) NSTextField *qualityLabel, *size, *unit;
@@ -737,6 +747,8 @@ static __weak ExportOptions *openOptions;
     _sharpen = [self popup:@[ @"None", @"Screen", @"Matte paper", @"Glossy paper" ]]; // in FC_SHARPEN order
     _strength = [self popup:@[ @"Low", @"Standard", @"High" ]];
 
+    _color = [self popup:@[ @"Only if toned", @"Always greyscale" ]]; // in FC_COLOR order
+
     NSMutableArray *include = [NSMutableArray new];
     for (NSString *title in @[ @"Camera and caption", @"Location", @"Copyright" ]) [include addObject:[NSButton checkboxWithTitle:title target:self action:@selector(changed:)]];
     _include = include;
@@ -752,6 +764,7 @@ static __weak ExportOptions *openOptions;
         @[ name(@"Preset:"), _preset ],
         @[ name(@"Format:"), row(@[ _format, _lossless ]) ],
         @[ name(@"Quality:"), row(@[ _quality, _qualityLabel ]) ],
+        @[ name(@"Colour:"), _color ],
         @[ name(@"Size:"), row(@[ _resize, _size, _unit, _enlarge ]) ],
         @[ name(@"Sharpen for:"), row(@[ _sharpen, _strength ]) ],
         @[ name(@"Metadata:"), row(include) ],
@@ -782,6 +795,7 @@ static __weak ExportOptions *openOptions;
         .enlarge = [saved boolForKey:@"exportEnlarge"],
         .sharpen = (int)[saved integerForKey:@"exportSharpen"],
         .strength = (int)[saved integerForKey:@"exportStrength"],
+        .color = (int)[saved integerForKey:@"exportColor"],
     }];
     _chosen = [saved stringForKey:@"exportPreset"];
     [self listPresets];
@@ -799,6 +813,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     _enlarge.state = o.enlarge;
     choose(_sharpen, o.sharpen);
     choose(_strength, o.strength);
+    choose(_color, o.color);
     for (NSUInteger i = 0; i < _include.count; i++) _include[i].state = o.include >> i & 1;
     [self update:nil];
 }
@@ -816,6 +831,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
         .enlarge = _enlarge.state == NSControlStateValueOn,
         .sharpen = (int)_sharpen.indexOfSelectedItem,
         .strength = (int)_strength.indexOfSelectedItem,
+        .color = (int)_color.indexOfSelectedItem,
     };
 }
 - (void)changed:(id)sender {
@@ -922,6 +938,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     [saved setBool:o.enlarge forKey:@"exportEnlarge"];
     [saved setInteger:o.sharpen forKey:@"exportSharpen"];
     [saved setInteger:o.strength forKey:@"exportStrength"];
+    [saved setInteger:o.color forKey:@"exportColor"];
     [saved setObject:_chosen forKey:@"exportPreset"];
 }
 @end
@@ -1037,10 +1054,10 @@ void fc_show_export_dialog(const char *directory, const char *name) {
     });
 }
 
-uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t w, uint32_t h, int format, float quality,
+uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t w, uint32_t h, int channels, int format, float quality,
                          const uint8_t *icc, size_t icc_len, size_t *out_len) {
     @autoreleasepool {
-        const size_t count = (size_t)w * h;
+        const size_t count = (size_t)w * h * channels;
         const bool jpeg = format == FC_FORMAT_JPEG;
         NSData *samples;
         if (jpeg) {
@@ -1055,7 +1072,7 @@ uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t w, uint32_t h, int for
         CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)samples);
         const size_t depth = jpeg ? 8 : 16;
         const CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaNone | (jpeg ? kCGBitmapByteOrderDefault : kCGBitmapByteOrder16Little);
-        CGImageRef image = space ? CGImageCreate(w, h, depth, depth, w * depth / 8, space, info, provider, NULL, false, kCGRenderingIntentDefault) : NULL;
+        CGImageRef image = space ? CGImageCreate(w, h, depth, depth * channels, w * channels * depth / 8, space, info, provider, NULL, false, kCGRenderingIntentDefault) : NULL;
         NSMutableData *out = [NSMutableData data];
         CGImageDestinationRef file = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out,
             (__bridge CFStringRef)(jpeg ? UTTypeJPEG : UTTypeTIFF).identifier, 1, NULL);

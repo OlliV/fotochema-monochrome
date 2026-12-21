@@ -126,6 +126,7 @@ enum { FC_INCLUDE_INFO = 1, FC_INCLUDE_LOCATION = 2, FC_INCLUDE_COPYRIGHT = 4 };
 // The choices of the export dialogs. The numbers are those of the lists there.
 enum { FC_RESIZE_OFF, FC_RESIZE_LONG, FC_RESIZE_SHORT, FC_RESIZE_MEGAPIXELS, FC_RESIZE_PERCENT };
 enum { FC_SHARPEN_OFF, FC_SHARPEN_SCREEN, FC_SHARPEN_MATTE, FC_SHARPEN_GLOSSY };
+enum { FC_COLOR_IF_TONED, FC_COLOR_NEVER };
 typedef struct {
     int format;
     float quality;
@@ -135,6 +136,7 @@ typedef struct {
     float size;      // pixels, megapixels or percent
     bool enlarge;
     int sharpen, strength;  // low, standard, high
+    int color;
 } FcExportOptions;
 typedef struct {
     const char *name;
@@ -164,9 +166,9 @@ void fc_set_cursor(int cursor);
 void fc_load_fonts(float scale, const uint32_t *codepoints, size_t count, FcGlyph *out);
 
 enum { FC_FORMAT_TIFF, FC_FORMAT_JXL, FC_FORMAT_JPEG };
-// Encodes 16-bit grey as TIFF (16-bit) or JPEG (8-bit) with the given ICC
+// Encodes 16-bit grey (1 channel) or RGB (3) as TIFF (16-bit) or JPEG (8-bit) with the given ICC
 // profile. Any thread. Returns a malloc'd buffer, or null.
-uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height, int format, float quality,
+uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, int format, float quality,
                          const uint8_t *icc, size_t icc_len, size_t *out_len);
 
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
@@ -177,6 +179,8 @@ void fc_upload_curve(const float *values, size_t count);
 // The same for the picture before editing. Null pixels free the memory.
 bool fc_upload_before(const void *half_floats, uint32_t width, uint32_t height);
 void fc_upload_before_curve(const float *values, size_t count);
+// What toning adds to each tone: red, green, blue and nothing. `count` floats.
+void fc_upload_toning(const float *values, size_t count);
 // What local contrast (four 16-bit floats per sample), sharpening and blur
 // (one per pixel) are made of. Null frees the memory.
 enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYERS };
@@ -185,9 +189,10 @@ enum { FC_MASKS = 8 };
 // How much mask `index` covers, all of one size.
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t width, uint32_t height);
 // Thumbnails share one texture, divided into square slots. `pixels` are 8-bit
-// grey, packed, at most FC_THUMB_SIZE either way.
+// grey, packed, at most FC_THUMB_SIZE either way. `palette` has the colour of
+// each of the 256 tones, as RGBA.
 enum { FC_THUMB_SIZE = 512, FC_THUMB_ACROSS = 16, FC_THUMB_SLOTS = 256 };
-void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t width, uint32_t height);
+void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t width, uint32_t height, const uint8_t *palette);
 
 // The preview stored in a RAW as linear grey, at most `max` pixels either way,
 // and the clockwise quarter turns that make it upright. Any thread.

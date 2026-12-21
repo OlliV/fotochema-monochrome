@@ -6,6 +6,7 @@ const c = @import("c");
 const geo = @import("../geometry.zig");
 const ui_mod = @import("../ui.zig");
 const thumbnail = @import("thumbnail.zig");
+const toning = @import("../toning.zig");
 const Start = @import("../start.zig").Start;
 const Listing = @import("listing.zig").Listing;
 const Item = @import("listing.zig").Item;
@@ -873,7 +874,7 @@ pub const Browser = struct {
         }
         const s = &b.slots[oldest];
         if (s.used == b.frame) return null;
-        c.fc_upload_thumbnail(@intCast(oldest), &t.pixels, t.w, t.h);
+        c.fc_upload_thumbnail(@intCast(oldest), &t.pixels, t.w, t.h, &toning.Table.of(t.toning).palette()[0]);
         s.* = .{ .tile = i, .used = b.frame };
         tile.slot = @intCast(oldest);
         return oldest;

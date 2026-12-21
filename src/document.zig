@@ -25,6 +25,8 @@ pub const Rendered = struct { source: mono.Settings, flat: flat.Use, optics: len
 
 /// Everything the user can change. Plain data, so undo is a list of copies. Only
 /// the brush strokes and repairs are elsewhere, where they stay as long as the document.
+const Toning = @import("toning.zig").Toning;
+
 pub const Edit = struct {
     source: mono.Settings = .{},
     flat: flat.Settings = .{},
@@ -35,6 +37,7 @@ pub const Edit = struct {
     /// ...and of the one that exposed the film.
     original: Original = .{},
     vignette: Vignette = .{},
+    toning: Toning = .{},
     presence: detail.Presence = .{},
     detail: detail.Detail = .{},
     masks: masks.List = .{},

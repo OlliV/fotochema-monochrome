@@ -429,6 +429,8 @@ pub const Ui = struct {
         text: ?[]const u8 = null,
         /// For telling apart sliders with the same name.
         salt: u64 = 0,
+        /// Paints the track with what each value stands for.
+        paint: ?*const fn (value: f32) Color = null,
     };
 
     /// Relative drag anywhere on the row, so grabbing never makes the value
@@ -457,7 +459,14 @@ pub const Ui = struct {
         const changed = @abs(v.* - s.default) > (s.max - s.min) * 0.0005;
         u.label(r, name, .body, if (changed) theme.text else theme.dim, .left);
         u.box(track, theme.control_hot, 1.5);
-        if (changed) u.box(.{ .x0 = @min(x, origin), .x1 = @max(x, origin), .y0 = track.y0, .y1 = track.y1 }, theme.accent, 1.5);
+        if (s.paint) |paint| {
+            const n = 24;
+            for (0..n) |i| {
+                const w = track.width() / n;
+                const x0 = track.x0 + w * @as(f32, @floatFromInt(i));
+                u.box(.{ .x0 = x0, .x1 = x0 + w, .y0 = track.y0, .y1 = track.y1 }, paint(std.math.lerp(s.min, s.max, (@as(f32, @floatFromInt(i)) + 0.5) / n)), 0);
+            }
+        } else if (changed) u.box(.{ .x0 = @min(x, origin), .x1 = @max(x, origin), .y0 = track.y0, .y1 = track.y1 }, theme.accent, 1.5);
         const knob: f32 = if (u.active == who) 6 else 5;
         const cy = (r.y0 + r.y1) / 2;
         u.box(.{ .x0 = x - knob, .x1 = x + knob, .y0 = cy - knob, .y1 = cy + knob }, if (hot_now or u.active == who) grey(0.95) else grey(0.72), knob);

@@ -21,6 +21,7 @@ pub const Section = enum {
     perspective,
     grade,
     curve,
+    toning,
     presence,
     detail,
     vignette,
@@ -45,6 +46,7 @@ pub const Section = enum {
             .perspective => "Perspective",
             .grade => "Grade",
             .curve => "Point curve",
+            .toning => "Toning",
             .presence => "Presence",
             .detail => "Detail",
             .vignette => "Vignette",
@@ -84,6 +86,7 @@ pub const Part = enum {
     shadows_highlights,
     toe_shoulder,
     curve,
+    toning,
     texture_clarity,
     dehaze,
     sharpening,
@@ -133,6 +136,7 @@ pub const Part = enum {
             .shadows_highlights => .{ .section = .grade, .title = "Shadows and highlights", .fields = &.{ "tone.shadows", "tone.highlights" } },
             .toe_shoulder => .{ .section = .grade, .title = "Toe and shoulder", .fields = &.{ "tone.toe", "tone.shoulder" } },
             .curve => .{ .section = .curve, .title = "Point curve", .fields = &.{"tone.curve"} },
+            .toning => .{ .section = .toning, .title = "Toning", .fields = &.{"toning"} },
             .texture_clarity => .{ .section = .presence, .title = "Texture and clarity", .fields = &.{ "presence.texture", "presence.clarity" } },
             .dehaze => .{ .section = .presence, .title = "Dehaze", .fields = &.{"presence.dehaze"} },
             .sharpening => .{ .section = .detail, .title = "Sharpening", .fields = &.{ "detail.sharpen", "detail.radius", "detail.masking" } },
@@ -382,6 +386,7 @@ fn changed(initial: Edit) Edit {
     e.lens.manual.amount = 0.3;
     e.original = .{ .enabled = true, .bend = 0.02, .offset = .{ 1, -2 }, .format = .f6x6 };
     _ = e.tone.curve.insert(.{ 0.4, 0.5 });
+    e.toning.shadows.amount = 0.3;
     e.presence = .{ .texture = 0.1, .clarity = 0.2, .dehaze = 0.3 };
     e.detail = .{ .sharpen = 0.5, .blur = 0.1 };
     e.vignette.edges = 0.5;
@@ -431,6 +436,7 @@ test "what has no effect in a picture does not count" {
     var e = initial;
     e.geometry.rotateClockwise();
     e.vignette.midpoint = 0.5;
+    e.toning.balance = 0.5;
     try std.testing.expectEqual(Set.initOne(.orientation), differences(&e, &initial));
     var from = initial;
     from.source.wb_r = 3;
@@ -481,6 +487,7 @@ test "before keeps the frame, the polarity and the lens" {
     e.tone.exposure = 1;
     e.source.mode = .color;
     e.vignette.edges = 0.5;
+    e.toning.shadows.amount = 0.3;
     e.heal = &.{.{}};
     _ = e.masks.append(.{});
     try std.testing.expectEqual(framed, before(&e, &initial));

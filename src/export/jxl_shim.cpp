@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <vector>
 
-extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32_t height, float quality,
+extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, float quality,
                                   bool lossless, const uint8_t *exif, size_t exif_len, const uint8_t *xmp, size_t xmp_len, size_t *out_len) {
     auto enc = JxlEncoderMake(nullptr);
     auto runner = JxlThreadParallelRunnerMake(nullptr, JxlThreadParallelRunnerDefaultNumWorkerThreads());
@@ -17,7 +17,7 @@ extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32
     info.xsize = width;
     info.ysize = height;
     info.bits_per_sample = 16;
-    info.num_color_channels = 1;
+    info.num_color_channels = uint32_t(channels);
     info.uses_original_profile = lossless ? JXL_TRUE : JXL_FALSE;
     // 16-bit samples in a lossless file exceed codestream level 5.
     if (JxlEncoderUseContainer(enc.get(), JXL_TRUE) != JXL_ENC_SUCCESS) return nullptr;
@@ -26,7 +26,7 @@ extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32
     if (level > 0 && JxlEncoderSetCodestreamLevel(enc.get(), level) != JXL_ENC_SUCCESS) return nullptr;
 
     JxlColorEncoding color;
-    JxlColorEncodingSetToSRGB(&color, JXL_TRUE);
+    JxlColorEncodingSetToSRGB(&color, channels == 1 ? JXL_TRUE : JXL_FALSE);
     if (JxlEncoderSetColorEncoding(enc.get(), &color) != JXL_ENC_SUCCESS) return nullptr;
 
     if (exif_len > 0 || xmp_len > 0) {
@@ -45,11 +45,11 @@ extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32
     if (lossless ? JxlEncoderSetFrameLossless(frame, JXL_TRUE) != JXL_ENC_SUCCESS
                  : JxlEncoderSetFrameDistance(frame, JxlEncoderDistanceFromQuality(quality)) != JXL_ENC_SUCCESS) return nullptr;
 
-    const JxlPixelFormat format = {1, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
-    if (JxlEncoderAddImageFrame(frame, &format, pixels, size_t(width) * height * 2) != JXL_ENC_SUCCESS) return nullptr;
+    const JxlPixelFormat format = {uint32_t(channels), JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+    if (JxlEncoderAddImageFrame(frame, &format, pixels, size_t(width) * height * channels * 2) != JXL_ENC_SUCCESS) return nullptr;
     JxlEncoderCloseInput(enc.get());
 
-    size_t capacity = size_t(width) * height / 2 + 65536, used = 0;
+    size_t capacity = size_t(width) * height * channels / 2 + 65536, used = 0;
     uint8_t *out = static_cast<uint8_t *>(malloc(capacity));
     while (out) {
         uint8_t *next = out + used;

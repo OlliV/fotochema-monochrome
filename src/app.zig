@@ -37,6 +37,7 @@ const natural = @import("natural.zig");
 const Section = settings.Section;
 const browser = @import("browser/browser.zig");
 const thumbnail = @import("browser/thumbnail.zig");
+const toning = @import("toning.zig");
 const sidecar = @import("sidecar.zig");
 const batch = @import("export/batch.zig");
 const Batch = batch.Batch;
@@ -147,6 +148,7 @@ pub const App = struct {
     shown_before: ?Rendered = null,
     before_curve: masks.Curves = .{},
     before_tone: ?tone.Params = null,
+    shown_toning: ?toning.Toning = null,
     shown_view: ?geo.View = null,
 
     tool: Tool = .view,
@@ -2067,6 +2069,12 @@ pub const App = struct {
             a.shown_tone = params;
             stale = true;
         }
+        const tint: toning.Toning = if (a.compare or look.toning.isNeutral()) .{} else look.toning;
+        if (a.shown_toning == null or !std.meta.eql(a.shown_toning.?, tint)) {
+            const table: toning.Table = .of(tint);
+            c.fc_upload_toning(&table.data[0], toning.Table.size * 4);
+            a.shown_toning = tint;
+        }
         for (local.slice(), 0..) |m, i| {
             const live: ?masks.Stroke = if (a.painting and a.mask == i) a.liveStroke() else null;
             if (!(a.raster.draw(i, m, live) catch continue)) continue;
@@ -3565,6 +3573,7 @@ pub const App = struct {
                     .perspective => a.perspectiveSection(&col, d),
                     .grade => a.gradeSection(&col, d),
                     .curve => a.curveSection(&col, d),
+                    .toning => a.toningSection(&col, d),
                     .presence => a.presenceSection(&col, d),
                     .detail => a.detailSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
@@ -4055,6 +4064,34 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Highlights", &t.highlights, pct);
         _ = u.slider(col.row(24), "Toe", &t.toe, .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 });
         _ = u.slider(col.row(24), "Shoulder", &t.shoulder, .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 });
+    }
+
+    fn toningSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const t = &d.edit.toning;
+        var i: usize = 0;
+        while (i < toning.looks.len) : (i += 3) {
+            for (Column.cells(col.row(24), 3), toning.looks[i..][0..3]) |r, look| {
+                const on = std.meta.eql(t.*, look.toning);
+                if (u.button(r, look.name, .{ .on = on })) t.* = if (on) .{} else look.toning;
+            }
+            col.y += 6;
+        }
+        const usual: toning.Toning = .{};
+        a.tintSliders(col, &t.shadows, usual.shadows, .{ "Shadows", "Shadow hue", "Shadow amount" }, 3);
+        a.tintSliders(col, &t.highlights, usual.highlights, .{ "Highlights", "Highlight hue", "Highlight amount" }, 4);
+        _ = u.slider(col.row(24), "Balance", &t.balance, .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true });
+    }
+
+    fn tintSliders(a: *App, col: *Column, t: *toning.Tint, usual: toning.Tint, names: [3][]const u8, salt: u64) void {
+        const u = &a.ui;
+        const hue = col.row(24);
+        u.explain(hue, names[1]);
+        // Without an amount choosing a colour would show nothing.
+        if (u.slider(hue, names[0], &t.hue, .{ .min = 0, .max = 360, .default = usual.hue, .decimals = 0, .unit = "°", .salt = salt, .paint = toning.swatch }) and t.amount == 0 and u.in.clicks != 2) t.amount = 0.25;
+        const amount = col.row(24);
+        u.explain(amount, names[2]);
+        _ = u.slider(amount, "Amount", &t.amount, .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0, .salt = salt });
     }
 
     fn presenceSection(a: *App, col: *Column, d: *Document) void {

@@ -18,6 +18,7 @@ pub fn about(s: Section) []const u8 {
         .perspective => "Straightens lines that converge because a camera was tilted.",
         .grade => "Brightness and contrast of the positive.",
         .curve => "A tone curve of your own on top of everything in Grade.",
+        .toning => "Tints the finished picture as chemical toners do, without changing how light it is. Exported files are in colour only if this is used.",
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
@@ -143,6 +144,19 @@ pub fn of(s: Section) []const Tip {
         .curve => &.{
             .{ .name = "Graph", .text = "Click to add a point and drag it. Double-click it, or drag it out, to remove it. The scale is in zones from black (0) to white (X), with middle grey at V." },
             .{ .name = "Reset", .text = "Removes all points." },
+        },
+        .toning => &.{
+            .{ .name = "Selenium", .text = "Cool plum shadows and almost neutral highlights. Click again to remove it." },
+            .{ .name = "Sepia", .text = "Warm brown, strongest in the light parts. Click again to remove it." },
+            .{ .name = "Gold", .text = "A slight cool blue throughout. Click again to remove it." },
+            .{ .name = "Copper", .text = "Reddish brown throughout. Click again to remove it." },
+            .{ .name = "Iron blue", .text = "Strong blue, deepest in the shadows. Click again to remove it." },
+            .{ .name = "Split", .text = "Sepia in the highlights and selenium in the shadows. Click again to remove it." },
+            .{ .name = "Shadow hue", .text = "Colour of the dark parts." },
+            .{ .name = "Shadow amount", .text = "How strongly the dark parts are coloured. Pure black stays black." },
+            .{ .name = "Highlight hue", .text = "Colour of the light parts." },
+            .{ .name = "Highlight amount", .text = "How strongly the light parts are coloured. Pure white stays white." },
+            .{ .name = "Balance", .text = "Which colour reaches further into the middle tones: that of the shadows to the left, of the highlights to the right." },
         },
         .presence => &.{
             .{ .name = "Texture", .text = "Brings out or softens fine structure, such as skin, fabric or bark." },

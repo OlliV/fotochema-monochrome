@@ -144,7 +144,7 @@ test "export presets are saved, replaced and read again" {
     defer p.deinit();
     p.folder = folder;
     p.load();
-    const web: Options = .{ .format = .jpeg, .quality = 70, .resize = .megapixels, .size = 4, .sharpen = .matte, .strength = .high, .include = .{ .location = false } };
+    const web: Options = .{ .format = .jpeg, .quality = 70, .resize = .megapixels, .size = 4, .sharpen = .matte, .strength = .high, .color = .never, .include = .{ .location = false } };
     try p.add("Web/small", .{ .format = .jxl });
     try p.add("web/small", web);
     try p.add("A", .{ .format = .tiff });
