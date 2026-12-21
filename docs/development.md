@@ -36,7 +36,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/geometry.zig` | Orientation, straighten, crop, perspective transform |
 | `src/perspective.zig` | Finding the perspective from lines |
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
-| `src/sidecar.zig` | Saved edits |
+| `src/sidecar.zig` | Saved edits; see [sidecar.md](sidecar.md) |
 | `src/browser/` | File browser, culling grid, folder listing, thumbnails |
 | `src/export/` | Full-resolution rendering, resizing, output sharpening, export presets, ICC profile, JPEG XL, EXIF and XMP |
 | `src/document.zig` | Open file, current edit, undo history |
@@ -104,7 +104,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, and a k
 
 **Files people already have.** Old pictures must look the same as before.
 
-- Sidecars, presets and the default preset hold an `Edit` as JSON. A new field needs a default that changes nothing. Renaming a field, or giving it another meaning, needs the old one carried over in both `src/sidecar.zig` and `src/presets.zig`, as `Old` does for vignettes.
+- Sidecars, presets and the default preset hold an `Edit` as JSON. A new setting needs a default that changes nothing. Before renaming a setting or giving it another meaning, read [when to raise the format version](sidecar.md#when-to-raise-the-format-version).
 - The names of `Part`, and of sections in the panel layout, are saved in presets and the app's settings.
 - Export presets have a format of their own, in `src/export/presets.zig`.
 - If thumbnails come out differently for the same edit, raise `version` in `Header` in `src/browser/thumbnail.zig`, or the cached ones stay.

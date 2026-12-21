@@ -1,0 +1,124 @@
+# The sidecar format
+
+Edits and ratings are kept in a JSON file next to the RAW, named after it: `B0002669.3FR` has `B0002669.3FR.fcm`. The code is in `src/sidecar.zig`. This page describes the file, and what to do about its version number when settings are added or changed.
+
+“Version” means two things here: the **format version** is the number at the top of the file, and the **versions of a picture** are the edits the user switches between.
+
+## The file
+
+There are two layouts. A picture with a single, unnamed version number 1, or only a rating, is saved as format version 1:
+
+```json
+{
+  "app": "Fotochema Monochrome",
+  "version": 1,
+  "rating": 3,
+  "edit": { … }
+}
+```
+
+Anything else is saved as format version 2:
+
+```json
+{
+  "app": "Fotochema Monochrome",
+  "version": 2,
+  "rating": 3,
+  "current": 2,
+  "versions": [
+    { "number": 1, "name": "", "edit": { … } },
+    { "number": 2, "name": "Hard", "edit": { … } }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `app` | Always the same. Not checked when reading. |
+| `version` | Format version. The only field that has to be there. |
+| `rating` | 0 to 5 stars, for the whole picture. |
+| `edit` | The edit. Missing if the picture has only been rated. |
+| `current` | `number` of the version in use, which has to exist. |
+| `number` | What the user knows the version by: at least 1, and different for each. |
+| `name` | The preset it was started with, or empty. |
+
+### An edit
+
+An `edit` is the `Edit` struct of `src/document.zig` written out field by field, so the structs and their comments are the reference for each setting. All settings are written, including those at their defaults.
+
+| Field | What it holds | Defined in |
+|---|---|---|
+| `source` | RAW to monochrome | `src/mono.zig` |
+| `flat` | Flat field, with the measured light itself | `src/flat.zig` |
+| `tone` | Film base and range, grade, point curve | `src/tone.zig` |
+| `geometry` | Size of the RAW, orientation, perspective, straightening, crop | `src/geometry.zig` |
+| `lens` | Scanning lens, with the coefficients from its profile | `src/lens/correction.zig` |
+| `original` | Taking lens, and where the exposed frame is | `src/lens/original.zig` |
+| `vignette`, `toning` | Finishing | `src/vignette.zig`, `src/toning.zig` |
+| `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/detail.zig` |
+| `masks` | Up to 8 masks, each with a shape, brush strokes and a grade | `src/masks.zig` |
+| `heal` | Repairs, in the order they are made | `src/heal.zig` |
+| `info` | Metadata | `src/metadata.zig` |
+
+Some are not written the way the struct looks:
+
+- Points of strokes and repairs are one string of whole source pixels: `"5,-6 700,8"`.
+- The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.
+- The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial` or `brush`.
+- `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`.
+- JSON has no infinity, so a focus distance of 0 stands for it.
+
+What an edit depends on is stored in it, not looked up again: the lens coefficients and the measured light, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise.
+
+## Reading and writing
+
+- **Missing** settings get the default in the struct. **Unknown** ones are ignored.
+- The file is refused as a whole if its format version is unknown, if a value has the wrong type or is a choice this app doesn't know, if a list is too long, or if `src_w` and `src_h` are not the size of the RAW.
+- One exception: a `flat.light` that can't be decoded counts as none, and the rest of the file is used.
+- A refused file is never overwritten. The picture opens with fresh settings, and on the first change the file is renamed to `.fcm.bak`, replacing an earlier one. A picture that isn't open can't be rated until then.
+- A file is written to a temporary one first and then moved into place.
+- Rating a picture from the browser changes `rating` and leaves everything else in the file as it was, including unknown fields and the format version. Any other save writes the whole file anew from what the app knows.
+
+The last point matters: **if an older app opens a newer file with a format version it knows, it ignores the new settings and loses them at the next save.** A higher format version prevents that, as the older app then refuses the file and keeps it as `.bak`. The price is that it doesn't show the edit at all.
+
+## When to raise the format version
+
+Raise it when an older app would *misread* the file. Don't when it would only *miss* something new.
+
+| Change | Raise it? | What to do |
+|---|---|---|
+| New setting | No | Give it a default that leaves the picture as it was without the setting. |
+| New choice in an enum, new shape of mask, longer list allowed | No | Nothing: older apps refuse files that use it, and read the others. |
+| Setting removed | No | Nothing, if it had no effect. Otherwise convert it to what replaces it. Never use its name again. |
+| Setting renamed or moved | Yes | Convert the old one. Better not to rename at all: the name in the file is seen by nobody. |
+| Same name, other meaning, unit, scale or type | Yes | Convert the old value. Or use a new name, and treat the old one as removed. |
+| New layout of the file, or of `flat.light` | Yes | Read the old layouts as well. |
+| Same settings, but the picture is calculated differently | No | Add a setting that says which way, see below. |
+
+**Defaults.** The default in the struct means “what a file without this setting looked like”, and must never change afterwards. What new pictures should start with is something else, and belongs where they get their starting settings (`Document.open` and `src/start.zig`). The lens profile is an example: off in the struct, on for new pictures.
+
+**Better algorithms.** If an improvement would visibly change pictures that are already edited, keep the old way, and add an enum to the settings of that step with the old way as its default. New pictures start with the new one. The format version can't do this job: a file is written anew at every save, so the number says nothing about how the picture was meant to look. Nothing needs this so far.
+
+**The size of the RAW.** `src_w` and `src_h` come from LibRaw. If an update of LibRaw crops some camera's files differently, all sidecars for that camera are refused. Check this when updating it.
+
+## How to raise it
+
+The next format version is 3.
+
+1. In `src/sidecar.zig`, write the new number in both layouts. Presets have a number of their own in `src/presets.zig`; raise it too, since they hold an `Edit` as well.
+2. Keep reading every earlier number. Files are only converted when they are saved, so there will always be old ones around.
+3. Convert while reading, in `parse`, and in `read` in `src/presets.zig`, so that the rest of the app only knows the current settings. The old value is no longer in `Edit`; read it from the JSON with a small struct of its own, as `Old` does. Convert only if the number in the file is lower than the new one, and one step at a time: 1 and 2 to 3, then 3 to 4.
+4. A preset also lists which parts it sets. If a setting moved to another part, add that part to the list.
+5. If all this makes thumbnails come out differently, raise `version` in `src/browser/thumbnail.zig`.
+6. Add a test with an old file, written out as text rather than made with the current structs, and one that the next higher number is refused.
+7. Edit a picture with the app before the change, export it with both, and compare: the exports should be identical.
+8. Add a line to the history below.
+
+## History
+
+| Format version | What changed |
+|---|---|
+| 1 | The first one. |
+| 2 | Several versions of a picture. Version 1 is still written when there is only one. |
+
+One change was made without a new number. `vignette` used to be the light fall-off of the scanning lens, with `amount` and `midpoint`; that is now `lens.manual`, and `vignette` is an effect with `edges`, `midpoint`, `roundness` and `feather`. `Old` recognises the old kind by its `amount`, so `vignette` must never get a field of that name. An app from before the change loses both kinds when it saves such a file. By the rules above this would have been version 3.

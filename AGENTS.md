@@ -8,6 +8,7 @@ Fotochema Monochrome is a macOS photo editor for black-and-white negatives scann
 - [docs/development.md](docs/development.md): building, where things are, adding a setting, driving the app by script.
 - [docs/development.md, What has to stay in sync](docs/development.md#what-has-to-stay-in-sync): **read this before changing** the shader, anything that affects how a picture looks, keys, structs shared with C, or what is saved in files. The compiler doesn't catch most of it.
 - [docs/pipeline.md](docs/pipeline.md): what runs on the CPU and the GPU, and what each change makes it do again.
+- [docs/sidecar.md](docs/sidecar.md): the format of saved edits. **Read this before** renaming, removing or changing the meaning of a setting, or changing a default.
 
 ## Before calling a change done
 
