@@ -23,7 +23,7 @@ pub fn about(s: Section) []const u8 {
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
         .heal => "Replaces dust and scratches with film from nearby. The scan itself is not touched.",
-        .masks => "Up to eight parts of the picture, each with a grade of its own on top of the main one.",
+        .masks => "Up to sixteen parts of the picture, each with a grade of its own on top of the main one.",
         .info => "",
     };
 }

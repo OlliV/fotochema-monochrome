@@ -56,7 +56,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | `original` | Taking lens, and where the exposed frame is | `src/lens/original.zig` |
 | `vignette`, `toning` | Finishing | `src/vignette.zig`, `src/toning.zig` |
 | `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/detail.zig` |
-| `masks` | Up to 8 masks, each with a shape, brush strokes and a grade | `src/masks.zig` |
+| `masks` | Up to 16 masks, each with a shape, brush strokes and a grade | `src/masks.zig` |
 | `heal` | Repairs, in the order they are made | `src/heal.zig` |
 | `info` | Metadata | `src/metadata.zig` |
 

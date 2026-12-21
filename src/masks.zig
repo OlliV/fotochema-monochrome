@@ -12,7 +12,7 @@ const local = @import("detail.zig");
 const fog = @import("fog.zig");
 const Vec = geo.Vec;
 
-pub const max = 8;
+pub const max = 16;
 
 /// Added to the grade of the whole picture where the mask covers it.
 pub const Grade = struct {

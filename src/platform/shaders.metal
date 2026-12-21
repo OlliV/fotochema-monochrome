@@ -3,12 +3,14 @@ using namespace metal;
 
 // ---- picture ----------------------------------------------------------------
 
+constant int max_masks = 16; // must match FC_MASKS
+
 struct ImageView {
     float4 view, to_source_x, to_source_y, to_source_w, crop, background, lens_center, lens_k, film_center, film_k, film_r;
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
-    float4 detail, detail_tone, mix_a[9], mix_b[9], vignette_at, vignette;
+    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };

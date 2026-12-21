@@ -179,12 +179,25 @@ void fc_upload_toning(const float *values, size_t count) {
 }
 
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t w, uint32_t h) {
-    if (maskTexture.width != w || maskTexture.height != h) {
+    const bool resized = maskTexture.width != w || maskTexture.height != h;
+    if (resized || index >= maskTexture.arrayLength) {
+        // Only as much memory as there are masks, or up to twice that.
+        NSUInteger room = resized ? 1 : maskTexture.arrayLength;
+        while (room <= index) room *= 2;
+        id<MTLTexture> old = resized ? nil : maskTexture;
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm width:w height:h mipmapped:NO];
         d.textureType = MTLTextureType2DArray;
-        d.arrayLength = FC_MASKS;
+        d.arrayLength = room;
         d.usage = MTLTextureUsageShaderRead;
         maskTexture = [device newTextureWithDescriptor:d];
+        if (old) {
+            id<MTLCommandBuffer> commands = [queue commandBuffer];
+            id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+            [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 toTexture:maskTexture destinationSlice:0 destinationLevel:0 sliceCount:old.arrayLength levelCount:1];
+            [blit endEncoding];
+            [commands commit];
+            [commands waitUntilCompleted]; // or it could undo what is written next
+        }
     }
     [maskTexture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 slice:index withBytes:values bytesPerRow:w * 2 bytesPerImage:0];
 }

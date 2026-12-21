@@ -80,6 +80,9 @@ const Pending = struct {
 const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, heal, guide };
 
 const MaskKind = std.meta.Tag(masks.Shape);
+comptime {
+    std.debug.assert(masks.max == c.FC_MASKS);
+}
 
 fn hasHandles(s: masks.Shape) bool {
     return s == .linear or s == .radial;

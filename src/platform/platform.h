@@ -18,6 +18,8 @@ typedef struct {
     float kind, radius, width, pad;
 } FcInstance;
 
+enum { FC_MASKS = 16 };
+
 typedef struct {
     float view[4];        // viewer area in points
     float to_source_x[4]; // source.x = dot(xyz, (px, py, 1)), normalised to 0..1
@@ -39,8 +41,8 @@ typedef struct {
     float split;          // left of this, in points, is the picture before editing
     float detail[4];      // masking, edges kept, 1 for a negative, 1 to use any of this
     float detail_tone[4]; // film base and range, from a position in the picture to one in the layers
-    float mix_a[9][4];    // sharpening, blur, texture, clarity; overall, then what each mask adds
-    float mix_b[9][4];    // dehaze, fog; the first says whether there is any fog
+    float mix_a[FC_MASKS + 1][4];    // sharpening, blur, texture, clarity; overall, then what each mask adds
+    float mix_b[FC_MASKS + 1][4];    // dehaze, fog; the first says whether there is any fog
     float vignette_at[4]; // its centre, in points, and what makes a distance from there relative
     float vignette[4];    // where it begins and ends, and its stops
 } FcImageView;
@@ -185,8 +187,8 @@ void fc_upload_toning(const float *values, size_t count);
 // (one per pixel) are made of. Null frees the memory.
 enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
-enum { FC_MASKS = 8 };
-// How much mask `index` covers, all of one size.
+// How much mask `index` covers, all of one size. After a change of size, all
+// have to be uploaded again.
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t width, uint32_t height);
 // Thumbnails share one texture, divided into square slots. `pixels` are 8-bit
 // grey, packed, at most FC_THUMB_SIZE either way. `palette` has the colour of

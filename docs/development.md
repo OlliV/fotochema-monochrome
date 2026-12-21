@@ -101,7 +101,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, and a k
 - `FcImageView` in `src/platform/platform.h` and `ImageView` in the shader.
 - `FcInstance` and `Instance`, and the `FC_KIND_` numbers in `ui_fragment`.
 - `[[buffer(n)]]` and `[[texture(n)]]` in the shader and the indices in `src/platform/macos.m`.
-- The number of masks: `max` in `src/masks.zig`, `FC_MASKS`, and `mix_a` and `mix_b` in both structs, which have one more.
+- The number of masks: `max` in `src/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader. Only the first two are checked against each other.
 - The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`.
 
 **Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. Menu titles that name a key (“key H”) and the table in the [README](../README.md#keys) are written by hand.
