@@ -1,0 +1,21 @@
+# Notes for coding agents
+
+Fotochema Monochrome is a macOS photo editor for black-and-white negatives scanned with a camera, in Zig with some Objective-C and Metal.
+
+## Where to read
+
+- [README.md](README.md): what the app does, for the people who use it. Keep source files and internals out of it.
+- [docs/development.md](docs/development.md): building, where things are, adding a setting, driving the app by script.
+- [docs/development.md, What has to stay in sync](docs/development.md#what-has-to-stay-in-sync): **read this before changing** the shader, anything that affects how a picture looks, keys, structs shared with C, or what is saved in files. The compiler doesn't catch most of it.
+- [docs/pipeline.md](docs/pipeline.md): what runs on the CPU and the GPU, and what each change makes it do again.
+
+## Before calling a change done
+
+- `mise run test` and `zig fmt --check build.zig src`.
+- If it can be seen, look at it with `--script … shot:out.png`. For anything that affects the picture, compare an export with the screen as well.
+- Update the docs above if what they say has changed.
+
+## Take care
+
+- In script runs, deleting uses the real Trash unless `trash:folder` comes first. Presets and thumbnails are only kept if `presets:` or `cache:` name a folder; use scratch ones.
+- `save:` writes a `.fcm` file next to the RAW, and so does editing in the app itself. Try things on copies, not on the user's scans.
