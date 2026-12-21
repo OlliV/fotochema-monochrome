@@ -94,6 +94,7 @@ fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: 
     if (raster != null or edit.masks.len == 0) return draw(out, proxy, edit, curves, raster, layers, scale);
     var own: masks.Raster = .init(gpa, @intFromFloat(edit.geometry.src_w), @intFromFloat(edit.geometry.src_h), mono.Proxy.factor);
     defer own.deinit();
+    if (edit.masks.readsTones()) own.reading = .{ .guide = try .fromSmall(gpa, proxy.data, proxy.w, edit.geometry.src_w), .tone = edit.tone };
     try own.drawAll(&edit.masks);
     draw(out, proxy, edit, curves, &own, layers, scale);
 }

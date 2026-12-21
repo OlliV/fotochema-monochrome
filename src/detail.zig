@@ -295,6 +295,54 @@ pub const Layers = struct {
     }
 };
 
+/// The scan without its grain and fine detail, but with its contours: what a
+/// mask that is limited to some tones goes by.
+pub const Guide = struct {
+    /// Log2 of the light, at a fraction of the size of the scan.
+    data: []f32 = &.{},
+    w: usize = 0,
+    h: usize = 0,
+    /// Source pixels per sample.
+    factor: f32 = Layers.scale,
+
+    pub fn of(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize) !Guide {
+        const plane = try reduce(gpa, pixels, src_w);
+        return .finish(gpa, plane, Layers.scale);
+    }
+
+    /// From a picture that is small already, `src_w` being the width of the
+    /// scan it stands for.
+    pub fn fromSmall(gpa: std.mem.Allocator, data: []const f32, w: usize, src_w: f32) !Guide {
+        const logs = try gpa.alloc(f32, data.len);
+        for (logs, data) |*o, v| o.* = @log2(@max(v, darkest));
+        return .finish(gpa, .{ .data = logs, .w = w, .h = data.len / w }, src_w / @as(f32, @floatFromInt(w)));
+    }
+
+    /// Takes over `plane`.
+    fn finish(gpa: std.mem.Allocator, plane: Plane, factor: f32) !Guide {
+        errdefer gpa.free(plane.data);
+        const buffer = try gpa.alloc(f32, 8 * plane.data.len);
+        defer gpa.free(buffer);
+        const t = Scratch.of(buffer);
+        const long: f32 = @floatFromInt(@max(plane.w, plane.h));
+        smooth(plane.data, plane.data, t, t.out, plane.w, plane.h, @max(1, @as(usize, @intFromFloat(@round(long * 0.003)))), 0.04);
+        @memcpy(plane.data, t.out);
+        return .{ .data = plane.data, .w = plane.w, .h = plane.h, .factor = factor };
+    }
+
+    pub fn deinit(g: *Guide, gpa: std.mem.Allocator) void {
+        gpa.free(g.data);
+        g.* = .{};
+    }
+
+    /// The nearest sample to a position in source pixels.
+    pub fn at(g: *const Guide, p: Vec) f32 {
+        const x: usize = @intFromFloat(std.math.clamp(p.x / g.factor, 0, @as(f32, @floatFromInt(g.w - 1))));
+        const y: usize = @intFromFloat(std.math.clamp(p.y / g.factor, 0, @as(f32, @floatFromInt(g.h - 1))));
+        return g.data[y * g.w + x];
+    }
+};
+
 const darkest = 1e-7;
 /// Blurs with a larger radius than this are made from the reduced picture.
 const widest = 7;

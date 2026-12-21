@@ -183,6 +183,56 @@ pub const Name = struct {
     }
 };
 
+/// Keeps a mask to some of the tones. They are counted before grading, from 0
+/// for black to 1 for white, so that it stays on the same things whatever is
+/// done to the picture afterwards.
+pub const Tones = struct {
+    on: bool = false,
+    /// Full effect from here
+    from: f32 = 0,
+    /// to here. 0 and 1 are without a limit.
+    to: f32 = 1,
+    /// How much further it takes to fade.
+    soft: f32 = 0.1,
+
+    /// Those close to one that was picked. Near black or white there is no
+    /// limit on that side.
+    pub fn around(x: f32) Tones {
+        const near = 0.08;
+        return .{
+            .on = true,
+            .from = if (x < 2 * near) 0 else @min(x, 1) - near,
+            .to = if (x > 1 - 2 * near) 1 else @max(x, 0) + near,
+        };
+    }
+
+    pub fn cover(t: Tones, x: f32) f32 {
+        const soft = @max(t.soft, 0.005);
+        var v: f32 = 1;
+        if (t.from > 0) v = smooth((x - t.from) / soft + 1);
+        if (t.to < 1) v *= smooth((t.to - x) / soft + 1);
+        return v;
+    }
+};
+
+/// What tones there are where, for masks that are limited to some.
+pub const Reading = struct {
+    /// Empty if none of the masks needs it. The raster frees it.
+    guide: local.Guide = .{},
+    tone: tone.Params = .{},
+    /// Counts up whenever the guide changes.
+    stamp: u32 = 0,
+
+    fn at(r: *const Reading, p: Vec) f32 {
+        return tone.ungraded(r.tone, r.guide.at(p));
+    }
+
+    const Key = struct { invert: bool, base: f32, range: f32, stamp: u32 };
+    fn key(r: *const Reading, p: tone.Params) Key {
+        return .{ .invert = p.invert, .base = p.base, .range = p.range, .stamp = r.stamp };
+    }
+};
+
 pub const Mask = struct {
     name: Name = .{},
     shape: Shape = .{ .brush = .{} },
@@ -191,11 +241,17 @@ pub const Mask = struct {
     strokes: []const Stroke = &.{},
     /// Everything but what is covered.
     invert: bool = false,
+    tones: Tones = .{},
     grade: Grade = .{},
+
+    /// Whether it is nowhere but where the tones say.
+    pub fn onlyTones(m: *const Mask) bool {
+        return m.tones.on and m.invert and m.shape == .brush and m.strokes.len == 0;
+    }
 
     /// Whether it covers the same places, whatever the grade.
     fn sameCover(a: Mask, b: Mask) bool {
-        return a.invert == b.invert and std.meta.eql(a.shape, b.shape) and sameStrokes(a.strokes, b.strokes);
+        return a.invert == b.invert and std.meta.eql(a.tones, b.tones) and std.meta.eql(a.shape, b.shape) and sameStrokes(a.strokes, b.strokes);
     }
 
     /// Whether the picture looks the same with either.
@@ -223,6 +279,11 @@ pub const List = struct {
 
     pub fn slice(l: *const List) []const Mask {
         return l.items[0..l.len];
+    }
+    /// Whether any goes by the tones of the picture.
+    pub fn readsTones(l: *const List) bool {
+        for (l.slice()) |m| if (m.tones.on) return true;
+        return false;
     }
     pub fn sameLook(a: *const List, b: *const List) bool {
         if (a.len != b.len) return false;
@@ -308,12 +369,15 @@ pub const Raster = struct {
     h: usize = 0,
     factor: f32 = detail,
     layers: [max]Layer = @splat(.{}),
+    reading: Reading = .{},
 
     const Layer = struct {
         /// 0 to 65535; enough steps for a faint gradient across the picture.
         cover: []u16 = &.{},
         /// What `cover` shows, if anything.
         mask: ?Mask = null,
+        /// What the tones were read from, if it goes by them.
+        read: ?Reading.Key = null,
         live: bool = false,
         /// The strokes so far turn a coverage c into c * keep + add.
         keep: []f16 = &.{},
@@ -334,6 +398,7 @@ pub const Raster = struct {
     }
 
     pub fn deinit(r: *Raster) void {
+        r.reading.guide.deinit(r.gpa);
         for (&r.layers) |*l| {
             r.gpa.free(l.cover);
             r.gpa.free(l.keep);
@@ -347,9 +412,13 @@ pub const Raster = struct {
         for (list.slice(), 0..) |m, i| _ = try r.draw(i, m, null);
     }
 
-    /// Whether `drawAll` with the same list would change nothing.
-    pub fn shows(r: *const Raster, list: *const List) bool {
-        for (list.slice(), r.layers[0..list.len]) |m, l| if (l.live or l.mask == null or !l.mask.?.sameCover(m)) return false;
+    /// Whether `drawAll` with the same list would change nothing, for a picture
+    /// with this film base and range.
+    pub fn shows(r: *const Raster, list: *const List, p: tone.Params) bool {
+        for (list.slice(), r.layers[0..list.len]) |m, l| {
+            if (l.live or l.mask == null or !l.mask.?.sameCover(m)) return false;
+            if (m.tones.on and !std.meta.eql(l.read, r.reading.key(p))) return false;
+        }
         return true;
     }
 
@@ -358,7 +427,8 @@ pub const Raster = struct {
     pub fn draw(r: *Raster, index: usize, m: Mask, live: ?Stroke) !bool {
         const l = &r.layers[index];
         const n = r.w * r.h;
-        const same = l.mask != null and l.mask.?.sameCover(m);
+        const read: ?Reading.Key = if (m.tones.on) r.reading.key(r.reading.tone) else null;
+        const same = l.mask != null and l.mask.?.sameCover(m) and std.meta.eql(l.read, read);
         if (same and !l.live and live == null) return false;
         if (same and l.live and live != null and l.drawn == live.?.points.xy.len) return false;
         l.mask = null; // in case this fails halfway
@@ -399,6 +469,7 @@ pub const Raster = struct {
         l.live = live != null;
         parallel.rows(r.h, Finish{ .r = r, .l = l, .m = m, .found = (if (m.shape == .found) m.shape.found else fog.Found{}).sampler(), .tip = if (live) |s| .of(r, s) else null, .erase = if (live) |s| s.erase else false }, Finish.run);
         l.mask = m;
+        l.read = read;
         return true;
     }
 
@@ -517,6 +588,7 @@ pub const Raster = struct {
                     v = v * (1 - s) + if (j.erase) 0 else s;
                 }
                 if (j.m.invert) v = 1 - v;
+                if (j.m.tones.on and v > 0 and r.reading.guide.data.len > 0) v *= j.m.tones.cover(r.reading.at(r.position(x, y)));
                 j.l.cover[i] = @intFromFloat(std.math.clamp(v, 0, 1) * 65535 + 0.5);
             };
         }
@@ -683,7 +755,7 @@ test "strokes add and erase, and painting live gives the same" {
     }
     var list: List = .{};
     _ = list.append(.{});
-    try testing.expect(!b.shows(&list));
+    try testing.expect(!b.shows(&list, .{}));
     m.strokes = &.{line};
     _ = try a.draw(0, m, null); // back to one, as undo does
     for (a.layers[0].cover, b.layers[0].cover) |x, y| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(x)), @as(f32, @floatFromInt(y)), 40); // 16-bit floats
@@ -751,7 +823,7 @@ test "a found map covers and moves to a scan of another size" {
     try r.drawAll(&list);
     try testing.expectApproxEqAbs(0.25, r.sample(0, p2(20, 30)), 0.02);
     try testing.expectApproxEqAbs(1, r.sample(0, p2(79, 30)), 0.02);
-    try testing.expect(r.shows(&list));
+    try testing.expect(r.shows(&list, .{}));
 }
 
 test "removing keeps lists comparable" {
@@ -793,4 +865,57 @@ test "names are trimmed and cut between characters" {
     try std.testing.expectEqual(63, long.slice().len);
     try std.testing.expect(std.unicode.utf8ValidateSlice(long.slice()));
     try std.testing.expectEqualStrings("", (Name.of(" ")).slice());
+}
+
+test "a mask can be kept to some tones" {
+    const t: Tones = .{ .on = true, .from = 0.5, .to = 0.7, .soft = 0.1 };
+    for ([_][2]f32{ .{ 0.3, 0 }, .{ 0.45, 0.5 }, .{ 0.5, 1 }, .{ 0.7, 1 }, .{ 0.75, 0.5 }, .{ 0.9, 0 } }) |v| try testing.expectApproxEqAbs(v[1], t.cover(v[0]), 1e-4);
+    // Without limits at the ends, even beyond the range of the film.
+    try testing.expectEqual(1, (Tones{ .on = true, .from = 0.5 }).cover(1.4));
+    try testing.expectEqual(1, (Tones{ .on = true, .to = 0.5 }).cover(-0.4));
+
+    // Clear film on the left and dense film on the right, both grainy.
+    const w = 800;
+    const pixels = try testing.allocator.alloc(f16, w * 600);
+    defer testing.allocator.free(pixels);
+    var random: std.Random.DefaultPrng = .init(1);
+    for (pixels, 0..) |*v, i| v.* = @floatCast(@as(f32, if (i % w < w / 2) 0.5 else 0.05) * @exp2(0.4 * random.random().floatNorm(f32)));
+    var r: Raster = .init(testing.allocator, w, 600, 4);
+    defer r.deinit();
+    r.reading = .{ .guide = try .of(testing.allocator, pixels, w), .tone = .{ .base = -0.3, .range = 1.25 } };
+    var list: List = .{};
+    _ = list.append(.{ .invert = true, .tones = .{ .on = true, .from = 0.5 } });
+    try testing.expect(list.items[0].onlyTones());
+    _ = list.append(.{ .shape = .{ .linear = .{ .from = p2(0, 200), .to = p2(0, 400) } }, .tones = .{ .on = true, .to = 0.4 } });
+    try r.drawAll(&list);
+    // Grain leaves no holes, and the contour stays where it is.
+    for (0..100) |i| {
+        const y: f32 = @floatFromInt(20 + 5 * i);
+        try testing.expectEqual(0, r.sample(0, p2(380, y)));
+        try testing.expectApproxEqAbs(1, r.sample(0, p2(420, y)), 1e-3);
+    }
+    // Both the shape and the tones have to agree.
+    try testing.expectApproxEqAbs(1, r.sample(1, p2(200, 100)), 1e-3);
+    try testing.expectEqual(0, r.sample(1, p2(600, 100)));
+    try testing.expectEqual(0, r.sample(1, p2(200, 500)));
+
+    // The grade makes no difference, but the film base and range do.
+    var p = r.reading.tone;
+    p.exposure = 1;
+    try testing.expect(r.shows(&list, p));
+    p.range = 2;
+    try testing.expect(!r.shows(&list, p));
+    try testing.expect(!try r.draw(0, list.items[0], null));
+    r.reading.tone = p;
+    try testing.expect(try r.draw(0, list.items[0], null));
+    r.reading.stamp += 1;
+    try testing.expect(try r.draw(0, list.items[0], null));
+}
+
+test "tones are the same as those the picture is made from" {
+    for ([_]bool{ true, false }) |invert| {
+        const p: tone.Params = .{ .invert = invert, .base = -0.2, .range = 1.3, .toe = 0, .shoulder = 0 };
+        for ([_]f32{ 0.05, 0.1, 0.3, 0.6 }) |t| try testing.expectApproxEqAbs(tone.apply(p, t), tone.ungraded(p, @log2(t)), 1e-5);
+        for ([_]f32{ 0.1, 0.5, 0.9 }) |x| try testing.expectApproxEqAbs(x, tone.ungraded(p, tone.lightOf(p, x)), 1e-5);
+    }
 }

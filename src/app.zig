@@ -78,7 +78,7 @@ const Pending = struct {
     other: union(enum) { none, preset: masks.Name, default, version: u32 } = .none,
 };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, heal, guide };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, pick_tone, heal, guide };
 
 const MaskKind = std.meta.Tag(masks.Shape);
 comptime {
@@ -162,6 +162,8 @@ pub const App = struct {
     shown_layers: [c.FC_LAYERS]bool = @splat(false),
     /// The pixels changed since they were made.
     layers_stale: bool = true,
+    /// Whether what masks limited to some tones go by is out of date.
+    guide_stale: bool = true,
     scopes: analysis.Scopes = .{},
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
@@ -926,7 +928,7 @@ pub const App = struct {
     fn updateThumb(a: *App) void {
         const d = a.doc orelse return;
         if (!a.thumb_stale or !std.meta.eql(d.rendered, d.edit.rendered())) return;
-        thumbnail.fromEdit(a.gpa, &a.thumb, &d.proxy, &d.edit, if (a.raster.shows(&d.edit.masks)) &a.raster else null) catch return;
+        thumbnail.fromEdit(a.gpa, &a.thumb, &d.proxy, &d.edit, if (a.raster.shows(&d.edit.masks, d.edit.tone)) &a.raster else null) catch return;
         a.browser.update(d.path, &a.thumb);
         a.thumb_stale = !a.browser.has(d.path);
     }
@@ -2209,7 +2211,7 @@ pub const App = struct {
             .crop => a.hide(.frame, false),
             .pick_base, .pick_white => a.hide(.film, false),
             .pick_wb => a.hide(.source, false),
-            .mask => a.hide(.masks, false),
+            .mask, .pick_tone => a.hide(.masks, false),
             .heal => {
                 a.hide(.heal, false);
                 a.reveal(.heal);
@@ -2421,6 +2423,7 @@ pub const App = struct {
             } else if (!part.isEmpty()) c.fc_update_image(d.pixels.ptr, @intCast(part.x0), @intCast(part.y0), @intCast(part.width()), @intCast(part.height()));
             a.shown_source = rendered;
             a.layers_stale = true;
+            a.guide_stale = true;
             stale = true;
         }
         if (!a.compare and a.refreshLayers(d, look.layers())) stale = true;
@@ -2447,6 +2450,7 @@ pub const App = struct {
             a.shown_toning = tint;
         }
         if (a.proofing) a.refreshProof(look.toning);
+        if (!a.compare) a.refreshGuide(d, &local);
         for (local.slice(), 0..) |m, i| {
             const live: ?masks.Stroke = if (a.painting and a.mask == i) a.liveStroke() else null;
             if (!(a.raster.draw(i, m, live) catch continue)) continue;
@@ -2472,6 +2476,20 @@ pub const App = struct {
         a.shown_proof = want;
         a.proof_table = proof.Table.of(want) catch null;
         if (a.proof_table) |*t| c.fc_upload_proof(&t.data[0], proof.Table.size * 4);
+    }
+
+    /// What masks limited to some tones read them from. Hiding *Film* does not
+    /// move such a mask.
+    fn refreshGuide(a: *App, d: *const Document, list: *const masks.List) void {
+        const r = &a.raster.reading;
+        r.tone = d.edit.tone;
+        if (!list.readsTones()) return r.guide.deinit(a.gpa);
+        // As with the layers, the last one is good enough during a drag.
+        if (r.guide.data.len > 0 and (!a.guide_stale or a.ui.down)) return;
+        r.guide.deinit(a.gpa);
+        r.stamp +%= 1;
+        a.guide_stale = false;
+        r.guide = detail.Guide.of(a.gpa, d.pixels, d.source.info.width) catch return a.notify("Not enough memory to limit masks to some tones", .{});
     }
 
     /// Returns whether anything that can be seen from afar did change.
@@ -2730,7 +2748,7 @@ pub const App = struct {
                 .crop, .guide => .frame,
                 .pick_base, .pick_white, .pick_wb => .film,
                 .heal => .heal,
-                .mask => .masks,
+                .mask, .pick_tone => .masks,
             },
         }, &a.keys_scroll);
     }
@@ -2967,6 +2985,7 @@ pub const App = struct {
             .pick_white => "Click the densest highlight",
             .pick_wb => "Click something that should be neutral",
             .mask => a.maskHint(),
+            .pick_tone => "Click the tone that the mask should keep to",
             .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish else "Drag the ends of a line to adjust · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish,
             .heal => if (a.dust != null)
                 cap(.repair_dust) ++ " repair what is outlined in red · click one to leave it alone · `Esc` forget them"
@@ -3005,7 +3024,7 @@ pub const App = struct {
         }
         a.splitHandle();
         defer a.drawSplit();
-        const picking = a.tool == .pick_base or a.tool == .pick_white or a.tool == .pick_wb;
+        const picking = a.tool == .pick_base or a.tool == .pick_white or a.tool == .pick_wb or a.tool == .pick_tone;
         if (a.space or a.tool == .view) {
             if (u.hot(v, who)) u.cursor = if (u.active == who) c.FC_CURSOR_GRAB else if (a.space or !a.fit) c.FC_CURSOR_HAND else c.FC_CURSOR_ARROW;
             if (u.grab(v, who) and u.in.clicks == 2 and !a.space) {
@@ -3031,6 +3050,16 @@ pub const App = struct {
         const d = a.doc.?;
         const f = a.toFrame(at);
         const p = a.shown(d).view().toSource(f);
+        if (a.tool == .pick_tone) {
+            const i = a.selectedMask() orelse return a.setTool(.view);
+            const g = &a.raster.reading.guide;
+            if (g.data.len == 0) a.refresh(); // clicked before anything was drawn
+            if (g.data.len == 0 or d.proxy.sample(p.x, p.y) == null) return;
+            const soft = d.edit.masks.items[i].tones.soft;
+            d.edit.masks.items[i].tones = .around(tone.ungraded(d.edit.tone, g.at(p)));
+            d.edit.masks.items[i].tones.soft = soft;
+            return a.selectMask(i);
+        }
         // Measure with everything on, whatever is hidden.
         d.renderSource();
         if (a.tool == .pick_wb) {
@@ -3596,7 +3625,7 @@ pub const App = struct {
         const i = a.mask orelse return null;
         if (i >= look.masks.len) return null;
         if (a.hidden_masks.isSet(i)) return null;
-        const idle = a.tool == .mask and look.masks.items[i].grade.isNeutral();
+        const idle = (a.tool == .mask or a.tool == .pick_tone) and look.masks.items[i].grade.isNeutral();
         return if (a.mask_red or idle) i else null;
     }
 
@@ -3622,6 +3651,15 @@ pub const App = struct {
         if (again) return;
         a.mask = null;
         a.placing = kind;
+        a.reveal(.masks);
+    }
+
+    /// A mask for the whole picture, but only for some of its tones.
+    fn newTones(a: *App) void {
+        const d = a.doc orelse return;
+        const i = d.edit.masks.append(.{ .invert = true, .tones = .{ .on = true, .from = 0.7 } }) orelse return;
+        a.setTool(.pick_tone);
+        a.mask = i;
         a.reveal(.masks);
     }
 
@@ -3665,22 +3703,27 @@ pub const App = struct {
     fn selectMask(a: *App, i: usize) void {
         a.setTool(.mask);
         a.mask = i;
-        a.mask_mode = if (hasHandles(a.doc.?.edit.masks.items[i].shape)) .shape else .paint;
+        const m = &a.doc.?.edit.masks.items[i];
+        // There is nothing to add to one that is everywhere.
+        a.mask_mode = if (hasHandles(m.shape)) .shape else if (m.onlyTones()) .erase else .paint;
     }
 
     /// What a mask is called: by the user, or by its kind and number.
     fn maskName(list: *const masks.List, i: usize, buf: *[80]u8) []const u8 {
         const m = &list.items[i];
         if (m.name.slice().len > 0) return m.name.slice();
-        const kind = std.meta.activeTag(m.shape);
+        const kind = maskKind(m);
         var number: usize = 0;
-        for (list.items[0 .. i + 1]) |*other| number += @intFromBool(other.shape == kind);
-        return std.fmt.bufPrint(buf, "{s} {d}", .{ switch (kind) {
+        for (list.items[0 .. i + 1]) |*other| number += @intFromBool(std.mem.eql(u8, maskKind(other), kind));
+        return std.fmt.bufPrint(buf, "{s} {d}", .{ kind, number }) catch "";
+    }
+    fn maskKind(m: *const masks.Mask) []const u8 {
+        return switch (m.shape) {
             .linear => "Gradient",
             .radial => "Radial",
-            .brush => "Brush",
+            .brush => if (m.tones.on and m.invert) "Tones" else "Brush",
             .found => "Found",
-        }, number }) catch "";
+        };
     }
 
     /// The text field is done. Without a name, or with the usual one, a mask
@@ -3994,7 +4037,9 @@ pub const App = struct {
             if (u.button(r, name, .{ .on = a.tool == .mask and a.placing == kind, .enabled = room })) a.newMask(kind);
         }
         col.y += 6;
-        if (u.button(col.row(24), "Find fog and bands", .{ .enabled = d.edit.tone.invert })) a.findFog();
+        const more = Column.split(col.row(24), 0.33);
+        if (u.button(more[0], "+ Tones", .{ .on = a.tool == .pick_tone, .enabled = room })) a.newTones();
+        if (u.button(more[1], "Find fog and bands", .{ .enabled = d.edit.tone.invert })) a.findFog();
         col.y += 6;
         var remove = false;
         const top = col.y;
@@ -4067,9 +4112,11 @@ pub const App = struct {
             a.brushSliders(col);
         }
         const b = Column.cells(col.row(24), 3);
-        if (u.button(b[0], "Invert", .{ .on = m.invert })) m.invert = !m.invert;
+        if (u.button(b[0], "Invert", .{ .on = m.invert and !m.onlyTones(), .enabled = !m.onlyTones() })) m.invert = !m.invert;
         if (u.button(b[1], "Show in red", .{ .on = a.mask_red })) a.mask_red = !a.mask_red;
         if (u.button(b[2], "Reset grade", .{ .enabled = !m.grade.isNeutral() })) m.grade = .{};
+        col.y += 6;
+        a.toneSliders(col, d, m);
         col.y += 6;
         const g = &m.grade;
         // The salt keeps these apart from the same sliders under Grade.
@@ -4099,6 +4146,46 @@ pub const App = struct {
         a.aspect = if (std.meta.eql(g.crop, g.full())) 0 else geo.exactAspect(g.crop);
     }
 
+    /// Which tones a mask keeps to.
+    fn toneSliders(a: *App, col: *Column, d: *const Document, m: *masks.Mask) void {
+        const u = &a.ui;
+        const t = &m.tones;
+        const b = Column.split(col.row(24), 0.5);
+        if (u.button(b[0], "Limit to tones", .{ .on = t.on })) {
+            t.on = !t.on;
+            if (!t.on and a.tool == .pick_tone) a.setTool(.view);
+        }
+        if (u.button(b[1], "Pick tone", .{ .on = a.tool == .pick_tone })) {
+            t.on = true;
+            a.setTool(if (a.tool == .pick_tone) .view else .pick_tone);
+        }
+        if (!t.on) return;
+        // Every tone as it is in the picture now, and how much of it is in the
+        // mask below that.
+        const strip = col.row(18);
+        u.explain(strip, "Tones");
+        const n = 64;
+        for (0..n) |i| {
+            const x = (@as(f32, @floatFromInt(i)) + 0.5) / n;
+            // Whole points, so that no seams show.
+            const x0 = strip.x0 + @round(strip.width() / n * @as(f32, @floatFromInt(i)));
+            const w = strip.x0 + @round(strip.width() / n * @as(f32, @floatFromInt(i + 1))) - x0;
+            u.box(rect(x0, strip.y0 + 3, w, 9), grey(a.curves.tables[0].at(tone.Lut.positionOf(tone.lightOf(d.edit.tone, x)))), 0);
+            var red = theme.accent;
+            red[3] *= t.cover(x);
+            u.box(rect(x0, strip.y0 + 13, w, 3), red, 0);
+        }
+        const part: Ui.Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0, .unit = "%" };
+        var to = part;
+        to.default = 1;
+        var soft = part;
+        soft.max = 0.5;
+        soft.default = 0.1;
+        if (u.slider(col.row(24), "Darkest", &t.from, part)) t.to = @max(t.to, t.from);
+        if (u.slider(col.row(24), "Lightest", &t.to, to)) t.from = @min(t.from, t.to);
+        _ = u.slider(col.row(24), "Fade", &t.soft, soft);
+    }
+
     fn chooseAspect(a: *App, index: usize) void {
         const g = &a.doc.?.edit.geometry;
         defer a.aspect_of = g.crop;
@@ -4120,6 +4207,12 @@ pub const App = struct {
             const r = rect(col.x, col.y, col.w, h);
             col.y += h;
             return r;
+        }
+        /// Two next to each other, the first with this share of the width.
+        fn split(r: Rect, share: f32) [2]Rect {
+            const gap = 6;
+            const w = (r.width() - gap) * share;
+            return .{ rect(r.x0, r.y0, w, r.height()), rect(r.x0 + w + gap, r.y0, r.width() - w - gap, r.height()) };
         }
         fn cells(r: Rect, comptime n: usize) [n]Rect {
             const gap = 6;

@@ -45,18 +45,30 @@ pub const stop = log10_2 * film_gamma;
 /// Transmittance -> display-encoded tone (0 black, 1 white).
 pub fn apply(p: Params, transmittance: f32) f32 {
     const t = @max(transmittance, 1e-7);
-    const range = @max(p.range, 0.05);
     var x: f32 = undefined;
     if (p.invert) {
         // Density is already a logarithmic, perceptually even scale, so it maps
         // straight onto display-encoded tone.
-        x = (p.base - @log10(t)) / range;
+        x = ungraded(p, @log2(t));
         // A stop in the scene is a fixed density step on the negative.
-        x += p.exposure * stop / range;
+        x += p.exposure * stop / @max(p.range, 0.05);
     } else {
         x = std.math.pow(f32, t * std.math.pow(f32, 10, -p.base) * @exp2(p.exposure), 1.0 / 2.2);
     }
     return grade(p, x);
+}
+
+/// The tone before any grading, about 0 to 1, from log2 of the transmittance.
+/// Only the film base and range matter.
+pub fn ungraded(p: Params, l: f32) f32 {
+    if (p.invert) return (p.base - l * log10_2) / @max(p.range, 0.05);
+    return @exp2((l - p.base / log10_2) / 2.2);
+}
+
+/// The other way: log2 of the transmittance that gives a tone.
+pub fn lightOf(p: Params, x: f32) f32 {
+    if (p.invert) return (p.base - x * @max(p.range, 0.05)) / log10_2;
+    return p.base / log10_2 + 2.2 * @log2(@max(x, 1e-4));
 }
 
 fn grade(p: Params, in: f32) f32 {

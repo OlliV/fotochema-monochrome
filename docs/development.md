@@ -67,6 +67,8 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 
 **Proofing.** Each tone has one colour once it is toned, so the whole effect of a paper is a table like that of toning, and takes its place in the shader. ColorSync converts the 256 colours to the profile and back with the paper as white; the white of the paper comes from the `wtpt` tag afterwards. Black point compensation is done in `src/proof.zig`, since ColorSync's own gets white wrong on the way back to the screen. The warnings are just red entries in the table.
 
+**Masks for some tones.** Where a mask applies is drawn on the CPU as one map, `Raster` in `src/masks.zig`, and its limit to some tones is worked into that. So the shader, scopes, thumbnails and exports need to know nothing about it. The tones are read from a copy of the scan at 1/4 size, smoothed except along contours (`Guide` in `src/detail.zig`). Going by single pixels would grade each grain on its own and change the contrast of the grain. They are counted before grading, from the film base and range alone.
+
 **Geometry.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once.
 
 **Repairs.** They are made on the light values, before any grading.

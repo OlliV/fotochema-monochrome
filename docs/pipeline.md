@@ -25,12 +25,13 @@ flowchart TB
 
     subgraph cpu2["CPU, prepared from it"]
         layers["Detail layers<br/>full and 1/4 size"]
+        guide["Tones without grain<br/>1/4 size, only if<br/>a mask goes by them"]
         proxy["Small copy<br/>1/8 size"]
     end
 
     subgraph cpu3["CPU, prepared from the edit"]
         curves["Tone tables<br/>inversion, grade, curve,<br/>one for each mask"]
-        raster["Masks drawn<br/>at 1/4 size"]
+        raster["Masks drawn<br/>at 1/4 size,<br/>limited to their tones"]
         tint["Toning table,<br/>and one as in print"]
         view["Frame, zoom, vignette<br/>as a few numbers"]
     end
@@ -53,6 +54,7 @@ flowchart TB
     raw --> cpu1
     heal --> trans
     trans --> cpu2
+    guide --> raster
     edit --> cpu3
     trans -- "upload" --> sample
     view --> place & edges
@@ -67,7 +69,7 @@ flowchart TB
     classDef cpu fill:#cfe2f7,stroke:#2f6da8,color:#0b2c4a
     classDef gpu fill:#fbdcb8,stroke:#b8671a,color:#4a2706
     classDef data fill:#e4e4e4,stroke:#777777,color:#222222
-    class decode,light,heal,dust,layers,proxy,curves,raster,tint,view,scopes cpu
+    class decode,light,heal,dust,layers,guide,proxy,curves,raster,tint,view,scopes cpu
     class place,sample,detail,fog,tone,edges,toning,ui gpu
     class raw,edit,trans,screen data
     classDef group fill:none,stroke:#888888,stroke-dasharray:4 3
@@ -125,10 +127,11 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Vignette | Tone tables, scopes | A few numbers, and the tables |
 | Grade, point curve, film base and range | Tone tables, scopes | Tables of 4096 values |
 | Mask: its grade | Tone tables, scopes | The same |
-| Mask: its shape or strokes | That mask, scopes | That mask |
+| Mask: its shape, strokes or tones | That mask, scopes; tones without grain the first time | That mask |
+| Film base and range, with masks limited to some tones | Also those masks | Also those masks |
 | Texture, clarity, dehaze, sharpening and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
 | Sharpening or blur radius | That layer, tone tables, scopes | That layer |
-| Repair | The film around it, small copy, layers in use, scopes | That part of the scan, and the layers |
+| Repair | The film around it, small copy, layers in use, scopes; tones without grain and the masks that go by them | That part of the scan, the layers, and those masks |
 | Find fog and bands | The search; then as for new masks | Those masks, tables |
 | Find dust, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
 | Channel mix, white balance, flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |
@@ -144,6 +147,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
 | Detail layers | `Layers` in `src/detail.zig` |
+| Tones without grain | `Guide` in `src/detail.zig`, read by `Reading` in `src/masks.zig` |
 | Tone tables, masks | `Curves` and `Raster` in `src/masks.zig`, `Lut` in `src/tone.zig` |
 | Vignette | `Field` in `src/vignette.zig` |
 | Toning | `Table` in `src/toning.zig` |

@@ -133,6 +133,7 @@ fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit
     _ = try layers.update(pixels, src_w, edit.layers(), true);
     var raster: masks.Raster = .init(gpa, src_w, pixels.len / src_w, masks.Raster.detail);
     defer raster.deinit();
+    if (edit.masks.readsTones()) raster.reading = .{ .guide = try .of(gpa, pixels, src_w), .tone = edit.tone };
     try raster.drawAll(&edit.masks);
     const toned = try gpa.alloc(f32, pixels.len);
     parallel.rows(pixels.len / src_w, Develop{ .curves = curves, .raster = &raster, .layers = &layers, .pixels = pixels, .toned = toned, .w = src_w }, Develop.run);
