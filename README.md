@@ -65,6 +65,8 @@ The metadata is written as EXIF and XMP. EXIF has no field for the film, so it g
 
 **Export.** 16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG, through the same steps as the viewer. *Size* sets the long or short edge, megapixels or percent, and never enlarges unless told to. *Sharpen for* a screen, matte or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the dialog keeps all of these choices under a name, also for exporting several; they are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead. At full size, without straightening, perspective or distortion correction, pixels are copied without interpolation.
 
+[docs/pipeline.md](docs/pipeline.md) has diagrams of the whole pipeline: what runs on the CPU, what on the GPU, and what each change makes it do again.
+
 | Path | Contents |
 |---|---|
 | `src/raw/` | C wrapper around LibRaw |
@@ -138,7 +140,7 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 
 ## Adding a setting
 
-Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls.
+Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls. If it adds a step to the pipeline, or moves one between CPU and GPU, change [docs/pipeline.md](docs/pipeline.md) as well.
 
 ## Checking the interface without a window
 

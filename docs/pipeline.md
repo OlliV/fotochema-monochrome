@@ -1,0 +1,143 @@
+# The pipeline
+
+How a scan becomes a picture, and what runs where. Blue is the CPU, orange the GPU, grey is data.
+
+The slow, rarely changing work is done on the CPU, over the whole scan. What the controls change most of the time is only a few numbers and small tables, which the GPU applies to every pixel each time it draws. Exports go through the same steps on the CPU alone, with the same tables.
+
+## On the screen
+
+```mermaid
+flowchart TB
+    raw[("RAW file")]
+    edit[("Edit<br/>from the .fcm sidecar")]
+
+    subgraph cpu1["CPU, whole scan, all cores"]
+        decode["Decode<br/>LibRaw"]
+        light["Flat field, colour error,<br/>to monochrome,<br/>vignetting"]
+        heal["Repairs"]
+        decode --> light --> heal
+    end
+
+    trans[("Light through the film<br/>full size, 16-bit float")]
+
+    subgraph cpu2["CPU, prepared from it"]
+        layers["Detail layers<br/>full and 1/4 size"]
+        proxy["Small copy<br/>1/8 size"]
+    end
+
+    subgraph cpu3["CPU, prepared from the edit"]
+        curves["Tone tables<br/>inversion, grade, curve,<br/>one for each mask"]
+        raster["Masks drawn<br/>at 1/4 size"]
+        tint["Toning table"]
+        view["Frame, zoom, vignette<br/>as a few numbers"]
+    end
+
+    subgraph gpu["GPU, every visible pixel, every frame"]
+        place["Find the place<br/>in the scan"]
+        sample["Sample the light<br/>from texture and mipmaps"]
+        detail["Sharpen, blur, texture,<br/>clarity, dehaze"]
+        tone["Tone, with masks"]
+        edges["Vignette"]
+        toning["Toning"]
+        ui["Interface on top"]
+        place --> sample --> detail --> tone --> edges --> toning --> ui
+    end
+
+    scopes["Histogram<br/>and waveform"]
+    screen(["Screen"])
+
+    raw --> cpu1
+    heal --> trans
+    trans --> cpu2
+    edit --> cpu3
+    trans -- "upload" --> sample
+    view --> place & edges
+    layers --> detail
+    raster --> detail & tone
+    curves --> tone
+    tint --> toning
+    proxy & curves --> scopes
+    scopes --> ui
+    ui --> screen
+
+    classDef cpu fill:#cfe2f7,stroke:#2f6da8,color:#0b2c4a
+    classDef gpu fill:#fbdcb8,stroke:#b8671a,color:#4a2706
+    classDef data fill:#e4e4e4,stroke:#777777,color:#222222
+    class decode,light,heal,layers,proxy,curves,raster,tint,view,scopes cpu
+    class place,sample,detail,tone,edges,toning,ui gpu
+    class raw,edit,trans,screen data
+    classDef group fill:none,stroke:#888888,stroke-dasharray:4 3
+    class cpu1,cpu2,cpu3,gpu group
+```
+
+The histogram and waveform go through the same tone, with masks, detail and vignette, but on the small copy. The interface is laid out on the CPU as a list of simple shapes.
+
+Opening a file happens on a worker thread. While editing, the CPU steps run on the main thread, with the large ones split over all cores.
+
+*Before and after* has a second set: a tone table of its own, and a texture of its own if the light differs. It gets no detail, masks, vignette or toning.
+
+## Exporting
+
+All of it on the CPU, on a worker thread, with the large steps split over all cores. It starts again from the decoded RAW, at full size. The order differs from the viewer in one way: tones are finished before the picture is turned and straightened, because interpolating light instead leaves halos in dense film.
+
+```mermaid
+flowchart TB
+    source[("Decoded RAW and Edit")]
+    light["Light through the film<br/>as for the screen<br/>16-bit float"]
+    tones["Detail and tone<br/>with masks<br/>32-bit float"]
+    frame["Crop, turn, straighten,<br/>perspective, distortion,<br/>then vignette<br/>16-bit grey"]
+    size["Resize"]
+    sharpen["Sharpen for<br/>screen or paper"]
+    toned{"Toned?"}
+    rgb["Toning<br/>16-bit RGB"]
+    encode["Encode and add metadata<br/>TIFF, JPEG: ImageIO<br/>JPEG XL: libjxl"]
+    file(["File"])
+
+    source --> light --> tones --> frame --> size --> sharpen --> toned
+    toned -- "yes, unless always greyscale" --> rgb --> encode
+    toned -- "no: stays one channel" --> encode
+    encode --> file
+
+    classDef cpu fill:#cfe2f7,stroke:#2f6da8,color:#0b2c4a
+    classDef data fill:#e4e4e4,stroke:#777777,color:#222222
+    class light,tones,frame,size,sharpen,toned,rgb,encode cpu
+    class source,file data
+```
+
+Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the preview inside the RAW, which is quicker. They stay grey, and the GPU applies the toning when it draws them.
+
+## What a change costs
+
+| Change | Done again on the CPU | Sent to the GPU |
+|---|---|---|
+| Zoom, pan | Nothing | A few numbers |
+| Toning | Toning table | 256 colours |
+| Crop, rotation, perspective, distortion | Scopes | A few numbers |
+| Vignette | Tone tables, scopes | A few numbers, and the tables |
+| Grade, point curve, film base and range | Tone tables, scopes | Tables of 4096 values |
+| Mask: its grade | Tone tables, scopes | The same |
+| Mask: its shape or strokes | That mask, scopes | That mask |
+| Texture, clarity, dehaze, sharpening and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
+| Sharpening or blur radius | That layer, tone tables, scopes | That layer |
+| Repair | The film around it, small copy, layers in use, scopes | That part of the scan, and the layers |
+| Channel mix, white balance, flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |
+
+## Where to find it
+
+| Step | Code |
+|---|---|
+| Decode | `src/raw/libraw_shim.cpp` |
+| Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
+| Repairs | `apply` in `src/heal.zig` |
+| Small copy | `Proxy` in `src/mono.zig` |
+| Detail layers | `Layers` in `src/detail.zig` |
+| Tone tables, masks | `Curves` and `Raster` in `src/masks.zig`, `Lut` in `src/tone.zig` |
+| Vignette | `Field` in `src/vignette.zig` |
+| Toning | `Table` in `src/toning.zig` |
+| Deciding what to do again | `App.refresh` in `src/app.zig` |
+| GPU | `image_fragment` in `src/platform/shaders.metal`; uploads in `src/platform/macos.m` |
+| Scopes | `Scopes` in `src/analysis.zig` |
+| Thumbnails | `src/browser/thumbnail.zig` |
+| Export | `run` in `src/export/export.zig` |
+
+Some steps exist twice, for the GPU and for the CPU, and have to agree: distortion (`undistort`, `geometry.Warp`), detail (`detail`, `detail.apply`), tone with masks (`tone`, `masks.Curves.eval`), vignette (`vignette`, `vignette.Field.apply`) and toning (`toned`, `toning.Table.apply`).
