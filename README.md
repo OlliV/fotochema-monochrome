@@ -67,6 +67,12 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 - *Light leak*: light that got into the camera or holder and fogged the film. Shadows suffer most, highlights hardly, and the mask’s *Fog* takes it away in the same proportion.
 - *Dense edges* and *Thin edges*: bands that uneven development or fixing left along an edge. They differ by the same density in all tones, so *Exposure* evens them out.
 
+| Before | After |
+|---|---|
+| ![A building under a cloudy sky, with a dark band down the left edge of the picture](docs/bands-before.jpg) | ![The same picture with the band gone and the sky even up to the edge](docs/bands-after.jpg) |
+
+*The band on the left was probably left by uneven fixing. One click on* Find fog and bands *added a* Thin edges *mask; nothing else differs.*
+
 Crop to the picture first, and set the film base, as fog is measured from it. The masks are like any other: change the strength, paint or erase, or remove one that corrects something that belongs to the picture. Searching again replaces them. Weak or unusual fog may not be found; put a gradient or brush over it and raise *Fog* yourself. What was lost beneath strong fog doesn’t come back, and grain shows more there.
 
 **Vignette.** Burns in or lightens the edges of the finished picture, as under an enlarger. It follows the crop. *Edges* is the strength in stops at the corners, *Midpoint* how far out half of it is reached, *Roundness* goes from an oval with the proportions of the crop to a circle, and *Feather* sets how gradual it is. Uneven light in the scan itself is corrected with *Vignetting* in *Scanning lens*, by hand and with or without a profile; plus makes the edges lighter. Vignettes set before there were two kinds are found there, and look as they did.
