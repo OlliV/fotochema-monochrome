@@ -309,6 +309,7 @@ test {
     _ = @import("residue.zig");
     _ = @import("geometry.zig");
     _ = @import("analysis.zig");
+    _ = @import("roll.zig");
     _ = @import("perspective.zig");
     _ = @import("detail.zig");
     _ = @import("curve.zig");

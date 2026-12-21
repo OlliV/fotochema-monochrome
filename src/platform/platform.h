@@ -184,6 +184,9 @@ void fc_show_batch_dialog(const char *directory, const char *message);
 // Asks before doing something; leads to fc_app_command(FC_CMD_CONFIRMED) if the
 // answer is yes. Without a window the answer is yes.
 void fc_confirm(const char *title, const char *message, const char *action);
+// Asks to choose between two answers; leads to fc_app_menu(command, value)
+// with the value of the one chosen. Without a window, the first is chosen.
+void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value);
 bool fc_trash(const char *path);
 // Selects files in the Finder. Without a window neither this nor fc_copy_text
 // does anything but print what it was given.
@@ -294,6 +297,8 @@ enum {
     FC_CMD_PAPER_FILE,
     FC_CMD_PAPER_VERSION,
     FC_CMD_CLIPPING, FC_CMD_ZONES,
+    FC_CMD_ROLL,        // measure what is selected as one roll, asking first if need be
+    FC_CMD_ROLL_SHARE,  // the value is what the frames share: "both" or "base"
 };
 
 // A text field over the interface, for as long as it is asked for: the first

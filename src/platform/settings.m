@@ -108,7 +108,7 @@ static NSViewController *page(NSString *title, NSView *inside) {
         @[ empty, note(@"Profiles in this folder, and in the folders inside it, are offered besides those Adobe’s software installs.") ],
         @[ heading(@"Roll") ],
         @[ name(@"When measuring a roll:"), _roll ],
-        @[ empty, note(@"Frames measured as one roll always share the film base. They can share the range from the thinnest to the densest frame as well, so that they print alike.") ],
+        @[ empty, note(@"Frames measured as one roll always share the film base. They can share the range as well, that of a typical frame, so that they print alike.") ],
         @[ heading(@"Test Strip") ],
         @[ name(@"Starts with:"), strip ],
         @[ empty, note(@"Its own buttons, in Grade, change it until the app quits.") ],

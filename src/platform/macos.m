@@ -1221,6 +1221,25 @@ void fc_show_batch_dialog(const char *directory, const char *message) {
     });
 }
 
+void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value) {
+    if (!view) return fc_app_menu(command, first_value);
+    NSString *what = @(title), *why = @(message), *one = @(first), *other = @(second);
+    NSString *one_value = @(first_value), *other_value = @(second_value);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = what;
+        alert.informativeText = why;
+        [alert addButtonWithTitle:one];
+        [alert addButtonWithTitle:other];
+        [alert addButtonWithTitle:@"Cancel"];
+        [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            if (r == NSAlertFirstButtonReturn) fc_app_menu(command, one_value.UTF8String);
+            else if (r == NSAlertSecondButtonReturn) fc_app_menu(command, other_value.UTF8String);
+            view.dirty = YES;
+        }];
+    });
+}
+
 void fc_confirm(const char *title, const char *message, const char *action) {
     if (!view) return fc_app_command(FC_CMD_CONFIRMED);
     NSString *what = @(title), *why = @(message), *yes = @(action);
@@ -1498,6 +1517,7 @@ static void buildMenus(void) {
     addCommand(image, @"New Version", FC_CMD_VERSION_NEW, @"'", cmd);
     addCommand(image, @"Delete Version…", FC_CMD_VERSION_DELETE, @"", 0);
     addCommand(image, @"Edit Metadata…", FC_CMD_INFO, @"i", cmd | shift);
+    addCommand(image, @"Measure as One Roll…", FC_CMD_ROLL, @"", 0);
     addCommand(image, @"Save Preset…", FC_CMD_PRESET_SAVE, @"n", cmd | shift);
     addCommand(image, @"Save as Default…", FC_CMD_DEFAULT_SAVE, @"", 0);
     addCommand(image, @"Reset Default to Factory Settings…", FC_CMD_DEFAULT_RESET, @"", 0);

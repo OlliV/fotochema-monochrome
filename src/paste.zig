@@ -1,5 +1,6 @@
 //! Doing the same to several pictures that are not open: pasting settings,
-//! applying a preset, or starting a new version with one.
+//! applying a preset, starting a new version with one, or measuring them as
+//! one roll and giving each the film base, and maybe the range, of the roll.
 //!
 //! One after the other: a worker thread reads the RAW, because what is not
 //! replaced may have to be measured first, and the main thread writes the
@@ -12,6 +13,32 @@ const sidecar = @import("sidecar.zig");
 const Start = @import("start.zig").Start;
 const Change = @import("document.zig").Change;
 const Document = @import("document.zig").Document;
+const roll = @import("roll.zig");
+
+/// Measuring pictures as one roll: first all are measured, then each is given
+/// its share.
+pub const Rolling = struct {
+    /// The range as well as the film base.
+    range: bool,
+    measuring: bool = true,
+    /// What each picture measured, by the order of `paths`.
+    frames: []?roll.Frame,
+    found: ?roll.Roll = null,
+    /// Pictures that could not be measured, or compared with the others.
+    left: usize = 0,
+
+    fn give(r: *const Rolling, e: *@import("document.zig").Edit, at: usize) void {
+        const l = r.found.?.levelsFor(r.frames[at].?).?;
+        e.tone.base = l.base;
+        if (r.range) e.tone.range = l.range;
+    }
+
+    /// Whether the picture gets anything.
+    fn gets(r: *const Rolling, at: usize) bool {
+        const f = r.frames[at] orelse return false;
+        return r.found.?.levelsFor(f) != null;
+    }
+};
 
 /// What a picture was like before, to be able to undo it.
 const Done = struct {
@@ -32,6 +59,7 @@ pub const Paste = struct {
     /// What to call it: the name of a preset or, if pasted, of a picture.
     name: []const u8,
     pasted: bool,
+    rolling: ?Rolling = null,
 
     at: usize = 0,
     cancel: bool = false,
@@ -66,6 +94,21 @@ pub const Paste = struct {
         return p;
     }
 
+    /// Measure `paths` as one roll, then change them. Takes the range along
+    /// if `range`.
+    pub fn createRoll(gpa: std.mem.Allocator, io: std.Io, range: bool, paths: []const [:0]u8, start: ?*Start) !*Paste {
+        const p = try create(gpa, io, .{}, "", false, paths, start);
+        errdefer p.destroy();
+        const frames = try p.arena.allocator().alloc(?roll.Frame, paths.len);
+        @memset(frames, null);
+        p.rolling = .{ .range = range, .frames = frames };
+        return p;
+    }
+
+    fn measuring(p: *const Paste) bool {
+        return if (p.rolling) |r| r.measuring else false;
+    }
+
     pub fn destroy(p: *Paste) void {
         if (p.thread) |t| t.join();
         p.arena.deinit();
@@ -75,6 +118,10 @@ pub const Paste = struct {
     pub fn status(p: *const Paste, buf: []u8) []const u8 {
         const i = @min(p.at, p.paths.len - 1);
         const file = std.fs.path.basename(p.paths[i]);
+        if (p.rolling) |r| return (if (r.measuring)
+            std.fmt.bufPrint(buf, "Measuring as one roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
+        else
+            std.fmt.bufPrint(buf, "Giving the film base of the roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })) catch "Working…";
         return (if (p.change.add)
             std.fmt.bufPrint(buf, "Starting new versions {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else if (p.pasted)
@@ -91,12 +138,26 @@ pub const Paste = struct {
                 if (!p.finished.load(.acquire)) return false;
                 t.join();
                 p.thread = null;
+                if (p.measuring()) {
+                    p.at += 1;
+                    continue;
+                }
                 // It may have been opened or edited since it was read.
                 if (p.isLive(live) or sidecar.summary(p.gpa, p.io, p.paths[p.at]).all != p.stamp) continue;
                 p.next(p.write());
             } else {
-                if (p.at == p.paths.len or p.cancel) return true;
-                if (p.isLive(live)) {
+                if (p.cancel) return true;
+                if (p.at == p.paths.len) {
+                    if (!p.measuring()) return true;
+                    if (!p.settle()) return true;
+                    continue;
+                }
+                if (p.rolling) |*r| if (!r.measuring and !r.gets(p.at)) {
+                    r.left += 1;
+                    p.at += 1;
+                    continue;
+                };
+                if (!p.measuring() and p.isLive(live)) {
                     p.next(p.inPlace(live.?));
                     continue;
                 }
@@ -121,10 +182,35 @@ pub const Paste = struct {
         p.at += 1;
     }
 
+    /// All have been measured: work out the roll, and go on to change them if
+    /// there is one.
+    fn settle(p: *Paste) bool {
+        const r = &p.rolling.?;
+        r.measuring = false;
+        r.found = roll.combine(p.arena.allocator(), r.frames) catch null;
+        p.at = if (r.found == null) p.paths.len else 0;
+        return r.found != null;
+    }
+
     fn work(p: *Paste) void {
+        if (p.measuring()) {
+            p.rolling.?.frames[p.at] = p.measure() catch null;
+            p.finished.store(true, .release);
+            c.fc_wake();
+            return;
+        }
         p.after = p.read();
         p.finished.store(true, .release);
         c.fc_wake();
+    }
+
+    /// Only negatives: the base of a positive is its white.
+    fn measure(p: *Paste) !?roll.Frame {
+        var err: [256]u8 = undefined;
+        const d = try Document.open(p.gpa, p.io, p.paths[p.at], p.start, &err);
+        defer d.close();
+        if (!d.edit.tone.invert) return null;
+        return roll.measure(d);
     }
 
     fn read(p: *Paste) !sidecar.Saved {
@@ -137,6 +223,7 @@ pub const Paste = struct {
         if (d.foreign_sidecar) return error.UnreadableSidecar;
         p.before = if (d.has_edits) try settings.dupe(arena, try d.snapshot(arena)) else .{};
         try d.apply(p.io, p.change);
+        if (p.rolling) |*r| r.give(&d.edit, p.at);
         return settings.dupe(arena, try d.snapshot(arena));
     }
 
@@ -161,6 +248,7 @@ pub const Paste = struct {
         const before: sidecar.Saved = if (d.has_edits) try settings.dupe(arena, try d.snapshot(arena)) else .{};
         try p.done.ensureUnusedCapacity(arena, 1);
         try d.apply(p.io, p.change);
+        if (p.rolling) |*r| r.give(&d.edit, p.at);
         d.commit();
         // Even if nothing changed, the picture has edits from now on.
         d.versions_changed = true;

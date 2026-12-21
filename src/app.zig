@@ -50,6 +50,7 @@ const batch = @import("export/batch.zig");
 const Batch = batch.Batch;
 const clipboard = @import("clipboard.zig");
 const Paste = @import("paste.zig").Paste;
+const preferences = @import("preferences.zig");
 const Change = @import("document.zig").Change;
 const Presets = @import("presets.zig").Presets;
 const Start = @import("start.zig").Start;
@@ -836,6 +837,7 @@ pub const App = struct {
             c.FC_CMD_FOLDER => if (value.len > 0) a.browser.go(value, "") else a.chooseFolder(),
             c.FC_CMD_FLAT_FILE => if (value.len > 0) a.measureFlat(value) else a.chooseFlat(),
             c.FC_CMD_PAPER => a.usePaper(value),
+            c.FC_CMD_ROLL_SHARE => return a.measureRoll(std.mem.eql(u8, value, "both")),
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
             c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
             c.FC_CMD_LENS_RELOAD => a.setLensFolder(a.lens_folder),
@@ -853,6 +855,7 @@ pub const App = struct {
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5,
             c.FC_CMD_COPY,
             c.FC_CMD_PASTE,
+            c.FC_CMD_ROLL,
             c.FC_CMD_EXPORT,
             c.FC_CMD_TRASH,
             c.FC_CMD_TRASH_EDITS,
@@ -1339,6 +1342,33 @@ pub const App = struct {
         }
     }
 
+    /// Measure the pictures selected in the grid as one roll, asking what they
+    /// share unless the Settings say.
+    fn askRoll(a: *App) void {
+        if (!a.inGrid() or a.browser.picked() < 2) return a.notify("Select the pictures of the roll in the grid", .{});
+        switch (preferences.rollChoice()) {
+            .both => a.measureRoll(true),
+            .base => a.measureRoll(false),
+            .ask => {
+                var buf: [96]u8 = undefined;
+                const title = std.fmt.bufPrintSentinel(&buf, "Measure {d} pictures as one roll?", .{a.browser.picked()}, 0) catch return;
+                c.fc_choose(title.ptr, "They all get the film base of the roll. With the range as well, they print alike, as at one time and grade under an enlarger: thin and dense negatives then print darker or lighter. Settings can answer this for you.", c.FC_CMD_ROLL_SHARE, "Base and Range", "both", "Base Only", "base");
+            },
+        }
+    }
+
+    fn measureRoll(a: *App, range: bool) void {
+        if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+        // What is measured is what was saved.
+        a.save();
+        const paths = a.targets() catch return;
+        defer a.freePaths(paths);
+        if (paths.len < 2) return a.notify("Select the pictures of the roll in the grid", .{});
+        a.pasting = Paste.createRoll(a.gpa, a.io, range, paths, &a.start) catch return a.notify("Not enough memory", .{});
+        a.notice[0] = 0;
+        a.advancePaste();
+    }
+
     fn paste(a: *App) void {
         const clip = a.copied orelse return a.notify("Nothing has been copied yet", .{});
         a.change(.{ .from = &clip.edit, .parts = clip.parts }, clip.name, true);
@@ -1711,6 +1741,20 @@ pub const App = struct {
         if (!finished) return;
         a.pasting = null;
         const undo = if (a.inGrid()) "Cmd Z to undo" else "Cmd Z in the grid to undo";
+        if (p.rolling) |r| {
+            const found = r.found orelse {
+                a.notify("{s}", .{if (p.cancel) "Stopped measuring" else "Fewer than two of these show film to measure as a roll"});
+                return p.destroy();
+            };
+            if (p.failed == 0 and !p.cancel) {
+                var left: [96]u8 = undefined;
+                const others = if (r.left > 0) std.fmt.bufPrint(&left, " · {d} left alone, without film to measure", .{r.left}) catch "" else "";
+                if (r.range) {
+                    a.notify("Gave {d} pictures the film base and range of the roll, {d:.2} D{s} · {s}", .{ p.done.items.len, found.range, others, undo });
+                } else a.notify("Gave {d} pictures the film base of the roll{s} · {s}", .{ p.done.items.len, others, undo });
+                return a.keepPasted(p);
+            }
+        }
         if (p.failed > 0) {
             a.notify("Changed {d} of {d}. {d} could not be changed, the first was {s}", .{ p.done.items.len, p.paths.len, p.failed, std.fs.path.basename(p.paths[p.first_failed]) });
         } else if (p.done.items.len < p.paths.len) {
@@ -1720,6 +1764,11 @@ pub const App = struct {
         } else if (p.partly > 0) {
             a.notify("{s} {s} to {d} {s}. {d} kept what depends on the sensor or scanner, which is of another kind · {s}", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", p.partly, undo });
         } else a.notify("{s} {s} to {d} {s} · {s}", .{ if (p.pasted) "Pasted from" else "Applied", p.name, p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", undo });
+        a.keepPasted(p);
+    }
+
+    /// For Cmd Z in the grid.
+    fn keepPasted(a: *App, p: *Paste) void {
         if (p.done.items.len == 0) return p.destroy();
         if (a.pasted) |old| old.destroy();
         a.pasted = p;
@@ -2057,6 +2106,10 @@ pub const App = struct {
         m.disable(live == null and item.stamp.edits == 0);
         try m.add("Paste Settings", c.FC_CMD_PASTE, path, null, false);
         m.disable(a.copied == null or busy);
+        if (a.inGrid() and many > 1) {
+            try m.add(try std.fmt.allocPrint(arena, "Measure {d} Pictures as One Roll…", .{many}), c.FC_CMD_ROLL, path, null, false);
+            m.disable(busy);
+        }
         try m.separator();
         try m.add(if (many > 1) try std.fmt.allocPrint(arena, "Export {d} Pictures…", .{many}) else "Export…", c.FC_CMD_EXPORT, path, null, false);
         m.disable(busy);
@@ -2118,6 +2171,7 @@ pub const App = struct {
             c.FC_CMD_DEFAULT_RESET => return a.start.preset != null,
             c.FC_CMD_COPY, c.FC_CMD_PRESET_SAVE, c.FC_CMD_DEFAULT_SAVE => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
             c.FC_CMD_VERSION_NEW => return if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
+            c.FC_CMD_ROLL => return a.inGrid() and a.browser.picked() > 1 and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
@@ -2165,6 +2219,7 @@ pub const App = struct {
             c.FC_CMD_DEFAULT_SAVE => return a.showForm(.default, ""),
             c.FC_CMD_DEFAULT_RESET => return a.askDefault(),
             c.FC_CMD_PASTE => return a.paste(),
+            c.FC_CMD_ROLL => return a.askRoll(),
             c.FC_CMD_VERSION_NEW => return a.change(.{ .add = true }, "", false),
             else => {},
         }

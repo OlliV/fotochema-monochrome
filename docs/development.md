@@ -48,6 +48,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
 | `src/settings.zig` | The tools and their parts: which settings belong together |
 | `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and changing several pictures at once |
+| `src/roll.zig` | Measuring frames as one roll: film base and range, allowing for the exposure of each scan |
 | `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
 | `src/presets.zig`, `src/start.zig` | Saved presets, and what pictures without edits start with |
 | `src/keys.zig` | Every key, for tooltips, the status bar and the overview |
@@ -80,6 +81,8 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 **Drying marks.** The line adds a few hundredths of a stop, against grain several times that, so it only shows over a long stretch. The film under the brush is laid out straight, the line is the path through it that stands out most from both sides, and what it adds is a robust average along that path. It is worked out anew from the stroke each time, on the CPU for the screen and exports alike; only the stroke is saved. A click, or a stroke too short to follow a line in, looks for a round spot instead and averages in rings around its middle.
 
 They are found by averaging along short stretches in 24 directions, and over squares for spots, and comparing with how much that varies nearby. What sets marks apart from the picture is that everything around them is only grain, so both the area and the film right beside a mark are checked for more than that. Every candidate has to pass the same test as a stroke by hand, so what is outlined can be repaired.
+
+**Rolls.** Transmittance is relative to what the sensor holds, so a scan exposed a stop longer measures the same film a stop clearer. Each frame is first brought to one exposure by its shutter speed, ISO and aperture, and the base and range of the roll go back to each at its own. The base is the clearest film, apart from frames much clearer than most (light past the film) and frames clipped on the sensor; the range is the median. Measuring is a first pass of `Paste`, so writing, Stop and undo are those of pasting.
 
 **Fog and bands.** Light that leaked in added *exposure*, so it is taken away from the exposure the film saw, assuming a contrast of 0.6. Uneven chemistry changed the *density* by the same amount in every tone, which is what a mask's exposure does. The search looks for a smooth surface of fog and a profile along each edge that together leave the picture with the fewest gradients. A band has to show up along nearly the whole edge, and fog has to be strongest at an edge and account for much of what the darkest tones nearby are, or it is taken for part of the picture.
 
