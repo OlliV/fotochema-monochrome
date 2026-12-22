@@ -58,7 +58,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/bypass.zig` | Hiding tools and masks with the eye |
 | `src/parallel.zig`, `src/files.zig`, `src/natural.zig` | Splitting work over the cores, safe writing of files, sorting by number |
-| `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m` |
+| `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m`; `shaders.zig` checks what the shader shares with C and Zig |
 | `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()` and `stripStart()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
 
@@ -102,7 +102,7 @@ Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a
 
 ## What has to stay in sync
 
-The compiler and the tests catch a forgotten part in `src/settings.zig`, and a key in `src/keys.zig` that is missing from the overview. Nothing catches the rest.
+The compiler and the tests catch a forgotten part in `src/settings.zig`, a key in `src/keys.zig` that is missing from the overview, and most of the structs and numbers shared with the shader (below). Nothing catches the rest.
 
 **The GPU and the CPU.** The viewer calculates on the GPU; exports, thumbnails, the scopes and the tone under the pointer do the same on the CPU. If one side is changed alone, the export no longer looks like the screen.
 
@@ -111,7 +111,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, and a k
 | Distortion of both lenses | `undistort` | `Warp` in `src/geometry.zig` |
 | Sharpening, blur, texture, clarity, dehaze | `detail` | `apply` in `src/detail.zig` |
 | Taking away fog | `unfogged` | `clear` in `src/fog.zig` |
-| Tone table: its range and size | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
+| Tone table: its range and size (checked) | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
 | Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/masks.zig` |
 | Vignette | `vignette` | `Field.apply` in `src/vignette.zig` |
 | Bands of the test strip | `strip_shift` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar through `Curves.evalShifted`, after detail and fog |
@@ -119,12 +119,12 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, and a k
 
 **A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Scopes.update` in `src/analysis.zig`, the tone under the pointer in the status bar (`src/app.zig`), `src/browser/thumbnail.zig` and `src/export/export.zig`. What only tints, like toning, can skip the scopes and the pointer. Proofing comes after everything and is only in `image_fragment` and the status bar; its table is made from that of toning, so a step after toning has to go into `Table.of` in `src/proof.zig` as well. Clipping and zones (`marked` in the shader) are only in `image_fragment`; the zones there must match `zone` and `toneOfZone` in `src/curve.zig`, and clipping the ends of the histogram in `Scopes.update`. `App.refresh` has to notice when its settings change.
 
-**Structs and numbers shared with Metal and C.** The shader has its own copies of these, with the same fields in the same order. A mismatch isn't reported; the picture is just wrong.
+**Structs and numbers shared with Metal and C.** The shader has its own copies of these, with the same fields in the same order. The shader is only compiled when the app starts, so a mismatch isn't reported there; the picture is just wrong. The tests in `src/platform/shaders.zig` read the shader's source and check the ones marked (checked); a new struct or number shared with it belongs there too.
 
-- `FcImageView` in `src/platform/platform.h` and `ImageView` in the shader.
-- `FcInstance` and `Instance`, and the `FC_KIND_` numbers in `ui_fragment`.
-- `[[buffer(n)]]` and `[[texture(n)]]` in the shader and the indices in `src/platform/macos.m`.
-- The number of masks: `max` in `src/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader. Only the first two are checked against each other.
+- `FcImageView` in `src/platform/platform.h` and `ImageView` in the shader: names, order and offsets of the fields (checked).
+- `FcInstance` and `Instance` (checked), and the `FC_KIND_` numbers and `Kind` in the shader (checked).
+- `[[buffer(n)]]` and `[[texture(n)]]` in the shader and the indices in `src/platform/macos.m`. Only the textures of the layers, `FC_LAYER_`, are checked.
+- The number of masks: `max` in `src/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked).
 - The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`, including `Place` and `Existing` in `src/export/naming.zig`. Its *Insert* menu is made from `tokens` there.
 
 **Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. Menu titles that name a key (“key H”) and the table in the [README](../README.md#keys) are written by hand.

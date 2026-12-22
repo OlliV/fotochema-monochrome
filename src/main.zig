@@ -6,7 +6,7 @@ const settings = @import("settings.zig");
 const preferences = @import("preferences.zig");
 const exporter = @import("export/export.zig");
 
-const shaders = @embedFile("platform/shaders.metal");
+const shaders = @import("platform/shaders.zig").source;
 
 var app: App = undefined;
 
@@ -389,4 +389,5 @@ test {
     _ = @import("lens/default.zig");
     _ = @import("lens/correction.zig");
     _ = @import("export/export.zig");
+    _ = @import("platform/shaders.zig");
 }
