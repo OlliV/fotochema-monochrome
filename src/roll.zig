@@ -28,11 +28,15 @@ pub const Roll = struct {
     range: f32,
     /// How many frames it was measured from.
     frames: usize,
+    /// Whether it was brought to one exposure by what the camera recorded.
+    /// If no frame had that, all were taken as scanned alike.
+    exposed: bool = true,
 
     /// For a frame scanned at `exposure`. Null for a frame that can't be
     /// compared with the others.
     pub fn levelsFor(r: Roll, f: Frame) ?Levels {
-        return .{ .base = r.base + (f.exposure orelse return null), .range = r.range };
+        const e = if (r.exposed) f.exposure orelse return null else 0;
+        return .{ .base = r.base + e, .range = r.range };
     }
 };
 
@@ -107,7 +111,7 @@ pub fn combine(gpa: std.mem.Allocator, frames: []const ?Frame) !?Roll {
     for (dense) |*v| v.* = base - v.*;
     std.mem.sort(f32, dense, {}, std.sort.asc(f32));
     const middle = if (n % 2 == 1) dense[n / 2] else (dense[n / 2 - 1] + dense[n / 2]) / 2;
-    return .{ .base = base, .range = std.math.clamp(middle, 0.3, 3.5), .frames = n };
+    return .{ .base = base, .range = std.math.clamp(middle, 0.3, 3.5), .frames = n, .exposed = known > 0 };
 }
 
 /// Exposure 0 means the scans were made alike.
@@ -156,4 +160,6 @@ test "frames that can't be compared are left out" {
     try std.testing.expectEqual(null, r.levelsFor(frame(0, -1, null).?));
     const unknown = (try combine(gpa, &.{ frame(-0.6, -2, null), frame(-0.5, -2.2, null) })).?;
     try std.testing.expectApproxEqAbs(@as(f32, -0.5), unknown.base, 1e-6);
+    // Then every frame gets the roll's base as it is.
+    try std.testing.expectApproxEqAbs(@as(f32, -0.5), unknown.levelsFor(frame(-0.6, -2, null).?).?.base, 1e-6);
 }
