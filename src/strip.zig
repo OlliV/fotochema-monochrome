@@ -17,6 +17,33 @@ pub const Strip = struct {
     step: f32 = 0.5,
 
     pub const counts = [_]u8{ 5, 7, 9 };
+
+    /// Which way the bands run: upright, side by side as under an enlarger,
+    /// or level, one above the other.
+    pub const Turn = enum { vertical, horizontal };
+
+    /// The strip laid across the whole crop with bands that run `turn`,
+    /// darkest on the left or at the top, labelled near the edge.
+    pub fn laid(s: Strip, turn: Turn) Strip {
+        var t = s;
+        switch (turn) {
+            .vertical => {
+                t.from = .{ .x = 0, .y = 0.92 };
+                t.to = .{ .x = 1, .y = 0.92 };
+            },
+            .horizontal => {
+                t.from = .{ .x = 0.92, .y = 0 };
+                t.to = .{ .x = 0.92, .y = 1 };
+            },
+        }
+        return t;
+    }
+
+    /// Which way the bands run as they are seen: across the line.
+    pub fn turned(s: Strip, crop: geo.Rect) Turn {
+        const e = s.ends(crop);
+        return if (@abs(e[1].x - e[0].x) >= @abs(e[1].y - e[0].y)) .vertical else .horizontal;
+    }
     pub const sizes = [_]f32{ 1.0 / 3.0, 0.5, 1 };
 
     /// Stops that band `i` adds to the exposure.
@@ -88,4 +115,20 @@ test "bands from the darkest step to the lightest" {
     const tilted: Strip = .{ .from = .{ .x = 0, .y = 0 }, .to = .{ .x = 1, .y = 1 } };
     const b = tilted.band(crop, .{ .x = 450, .y = 200 });
     try std.testing.expectEqual(@as(usize, 3), b);
+}
+
+test "bands upright or level" {
+    const crop: geo.Rect = .{ .x0 = 100, .y0 = 0, .x1 = 800, .y1 = 400 };
+    const upright = (Strip{}).laid(.vertical);
+    try std.testing.expectEqual(Strip.Turn.vertical, upright.turned(crop));
+    try std.testing.expectEqual(@as(usize, 0), upright.band(crop, .{ .x = 120, .y = 390 }));
+    try std.testing.expectEqual(@as(usize, 6), upright.band(crop, .{ .x = 790, .y = 10 }));
+    const level = upright.laid(.horizontal);
+    try std.testing.expectEqual(Strip.Turn.horizontal, level.turned(crop));
+    try std.testing.expectEqual(@as(usize, 0), level.band(crop, .{ .x = 790, .y = 10 }));
+    try std.testing.expectEqual(@as(usize, 6), level.band(crop, .{ .x = 120, .y = 390 }));
+    // In a tall crop a line that is longer across in shares can still be upright.
+    const tall: geo.Rect = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 1000 };
+    const steep: Strip = .{ .from = .{ .x = 0, .y = 0 }, .to = .{ .x = 0.5, .y = 0.2 } };
+    try std.testing.expectEqual(Strip.Turn.horizontal, steep.turned(tall));
 }

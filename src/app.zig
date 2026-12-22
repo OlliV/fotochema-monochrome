@@ -2106,7 +2106,7 @@ pub const App = struct {
             'k' => a.newMask(.brush),
             'n' => if (a.tool == .heal) a.healAgain(),
             'h' => a.command(c.FC_CMD_HEAL),
-            't' => a.setTool(if (a.tool == .strip) .view else .strip),
+            't' => a.cycleStrip(),
             'a' => if (a.tool == .heal) a.toggleDust(),
             'l' => if (a.tool == .heal) a.setDrying(!a.drying),
             'o' => if (a.tool == .heal) {
@@ -3611,6 +3611,20 @@ pub const App = struct {
             u.box(tag, if (chosen) theme.accent else .{ 0, 0, 0, 0.65 }, 4);
             u.label(tag, text, .body, theme.text, .center);
         }
+    }
+
+    /// Off, then bands upright, then level, then off again.
+    fn cycleStrip(a: *App) void {
+        const d = a.doc orelse return;
+        const crop = a.rectToScreen(a.shown(d).geometry.crop);
+        if (a.tool != .strip) {
+            a.setTool(.strip);
+            if (a.tool != .strip) return;
+            // A strip laid by hand with upright bands is kept.
+            if (a.strip.turned(crop) != .vertical) a.strip = a.strip.laid(.vertical);
+        } else if (a.strip.turned(crop) == .vertical) {
+            a.strip = a.strip.laid(.horizontal);
+        } else a.setTool(.view);
     }
 
     /// The exposure that band `i` of the test strip shows.
@@ -5548,6 +5562,12 @@ pub const App = struct {
             col.y += 6;
             for (Column.cells(col.row(24), Strip.sizes.len), Strip.sizes, [_][]const u8{ "1/3 stop", "1/2 stop", "1 stop" }) |r, size, name| {
                 if (u.button(r, name, .{ .on = s.step == size })) s.step = size;
+            }
+            col.y += 6;
+            const turn = s.turned(a.rectToScreen(a.shown(d).geometry.crop));
+            if (u.segmented(col.row(24), &.{ "Vertical", "Horizontal" }, @backingInt(turn))) |i| {
+                const to: Strip.Turn = @fromBackingInt(@intCast(i));
+                if (to != turn) s.* = s.laid(to);
             }
         }
         col.y += 6;
