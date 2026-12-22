@@ -91,6 +91,7 @@ pub const Part = enum {
     perspective,
     exposure,
     contrast,
+    printing,
     lift_gamma_gain,
     shadows_highlights,
     toe_shoulder,
@@ -141,6 +142,7 @@ pub const Part = enum {
             .perspective => .{ .section = .perspective, .title = "Perspective", .fields = &.{"geometry.perspective"}, .usual = false },
             .exposure => .{ .section = .grade, .title = "Exposure", .fields = &.{"tone.exposure"} },
             .contrast => .{ .section = .grade, .title = "Contrast and pivot", .fields = &.{ "tone.contrast", "tone.pivot" } },
+            .printing => .{ .section = .grade, .title = "Paper grade", .fields = &.{"tone.printing"} },
             .lift_gamma_gain => .{ .section = .grade, .title = "Lift, gamma and gain", .fields = &.{ "tone.lift", "tone.gamma", "tone.gain" } },
             .shadows_highlights => .{ .section = .grade, .title = "Shadows and highlights", .fields = &.{ "tone.shadows", "tone.highlights" } },
             .toe_shoulder => .{ .section = .grade, .title = "Toe and shoulder", .fields = &.{ "tone.toe", "tone.shoulder" } },
@@ -406,7 +408,7 @@ pub fn parse(text: []const u8, rest: Set) Set {
 fn changed(initial: Edit) Edit {
     var e = initial;
     e.source = .{ .mode = .color, .wb_r = 2, .mix = .{ 1, 0, 0 } };
-    e.tone = .{ .invert = !initial.tone.invert, .base = -0.5, .range = 1.1, .exposure = 1, .contrast = 0.2, .gamma = 0.1, .shadows = 0.3, .toe = 0.4 };
+    e.tone = .{ .invert = !initial.tone.invert, .base = -0.5, .range = 1.1, .exposure = 1, .contrast = 0.2, .gamma = 0.1, .shadows = 0.3, .toe = 0.4, .printing = .{ .grade = 3 } };
     e.flat = .{ .enabled = true, .aperture = 8, .light = .{ .text = "light" } };
     e.lens.enabled = true;
     e.lens.distortion = 0.5;

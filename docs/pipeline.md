@@ -30,7 +30,7 @@ flowchart TB
     end
 
     subgraph cpu3["CPU, prepared from the edit"]
-        curves["Tone tables<br/>inversion, grade, curve,<br/>one for each mask"]
+        curves["Tone tables<br/>inversion, paper grade,<br/>grade, curve,<br/>one for each mask"]
         raster["Masks drawn<br/>at 1/4 size,<br/>limited to their tones"]
         tint["Toning table,<br/>and one as in print"]
         view["Frame, zoom, vignette<br/>as a few numbers"]

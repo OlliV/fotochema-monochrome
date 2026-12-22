@@ -27,12 +27,103 @@ pub const Params = struct {
     highlights: f32 = 0,
     toe: f32 = 0.1, // 0..1 softness
     shoulder: f32 = 0.1,
+    /// Printed on variable-contrast paper, before the rest of the grade.
+    printing: Printing = .{},
     /// Drawn through points, on top of it all.
     curve: Curve = .{},
 
     /// Keeps the measured film values and the curve, clears the sliders.
     pub fn resetGrade(p: *Params) void {
         p.* = .{ .invert = p.invert, .base = p.base, .range = p.range, .curve = p.curve };
+    }
+};
+
+/// Variable-contrast paper, printed through one filter or split between the
+/// softest and the hardest. Like filters made to need the same time, every
+/// grade prints a light middle grey the same; the rest moves apart from it.
+pub const Printing = struct {
+    split: bool = false,
+    /// From -1, which is 00, to 5, in half grades. 2 changes nothing.
+    grade: f32 = 2,
+    /// Printing times of a split grade, in stops, through filter 00 and
+    /// through filter 5. 0 is the time of a print through one filter.
+    soft: f32 = 0,
+    hard: f32 = -2.6,
+
+    pub const softest = -1;
+    pub const hardest = 5;
+    pub const neutral = 2;
+
+    pub fn isNeutral(p: Printing) bool {
+        return !p.split and p.grade == neutral;
+    }
+
+    /// How steep a grade prints, against grade 2.
+    pub fn slope(g: f32) f32 {
+        return exposure_ranges[neutral + 1] / rangeOf(g);
+    }
+
+    /// Log exposure from paper white to black, as for the ISO range of
+    /// paper, from 00 to 5. Half grades lie in between.
+    const exposure_ranges = [_]f32{ 1.8, 1.6, 1.3, 1.1, 0.9, 0.7, 0.5 };
+
+    fn rangeOf(g: f32) f32 {
+        const at = std.math.clamp(g, softest, hardest) - softest;
+        const i: usize = @min(exposure_ranges.len - 2, @as(usize, @intFromFloat(at)));
+        const f = at - @as(f32, @floatFromInt(i));
+        return @exp(std.math.lerp(@log(exposure_ranges[i]), @log(exposure_ranges[i + 1]), f));
+    }
+
+    /// Of the scale of grade 2 that a stop of printing time moves along.
+    pub const time_stop = log10_2 / exposure_ranges[neutral + 1];
+
+    /// The tone every grade prints the same: density 0.6 on paper, where
+    /// the speed of paper is measured, of about 2 at the most.
+    pub const pivot = 0.7;
+
+    /// Light the paper gets, 0 at paper white with grade 2, where a filter
+    /// with the slope `k` and the time `t` starts to darken it.
+    fn start(k: f32, t: f32) f32 {
+        return (1 - pivot) * (1 - 1 / k) - t * time_stop;
+    }
+
+    /// The times of a split grade that come closest to one grade: through
+    /// the soft filter for as long, and through the hard one so that black
+    /// comes out the same.
+    pub fn splitLike(g: f32) Printing {
+        const soft = slope(softest);
+        const hard = slope(hardest);
+        const black = (1 - pivot) + slope(g) * pivot;
+        const rest = black - soft * (1 - start(soft, 0));
+        // Light where the hard filter has to start, and the time for that.
+        const from = std.math.clamp(1 - rest / hard, 1 - pivot, 1);
+        const t = ((1 - pivot) * (1 - 1 / hard) - from) / time_stop;
+        return .{ .split = true, .grade = g, .soft = 0, .hard = @max(t, -6) };
+    }
+
+    /// The print of a tone, 0 black and 1 white.
+    fn print(p: Printing, x: f32) f32 {
+        const u = 1 - x;
+        const at = 1 - pivot;
+        if (!p.split) return 1 - (at + slope(p.grade) * (u - at));
+        // The two emulsions add up their density.
+        const soft = slope(softest);
+        const hard = slope(hardest);
+        return 1 - soft * @max(0, u - start(soft, p.soft)) - hard * @max(0, u - start(hard, p.hard));
+    }
+
+    /// The grade nearest to a value, in halves.
+    pub fn snap(g: f32) f32 {
+        return std.math.clamp(@round(g * 2) / 2, softest, hardest);
+    }
+
+    /// How a grade is written: 00, 0, 1½ and so on.
+    pub fn name(g: f32, buf: []u8) []const u8 {
+        const s = snap(g);
+        if (s < 0) return "00";
+        const whole: u32 = @intFromFloat(@floor(s));
+        const half = s - @floor(s) > 0.25;
+        return std.fmt.bufPrint(buf, "{d}{s}", .{ whole, if (half) "½" else "" }) catch "";
     }
 };
 
@@ -73,6 +164,7 @@ pub fn lightOf(p: Params, x: f32) f32 {
 
 fn grade(p: Params, in: f32) f32 {
     var x = in;
+    if (!p.printing.isNeutral()) x = p.printing.print(x);
     const black = p.lift * 0.5;
     const white = 1 + p.gain * 0.5;
     x = black + x * (white - black);
@@ -181,4 +273,62 @@ test "table matches the function" {
     lut.bake(p);
     var t: f32 = 0.0005;
     while (t < 1) : (t *= 1.037) try std.testing.expectApproxEqAbs(apply(p, t), lut.eval(t), 2e-3);
+}
+
+test "paper grade 2 changes nothing, and other grades keep a light grey" {
+    const film = [_]f32{ 0.9, 0.5, 0.1 };
+    const plain: Params = .{ .base = -0.2, .range = 1.4 };
+    var hard = plain;
+    hard.printing.grade = 4;
+    var soft = plain;
+    soft.printing.grade = Printing.softest;
+    var two = plain;
+    two.printing.grade = 2;
+    for (film) |x| {
+        const t = @exp2(lightOf(plain, x));
+        try std.testing.expectEqual(apply(plain, t), apply(two, t));
+    }
+    // A light grey stays, the shadows get darker and the highlights lighter
+    // with a harder grade.
+    const grey = @exp2(lightOf(plain, Printing.pivot));
+    try std.testing.expectApproxEqAbs(apply(plain, grey), apply(hard, grey), 0.01);
+    const dark = @exp2(lightOf(plain, 0.3));
+    const light = @exp2(lightOf(plain, 0.9));
+    try expect(apply(hard, dark) < apply(plain, dark) - 0.1);
+    try expect(apply(hard, light) > apply(plain, light) + 0.05);
+    try expect(apply(soft, dark) > apply(plain, dark) + 0.1);
+}
+
+test "a split grade comes close to the grade it was made from, and never reverses tones" {
+    var buf: [8]u8 = undefined;
+    try std.testing.expectEqualStrings("00", Printing.name(-1, &buf));
+    try std.testing.expectEqualStrings("2½", Printing.name(2.4, &buf));
+    try std.testing.expectApproxEqAbs(Printing.splitLike(2).hard, (Printing{}).hard, 0.05);
+    for ([_]f32{ 0, 1, 2, 3, 4 }) |g| {
+        const split = Printing.splitLike(g);
+        const one: Printing = .{ .grade = g };
+        // The same grey and black.
+        try std.testing.expectApproxEqAbs(one.print(Printing.pivot), split.print(Printing.pivot), 0.01);
+        try std.testing.expectApproxEqAbs(one.print(0), split.print(0), 0.01);
+    }
+    for ([_]f32{ -2, 0, 1.5 }) |s| for ([_]f32{ -5, -3, 0, 1 }) |h| {
+        const p: Params = .{ .printing = .{ .split = true, .soft = s, .hard = h } };
+        var prev: f32 = 2;
+        for (0..400) |i| {
+            const v = apply(p, @exp2(-8.0 + @as(f32, @floatFromInt(i)) / 50));
+            try expect(v <= prev + 1e-5);
+            prev = v;
+        }
+    };
+}
+
+test "one grade looks like Contrast with Pivot at the light grey" {
+    for ([_]f32{ -1, 0, 1, 3, 4, 5 }) |g| {
+        const graded: Params = .{ .base = -0.2, .range = 1.4, .printing = .{ .grade = g } };
+        const contrast: Params = .{ .base = -0.2, .range = 1.4, .pivot = Printing.pivot, .contrast = @log2(Printing.slope(g)) / 1.5 };
+        for (0..200) |i| {
+            const t = @exp2(-6.0 + @as(f32, @floatFromInt(i)) / 40);
+            try std.testing.expectApproxEqAbs(apply(contrast, t), apply(graded, t), 1e-4);
+        }
+    }
 }

@@ -90,11 +90,29 @@ On sliders, drag anywhere on the row, hold Shift for fine control, and double-cl
 
 *Seven bands half a stop apart, from 1½ stops darker on the left to 1½ stops lighter on the right. The middle band is the exposure the picture had.*
 
+**Paper grades.** *Grade* prints the picture as on variable-contrast paper. With *One grade*, *Paper grade* goes from 00, the softest, to 5, the hardest, in half grades, and 2 leaves the picture as it is. As with filters that need the same printing time, a light grey stays where it is and the other tones move apart from it, so a harder grade may need less *Exposure* to keep the shadows open. *Split grade* prints in two exposures, through the softest filter and through the hardest, each in stops from the time of a print through one filter: *Filter 00* mostly sets the highlights and *Filter 5* the shadows, and their densities add up as on the paper. Switching to it starts with the two times closest to the grade you had. A mask can be printed on a grade of its own, as when burning in a sky through another filter; *As picture* keeps the main one. The grades are saved with the edit and are in every export.
+
+*One grade* and *Contrast* do much the same: both make the tones steeper or flatter around one of them. A grade turns around a light grey, as if *Pivot* were at 70%, and goes in the steps of paper; *Contrast* turns around *Pivot*, by any amount. With *Pivot* at 70%, and *Lift*, *Gamma* and *Gain* at 0, each grade looks exactly like a setting of *Contrast*:
+
+| Paper grade | Steeper than grade 2 | *Contrast* that looks the same |
+|---|---|---|
+| 00 | ×0.61 | −47 |
+| 0 | ×0.69 | −36 |
+| 1 | ×0.85 | −16 |
+| 2 | ×1 | 0 |
+| 3 | ×1.22 | +19 |
+| 4 | ×1.57 | +43 |
+| 5 | ×2.2 | +76 |
+
+The grade comes before *Lift*, *Gamma* and *Gain*, and *Contrast* after them, so with those changed the two part a little. A mask's own grade turns around the same light grey, while a mask's *Contrast* turns around the main *Pivot*.
+
+*Split grade* is what *Contrast* can't do. Each filter only starts to darken the paper past a certain tone, so the print is soft above the tone where *Filter 5* starts, and steep below it. Changing *Filter 5* moves that bend, and so the shadows, without touching the highlights. With *Contrast* this would take *Shadows* or a point curve as well.
+
 **Point curve.** A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
 **Presence and detail.** *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
 
-**Masks.** Up to sixteen, each with its own exposure, fog, contrast, lift, gamma, gain, shadows, highlights, texture, clarity, dehaze, sharpness and blur on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle) or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned or straightened. Double-click a mask in the list to rename it, or drag it to another place; the order makes no difference to the picture. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
+**Masks.** Up to sixteen, each with its own exposure, paper grade, fog, contrast, lift, gamma, gain, shadows, highlights, texture, clarity, dehaze, sharpness and blur on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle) or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned or straightened. Double-click a mask in the list to rename it, or drag it to another place; the order makes no difference to the picture. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
 
 **Masks for some tones.** *Limit to tones* keeps any mask to a range of tones, so that a gradient over the sky stops at the skyline. Set the range with *Darkest* and *Lightest*, and with *Fade* how gradually it ends; or choose *Pick tone* and click something in the picture. The strip above the sliders shows every tone as it looks now, with a red line under those in the mask. *+ Tones* adds a mask for the whole picture and lets you pick a tone right away; take out what doesn’t belong with *Erase*, as anything else of the same tone is in it too. The range is counted before grading, so the mask stays on the same things while you change the grade, but not when you change the film base or range. It goes by shapes rather than single grains, so the grain stays as it is.
 

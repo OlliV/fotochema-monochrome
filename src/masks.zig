@@ -30,6 +30,8 @@ pub const Grade = struct {
     blur: f32 = 0,
     /// Density that stray light gave to clear film.
     fog: f32 = 0,
+    /// Printed on another grade of paper than the rest, if any.
+    printing: ?tone.Printing = null,
 
     pub fn mix(g: Grade) local.Mix {
         return .{ .sharpen = g.sharpen, .blur = g.blur, .texture = g.texture, .clarity = g.clarity, .dehaze = g.dehaze };
@@ -38,6 +40,7 @@ pub const Grade = struct {
     pub fn addTo(g: Grade, p: tone.Params) tone.Params {
         var r = p;
         r.exposure += g.exposure;
+        if (g.printing) |printing| r.printing = printing;
         r.contrast = std.math.clamp(p.contrast + g.contrast, -2, 2);
         r.gamma = std.math.clamp(p.gamma + g.gamma, -2, 2);
         // Beyond these the curve would turn back on itself.

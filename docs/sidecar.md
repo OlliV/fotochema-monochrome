@@ -51,13 +51,13 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 |---|---|---|
 | `source` | RAW to monochrome. `sensor` is a fact about the RAW, not a setting: `color`, `mono` or `scan`, and `color` if missing. Older apps refuse files with `scan` | `src/mono.zig` |
 | `flat` | Flat field, with the measured light itself | `src/flat.zig` |
-| `tone` | Film base and range, grade, point curve | `src/tone.zig` |
+| `tone` | Film base and range, grade with the paper grade in `printing`, point curve | `src/tone.zig` |
 | `geometry` | Size of the RAW, orientation, perspective, straightening, crop. `crop` is the final one, with `punch` applied; `punch` only says how to get back | `src/geometry.zig` |
 | `lens` | Scanning lens, with the coefficients from its profile | `src/lens/correction.zig` |
 | `original` | Taking lens, and where the exposed frame is | `src/lens/original.zig` |
 | `vignette`, `toning` | Finishing | `src/vignette.zig`, `src/toning.zig` |
 | `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/detail.zig` |
-| `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to and a grade | `src/masks.zig` |
+| `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to and a grade, which may have a paper grade of its own | `src/masks.zig` |
 | `heal` | Repairs, in the order they are made | `src/heal.zig` |
 | `info` | Metadata | `src/metadata.zig` |
 

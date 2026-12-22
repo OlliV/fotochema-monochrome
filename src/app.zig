@@ -201,6 +201,9 @@ pub const App = struct {
     mask_start: masks.Mask = .{},
     mask_created: bool = false,
     mask_red: bool = false,
+    /// Where the paper grade sliders are while dragging, as the grade
+    /// itself goes in halves: of the picture and of a mask.
+    grade_drag: [2]f32 = @splat(tone.Printing.neutral),
     /// The mask whose name is being typed.
     renaming: ?usize = null,
     /// Whether its text field was drawn this time.
@@ -4414,6 +4417,17 @@ pub const App = struct {
         // The salt keeps these apart from the same sliders under Grade.
         const part: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true, .salt = 1 };
         _ = u.slider(col.row(24), "Exposure", &g.exposure, .{ .min = -3, .max = 3, .default = 0, .signed = true, .salt = 1 });
+        const kind: usize = if (g.printing) |p| (if (p.split) 2 else 1) else 0;
+        if (u.segmented(col.row(24), &.{ "As picture", "One grade", "Split grade" }, kind)) |choice| {
+            const main = d.edit.tone.printing;
+            const grade = if (g.printing) |p| p.grade else main.grade;
+            g.printing = switch (choice) {
+                0 => null,
+                1 => .{ .grade = grade },
+                else => if (kind == 2) g.printing else .splitLike(grade),
+            };
+        }
+        if (g.printing) |*p| a.printingSliders(col, p, 1);
         if (d.edit.tone.invert) _ = u.slider(col.row(24), "Fog", &g.fog, .{ .min = 0, .max = 1, .default = 0, .unit = " D", .salt = 1 });
         _ = u.slider(col.row(24), "Contrast", &g.contrast, part);
         _ = u.slider(col.row(24), "Lift", &g.lift, part);
@@ -5116,6 +5130,12 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Contrast", &t.contrast, pct);
         _ = u.slider(col.row(24), "Pivot", &t.pivot, .{ .min = 0.1, .max = 0.9, .default = 0.5, .scale = 100, .decimals = 0, .unit = "%" });
         col.y += 6;
+        if (u.segmented(col.row(24), &.{ "One grade", "Split grade" }, @intFromBool(t.printing.split))) |i| {
+            if (i == 1 and !t.printing.split) t.printing = .splitLike(t.printing.grade);
+            if (i == 0) t.printing.split = false;
+        }
+        a.printingSliders(col, &t.printing, 0);
+        col.y += 6;
         _ = u.slider(col.row(24), "Lift", &t.lift, pct);
         _ = u.slider(col.row(24), "Gamma", &t.gamma, pct);
         _ = u.slider(col.row(24), "Gain", &t.gain, pct);
@@ -5124,6 +5144,25 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Highlights", &t.highlights, pct);
         _ = u.slider(col.row(24), "Toe", &t.toe, .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 });
         _ = u.slider(col.row(24), "Shoulder", &t.shoulder, .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 });
+    }
+
+    /// The grade of the paper, or the two times of a split grade.
+    fn printingSliders(a: *App, col: *Column, p: *tone.Printing, which: usize) void {
+        const u = &a.ui;
+        if (p.split) {
+            const time: Ui.Slider = .{ .min = -6, .max = 2, .default = 0, .decimals = 1, .signed = true, .salt = which };
+            _ = u.slider(col.row(24), "Filter 00", &p.soft, time);
+            var hard = time;
+            hard.default = tone.Printing.splitLike(tone.Printing.neutral).hard;
+            _ = u.slider(col.row(24), "Filter 5", &p.hard, hard);
+            return;
+        }
+        // Dragging goes smoothly, and the grade follows in halves.
+        const drag = &a.grade_drag[which];
+        if (tone.Printing.snap(drag.*) != p.grade) drag.* = p.grade;
+        var buf: [8]u8 = undefined;
+        _ = u.slider(col.row(24), "Paper grade", drag, .{ .min = tone.Printing.softest, .max = tone.Printing.hardest, .default = tone.Printing.neutral, .text = tone.Printing.name(drag.*, &buf), .salt = which });
+        p.grade = tone.Printing.snap(drag.*);
     }
 
     fn toningSection(a: *App, col: *Column, d: *Document) void {
