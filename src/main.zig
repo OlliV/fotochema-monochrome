@@ -379,6 +379,7 @@ test {
     _ = @import("export/finish.zig");
     _ = @import("export/presets.zig");
     _ = @import("natural.zig");
+    _ = @import("files.zig");
     _ = @import("browser/thumbnail.zig");
     _ = @import("browser/listing.zig");
     _ = @import("browser/browser.zig");
