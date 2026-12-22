@@ -102,7 +102,7 @@ pub const Presets = struct {
         const old = p.find(clip.name);
         try p.list.ensureUnusedCapacity(p.gpa, 1);
         const arena = clip.arena.allocator();
-        clip.file = if (old) |i| try arena.dupeSentinel(u8, p.list.items[i].file, 0) else try p.freeFile(arena, clip.name);
+        clip.file = if (old) |i| try arena.dupeSentinel(u8, p.list.items[i].file, 0) else try files.freeName(p.io, arena, p.folder, clip.name, extension);
         try p.write(clip, clip.file);
         if (old) |i| {
             p.list.items[i].destroy();
@@ -137,22 +137,6 @@ pub const Presets = struct {
         const text = std.json.Stringify.valueAlloc(clip.arena.child_allocator, clip.edit, .{}) catch return 1;
         defer clip.arena.child_allocator.free(text);
         return std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, settings.format(clip.parts, &buf)), text);
-    }
-
-    /// Named after the preset as far as a file can be.
-    fn freeFile(p: *const Presets, arena: std.mem.Allocator, name: []const u8) ![:0]const u8 {
-        const stem = try arena.dupe(u8, name);
-        for (stem, 0..) |*ch, i| if (ch.* < 32 or ch.* == '/' or ch.* == ':' or (i == 0 and ch.* == '.')) {
-            ch.* = '-';
-        };
-        for (1..10000) |n| {
-            const path = if (n == 1)
-                try std.fmt.allocPrintSentinel(arena, "{s}/{s}" ++ extension, .{ p.folder, stem }, 0)
-            else
-                try std.fmt.allocPrintSentinel(arena, "{s}/{s}-{d}" ++ extension, .{ p.folder, stem, n }, 0);
-            std.Io.Dir.cwd().access(p.io, path, .{}) catch |e| if (e == error.FileNotFound) return path;
-        }
-        return error.NoFreeName;
     }
 };
 

@@ -91,7 +91,7 @@ pub const ExportPresets = struct {
         if (name.len == 0 or isBuiltIn(name)) return error.NameTaken;
         if (!replace and p.find(name) != null) return error.Exists;
         const arena = p.arena.allocator();
-        const path = if (p.find(name)) |i| p.list.items[i].file else try p.freeFile(arena, name);
+        const path = if (p.find(name)) |i| p.list.items[i].file else try files.freeName(p.io, arena, p.folder, name, extension);
         const bytes = try std.json.Stringify.valueAlloc(arena, Contents{ .version = version, .name = name, .options = options }, .{ .whitespace = .indent_2 });
         try std.Io.Dir.cwd().createDirPath(p.io, p.folder);
         try files.writeAtomic(p.io, path, bytes);
@@ -101,21 +101,6 @@ pub const ExportPresets = struct {
     /// Its file, to delete.
     pub fn fileOf(p: *const ExportPresets, name: []const u8) ?[:0]const u8 {
         return p.list.items[p.find(name) orelse return null].file;
-    }
-
-    fn freeFile(p: *const ExportPresets, arena: std.mem.Allocator, name: []const u8) ![:0]const u8 {
-        const stem = try arena.dupe(u8, name);
-        for (stem, 0..) |*ch, i| if (ch.* < 32 or ch.* == '/' or ch.* == ':' or (i == 0 and ch.* == '.')) {
-            ch.* = '-';
-        };
-        for (1..1000) |n| {
-            const path = if (n == 1)
-                try std.fmt.allocPrintSentinel(arena, "{s}/{s}" ++ extension, .{ p.folder, stem }, 0)
-            else
-                try std.fmt.allocPrintSentinel(arena, "{s}/{s}-{d}" ++ extension, .{ p.folder, stem, n }, 0);
-            std.Io.Dir.cwd().access(p.io, path, .{}) catch |e| if (e == error.FileNotFound) return path;
-        }
-        return error.NoFreeName;
     }
 
     /// Tell the export dialogs what there is.
