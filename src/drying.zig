@@ -19,6 +19,7 @@
 //! looks for one under the brush, and what it adds is averaged around its middle.
 const std = @import("std");
 const heal = @import("heal.zig");
+const median = heal.median;
 const masks = @import("masks.zig");
 const parallel = @import("parallel.zig");
 const Vec = @import("geometry.zig").Vec;
@@ -866,11 +867,6 @@ fn mean(v: []const f32) f32 {
     var sum: f32 = 0;
     for (v) |x| sum += x;
     return sum / @as(f32, @floatFromInt(v.len));
-}
-fn median(v: []f32) f32 {
-    if (v.len == 0) return 0;
-    std.mem.sortUnstable(f32, v, {}, std.sort.asc(f32));
-    return v[v.len / 2];
 }
 
 fn smooth(arena: std.mem.Allocator, v: []f32, spread: f32) !void {
