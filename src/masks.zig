@@ -663,6 +663,13 @@ pub const Curves = struct {
     /// `at` is the position in source pixels. Where masks overlap, what they
     /// do adds up.
     pub fn eval(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec) f32 {
+        return c.evalShifted(raster, layers, transmittance, at, 0);
+    }
+
+    /// The same with log2 of the light moved by `shift` just before the
+    /// tone tables, after detail and fog, as a band of the test strip does.
+    /// That is where more exposure acts, see `strip.shift`.
+    pub fn evalShifted(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec, shift: f32) f32 {
         var pos = tone.Lut.position(transmittance);
         if (c.any_local) if (layers) |l| {
             var m = c.mixes[0];
@@ -674,6 +681,7 @@ pub const Curves = struct {
             for (c.fogs[0..c.count], 0..) |x, i| f += if (x != 0) x * r.sample(i, at) else 0;
             pos = tone.Lut.positionOf(fog.clear(tone.Lut.lightAt(pos), f, c.shape.base));
         };
+        if (shift != 0) pos = tone.Lut.positionOf(tone.Lut.lightAt(pos) + shift);
         const plain = c.tables[0].at(pos);
         const r = raster orelse return plain;
         if (c.count == 0) return plain;
@@ -810,6 +818,33 @@ test "fog is taken away inside its mask, and only in negatives" {
     q.invert = false;
     c.bake(q, .{}, .{}, &list);
     try testing.expect(!c.any_fog);
+}
+
+test "shifted light is more exposure, also where fog and dehaze are taken away" {
+    var list: List = .{};
+    _ = list.append(.{ .invert = true, .grade = .{ .fog = 0.2, .dehaze = -0.5 } });
+    var r: Raster = .init(testing.allocator, 80, 60, 4);
+    defer r.deinit();
+    try r.drawAll(&list);
+    var layers: local.Layers = .{ .gpa = testing.allocator };
+    defer layers.deinit();
+    const p: tone.Params = .{ .invert = true, .base = -0.6, .range = 1.4 };
+    const c = try testing.allocator.create(Curves);
+    defer testing.allocator.destroy(c);
+    const brighter = try testing.allocator.create(Curves);
+    defer testing.allocator.destroy(brighter);
+    c.* = .{};
+    brighter.* = .{};
+    c.bake(p, .{}, .{}, &list);
+    var q = p;
+    q.exposure += 1.5;
+    brighter.bake(q, .{}, .{}, &list);
+    // A negative gets denser with more exposure, as `strip.shift` says.
+    const shift = -1.5 * tone.film_gamma;
+    for ([_]f32{ -0.7, -1.0, -1.4 }) |d| {
+        const t = std.math.pow(f32, 10, d);
+        try testing.expectApproxEqAbs(brighter.eval(&r, &layers, t, p2(40, 30)), c.evalShifted(&r, &layers, t, p2(40, 30), shift), 2e-3);
+    }
 }
 
 test "a found map covers and moves to a scan of another size" {
