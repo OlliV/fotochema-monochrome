@@ -171,6 +171,8 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "1/3 stop", .text = "Exposure between the bands, for fine tuning." },
             .{ .name = "1/2 stop", .text = "Exposure between the bands." },
             .{ .name = "1 stop", .text = "Exposure between the bands, for a first try." },
+            .{ .name = "Vertical", .text = "Upright bands side by side, as under an enlarger.", .keys = cap(.strip) },
+            .{ .name = "Horizontal", .text = "Level bands one above the other, for pictures whose tones change from top to bottom.", .keys = cap(.strip) },
             .{ .name = "Exposure", .text = "Makes the whole picture brighter or darker, in stops." },
             .{ .name = "Contrast", .text = "Pushes tones away from the pivot, or pulls them towards it." },
             .{ .name = "Pivot", .text = "The tone that Contrast leaves as it is. Lower keeps the shadows in place, higher the highlights." },

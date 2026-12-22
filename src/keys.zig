@@ -136,7 +136,7 @@ fn info(k: Key) Info {
         .pick_highlight => .{ .caps = "W", .what = "Pick a highlight" },
         .auto => .{ .caps = "⌘U", .what = "Auto levels" },
         .reset_grade => .{ .caps = "⇧⌘R", .what = "Reset the grade" },
-        .strip => .{ .caps = "T", .what = "Test strip of exposures" },
+        .strip => .{ .caps = "T", .what = "Test strip: vertical, horizontal, off" },
 
         .crop => .{ .caps = "C", .what = "Crop" },
         .flip_h => .{ .caps = "⇧⌘H", .what = "Flip left and right" },

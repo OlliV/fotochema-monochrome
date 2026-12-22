@@ -84,7 +84,7 @@ On sliders, drag anywhere on the row, hold <kbd>Shift</kbd> for fine control, an
 
 ## Grading
 
-**Test strip.** *Test strip* in *Grade* (<kbd>T</kbd>) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7 or 9 of them, ⅓, ½ or 1 stop apart, around the exposure you have. *Settings* chooses which it starts with. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails and saved edits are as before. *Copy Preview* includes the bands, without their labels.
+**Test strip.** *Test strip* in *Grade* (<kbd>T</kbd>) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7 or 9 of them, ⅓, ½ or 1 stop apart, around the exposure you have. *Settings* chooses which it starts with. The bands stand upright side by side, as under an enlarger, or with *Horizontal* lie one above the other, darkest at the top, for pictures whose tones change from top to bottom; <kbd>T</kbd> goes from off to vertical, to horizontal and off again. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails and saved edits are as before. *Copy Preview* includes the bands, without their labels.
 
 ![A plaster head lit from the side, in seven upright bands that get lighter from left to right](docs/strip.jpg)
 
@@ -254,7 +254,7 @@ The paper is A4, A3, Letter, Tabloid, 8 × 10 or 11 × 14 inches, upright or on 
 | <kbd>Y</kbd> | Before and after, side by side |
 | <kbd>P</kbd> | As printed on paper |
 | <kbd>J</kbd>, <kbd>Shift</kbd>+<kbd>J</kbd> | Mark pure black and white, show the zones |
-| <kbd>T</kbd> | Test strip of exposures (click a band to use it) |
+| <kbd>T</kbd> | Test strip of exposures: vertical, horizontal, off (click a band to use it) |
 | <kbd>&#92;</kbd> (hold) | Show the untouched scan |
 | <kbd>Space</kbd> (hold) | Pan with any tool |
 
