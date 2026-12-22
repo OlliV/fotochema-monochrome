@@ -164,9 +164,26 @@ Round spots that are in the same place in every scan are not on the film, but sh
 
 Frames with thin or dense shadows are named. Crop the frames to the picture first, as the shadows and highlights are measured inside the crop; the film base is measured on the whole scan, so it counts for this when the edge of the film shows there. Scenes of low or high contrast, such as fog or night, move the numbers too, so a whole roll tells more than a frame, and it's a guide for your own film and developer rather than a rule. Flare in the scanning lens can make the densest highlights measure a little thinner than they are. For single spots, the status bar shows the density under the pointer, above the film base the picture has in *Film*.
 
-**Presets.** The *Presets* menu, above the tools and in the grid's toolbar, saves chosen parts of the current edit under a name and applies them to the open picture or to everything selected in the grid. Applying copies the settings, so later edits don't touch the preset, and changing or deleting a preset doesn't touch pictures. *Save as Default…* sets what every picture without saved edits starts with; nothing is written next to those until you edit them. *Reset Default to Factory Settings…* removes it again. Applying *Default* gives a picture that look back, but keeps its film base and range, frame and repairs. Presets are files in `~/Library/Application Support/Fotochema Monochrome/Presets`.
+**Presets.** The *Presets* menu, above the tools and in the grid's toolbar, saves chosen parts of the current edit under a name and applies them to the open picture or to everything selected in the grid. Applying copies the settings, so later edits don't touch the preset, and changing or deleting a preset doesn't touch pictures. *Save as Default…* sets what every picture without saved edits starts with; nothing is written next to those until you edit them. *Reset Default to Factory Settings…* removes it again. Applying *Default* gives a picture that look back, but keeps what belongs to the film, as a new version from a preset does; see the table under *Versions*. Presets are files in `~/Library/Application Support/Fotochema Monochrome/Presets`.
 
-**Versions.** A picture can have several numbered versions, each a complete edit of its own with its own undo history. The *Version* menu switches between them, and starts a new one from the version in use or from a preset. One started from a preset begins with the default look and keeps the film base and range, frame and repairs. In the grid, <kbd>Cmd</kbd>+<kbd>'</kbd> starts a new version of every selected picture, to which a preset can then be applied. The grid, pasting and exports use the version chosen last; thumbnails and exported files say which one if there are several. The rating belongs to the picture. All versions are in the sidecar. Versions of the app from before this feature can't read a sidecar with several.
+**Versions.** A picture can have several numbered versions, each a complete edit of its own with its own undo history. The *Version* menu switches between them, and starts a new one from the version in use or from a preset. One started from a preset begins as a picture without edits does, with the default look, and keeps from the version in use what belongs to the film rather than to the look. Then the preset is applied, and what it has always wins:
+
+| Section | Kept from the version in use |
+|---|:---:|
+| *RAW to monochrome* | |
+| *Flat field* | ✓ |
+| *Film*: film base and range | ✓ |
+| *Film*: negative or positive | |
+| *Scanning lens* | |
+| *Taking lens* | ✓ |
+| *Frame*: orientation, straightening and crop | ✓ |
+| *Perspective* | ✓ |
+| *Grade*, *Point curve*, *Toning*, *Presence*, *Detail*, *Vignette* | |
+| *Heal*: repairs of dust and drying marks | ✓ |
+| *Masks*, also those found for fog and bands | |
+| Metadata | ✓ |
+
+In the grid, <kbd>Cmd</kbd>+<kbd>'</kbd> starts a new version of every selected picture, to which a preset can then be applied. The grid, pasting and exports use the version chosen last; thumbnails and exported files say which one if there are several. The rating belongs to the picture. All versions are in the sidecar. Versions of the app from before this feature can't read a sidecar with several.
 
 ## Proofing for paper
 
