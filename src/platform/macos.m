@@ -838,6 +838,13 @@ void fc_set_setting(const char *key, const char *value) {
     [NSUserDefaults.standardUserDefaults setObject:@(value) forKey:@(key)];
 }
 
+void fc_set_setting_for_run(const char *key, const char *value) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *run = [[defaults volatileDomainForName:NSArgumentDomain] mutableCopy] ?: [NSMutableDictionary new];
+    run[@(key)] = @(value);
+    [defaults setVolatileDomain:run forName:NSArgumentDomain];
+}
+
 static NSMenu *submenu(NSMenu *menu, NSMutableDictionary<NSString *, NSMenu *> *known, NSString *key, const char *title) {
     NSMenu *found = known[key];
     if (found) return found;

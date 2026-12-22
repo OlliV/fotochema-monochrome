@@ -27,6 +27,16 @@ test parseRoll {
     try std.testing.expectEqual(.ask, parseRoll("everything"));
 }
 
+/// Which way film lies in the holder: setting `film`. Scratches from the
+/// camera and the tank run along it. `either` when it isn't known.
+pub const FilmRuns = enum { either, long, short };
+
+pub fn filmRuns() FilmRuns {
+    var buf: [16]u8 = @splat(0);
+    c.fc_get_setting("film", &buf, buf.len);
+    return std.meta.stringToEnum(FilmRuns, std.mem.sliceTo(&buf, 0)) orelse .either;
+}
+
 /// What the test strip starts with: setting `strip`, the number of steps and
 /// the stops between them, such as `7,1/2`.
 pub const StripStart = struct { steps: u8 = 7, step: f32 = 0.5 };

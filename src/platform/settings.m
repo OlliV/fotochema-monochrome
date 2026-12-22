@@ -15,7 +15,7 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSWindow *window;
 @property(nonatomic) NSTextField *lensFolder;
 @property(nonatomic) NSButton *lensStop;
-@property(nonatomic) NSPopUpButton *roll, *stripSteps, *stripStop;
+@property(nonatomic) NSPopUpButton *roll, *film, *stripSteps, *stripStop;
 @end
 
 static SettingsController *settings;
@@ -89,6 +89,11 @@ static NSViewController *page(NSString *title, NSView *inside) {
     _roll.action = @selector(chooseRoll:);
 
     // As in src/preferences.zig.
+    _film = [NSPopUpButton new];
+    [_film addItemsWithTitles:@[ @"Either way", @"Along the long side of the scan", @"Along the short side of the scan" ]];
+    _film.target = self;
+    _film.action = @selector(chooseFilm:);
+
     _stripSteps = [NSPopUpButton new];
     [_stripSteps addItemsWithTitles:@[ @"5 steps", @"7 steps", @"9 steps" ]];
     _stripStop = [NSPopUpButton new];
@@ -109,6 +114,9 @@ static NSViewController *page(NSString *title, NSView *inside) {
         @[ heading(@"Roll") ],
         @[ name(@"When measuring a roll:"), _roll ],
         @[ empty, note(@"Frames measured as one roll always share the film base. They can share the range as well, that of a typical frame, so that they print alike.") ],
+        @[ heading(@"Film Holder") ],
+        @[ name(@"Film runs:"), _film ],
+        @[ empty, note(@"Scratches from the camera and the tank run along the film. Once this is set, Find looks for long ones only that way, so that rails and other lines across it aren’t taken for scratches.") ],
         @[ heading(@"Test Strip") ],
         @[ name(@"Starts with:"), strip ],
         @[ empty, note(@"Its own buttons, in Grade, change it until the app quits.") ],
@@ -153,6 +161,10 @@ static NSViewController *page(NSString *title, NSView *inside) {
     fc_get_setting("roll", roll, sizeof roll);
     const NSInteger at = [@[ @"ask", @"both", @"base" ] indexOfObject:@(roll)];
     [_roll selectItemAtIndex:at == NSNotFound ? 0 : at];
+    char film[16];
+    fc_get_setting("film", film, sizeof film);
+    const NSInteger runs = [@[ @"either", @"long", @"short" ] indexOfObject:@(film)];
+    [_film selectItemAtIndex:runs == NSNotFound ? 0 : runs];
     char strip[16];
     fc_get_setting("strip", strip, sizeof strip);
     NSArray<NSString *> *parts = [@(strip) componentsSeparatedByString:@","];
@@ -187,6 +199,10 @@ static NSViewController *page(NSString *title, NSView *inside) {
 
 - (void)chooseRoll:(NSPopUpButton *)sender {
     fc_set_setting("roll", (const char *[]){"ask", "both", "base"}[MIN(MAX(sender.indexOfSelectedItem, 0), 2)]);
+}
+
+- (void)chooseFilm:(NSPopUpButton *)sender {
+    fc_set_setting("film", (const char *[]){"either", "long", "short"}[MIN(MAX(sender.indexOfSelectedItem, 0), 2)]);
 }
 
 - (void)chooseStrip:(id)sender {

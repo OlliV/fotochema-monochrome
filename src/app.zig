@@ -3732,8 +3732,8 @@ pub const App = struct {
         d.renderSource();
         var arena: std.heap.ArenaAllocator = .init(a.gpa);
         a.dust = found: {
-            const find = if (a.drying) &residue.find else &dust.find;
-            const specks = find(a.gpa, arena.allocator(), d.pixels, d.source.info.width) catch break :found null;
+            const w = d.source.info.width;
+            const specks = (if (a.drying) residue.find(a.gpa, arena.allocator(), d.pixels, w) else dust.find(a.gpa, arena.allocator(), d.pixels, w, filmAlong(w, d.pixels.len / w))) catch break :found null;
             const left = arena.allocator().alloc(bool, specks.len) catch break :found null;
             @memset(left, false);
             break :found .{ .arena = arena, .specks = specks, .left = left, .scan = d.edit.rendered() };
@@ -3742,6 +3742,15 @@ pub const App = struct {
             arena.deinit();
             a.notify("Not enough memory", .{});
         }
+    }
+
+    /// Which way the film runs in the scan, as set in the Settings window.
+    fn filmAlong(w: usize, h: usize) dust.Along {
+        return switch (preferences.filmRuns()) {
+            .either => .either,
+            .long => if (w >= h) .rows else .columns,
+            .short => if (w >= h) .columns else .rows,
+        };
     }
 
     /// Whether a mark is clear enough and in the part of the scan that is used.

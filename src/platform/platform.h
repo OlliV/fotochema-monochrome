@@ -96,6 +96,8 @@ void fc_get_setting(const char *key, char *out, size_t size);
 // Nothing is saved until this is called, so that scripts leave no trace.
 void fc_keep_settings(void);
 void fc_set_setting(const char *key, const char *value);
+// For script runs: a setting for as long as the app runs, ahead of the saved one.
+void fc_set_setting_for_run(const char *key, const char *value);
 // Pops up a menu at a point of the window; a choice leads to fc_app_menu.
 // Items with a group go into that submenu, and into `subgroup` within it.
 // An item without a title is a separator. Everything is copied. Without a

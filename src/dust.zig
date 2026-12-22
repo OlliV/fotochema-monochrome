@@ -75,8 +75,15 @@ const Level = struct {
 
 const levels = 4;
 
+/// Which way long scratches may run in the scan: along its rows, along its
+/// columns, or either.
+pub const Along = enum { either, rows, columns };
+
 /// Look for dust in a scan, best first. What is returned lives in `arena`.
-pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize) ![]Speck {
+/// Long scratches are only looked for `along` the film, as nothing in the
+/// camera or the tank makes them across it, while the picture has many lines
+/// that way too: rails, the lights along a bridge.
+pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize, along: Along) ![]Speck {
     const h = pixels.len / w;
     if (w < 64 or h < 64) return &.{};
     var work_state: std.heap.ArenaAllocator = .init(gpa);
@@ -103,7 +110,7 @@ pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f1
     for ([_]f32{ 1, -1 }) |sign| {
         @memset(seen, 0);
         // First, as they would come in many parts otherwise.
-        try scratches.find(work, arena, &level, sign, seen, &out);
+        try scratches.find(work, arena, &level, sign, along, seen, &out);
         var peaks: std.ArrayList(Peak) = .empty;
         for (&level, 0..) |*l, i| try findPeaks(work, l, @intCast(i), sign, &peaks);
         std.mem.sortUnstable(Peak, peaks.items, {}, Peak.before);
@@ -767,8 +774,10 @@ const scratches = struct {
         }
     };
 
-    fn find(work: std.mem.Allocator, arena: std.mem.Allocator, level: *const [levels]Level, sign: f32, seen: []u8, out: *std.ArrayList(Speck)) !void {
+    fn find(work: std.mem.Allocator, arena: std.mem.Allocator, level: *const [levels]Level, sign: f32, along: Along, seen: []u8, out: *std.ArrayList(Speck)) !void {
         for ([_]usize{ 0, 1 }) |k| for ([_]bool{ false, true }) |turned| {
+            // Turned, the strips are cut across columns.
+            if (along == (if (turned) Along.rows else Along.columns)) continue;
             const l = &level[k];
             const w = if (turned) l.values.h else l.values.w;
             const h = if (turned) l.values.w else l.values.h;
@@ -1077,7 +1086,7 @@ test "finds specks and a hair, not grain, edges or a crowd" {
     };
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const found = try find(gpa, arena.allocator(), pixels, w);
+    const found = try find(gpa, arena.allocator(), pixels, w, .either);
     try std.testing.expect(found.len >= 4 and found.len < 12);
     const marks = [_]Vec{ .{ .x = 200, .y = 150 }, .{ .x = 450, .y = 300 }, .{ .x = 300, .y = 420 }, .{ .x = 200, .y = 560 + 25 * @sin(5.0) } };
     var hits: usize = 0;
@@ -1120,7 +1129,7 @@ test "finds long scratches too faint to see up close, not edges" {
         };
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
-        const found = try find(gpa, arena.allocator(), pixels, w);
+        const found = try find(gpa, arena.allocator(), pixels, w, .either);
         var long: usize = 0;
         for (found) |f| for (f.spots) |s| {
             if (s.points.xy.len < 5) continue;
@@ -1132,6 +1141,11 @@ test "finds long scratches too faint to see up close, not edges" {
             try std.testing.expect(s.radius < 14);
         };
         try std.testing.expectEqual(1, long);
+        // Not across the film.
+        var across_arena: std.heap.ArenaAllocator = .init(gpa);
+        defer across_arena.deinit();
+        const across = try find(gpa, across_arena.allocator(), pixels, w, if (upright) .rows else .columns);
+        for (across) |f| for (f.spots) |s| try std.testing.expect(s.points.xy.len < 5);
     }
 }
 fn scratchAt(u: f32) f32 {
@@ -1145,6 +1159,6 @@ test "a clean or tiny scan has nothing" {
     @memset(pixels, 0.2);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels, 300)).len);
-    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels[0..200], 20)).len);
+    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels, 300, .either)).len);
+    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels[0..200], 20, .either)).len);
 }
