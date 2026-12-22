@@ -11,6 +11,7 @@ const std = @import("std");
 const drying = @import("drying.zig");
 const dust = @import("dust.zig");
 const heal = @import("heal.zig");
+const median = heal.median;
 const masks = @import("masks.zig");
 const parallel = @import("parallel.zig");
 
@@ -519,11 +520,6 @@ const Trying = struct {
 
 fn float(v: usize) f32 {
     return @floatFromInt(v);
-}
-fn median(v: []f32) f32 {
-    if (v.len == 0) return 0;
-    std.mem.sortUnstable(f32, v, {}, std.sort.asc(f32));
-    return v[v.len / 2];
 }
 
 // ---------------------------------------------------------------- tests

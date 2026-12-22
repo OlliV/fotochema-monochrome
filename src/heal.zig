@@ -268,7 +268,9 @@ const Shift = struct {
     }
 };
 
-fn median(v: []f32) f32 {
+/// The middle value, the upper one of two; 0 for none. Sorts `v`. Also used
+/// by `drying` and `residue`, which measure noise and grain the same way.
+pub fn median(v: []f32) f32 {
     if (v.len == 0) return 0;
     std.mem.sortUnstable(f32, v, {}, std.sort.asc(f32));
     return v[v.len / 2];
