@@ -4759,6 +4759,12 @@ pub const App = struct {
                     u.box(.{ .x0 = at.x0 - w, .y0 = at.y0, .x1 = at.x0, .y1 = at.y1 }, ink, 0);
                     u.box(.{ .x0 = at.x1, .y0 = at.y0, .x1 = at.x1 + w, .y1 = at.y1 }, ink, 0);
                 }
+            } else if (!f.failed and f.look == .edited and a.browser.thumbOf(f.path) != null) {
+                // The grid's thumbnail until it is rendered, as it shows the
+                // same edits; never on a straight sheet, which shows others.
+                const t = a.browser.thumbOf(f.path).?;
+                const at = onScreen(pages.picture(i, @floatFromInt(t.thumb.w), @floatFromInt(t.thumb.h)), sheet_at, k);
+                browser.drawSlot(u, at, t.slot, t.thumb);
             } else {
                 const ratio = f.ratio();
                 const at = onScreen(pages.picture(i, 1, if (ratio > 0) ratio else 2.0 / 3.0), sheet_at, k);

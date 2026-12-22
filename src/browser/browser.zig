@@ -598,6 +598,17 @@ pub const Browser = struct {
         b.release(tile);
     }
 
+    /// The grid's thumbnail of a picture in this folder, in the atlas to draw,
+    /// once it has one.
+    pub fn thumbOf(b: *Browser, path: []const u8) ?struct { slot: usize, thumb: *const Thumb } {
+        const i = b.tileAt(path) orelse return null;
+        // Out of sight in the pane, or with the pane hidden: make one.
+        if (b.tiles[i].state == .wanted) b.start(i, false);
+        if (b.tiles[i].state != .ready) return null;
+        const slot = b.upload(i) orelse return null;
+        return .{ .slot = slot, .thumb = b.tiles[i].thumb.? };
+    }
+
     /// Whether there is a tile that `update` would change.
     pub fn has(b: *const Browser, path: []const u8) bool {
         return b.tileAt(path) != null;
