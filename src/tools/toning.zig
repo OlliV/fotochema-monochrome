@@ -4,7 +4,7 @@
 //! It comes last and only adds colour, never changing how light anything is.
 //! So all before it, and exported files without toning, stay greyscale.
 const std = @import("std");
-const srgb = @import("srgb.zig");
+const srgb = @import("../srgb.zig");
 const toLight = srgb.toLight;
 const toTone = srgb.toTone;
 

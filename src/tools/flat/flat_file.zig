@@ -2,8 +2,8 @@
 const std = @import("std");
 const c = @import("c");
 const flat = @import("flat.zig");
-const mono = @import("mono.zig");
-const Text = @import("lens/correction.zig").Text;
+const mono = @import("../../mono.zig");
+const Text = @import("../lens/correction.zig").Text;
 
 pub const Job = struct {
     gpa: std.mem.Allocator,

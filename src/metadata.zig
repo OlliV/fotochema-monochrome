@@ -3,7 +3,7 @@
 //! write, and nothing else ends up in exported files.
 const std = @import("std");
 const c = @import("c");
-const Text = @import("lens/correction.zig").Text;
+const Text = @import("tools/lens/correction.zig").Text;
 
 pub const Metadata = struct {
     camera_make: Text(64) = .{},

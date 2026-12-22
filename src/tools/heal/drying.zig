@@ -20,9 +20,9 @@
 const std = @import("std");
 const heal = @import("heal.zig");
 const median = heal.median;
-const masks = @import("masks.zig");
-const parallel = @import("parallel.zig");
-const Vec = @import("geometry.zig").Vec;
+const masks = @import("../masks/masks.zig");
+const parallel = @import("../../parallel.zig");
+const Vec = @import("../frame/geometry.zig").Vec;
 
 /// Half the width of a line, in rows, that are looked for.
 const widths = [_]f32{ 2, 3, 4.5, 6.5, 9 };

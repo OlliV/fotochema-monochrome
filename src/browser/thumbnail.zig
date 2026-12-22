@@ -6,17 +6,17 @@
 const std = @import("std");
 const c = @import("c");
 const mono = @import("../mono.zig");
-const flat = @import("../flat.zig");
-const masks = @import("../masks.zig");
-const Layers = @import("../detail.zig").Layers;
-const geo = @import("../geometry.zig");
+const flat = @import("../tools/flat/flat.zig");
+const masks = @import("../tools/masks/masks.zig");
+const Layers = @import("../tools/detail.zig").Layers;
+const geo = @import("../tools/frame/geometry.zig");
 const analysis = @import("../analysis.zig");
 const sidecar = @import("../sidecar.zig");
 const files = @import("../files.zig");
-const Toning = @import("../toning.zig").Toning;
+const Toning = @import("../tools/toning.zig").Toning;
 const document = @import("../document.zig");
 const Edit = document.Edit;
-const Start = @import("../start.zig").Start;
+const Start = @import("../edits/start.zig").Start;
 
 pub const side: u32 = c.FC_THUMB_SIZE;
 

@@ -4,7 +4,7 @@
 //! is corrected first, then this.
 const std = @import("std");
 const lcp = @import("lcp.zig");
-const geo = @import("../geometry.zig");
+const geo = @import("../frame/geometry.zig");
 const Text = @import("correction.zig").Text;
 
 /// What the camera exposed, which says how large the image circle was.

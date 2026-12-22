@@ -1,7 +1,7 @@
 //! The point curve: from tone to tone through points the user sets, and the
 //! zones that tones are named by.
 const std = @import("std");
-const srgb = @import("srgb.zig");
+const srgb = @import("../srgb.zig");
 
 pub const max = 16;
 

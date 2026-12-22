@@ -10,9 +10,9 @@
 //! Scratches that run a long way are looked for on their own, see `scratches`.
 const std = @import("std");
 const heal = @import("heal.zig");
-const masks = @import("masks.zig");
-const parallel = @import("parallel.zig");
-const Vec = @import("geometry.zig").Vec;
+const masks = @import("../masks/masks.zig");
+const parallel = @import("../../parallel.zig");
+const Vec = @import("../frame/geometry.zig").Vec;
 
 pub const Speck = struct {
     /// Repairs that cover it, still without a source. More than one if it

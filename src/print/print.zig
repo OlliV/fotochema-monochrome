@@ -5,15 +5,15 @@
 const std = @import("std");
 const c = @import("c");
 const sheet = @import("sheet.zig");
-const exporter = @import("export/export.zig");
-const finish = @import("export/finish.zig");
-const icc = @import("export/icc.zig");
-const settings = @import("settings.zig");
-const thumbnail = @import("browser/thumbnail.zig");
-const Document = @import("document.zig").Document;
-const Start = @import("start.zig").Start;
-const Metadata = @import("metadata.zig").Metadata;
-const Toning = @import("toning.zig").Toning;
+const exporter = @import("../export/export.zig");
+const finish = @import("../export/finish.zig");
+const icc = @import("../export/icc.zig");
+const settings = @import("../settings.zig");
+const thumbnail = @import("../browser/thumbnail.zig");
+const Document = @import("../document.zig").Document;
+const Start = @import("../edits/start.zig").Start;
+const Metadata = @import("../metadata.zig").Metadata;
+const Toning = @import("../tools/toning.zig").Toning;
 
 /// One picture to put on the sheet.
 pub const Entry = struct {

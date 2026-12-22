@@ -2,7 +2,7 @@
 //! an enlarger. Follows the crop and comes after everything but toning, unlike the
 //! corrections for uneven light, which are for the scan.
 const std = @import("std");
-const geo = @import("geometry.zig");
+const geo = @import("frame/geometry.zig");
 
 pub const Vignette = struct {
     /// Stops at the corners.

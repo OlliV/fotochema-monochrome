@@ -6,10 +6,10 @@
 //! that the edge of the film counts even when a frame is cropped to the
 //! picture. The shadows and highlights are measured inside the crop.
 const std = @import("std");
-const analysis = @import("analysis.zig");
-const Document = @import("document.zig").Document;
+const analysis = @import("../analysis.zig");
+const Document = @import("../document.zig").Document;
 const roll = @import("roll.zig");
-const tone = @import("tone.zig");
+const tone = @import("../tone.zig");
 
 /// What one frame measures, in log10 transmittance.
 pub const Frame = struct {

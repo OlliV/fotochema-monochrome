@@ -8,7 +8,7 @@ const lcp = @import("lcp.zig");
 const library = @import("library.zig");
 const correction = @import("correction.zig");
 const Original = @import("original.zig").Original;
-const Metadata = @import("../metadata.zig").Metadata;
+const Metadata = @import("../../metadata.zig").Metadata;
 
 pub const Defaults = struct {
     gpa: std.mem.Allocator,

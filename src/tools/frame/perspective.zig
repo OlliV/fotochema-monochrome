@@ -2,8 +2,8 @@
 //! level: those seen in the picture, or those the user points out.
 const std = @import("std");
 const geo = @import("geometry.zig");
-const analysis = @import("analysis.zig");
-const Proxy = @import("mono.zig").Proxy;
+const analysis = @import("../../analysis.zig");
+const Proxy = @import("../../mono.zig").Proxy;
 const Vec = geo.Vec;
 const Perspective = geo.Perspective;
 

@@ -144,15 +144,15 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 |---|---|
 | Decode | `src/raw/libraw_shim.cpp` |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
-| Repairs | `apply` in `src/heal.zig`, and in `src/drying.zig` for drying marks |
-| Finding dust or drying marks | `find` in `src/dust.zig` or `src/residue.zig`, `Document.addHeals` to repair it |
-| Finding fog and bands, taking fog away | `find` and `clear` in `src/fog.zig` |
+| Repairs | `apply` in `src/tools/heal/heal.zig`, and in `src/tools/heal/drying.zig` for drying marks |
+| Finding dust or drying marks | `find` in `src/tools/heal/dust.zig` or `src/tools/heal/residue.zig`, `Document.addHeals` to repair it |
+| Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
-| Detail layers | `Layers` in `src/detail.zig` |
-| Tones without grain | `Guide` in `src/detail.zig`, read by `Reading` in `src/masks.zig` |
-| Tone tables, masks | `Curves` and `Raster` in `src/masks.zig`, `Lut` in `src/tone.zig` |
-| Vignette | `Field` in `src/vignette.zig` |
-| Toning | `Table` in `src/toning.zig` |
+| Detail layers | `Layers` in `src/tools/detail.zig` |
+| Tones without grain | `Guide` in `src/tools/detail.zig`, read by `Reading` in `src/tools/masks/masks.zig` |
+| Tone tables, masks | `Curves` and `Raster` in `src/tools/masks/masks.zig`, `Lut` in `src/tone.zig` |
+| Vignette | `Field` in `src/tools/vignette.zig` |
+| Toning | `Table` in `src/tools/toning.zig` |
 | Proofing | `Table` in `src/proof.zig`, `fc_proof` in `src/platform/macos.m` |
 | Deciding what to do again | `App.refresh` in `src/app.zig` |
 | GPU | `image_fragment` in `src/platform/shaders.metal`; uploads in `src/platform/macos.m` |

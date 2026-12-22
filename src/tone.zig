@@ -8,7 +8,7 @@
 //! "exposure up" always means a brighter picture and "shadows" always means the
 //! dark parts of the picture.
 const std = @import("std");
-const Curve = @import("curve.zig").Curve;
+const Curve = @import("tools/curve.zig").Curve;
 
 pub const Params = struct {
     invert: bool = true,

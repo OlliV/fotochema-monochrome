@@ -1,12 +1,12 @@
 //! Scopes and automatic measurements, computed on the CPU from the proxy.
 const std = @import("std");
 const tone = @import("tone.zig");
-const geo = @import("geometry.zig");
-const Placed = @import("lens/original.zig").Film;
-const masks = @import("masks.zig");
-const Layers = @import("detail.zig").Layers;
+const geo = @import("tools/frame/geometry.zig");
+const Placed = @import("tools/lens/original.zig").Film;
+const masks = @import("tools/masks/masks.zig");
+const Layers = @import("tools/detail.zig").Layers;
 const Proxy = @import("mono.zig").Proxy;
-const Vignette = @import("vignette.zig").Vignette;
+const Vignette = @import("tools/vignette.zig").Vignette;
 
 pub const Scopes = struct {
     pub const wave_w = 512;

@@ -13,10 +13,10 @@
 //! up all along its edge, and fog has to come in from an edge and lift the
 //! darkest tones by about as much as there is of it.
 const std = @import("std");
-const analysis = @import("analysis.zig");
-const geo = @import("geometry.zig");
-const mono = @import("mono.zig");
-const tone = @import("tone.zig");
+const analysis = @import("../../analysis.zig");
+const geo = @import("../frame/geometry.zig");
+const mono = @import("../../mono.zig");
+const tone = @import("../../tone.zig");
 const Rect = geo.Rect;
 const Vec = geo.Vec;
 

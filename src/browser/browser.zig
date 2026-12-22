@@ -3,11 +3,11 @@
 //! taking over their results, on the main thread.
 const std = @import("std");
 const c = @import("c");
-const geo = @import("../geometry.zig");
+const geo = @import("../tools/frame/geometry.zig");
 const ui_mod = @import("../ui.zig");
 const thumbnail = @import("thumbnail.zig");
-const toning = @import("../toning.zig");
-const Start = @import("../start.zig").Start;
+const toning = @import("../tools/toning.zig");
+const Start = @import("../edits/start.zig").Start;
 const Listing = @import("listing.zig").Listing;
 const Item = @import("listing.zig").Item;
 const Document = @import("../document.zig").Document;

@@ -13,8 +13,8 @@
 //!
 //! Both are in stops, and small enough to be kept with the edit.
 const std = @import("std");
-const parallel = @import("parallel.zig");
-const Text = @import("lens/correction.zig").Text;
+const parallel = @import("../../parallel.zig");
+const Text = @import("../lens/correction.zig").Text;
 
 pub const Settings = struct {
     enabled: bool = false,

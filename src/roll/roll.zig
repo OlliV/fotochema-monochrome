@@ -7,8 +7,8 @@
 //! what the camera recorded, and given back to each frame at its own.
 const std = @import("std");
 const c = @import("c");
-const analysis = @import("analysis.zig");
-const Document = @import("document.zig").Document;
+const analysis = @import("../analysis.zig");
+const Document = @import("../document.zig").Document;
 
 /// What one frame measures, in log10 transmittance.
 pub const Frame = struct {

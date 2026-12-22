@@ -4,12 +4,12 @@
 //! Applying a preset copies from it, so neither changing nor deleting one
 //! touches the pictures it was used on.
 const std = @import("std");
-const settings = @import("settings.zig");
-const sidecar = @import("sidecar.zig");
-const files = @import("files.zig");
-const natural = @import("natural.zig");
+const settings = @import("../settings.zig");
+const sidecar = @import("../sidecar.zig");
+const files = @import("../files.zig");
+const natural = @import("../natural.zig");
 const Clip = @import("clipboard.zig").Clip;
-const Edit = @import("document.zig").Edit;
+const Edit = @import("../document.zig").Edit;
 
 const extension = ".fcpreset";
 const default_file = "default.json";

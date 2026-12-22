@@ -8,13 +8,13 @@
 //! rating or opening the same picture.
 const std = @import("std");
 const c = @import("c");
-const settings = @import("settings.zig");
-const sidecar = @import("sidecar.zig");
+const settings = @import("../settings.zig");
+const sidecar = @import("../sidecar.zig");
 const Start = @import("start.zig").Start;
-const Change = @import("document.zig").Change;
-const Document = @import("document.zig").Document;
-const roll = @import("roll.zig");
-const development = @import("development.zig");
+const Change = @import("../document.zig").Change;
+const Document = @import("../document.zig").Document;
+const roll = @import("../roll/roll.zig");
+const development = @import("../roll/development.zig");
 
 /// Measuring pictures as one roll: first all are measured, then each is given
 /// its share.
@@ -31,7 +31,7 @@ pub const Rolling = struct {
     /// what each picture measured for that.
     judging: ?[]?development.Frame = null,
 
-    fn give(r: *const Rolling, e: *@import("document.zig").Edit, at: usize) void {
+    fn give(r: *const Rolling, e: *@import("../document.zig").Edit, at: usize) void {
         const l = r.found.?.levelsFor(r.frames[at].?).?;
         e.tone.base = l.base;
         if (r.range) e.tone.range = l.range;
@@ -261,7 +261,7 @@ pub const Paste = struct {
         return settings.dupe(arena, try d.snapshot(arena));
     }
 
-    fn countPartly(p: *Paste, e: *const @import("document.zig").Edit) void {
+    fn countPartly(p: *Paste, e: *const @import("../document.zig").Edit) void {
         const from = p.change.from orelse return;
         p.partly += @intFromBool(settings.unfit(from, e, p.change.parts).count() > 0);
     }

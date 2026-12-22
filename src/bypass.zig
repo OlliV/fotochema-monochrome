@@ -4,7 +4,7 @@ const std = @import("std");
 const Edit = @import("document.zig").Edit;
 const settings = @import("settings.zig");
 const Section = settings.Section;
-const masks = @import("masks.zig");
+const masks = @import("tools/masks/masks.zig");
 
 pub const Set = std.EnumSet(Section);
 /// Single masks, by their place in the list.

@@ -5,12 +5,12 @@
 //! the subject whatever is done to the frame. Coverage is drawn into a raster
 //! that the viewer, the scopes, thumbnails and exports all read.
 const std = @import("std");
-const tone = @import("tone.zig");
-const geo = @import("geometry.zig");
-const parallel = @import("parallel.zig");
-const local = @import("detail.zig");
+const tone = @import("../../tone.zig");
+const geo = @import("../frame/geometry.zig");
+const parallel = @import("../../parallel.zig");
+const local = @import("../detail.zig");
 const fog = @import("fog.zig");
-const Field = @import("vignette.zig").Field;
+const Field = @import("../vignette.zig").Field;
 const Vec = geo.Vec;
 
 pub const max = 16;

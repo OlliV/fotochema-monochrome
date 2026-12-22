@@ -6,9 +6,9 @@
 //! field in `Edit` that no part claims does not compile.
 const std = @import("std");
 const Edit = @import("document.zig").Edit;
-const geo = @import("geometry.zig");
-const masks = @import("masks.zig");
-const heal = @import("heal.zig");
+const geo = @import("tools/frame/geometry.zig");
+const masks = @import("tools/masks/masks.zig");
+const heal = @import("tools/heal/heal.zig");
 
 /// The tools, in the default order of the panel.
 pub const Section = enum {

@@ -6,8 +6,8 @@
 //! an earlier one. Drying marks are repaired in another way, in `drying.zig`.
 const std = @import("std");
 const drying = @import("drying.zig");
-const masks = @import("masks.zig");
-const Vec = @import("geometry.zig").Vec;
+const masks = @import("../masks/masks.zig");
+const Vec = @import("../frame/geometry.zig").Vec;
 
 pub const Spot = struct {
     /// Copy film from elsewhere, or only take away what drying left along a line,

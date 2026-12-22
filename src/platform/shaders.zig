@@ -10,7 +10,7 @@ pub const source = @embedFile("shaders.metal");
 // ---------------------------------------------------------------- tests
 
 const c = @import("c");
-const masks = @import("../masks.zig");
+const masks = @import("../tools/masks/masks.zig");
 const tone = @import("../tone.zig");
 
 const Field = struct { name: []const u8, offset: usize, size: usize };

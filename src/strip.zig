@@ -4,7 +4,7 @@
 //! A step of exposure moves every tone along the same curve, so a band only
 //! needs the light shifted before the tone table, and masks stay right.
 const std = @import("std");
-const geo = @import("geometry.zig");
+const geo = @import("tools/frame/geometry.zig");
 const tone = @import("tone.zig");
 
 pub const Strip = struct {

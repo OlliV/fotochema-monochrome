@@ -12,8 +12,8 @@ const drying = @import("drying.zig");
 const dust = @import("dust.zig");
 const heal = @import("heal.zig");
 const median = heal.median;
-const masks = @import("masks.zig");
-const parallel = @import("parallel.zig");
+const masks = @import("../masks/masks.zig");
+const parallel = @import("../../parallel.zig");
 
 const Speck = dust.Speck;
 

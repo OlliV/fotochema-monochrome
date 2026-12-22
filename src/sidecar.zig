@@ -3,7 +3,7 @@
 //! never written to.
 const std = @import("std");
 const Edit = @import("document.zig").Edit;
-const Name = @import("masks.zig").Name;
+const Name = @import("tools/masks/masks.zig").Name;
 const Paper = @import("proof.zig").Paper;
 const files = @import("files.zig");
 
@@ -264,7 +264,7 @@ fn serialize(gpa: std.mem.Allocator, saved: Saved) ![]u8 {
 
 // ---------------------------------------------------------------- tests
 
-const geo = @import("geometry.zig");
+const geo = @import("tools/frame/geometry.zig");
 
 fn example() Edit {
     @setEvalBranchQuota(10_000);

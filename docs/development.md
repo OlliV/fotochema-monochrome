@@ -23,23 +23,24 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/main.zig` | Start of the app, and the script mode below |
 | `src/raw/` | C wrapper around LibRaw |
 | `src/mono.zig` | Photosites to linear transmittance |
-| `src/flat.zig`, `src/flat_file.zig` | Flat field: measuring the light, and evening it out |
-| `src/lens/` | Lens profile parser, index and matching, corrections |
+| `src/tools/` | The tools of the side panel: a file each, or a folder for the larger ones (`flat/`, `lens/`, `frame/`, `heal/`, `masks/`) |
+| `src/tools/flat/flat.zig`, `src/tools/flat/flat_file.zig` | Flat field: measuring the light, and evening it out |
+| `src/tools/lens/` | Lens profile parser, index and matching, corrections |
 | `src/tone.zig` | Inversion and grading curve |
-| `src/toning.zig` | Tints for shadows and highlights |
+| `src/tools/toning.zig` | Tints for shadows and highlights |
 | `src/proof.zig` | Soft proofing: papers, and how they change each tone |
-| `src/vignette.zig` | Vignette of the finished picture |
+| `src/tools/vignette.zig` | Vignette of the finished picture |
 | `src/strip.zig` | Test strip: which band a point is in, and the light each band adds |
-| `src/curve.zig` | Point curve and paper zones |
-| `src/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
-| `src/heal.zig` | Dust and scratch repairs |
-| `src/drying.zig` | Taking away the lines and spots that drying leaves |
-| `src/dust.zig` | Finding dust, hairs and scratches |
-| `src/residue.zig` | Finding drying marks |
-| `src/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
-| `src/fog.zig` | Fog and bands at the edges: finding them, and taking fog away |
-| `src/geometry.zig` | Orientation, straighten, crop, perspective transform |
-| `src/perspective.zig` | Finding the perspective from lines |
+| `src/tools/curve.zig` | Point curve and paper zones |
+| `src/tools/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
+| `src/tools/heal/heal.zig` | Dust and scratch repairs |
+| `src/tools/heal/drying.zig` | Taking away the lines and spots that drying leaves |
+| `src/tools/heal/dust.zig` | Finding dust, hairs and scratches |
+| `src/tools/heal/residue.zig` | Finding drying marks |
+| `src/tools/masks/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
+| `src/tools/masks/fog.zig` | Fog and bands at the edges: finding them, and taking fog away |
+| `src/tools/frame/geometry.zig` | Orientation, straighten, crop, perspective transform |
+| `src/tools/frame/perspective.zig` | Finding the perspective from lines |
 | `src/analysis.zig` | Histogram, waveform, auto levels, film detection |
 | `src/sidecar.zig` | Saved edits; see [sidecar.md](sidecar.md) |
 | `src/browser/` | File browser, culling grid, folder listing, thumbnails |
@@ -47,12 +48,12 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
 | `src/settings.zig` | The tools and their parts: which settings belong together |
-| `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and changing several pictures at once |
-| `src/roll.zig` | Measuring frames as one roll: film base and range, allowing for the exposure of each scan |
-| `src/development.zig` | Judging how a roll was exposed and developed, from the density of its deep shadows and its range, and the report in words |
-| `src/sheet.zig`, `src/print.zig` | Contact sheets and single prints: where pictures go on the pages, and the Print page, which renders them on a worker thread and writes the PDF (`fc_write_pdf` in `src/platform/macos.m`) |
+| `src/edits/clipboard.zig`, `src/edits/paste.zig` | Copy dialog, and changing several pictures at once |
+| `src/roll/roll.zig` | Measuring frames as one roll: film base and range, allowing for the exposure of each scan |
+| `src/roll/development.zig` | Judging how a roll was exposed and developed, from the density of its deep shadows and its range, and the report in words |
+| `src/print/sheet.zig`, `src/print/print.zig` | Contact sheets and single prints: where pictures go on the pages, and the Print page, which renders them on a worker thread and writes the PDF (`fc_write_pdf` in `src/platform/macos.m`) |
 | `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
-| `src/presets.zig`, `src/start.zig` | Saved presets, and what pictures without edits start with |
+| `src/edits/presets.zig`, `src/edits/start.zig` | Saved presets, and what pictures without edits start with |
 | `src/keys.zig` | Every key, for tooltips, the status bar and the overview |
 | `src/tips.zig` | What the tooltips in the side panel say |
 | `src/panels.zig` | Order and state of the side panel sections |
@@ -74,7 +75,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 
 **Proofing.** Each tone has one colour once it is toned, so the whole effect of a paper is a table like that of toning, and takes its place in the shader. ColorSync converts the 256 colours to the profile and back with the paper as white; the white of the paper comes from the `wtpt` tag afterwards. Black point compensation is done in `src/proof.zig`, since ColorSync's own gets white wrong on the way back to the screen. The warnings are just red entries in the table.
 
-**Masks for some tones.** Where a mask applies is drawn on the CPU as one map, `Raster` in `src/masks.zig`, and its limit to some tones is worked into that. So the shader, scopes, thumbnails and exports need to know nothing about it. The tones are read from a copy of the scan at 1/4 size, smoothed except along contours (`Guide` in `src/detail.zig`). Going by single pixels would grade each grain on its own and change the contrast of the grain. They are counted before grading, from the film base and range alone.
+**Masks for some tones.** Where a mask applies is drawn on the CPU as one map, `Raster` in `src/tools/masks/masks.zig`, and its limit to some tones is worked into that. So the shader, scopes, thumbnails and exports need to know nothing about it. The tones are read from a copy of the scan at 1/4 size, smoothed except along contours (`Guide` in `src/tools/detail.zig`). Going by single pixels would grade each grain on its own and change the contrast of the grain. They are counted before grading, from the film base and range alone.
 
 **Geometry.** Orientation, straightening and crop are a single transform applied when drawing. Pixels are resampled at most once.
 
@@ -86,7 +87,7 @@ They are found by averaging along short stretches in 24 directions, and over squ
 
 **Rolls.** Transmittance is relative to what the sensor holds, so a scan exposed a stop longer measures the same film a stop clearer. Each frame is first brought to one exposure by its shutter speed, ISO and aperture, and the base and range of the roll go back to each at its own. The base is the clearest film, apart from frames much clearer than most (light past the film) and frames clipped on the sensor; the range is the median. Measuring is a first pass of `Paste`, so writing, Stop and undo are those of pasting.
 
-**Exposure and development.** *Judge Exposure and Development…* measures each frame as `Paste` does for a roll, but changes nothing and ends with `fc_inform`, which prints the report in script runs. The film base is the clearest film on the whole scan, combined over the frames by `roll.combine`, so that frames cropped to the picture are measured against the real base; the deep shadows and bright highlights are the clearest and densest hundredth inside the crop. Development is judged only by frames whose shadows had enough exposure, as the toe of the film compresses the range of the others. The thresholds are constants at the top of `src/development.zig`.
+**Exposure and development.** *Judge Exposure and Development…* measures each frame as `Paste` does for a roll, but changes nothing and ends with `fc_inform`, which prints the report in script runs. The film base is the clearest film on the whole scan, combined over the frames by `roll.combine`, so that frames cropped to the picture are measured against the real base; the deep shadows and bright highlights are the clearest and densest hundredth inside the crop. Development is judged only by frames whose shadows had enough exposure, as the toe of the film compresses the range of the others. The thresholds are constants at the top of `src/roll/development.zig`.
 
 **Fog and bands.** Light that leaked in added *exposure*, so it is taken away from the exposure the film saw, assuming a contrast of 0.6. Uneven chemistry changed the *density* by the same amount in every tone, which is what a mask's exposure does. The search looks for a smooth surface of fog and a profile along each edge that together leave the picture with the fewest gradients. A band has to show up along nearly the whole edge, and fog has to be strongest at an edge and account for much of what the darkest tones nearby are, or it is taken for part of the picture.
 
@@ -98,7 +99,7 @@ They are found by averaging along short stretches in 24 directions, and over squ
 
 ## Adding a setting
 
-Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls. See also what has to stay in sync, below.
+Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls; what it does to the picture goes in `src/tools/`. See also what has to stay in sync, below.
 
 ## What has to stay in sync
 
@@ -108,23 +109,23 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 
 | Step | In `src/platform/shaders.metal` | On the CPU |
 |---|---|---|
-| Distortion of both lenses | `undistort` | `Warp` in `src/geometry.zig` |
-| Sharpening, blur, texture, clarity, dehaze | `detail` | `apply` in `src/detail.zig` |
-| Taking away fog | `unfogged` | `clear` in `src/fog.zig` |
+| Distortion of both lenses | `undistort` | `Warp` in `src/tools/frame/geometry.zig` |
+| Sharpening, blur, texture, clarity, dehaze | `detail` | `apply` in `src/tools/detail.zig` |
+| Taking away fog | `unfogged` | `clear` in `src/tools/masks/fog.zig` |
 | Tone table: its range and size (checked) | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
-| Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/masks.zig` |
-| Vignette | `vignette` | `Field.apply` in `src/vignette.zig` |
+| Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/tools/masks/masks.zig` |
+| Vignette | `vignette` | `Field.apply` in `src/tools/vignette.zig` |
 | Bands of the test strip | `strip_shift` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar through `Curves.evalShifted`, after detail and fog |
-| Toning | `toned` | `Table` in `src/toning.zig` |
+| Toning | `toned` | `Table` in `src/tools/toning.zig` |
 
-**A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Curves.finished` in `src/masks.zig`, which the scopes, the tone under the pointer in the status bar and thumbnails go through, and `src/export/export.zig`. What only tints, like toning, stays out of `Curves.finished`; thumbnails keep the toning beside the tones. Proofing comes after everything and is only in `image_fragment` and the status bar; its table is made from that of toning, so a step after toning has to go into `Table.of` in `src/proof.zig` as well. Clipping and zones (`marked` in the shader) are only in `image_fragment`; the zones there must match `zone` and `toneOfZone` in `src/curve.zig`, and clipping the ends of the histogram in `Scopes.update`. `App.refresh` has to notice when its settings change.
+**A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Curves.finished` in `src/tools/masks/masks.zig`, which the scopes, the tone under the pointer in the status bar and thumbnails go through, and `src/export/export.zig`. What only tints, like toning, stays out of `Curves.finished`; thumbnails keep the toning beside the tones. Proofing comes after everything and is only in `image_fragment` and the status bar; its table is made from that of toning, so a step after toning has to go into `Table.of` in `src/proof.zig` as well. Clipping and zones (`marked` in the shader) are only in `image_fragment`; the zones there must match `zone` and `toneOfZone` in `src/tools/curve.zig`, and clipping the ends of the histogram in `Scopes.update`. `App.refresh` has to notice when its settings change.
 
 **Structs and numbers shared with Metal and C.** The shader has its own copies of these, with the same fields in the same order. The shader is only compiled when the app starts, so a mismatch isn't reported there; the picture is just wrong. The tests in `src/platform/shaders.zig` read the shader's source and check the ones marked (checked); a new struct or number shared with it belongs there too.
 
 - `FcImageView` in `src/platform/platform.h` and `ImageView` in the shader: names, order and offsets of the fields (checked).
 - `FcInstance` and `Instance` (checked), and the `FC_KIND_` numbers and `Kind` in the shader (checked).
 - `[[buffer(n)]]` and `[[texture(n)]]` in the shader and the indices in `src/platform/macos.m`. Only the textures of the layers, `FC_LAYER_`, are checked.
-- The number of masks: `max` in `src/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked).
+- The number of masks: `max` in `src/tools/masks/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked).
 - The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`, including `Place` and `Existing` in `src/export/naming.zig`. Its *Insert* menu is made from `tokens` there.
 
 **Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. Menu titles that name a key (“key H”) and the table in the [README](../README.md#keys) are written by hand.

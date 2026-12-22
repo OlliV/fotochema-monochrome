@@ -5,7 +5,7 @@
 //! any tint around the picture would bias how its greys are judged.
 const std = @import("std");
 const c = @import("c");
-const geo = @import("geometry.zig");
+const geo = @import("tools/frame/geometry.zig");
 const Rect = geo.Rect;
 const Vec = geo.Vec;
 

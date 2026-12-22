@@ -5,10 +5,10 @@
 //! picture fits in a table of the same kind as that of toning.
 const std = @import("std");
 const c = @import("c");
-const toning = @import("toning.zig");
+const toning = @import("tools/toning.zig");
 const srgb = @import("srgb.zig");
-const Text = @import("lens/correction.zig").Text;
-const Name = @import("masks.zig").Name;
+const Text = @import("tools/lens/correction.zig").Text;
+const Name = @import("tools/masks/masks.zig").Name;
 
 /// A profile, or one of the approximations for those who have none.
 pub const Kind = enum { profile, matte, glossy, baryta };

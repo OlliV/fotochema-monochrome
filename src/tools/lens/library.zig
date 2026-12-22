@@ -1,7 +1,7 @@
 //! Index of the lens profiles on this Mac, and matching them to a RAW.
 const std = @import("std");
 const lcp = @import("lcp.zig");
-const natural = @import("../natural.zig");
+const natural = @import("../../natural.zig");
 
 pub const Origin = enum { custom, user, builtin };
 

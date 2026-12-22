@@ -50,15 +50,15 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | Field | What it holds | Defined in |
 |---|---|---|
 | `source` | RAW to monochrome. `sensor` is a fact about the RAW, not a setting: `color`, `mono` or `scan`, and `color` if missing. Older apps refuse files with `scan` | `src/mono.zig` |
-| `flat` | Flat field, with the measured light itself | `src/flat.zig` |
+| `flat` | Flat field, with the measured light itself | `src/tools/flat/flat.zig` |
 | `tone` | Film base and range, grade with the paper grade in `printing`, point curve | `src/tone.zig` |
-| `geometry` | Size of the RAW, orientation, perspective, straightening, crop. `crop` is the final one, with `punch` applied; `punch` only says how to get back | `src/geometry.zig` |
-| `lens` | Scanning lens, with the coefficients from its profile | `src/lens/correction.zig` |
-| `original` | Taking lens, and where the exposed frame is | `src/lens/original.zig` |
-| `vignette`, `toning` | Finishing | `src/vignette.zig`, `src/toning.zig` |
-| `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/detail.zig` |
-| `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to and a grade, which may have a paper grade of its own | `src/masks.zig` |
-| `heal` | Repairs, in the order they are made | `src/heal.zig` |
+| `geometry` | Size of the RAW, orientation, perspective, straightening, crop. `crop` is the final one, with `punch` applied; `punch` only says how to get back | `src/tools/frame/geometry.zig` |
+| `lens` | Scanning lens, with the coefficients from its profile | `src/tools/lens/correction.zig` |
+| `original` | Taking lens, and where the exposed frame is | `src/tools/lens/original.zig` |
+| `vignette`, `toning` | Finishing | `src/tools/vignette.zig`, `src/tools/toning.zig` |
+| `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/tools/detail.zig` |
+| `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to and a grade, which may have a paper grade of its own | `src/tools/masks/masks.zig` |
+| `heal` | Repairs, in the order they are made | `src/tools/heal/heal.zig` |
 | `info` | Metadata | `src/metadata.zig` |
 
 Some are not written the way the struct looks:
@@ -67,7 +67,7 @@ Some are not written the way the struct looks:
 - The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.
 - A repair with the `kind` `drying` has no use for `from`, which stays `[0, 0]`. Apps from before there were kinds copy the film onto itself then, which changes nothing.
 - The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial`, `brush` or `found`. The last holds what the search for fog and bands saw, as `box`, the part of the scan it covers, and `map`.
-- `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`. So is the `map` of a found mask; see `Map` in `src/fog.zig`.
+- `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`. So is the `map` of a found mask; see `Map` in `src/tools/masks/fog.zig`.
 - JSON has no infinity, so a focus distance of 0 stands for it.
 
 What an edit depends on is stored in it, not looked up again: the lens coefficients, the measured light and the fog that was found, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise. `paper` is an exception: it holds only the path of the profile, as it is for looking and changes nothing in the picture.
@@ -97,7 +97,7 @@ Raise it when an older app would *misread* the file. Don't when it would only *m
 | New layout of the file, or of `flat.light` or `map` | Yes | Read the old layouts as well. |
 | Same settings, but the picture is calculated differently | No | Add a setting that says which way, see below. |
 
-**Defaults.** The default in the struct means “what a file without this setting looked like”, and must never change afterwards. What new pictures should start with is something else, and belongs where they get their starting settings (`Document.open` and `src/start.zig`). The lens profile is an example: off in the struct, on for new pictures.
+**Defaults.** The default in the struct means “what a file without this setting looked like”, and must never change afterwards. What new pictures should start with is something else, and belongs where they get their starting settings (`Document.open` and `src/edits/start.zig`). The lens profile is an example: off in the struct, on for new pictures.
 
 **Better algorithms.** If an improvement would visibly change pictures that are already edited, keep the old way, and add an enum to the settings of that step with the old way as its default. New pictures start with the new one. The format version can't do this job: a file is written anew at every save, so the number says nothing about how the picture was meant to look. Nothing needs this so far.
 
@@ -107,9 +107,9 @@ Raise it when an older app would *misread* the file. Don't when it would only *m
 
 The next format version is 3.
 
-1. In `src/sidecar.zig`, write the new number in both layouts. Presets have a number of their own in `src/presets.zig`; raise it too, since they hold an `Edit` as well.
+1. In `src/sidecar.zig`, write the new number in both layouts. Presets have a number of their own in `src/edits/presets.zig`; raise it too, since they hold an `Edit` as well.
 2. Keep reading every earlier number. Files are only converted when they are saved, so there will always be old ones around.
-3. Convert while reading, in `parse`, and in `read` in `src/presets.zig`, so that the rest of the app only knows the current settings. The old value is no longer in `Edit`; read it from the JSON with a small struct of its own, as `Old` does. Convert only if the number in the file is lower than the new one, and one step at a time: 1 and 2 to 3, then 3 to 4.
+3. Convert while reading, in `parse`, and in `read` in `src/edits/presets.zig`, so that the rest of the app only knows the current settings. The old value is no longer in `Edit`; read it from the JSON with a small struct of its own, as `Old` does. Convert only if the number in the file is lower than the new one, and one step at a time: 1 and 2 to 3, then 3 to 4.
 4. A preset also lists which parts it sets. If a setting moved to another part, add that part to the list.
 5. If all this makes thumbnails come out differently, raise `version` in `src/browser/thumbnail.zig`.
 6. Add a test with an old file, written out as text rather than made with the current structs, and one that the next higher number is refused.

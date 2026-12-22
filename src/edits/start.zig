@@ -3,10 +3,10 @@
 //! all must come to the same answer, so they share this.
 const std = @import("std");
 const c = @import("c");
-const settings = @import("settings.zig");
-const lens_default = @import("lens/default.zig");
+const settings = @import("../settings.zig");
+const lens_default = @import("../tools/lens/default.zig");
 const Clip = @import("clipboard.zig").Clip;
-const Edit = @import("document.zig").Edit;
+const Edit = @import("../document.zig").Edit;
 
 pub const Start = struct {
     gpa: std.mem.Allocator,

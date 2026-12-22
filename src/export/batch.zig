@@ -3,7 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const exporter = @import("export.zig");
 const naming = @import("naming.zig");
-const Start = @import("../start.zig").Start;
+const Start = @import("../edits/start.zig").Start;
 const Document = @import("../document.zig").Document;
 
 pub const Batch = struct {

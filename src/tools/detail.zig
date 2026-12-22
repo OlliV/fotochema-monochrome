@@ -9,8 +9,8 @@
 //! before the tone curve. There a given step looks the same in the shadows and
 //! the highlights, and halos can't clip.
 const std = @import("std");
-const parallel = @import("parallel.zig");
-const Vec = @import("geometry.zig").Vec;
+const parallel = @import("../parallel.zig");
+const Vec = @import("frame/geometry.zig").Vec;
 
 /// Sharpening and blur, at the scale of single pixels.
 pub const Detail = struct {

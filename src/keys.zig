@@ -2,7 +2,7 @@
 //! that they all say the same. What a key does is in `App.key` and the menus.
 const std = @import("std");
 const ui = @import("ui.zig");
-const geo = @import("geometry.zig");
+const geo = @import("tools/frame/geometry.zig");
 const Ui = ui.Ui;
 const theme = ui.theme;
 

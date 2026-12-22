@@ -1,7 +1,7 @@
 //! The lens correction belonging to one edit.
 const std = @import("std");
 const lcp = @import("lcp.zig");
-const geo = @import("../geometry.zig");
+const geo = @import("../frame/geometry.zig");
 const Light = @import("original.zig").Light;
 
 /// Text stored inline, so that an edit stays plain data. Saved as a string.

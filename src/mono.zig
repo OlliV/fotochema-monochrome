@@ -19,9 +19,9 @@
 const std = @import("std");
 const c = @import("c");
 const parallel = @import("parallel.zig");
-const Optics = @import("lens/correction.zig").Optics;
-const Light = @import("lens/original.zig").Light;
-const flat = @import("flat.zig");
+const Optics = @import("tools/lens/correction.zig").Optics;
+const Light = @import("tools/lens/original.zig").Light;
+const flat = @import("tools/flat/flat.zig");
 
 pub const Mode = enum { neutral, color };
 

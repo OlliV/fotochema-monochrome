@@ -3,20 +3,20 @@ const std = @import("std");
 const c = @import("c");
 const mono = @import("mono.zig");
 const tone = @import("tone.zig");
-const geo = @import("geometry.zig");
+const geo = @import("tools/frame/geometry.zig");
 const analysis = @import("analysis.zig");
 const sidecar = @import("sidecar.zig");
-const lens = @import("lens/correction.zig");
-const masks = @import("masks.zig");
-const detail = @import("detail.zig");
-const heal = @import("heal.zig");
-const flat = @import("flat.zig");
-const perspective = @import("perspective.zig");
+const lens = @import("tools/lens/correction.zig");
+const masks = @import("tools/masks/masks.zig");
+const detail = @import("tools/detail.zig");
+const heal = @import("tools/heal/heal.zig");
+const flat = @import("tools/flat/flat.zig");
+const perspective = @import("tools/frame/perspective.zig");
 const settings = @import("settings.zig");
-const Vignette = @import("vignette.zig").Vignette;
-const lens_default = @import("lens/default.zig");
-const Start = @import("start.zig").Start;
-const Original = @import("lens/original.zig").Original;
+const Vignette = @import("tools/vignette.zig").Vignette;
+const lens_default = @import("tools/lens/default.zig");
+const Start = @import("edits/start.zig").Start;
+const Original = @import("tools/lens/original.zig").Original;
 const Name = masks.Name;
 const Metadata = @import("metadata.zig").Metadata;
 const Paper = @import("proof.zig").Paper;
@@ -26,7 +26,7 @@ pub const Rendered = struct { source: mono.Settings, flat: flat.Use, optics: len
 
 /// Everything the user can change. Plain data, so undo is a list of copies. Only
 /// the brush strokes and repairs are elsewhere, where they stay as long as the document.
-const Toning = @import("toning.zig").Toning;
+const Toning = @import("tools/toning.zig").Toning;
 
 pub const Edit = struct {
     source: mono.Settings = .{},
