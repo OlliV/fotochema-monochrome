@@ -204,7 +204,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             var path: [1024]u8 = undefined;
             const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
             if (!c.fc_headless_export(out.ptr, arg[@min(comma + 1, arg.len)..].ptr)) return error.RenderFailed;
-        } else if (std.mem.eql(u8, verb, "sheetpdf")) { // sheetpdf:out.pdf saves the contact sheet of the Print page
+        } else if (std.mem.eql(u8, verb, "sheetpdf")) { // sheetpdf:out.pdf saves the pages of the Print page
             var path: [1024]u8 = undefined;
             app.menu(c.FC_CMD_SAVE_PDF, try std.fmt.bufPrint(&path, "{s}", .{arg}));
             while (app.print.waiting != null) {
@@ -213,7 +213,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
                 app.poll();
             }
             if (app.notice[0] != 0) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
-        } else if (std.mem.eql(u8, verb, "sheet")) { // sheet:columns=4 look=straight … sets the layout of the contact sheet
+        } else if (std.mem.eql(u8, verb, "sheet")) { // sheet:columns=4 kind=single … sets the layout of the Print page
             var l = app.print.layout;
             var buf: [256]u8 = undefined;
             const now = l.encode(&buf);

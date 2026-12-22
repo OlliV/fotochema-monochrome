@@ -51,13 +51,20 @@ const sizes = cap(.smaller) ++ " smaller   " ++ cap(.larger) ++ " larger";
 
 /// On the Print page.
 pub const sheet = [_]Tip{
+    .{ .name = "Contact sheet", .text = "Many pictures to a page, to choose from or to keep with the negatives." },
+    .{ .name = "Single", .text = "Each picture on a page of its own, as a print to keep or hang. The pictures chosen on the left, or the current one if none are." },
+    .{ .name = "Fill the page", .text = "As large as the margins allow." },
+    .{ .name = "Long edge", .text = "How long the longer side of the picture is on the paper. No longer than the margins allow." },
+    .{ .name = "Middle", .text = "Halfway between the top and bottom margins." },
+    .{ .name = "A little higher", .text = "With more white below than above, which looks centred, as on a mounted print." },
+    .{ .name = "Thin black line around the picture", .text = "A keyline, as a filed negative carrier leaves. Just outside the picture, so nothing of it is covered." },
     .{ .name = "As edited", .text = "Each picture as it looks in the editor, as it would be exported." },
     .{ .name = "Straight", .text = "Every picture at the same exposure and contrast, without grade, toning, masks or repairs, as on a contact print. Shows which negatives are thin or dense. Measure the frames as one roll first, so that they share a film base." },
     .{ .name = "Paper", .text = "The size of the paper. Choose the same in the print dialog." },
     .{ .name = "Portrait", .text = "The paper upright." },
     .{ .name = "Landscape", .text = "The paper on its side." },
     .{ .name = "Columns", .text = "How many pictures go side by side. The rows follow from the shape most of them have." },
-    .{ .name = "Margins", .text = "White around the pictures. Most printers can't print the last few millimetres of the paper." },
+    .{ .name = "Margins", .text = "White around the pictures, at least. Most printers can't print the last few millimetres of the paper." },
     .{ .name = "Between", .text = "White between the pictures." },
     .{ .name = "Nothing", .text = "No name under the pictures." },
     .{ .name = "Name", .text = "The file name under each picture." },
@@ -65,8 +72,8 @@ pub const sheet = [_]Tip{
     .{ .name = "Folder, film, camera and date at the top", .text = "A line at the top of each page, with the film, camera and date of the first pictures that have them in their metadata." },
     .{ .name = "Matte paper", .text = "Sharpens for matte paper, at the size the pictures are printed. Ink spreads on it, so it takes more." },
     .{ .name = "Glossy paper", .text = "Sharpens for glossy paper, at the size the pictures are printed." },
-    .{ .name = "Save as PDF…", .text = "Writes the sheet as a PDF, every page, once all pictures are rendered." },
-    .{ .name = "Print…", .text = "Opens the print dialog for the sheet. Choose the same paper size there.", .keys = "`⌘` `P`" },
+    .{ .name = "Save as PDF…", .text = "Writes every page as a PDF, once all pictures are rendered." },
+    .{ .name = "Print…", .text = "Opens the print dialog for every page. Choose the same paper size there.", .keys = "`⌘` `P`" },
 };
 
 pub fn of(s: Section) []const Tip {

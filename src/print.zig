@@ -1,4 +1,5 @@
-//! The Print page: pictures from the grid laid out as a contact sheet, rendered
+//! The Print page: pictures from the grid laid out as a contact sheet or one to
+//! a page, rendered
 //! on a worker thread the way they are exported, and written as a PDF to save or
 //! to print. The screen shows the same renderings, so it shows what is printed.
 const std = @import("std");
@@ -214,7 +215,7 @@ pub const Print = struct {
     /// Put these pictures on the sheet. Does nothing if they are those already
     /// there; ratings and names are updated all the same.
     pub fn set(p: *Print, entries: []const Entry) void {
-        var h: std.hash.Wyhash = .init(@backingInt(p.layout.look));
+        var h: std.hash.Wyhash = .init(@backingInt(p.layout.shown()));
         for (entries) |e| {
             h.update(e.path);
             h.update(std.mem.asBytes(&e.edits));
@@ -249,7 +250,7 @@ pub const Print = struct {
 
     fn find(p: *const Print, e: Entry) ?usize {
         for (p.cache.items, 0..) |f, i| {
-            if (f.edits == e.edits and f.look == p.layout.look and std.mem.eql(u8, f.path, e.path)) return i;
+            if (f.edits == e.edits and f.look == p.layout.shown() and std.mem.eql(u8, f.path, e.path)) return i;
         }
         return null;
     }
@@ -259,7 +260,7 @@ pub const Print = struct {
         errdefer p.gpa.free(path);
         const label = try p.gpa.dupe(u8, e.label);
         errdefer p.gpa.free(label);
-        try p.cache.append(p.gpa, .{ .path = path, .label = label, .rating = e.rating, .edits = e.edits, .look = p.layout.look, .hint = e.ratio });
+        try p.cache.append(p.gpa, .{ .path = path, .label = label, .rating = e.rating, .edits = e.edits, .look = p.layout.shown(), .hint = e.ratio });
         return p.cache.items.len - 1;
     }
 
@@ -292,7 +293,7 @@ pub const Print = struct {
     }
 
     pub fn setLayout(p: *Print, l: sheet.Layout) void {
-        const look_changed = l.look != p.layout.look;
+        const look_changed = l.shown() != p.layout.shown();
         p.layout = l;
         if (look_changed) p.signature = 0; // the frames are others now
         p.page = @min(p.page, p.pages().count - 1);
@@ -422,6 +423,19 @@ pub const Print = struct {
         return w.buffered();
     }
 
+    /// What a PDF of it is called: the folder for a sheet, the picture for a
+    /// single print of one.
+    pub fn fileName(p: *const Print, buf: []u8) [:0]const u8 {
+        const folder = if (p.count() > 0) std.fs.path.basename(std.fs.path.dirname(p.frame(0).path) orelse "") else "";
+        if (p.layout.kind == .single and p.count() == 1) {
+            const file = std.fs.path.basename(p.frame(0).path);
+            const stem = file[0 .. std.mem.findScalarLast(u8, file, '.') orelse file.len];
+            return std.fmt.bufPrintSentinel(buf, "{s} print.pdf", .{stem}, 0) catch "Print.pdf";
+        }
+        const what = if (p.layout.kind == .single) "prints" else "contact sheet";
+        return std.fmt.bufPrintSentinel(buf, "{s} {s}.pdf", .{ folder, what }, 0) catch "Print.pdf";
+    }
+
     /// Write the sheet as a PDF. Pictures that aren't rendered are left out.
     pub fn writePdf(p: *const Print, path: [:0]const u8) !void {
         var arena_state: std.heap.ArenaAllocator = .init(p.gpa);
@@ -445,13 +459,14 @@ pub const Print = struct {
             for (k * per..@min(p.count(), (k + 1) * per)) |i| {
                 const f = p.frame(i);
                 if (f.rendered) |r| {
-                    const at = sheet.fit(layout.place(i), @floatFromInt(r.image.w), @floatFromInt(r.image.h));
+                    const at = layout.picture(i, @floatFromInt(r.image.w), @floatFromInt(r.image.h));
                     try images.append(arena, .{
                         .rect = .{ at.x0, at.y0, at.x1, at.y1 },
                         .pixels = if (r.rgb) |x| x.ptr else r.image.data.ptr,
                         .width = r.image.w,
                         .height = r.image.h,
                         .channels = if (r.rgb != null) 3 else 1,
+                        .keyline = if (layout.single != null and p.layout.keyline) sheet.Layout.keyline_width else 0,
                     });
                 }
                 try p.labels(arena, &texts, layout, i);
@@ -462,7 +477,7 @@ pub const Print = struct {
     }
 
     fn labels(p: *const Print, arena: std.mem.Allocator, texts: *std.ArrayList(c.FcPdfText), layout: sheet.Pages, i: usize) !void {
-        if (p.layout.labels == .none) return;
+        if (p.layout.labels == .none or layout.single != null) return;
         const f = p.frame(i);
         const r = layout.label(i);
         const m = r.center().x;

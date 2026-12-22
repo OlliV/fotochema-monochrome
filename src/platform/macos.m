@@ -1557,7 +1557,7 @@ uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t w, uint32_t h, int cha
     }
 }
 
-// ---- contact sheets
+// ---- contact sheets and single prints
 
 static CGImageRef pdfImage(const FcPdfImage *m, CGColorSpaceRef grey, CGColorSpaceRef rgb) {
     const size_t channels = m->channels == 3 ? 3 : 1;
@@ -1617,8 +1617,15 @@ bool fc_write_pdf(const char *path, float width, float height, const FcPdfPage *
                     ok = false;
                     continue;
                 }
-                CGContextDrawImage(pdf, CGRectMake(m->rect[0], height - m->rect[3], m->rect[2] - m->rect[0], m->rect[3] - m->rect[1]), image);
+                CGRect at = CGRectMake(m->rect[0], height - m->rect[3], m->rect[2] - m->rect[0], m->rect[3] - m->rect[1]);
+                CGContextDrawImage(pdf, at, image);
                 CGImageRelease(image);
+                if (m->keyline > 0) {
+                    // Just outside the picture, so none of it is covered.
+                    CGContextSetGrayStrokeColor(pdf, 0, 1);
+                    CGContextSetLineWidth(pdf, m->keyline);
+                    CGContextStrokeRect(pdf, CGRectInset(at, -m->keyline / 2, -m->keyline / 2));
+                }
             }
             for (size_t i = 0; i < pages[p].text_count; i++) pdfText(pdf, &pages[p].texts[i], height);
             CGPDFContextEndPage(pdf);
@@ -1815,8 +1822,8 @@ static void buildMenus(void) {
     [file addItemWithTitle:@"Open…" action:@selector(open:) keyEquivalent:@"o"];
     addCommand(file, @"Browse Folder…", FC_CMD_FOLDER, @"o", cmd | shift);
     addCommand(file, @"Export…", FC_CMD_EXPORT, @"e", cmd);
-    addCommand(file, @"Save Contact Sheet as PDF…", FC_CMD_SAVE_PDF, @"", 0);
-    addCommand(file, @"Print Contact Sheet…", FC_CMD_PRINT, @"p", cmd);
+    addCommand(file, @"Save Print as PDF…", FC_CMD_SAVE_PDF, @"", 0);
+    addCommand(file, @"Print…", FC_CMD_PRINT, @"p", cmd);
     [file addItem:NSMenuItem.separatorItem];
     addCommand(file, @"Next Picture", FC_CMD_NEXT, @"", 0);
     addCommand(file, @"Previous Picture", FC_CMD_PREVIOUS, @"", 0);

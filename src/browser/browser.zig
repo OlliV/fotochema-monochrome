@@ -621,9 +621,19 @@ pub const Browser = struct {
         b.trim();
     }
 
-    /// The pane on the left. `pictures` is false next to the grid, which has
-    /// them. `opening` is true while a file is being read.
-    pub fn pane(b: *Browser, u: *Ui, r: Rect, pictures: bool, opening: bool) ?Action {
+    /// What the pane on the left does with pictures.
+    pub const Pictures = enum {
+        /// None: the grid next to it has them.
+        none,
+        /// Clicking one opens it.
+        open,
+        /// Clicking one selects it, as in the grid, to print.
+        pick,
+    };
+
+    /// The pane on the left. `opening` is true while a file is being read.
+    pub fn pane(b: *Browser, u: *Ui, r: Rect, mode: Pictures, opening: bool) ?Action {
+        const pictures = mode != .none;
         u.box(r, theme.panel, 0);
         u.box(.{ .x0 = r.x1 - 1, .x1 = r.x1, .y0 = r.y0, .y1 = r.y1 }, theme.line, 0);
         var action: ?Action = null;
@@ -686,13 +696,25 @@ pub const Browser = struct {
             const place = area.picture(at);
             if (place.y1 < area.body.y0 or place.y0 > area.body.y1) continue;
             const who = tileId(l.items[i]);
-            if (b.drawTile(u, i, place, area.picture_h, false, opening)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
+            if (b.drawTile(u, i, place, area.picture_h, false, mode == .pick, opening)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
+            if (mode == .pick) {
+                if (u.hot(place, who) and u.in.menu) {
+                    if (!b.tiles[i].picked) b.pickOnly(i) else b.setCurrent(i);
+                    action = .{ .menu = i };
+                }
+                if (!u.grab(place, who)) continue;
+                // Choosing what to print: a click takes that picture alone.
+                if (u.in.shift or u.in.cmd) b.click(i, u.in.shift, u.in.cmd) else b.pickOnly(i);
+                continue;
+            }
             _ = u.grab(place, who);
             if (u.hot(place, who) and u.active == who and u.in.released) {
                 if (b.arenaPath(i)) |path| action = .{ .open = path };
             }
             if (u.hot(place, who) and u.in.menu) action = .{ .menu = i };
         }
+        // Beside the pictures: none chosen, which prints them all on a sheet.
+        if (mode == .pick and u.grab(area.body, ui_mod.id("pick none"))) b.pickNone();
         b.ahead(area, shown);
         u.clip = .{ .x0 = -1e6, .y0 = -1e6, .x1 = 1e6, .y1 = 1e6 };
         area.bar(u, shown.len);
@@ -730,7 +752,7 @@ pub const Browser = struct {
             const place = area.picture(at);
             if (place.y1 < area.body.y0 or place.y0 > area.body.y1) continue;
             const who = tileId(l.items[i]);
-            if (b.drawTile(u, i, place, area.picture_h, true, false)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
+            if (b.drawTile(u, i, place, area.picture_h, true, true, false)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
             if (u.hot(place, who) and u.in.menu) {
                 // One that is selected stands for all of them.
                 if (!b.tiles[i].picked) b.click(i, false, false) else b.setCurrent(i);
@@ -748,6 +770,14 @@ pub const Browser = struct {
         u.clip = .{ .x0 = -1e6, .y0 = -1e6, .x1 = 1e6, .y1 = 1e6 };
         area.bar(u, shown.len);
         return action;
+    }
+
+    /// Select this picture and no other.
+    fn pickOnly(b: *Browser, i: usize) void {
+        b.pickNone();
+        b.tiles[i].picked = true;
+        b.anchor = i;
+        b.setCurrent(i);
     }
 
     fn click(b: *Browser, i: usize, shift: bool, cmd: bool) void {
@@ -818,13 +848,14 @@ pub const Browser = struct {
     }
 
     /// Returns a rating if one was clicked.
-    fn drawTile(b: *Browser, u: *Ui, i: usize, r: Rect, picture_h: f32, in_grid: bool, opening: bool) ?u8 {
+    /// `marks`: show which are selected.
+    fn drawTile(b: *Browser, u: *Ui, i: usize, r: Rect, picture_h: f32, in_grid: bool, marks: bool, opening: bool) ?u8 {
         const item = b.listing.?.items[i];
         const tile = &b.tiles[i];
         const hot = u.hot(r, tileId(item));
         const now = std.mem.eql(u8, item.name, b.selected);
         const frame = rect(r.x0, r.y0, r.width(), picture_h);
-        const marked = in_grid and tile.picked;
+        const marked = marks and tile.picked;
         u.box(if (marked) r else frame, if (marked) theme.line else if (hot) theme.control else theme.well, 4);
         const margin: f32 = if (in_grid) 16 else 8;
         if (b.upload(i)) |slot| {
@@ -851,7 +882,8 @@ pub const Browser = struct {
             u.box(chip, .{ 0, 0, 0, 0.65 }, 4);
             u.label(chip, text, .body, theme.text, .center);
         }
-        if (now) u.border(if (marked) r else frame, theme.accent, 4, if (in_grid) 2 else 1.5);
+        // Choosing what to print, the selection is what counts.
+        if (now and (!marks or in_grid or marked)) u.border(if (marked) r else frame, theme.accent, 4, if (in_grid) 2 else 1.5);
         var buf: [1100]u8 = undefined;
         const name = rect(r.x0, frame.y1 + 2, r.width(), 16);
         const label = u.shortened(&buf, .body, item.label, r.width() - 12);

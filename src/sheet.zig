@@ -1,5 +1,5 @@
-//! Contact sheets: how the pictures are laid out on paper, in points from the
-//! top left of a page. Nothing here knows about pixels on screen.
+//! Contact sheets and single prints: how the pictures are laid out on paper, in
+//! points from the top left of a page. Nothing here knows about pixels on screen.
 const std = @import("std");
 const geo = @import("geometry.zig");
 const Medium = @import("export/finish.zig").Medium;
@@ -48,7 +48,18 @@ pub const Labels = enum { none, name, stars };
 /// contact print, to judge the negatives themselves.
 pub const Look = enum { edited, straight };
 
+/// Many pictures to a page, or one.
+pub const Kind = enum { sheet, single };
+
+/// How large a single print is: as large as the margins allow, or this long.
+pub const Size = enum { fit, long_edge };
+
+/// Where a single print sits between the top and bottom margins. A little
+/// above the middle looks centred, as on a mounted print.
+pub const Place = enum { middle, above };
+
 pub const Layout = struct {
+    kind: Kind = .sheet,
     paper: Paper = .a4,
     landscape: bool = false,
     columns: u8 = 5,
@@ -60,9 +71,25 @@ pub const Layout = struct {
     header: bool = true,
     look: Look = .edited,
     sharpen: Medium = .matte,
+    // Single prints.
+    size: Size = .fit,
+    /// Millimetres, the longer side of the picture.
+    long_edge: f32 = 180,
+    place: Place = .above,
+    /// A thin black line around the picture.
+    keyline: bool = false,
 
     pub const min_columns = 1;
     pub const max_columns = 12;
+    pub const min_long_edge = 30;
+    pub const max_long_edge = 500;
+    /// Points.
+    pub const keyline_width = 0.75;
+
+    /// A single print is always as edited.
+    pub fn shown(l: Layout) Look {
+        return if (l.kind == .single) .edited else l.look;
+    }
 
     pub fn page(l: Layout) geo.Vec {
         const s = l.paper.size();
@@ -71,9 +98,9 @@ pub const Layout = struct {
 
     /// As kept in the app's settings: words like `columns=5`, in any order.
     pub fn encode(l: Layout, buf: []u8) []const u8 {
-        return std.fmt.bufPrint(buf, "paper={t} landscape={d} columns={d} margin={d} gap={d} labels={t} header={d} look={t} sharpen={t}", .{
-            l.paper,                @intFromBool(l.landscape), l.columns, l.margin, l.gap, l.labels,
-            @intFromBool(l.header), l.look,                    l.sharpen,
+        return std.fmt.bufPrint(buf, "kind={t} paper={t} landscape={d} columns={d} margin={d} gap={d} labels={t} header={d} look={t} sharpen={t} size={t} long_edge={d} place={t} keyline={d}", .{
+            l.kind, l.paper,     @intFromBool(l.landscape), l.columns,               l.margin, l.gap, l.labels, @intFromBool(l.header), l.look, l.sharpen,
+            l.size, l.long_edge, l.place,                   @intFromBool(l.keyline),
         }) catch "";
     }
 
@@ -85,7 +112,17 @@ pub const Layout = struct {
             const eq = std.mem.findScalar(u8, word, '=') orelse continue;
             const key = word[0..eq];
             const value = word[eq + 1 ..];
-            if (std.mem.eql(u8, key, "paper")) {
+            if (std.mem.eql(u8, key, "kind")) {
+                l.kind = std.meta.stringToEnum(Kind, value) orelse l.kind;
+            } else if (std.mem.eql(u8, key, "size")) {
+                l.size = std.meta.stringToEnum(Size, value) orelse l.size;
+            } else if (std.mem.eql(u8, key, "long_edge")) {
+                l.long_edge = std.math.clamp(std.fmt.parseFloat(f32, value) catch continue, min_long_edge, max_long_edge);
+            } else if (std.mem.eql(u8, key, "place")) {
+                l.place = std.meta.stringToEnum(Place, value) orelse l.place;
+            } else if (std.mem.eql(u8, key, "keyline")) {
+                l.keyline = std.mem.eql(u8, value, "1");
+            } else if (std.mem.eql(u8, key, "paper")) {
                 l.paper = std.meta.stringToEnum(Paper, value) orelse l.paper;
             } else if (std.mem.eql(u8, key, "landscape")) {
                 l.landscape = std.mem.eql(u8, value, "1");
@@ -130,6 +167,8 @@ pub const Pages = struct {
     step: geo.Vec,
     origin: geo.Vec,
     label_h: f32,
+    /// For single prints: inside the margins, and where in it the picture goes.
+    single: ?struct { area: Rect, place: Place } = null,
 
     pub fn perPage(p: Pages) usize {
         return p.columns * p.rows;
@@ -147,6 +186,15 @@ pub const Pages = struct {
         return .{ .x0 = x, .y0 = y, .x1 = x + p.box.x, .y1 = y + p.box.y };
     }
 
+    /// Where a picture `w` by `h` goes on its page.
+    pub fn picture(p: Pages, index: usize, w: f32, h: f32) Rect {
+        const r = fit(p.place(index), w, h);
+        const s = p.single orelse return r;
+        const free = s.area.height() - r.height();
+        const y0 = s.area.y0 + free * @as(f32, if (s.place == .above) 0.4 else 0.5);
+        return .{ .x0 = r.x0, .y0 = y0, .x1 = r.x1, .y1 = y0 + r.height() };
+    }
+
     /// Where its name and stars go, under the box.
     pub fn label(p: Pages, index: usize) Rect {
         const b = p.place(index);
@@ -162,6 +210,7 @@ pub const Pages = struct {
 /// `ratio` is the height of the pictures over their width, the most usual one
 /// if they differ. Always at least one page.
 pub fn arrange(l: Layout, n: usize, ratio: f32) Pages {
+    if (l.kind == .single) return single(l, n);
     const size = l.page();
     const margin = l.margin * points_per_mm;
     const gap = l.gap * points_per_mm;
@@ -204,6 +253,30 @@ pub fn arrange(l: Layout, n: usize, ratio: f32) Pages {
     };
 }
 
+/// One picture on each page, centred across.
+fn single(l: Layout, n: usize) Pages {
+    const size = l.page();
+    const margin = l.margin * points_per_mm;
+    const area: Rect = .{ .x0 = margin, .y0 = margin, .x1 = @max(margin + 1, size.x - margin), .y1 = @max(margin + 1, size.y - margin) };
+    const long = l.long_edge * points_per_mm;
+    const box: geo.Vec = switch (l.size) {
+        .fit => .{ .x = area.width(), .y = area.height() },
+        .long_edge => .{ .x = @min(long, area.width()), .y = @min(long, area.height()) },
+    };
+    return .{
+        .size = size,
+        .header = null,
+        .columns = 1,
+        .rows = 1,
+        .count = @max(1, n),
+        .box = box,
+        .step = .{ .x = 0, .y = 0 },
+        .origin = .{ .x = (size.x - box.x) / 2, .y = area.y0 + (area.height() - box.y) / 2 },
+        .label_h = 0,
+        .single = .{ .area = area, .place = l.place },
+    };
+}
+
 /// A picture `w` by `h` as large as it goes in `box`, centred.
 pub fn fit(box: Rect, w: f32, h: f32) Rect {
     if (w <= 0 or h <= 0) return box;
@@ -233,7 +306,7 @@ pub fn usualRatio(ratios: []const f32) f32 {
 // ---------------------------------------------------------------- tests
 
 test "a layout survives being kept in the settings" {
-    const l: Layout = .{ .paper = .in8x10, .landscape = true, .columns = 7, .margin = 8.5, .gap = 2, .labels = .stars, .header = false, .look = .straight, .sharpen = .glossy };
+    const l: Layout = .{ .kind = .single, .paper = .in8x10, .landscape = true, .columns = 7, .margin = 8.5, .gap = 2, .labels = .stars, .header = false, .look = .straight, .sharpen = .glossy, .size = .long_edge, .long_edge = 150, .place = .middle, .keyline = true };
     var buf: [256]u8 = undefined;
     try std.testing.expectEqual(l, Layout.decode(l.encode(&buf)));
     try std.testing.expectEqual(Layout{}, Layout.decode(""));
@@ -301,4 +374,33 @@ test "boxes take the shape most pictures have" {
 test "frames are rendered sharp enough for the box" {
     const p = arrange(.{ .columns = 4 }, 1, 2.0 / 3.0);
     try std.testing.expect(@as(f32, @floatFromInt(p.pixels())) >= p.box.x / 72 * dpi);
+}
+
+test "a single print is as long as asked, inside the margins, a little above the middle" {
+    var l: Layout = .{ .kind = .single, .size = .long_edge, .long_edge = 150, .margin = 15 };
+    const p = arrange(l, 3, 0);
+    try std.testing.expectEqual(@as(usize, 3), p.count);
+    try std.testing.expectEqual(@as(?Rect, null), p.header);
+    // Landscape 2:3 on A4 upright.
+    const r = p.picture(1, 3000, 2000);
+    try std.testing.expectApproxEqAbs(150 * points_per_mm, r.width(), 0.01);
+    try std.testing.expectApproxEqAbs(100 * points_per_mm, r.height(), 0.01);
+    try std.testing.expectApproxEqAbs(p.size.x / 2, r.center().x, 0.01);
+    const below = p.size.y - r.y1;
+    try std.testing.expect(below > r.y0);
+    try std.testing.expectApproxEqAbs(@as(f32, 150.0 * points_per_mm / 72.0 * dpi), @as(f32, @floatFromInt(p.pixels())), 1);
+    // Upright, the long side is the height.
+    const t = p.picture(0, 2000, 3000);
+    try std.testing.expectApproxEqAbs(150 * points_per_mm, t.height(), 0.01);
+    l.place = .middle;
+    const m = arrange(l, 1, 0).picture(0, 3000, 2000);
+    try std.testing.expectApproxEqAbs(p.size.y / 2, m.center().y, 0.01);
+    // Longer than the paper: as large as the margins allow.
+    l.long_edge = 500;
+    const big = arrange(l, 1, 0).picture(0, 2000, 3000);
+    try std.testing.expectApproxEqAbs(p.size.y - 30 * points_per_mm, big.height(), 0.01);
+    l.size = .fit;
+    const fitted = arrange(l, 1, 0).picture(0, 3000, 2000);
+    try std.testing.expectApproxEqAbs(p.size.x - 30 * points_per_mm, fitted.width(), 0.01);
+    try std.testing.expectEqual(Look.edited, (Layout{ .kind = .single, .look = .straight }).shown());
 }

@@ -203,15 +203,17 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 
 **Copying a preview.** *Edit > Copy Preview* puts the picture on the clipboard as you see it, ready to paste into a message or document, without exporting a file. It is always the whole crop, at up to 2048 pixels on the long side, whatever the zoom, and without outlines. Tools hidden with the eye are left out, as on the screen. *Compare*, *Proof* and its warnings, clipping and zones, and masks shown in red are all in the copy when they are on; the zone under the pointer is not. It carries no metadata.
 
-## Contact sheets
+## Printing
 
-The *Print* page, next to *Edit* at the top, lays out the pictures the grid shows as a contact sheet, or only those selected there. *File › Print Contact Sheet…* (`Cmd P`) goes there too, and opens the print dialog as soon as the pictures are ready. Each is rendered at full quality, as for an export, at the size it is printed; this takes a second or so for each, and the progress shows at the bottom. Later changes only render again the pictures that changed.
+The *Print* page, next to *Edit* at the top, prints contact sheets or single pictures. *File › Print…* (`Cmd P`) goes there too, and opens the print dialog as soon as the pictures are ready. The side pane shows the pictures of the folder, to choose what to print: click one to print it alone, `Cmd` or `Shift` click for more, and click beside them to choose none, which puts all of them on a contact sheet. It is the same selection as in the grid. Each picture is rendered at full quality, as for an export, at the size it is printed; this takes a second or so for each, and the progress shows at the bottom. Later changes only render again the pictures that changed.
 
-*As edited* shows each picture as you edited it. *Straight* shows all of them at one exposure and contrast, as on a contact print: the frame, polarity, flat field and lens corrections are kept, and so are the film base and range, but not the grade, toning, masks or repairs. That shows which negatives are thin or dense, and which are worth the work. Measure the frames as one roll first, so that they share a film base.
+The paper is A4, A3, Letter, Tabloid, 8 × 10 or 11 × 14 inches, upright or on its side. *Sharpen for* matte or glossy paper sharpens at the printed size, as exporting does. *Save as PDF…* writes every page, with the pictures at 300 pixels per inch. *Print…* opens the print dialog; choose the same paper size there, and let the printer manage colour, as the PDF says what its greys are. `←` and `→` turn the pages.
 
-The paper is A4, A3, Letter, Tabloid, 8 × 10 or 11 × 14 inches, upright or on its side. *Columns* sets how many pictures go side by side; the rows follow from the shape most pictures have, and pictures of another shape are fitted into the same space. *Margins* and *Between* are in millimetres. Under each picture can go its file name and its rating, and at the top of each page the folder, film, camera and date, from the metadata of the first pictures that have them. *Sharpen for* matte or glossy paper sharpens at the printed size, as exporting does.
+**Contact sheets** lay out the pictures chosen, or all that pass the rating filter if none are. *As edited* shows each picture as you edited it. *Straight* shows all of them at one exposure and contrast, as on a contact print: the frame, polarity, flat field and lens corrections are kept, and so are the film base and range, but not the grade, toning, masks or repairs. That shows which negatives are thin or dense, and which are worth the work. Measure the frames as one roll first, so that they share a film base.
 
-*Save as PDF…* writes every page, with the pictures at 300 pixels per inch. *Print…* opens the print dialog; choose the same paper size there, and let the printer manage colour, as the PDF says what its greys are. `←` and `→` turn the pages.
+*Columns* sets how many pictures go side by side; the rows follow from the shape most pictures have, and pictures of another shape are fitted into the same space. *Margins* and *Between* are in millimetres. Under each picture can go its file name and its rating, and at the top of each page the folder, film, camera and date, from the metadata of the first pictures that have them.
+
+**Single** prints each picture chosen on a page of its own, or the current one if none are, always as edited. It fills the page inside the margins, or has the *Long edge* you set, and the size it comes to on the paper shows under the sliders. It sits in the middle, or *a little higher*, with more white below, which looks centred, as on a mounted print. A thin black line around it, as a filed negative carrier leaves, is drawn just outside the picture, so none of it is covered.
 
 ## Keys
 
@@ -246,7 +248,7 @@ The paper is A4, A3, Letter, Tabloid, 8 × 10 or 11 × 14 inches, upright or on 
 | `Cmd Shift N` | Save a preset |
 | `Cmd Shift I` | Metadata |
 | `Cmd E` | Export |
-| `Cmd P` | Print a contact sheet |
+| `Cmd P` | Print |
 | `←` `→` (Print page) | Turn the pages |
 | `Cmd ,` | Settings |
 | `Y` | Before and after, side by side |

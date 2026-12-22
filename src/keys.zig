@@ -98,7 +98,7 @@ fn info(k: Key) Info {
         .open => .{ .caps = "⌘O", .what = "Open a file" },
         .folder => .{ .caps = "⇧⌘O", .what = "Browse a folder" },
         .@"export" => .{ .caps = "⌘E", .what = "Export" },
-        .print => .{ .caps = "⌘P", .what = "Print a contact sheet" },
+        .print => .{ .caps = "⌘P", .what = "Print" },
         .trash => .{ .caps = "⌘Delete", .what = "Move to the Trash" },
         .preferences => .{ .caps = "⌘,", .what = "Settings" },
         .overview => .{ .caps = "?", .what = "This overview" },

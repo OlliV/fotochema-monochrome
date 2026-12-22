@@ -191,6 +191,7 @@ typedef struct {
     const uint16_t *pixels;    // 16-bit grey (1 channel) or RGB (3), display-encoded
     uint32_t width, height;
     int channels;
+    float keyline;             // a black line this wide around it, in points; 0 for none
 } FcPdfImage;
 typedef struct {
     float x, y;                // the baseline, at the left, middle or right end of the text
