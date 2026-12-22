@@ -3251,7 +3251,7 @@ pub const App = struct {
         // In a band of the test strip, as it shows.
         const band: ?usize = if (a.tool == .strip and !a.compare) a.strip.band(a.rectToScreen(look.geometry.crop), u.mouse) else null;
         const shift = if (band) |i| strip_mod.shift(a.strip.offset(i), look.tone.invert) else 0;
-        const value = edges.apply(a.curves.evalShifted(&a.raster, &coarse, t, a.sourceAt(u.mouse), shift), a.toFrame(u.mouse));
+        const value = a.curves.finished(&a.raster, &coarse, t, a.sourceAt(u.mouse), shift, &edges, a.toFrame(u.mouse));
         var in_print: [32]u8 = undefined;
         const print = if (a.printed()) |p| std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{p.lightOf(value) * 100}) catch "" else "";
         if (a.marks == .zones) a.pointer_zone = @round(curve.zone(value));
