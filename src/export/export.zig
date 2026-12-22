@@ -19,6 +19,7 @@ const icc = @import("icc.zig");
 const toning = @import("../tools/toning.zig");
 const naming = @import("naming.zig");
 const Text = @import("../tools/lens/correction.zig").Text;
+const simd = @import("../simd.zig");
 pub const Image = finish.Image;
 
 pub const Format = enum(c_int) {
@@ -147,7 +148,11 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
     // Straight from the system, as malloc holds on to large blocks that are
     // freed, and these are a few hundred megabytes.
     const pages = std.heap.page_allocator;
-    const pixels = try pages.alloc(f16, @as(usize, source.info.width) * source.info.height);
+    const src_w: usize = source.info.width;
+    const src_h: usize = source.info.height;
+    const pixels = try pages.alloc(f16, src_w * src_h);
+    // Only what the crop reads from is developed.
+    const area = try reach(gpa, src_w, src_h, edit);
     // Develop first, reframe second: interpolating finished tones cannot
     // produce the halos that interpolating transmittance does in dense areas.
     const toned = blk: {
@@ -155,16 +160,29 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
         const even = try source.flatten(gpa, edit.flat.use());
         defer if (even) |f| f.deinit();
         try (if (even) |*f| &f.source else source).render(gpa, edit.source, edit.optics(), pixels);
-        for (edit.heal) |spot| (try heal.apply(gpa, pixels, source.info.width, spot)).deinit(gpa);
-        break :blk try develop(pages, pixels, source.info.width, edit);
+        for (edit.heal) |spot| (try heal.apply(gpa, pixels, src_w, spot)).deinit(gpa);
+        break :blk try develop(pages, pixels, src_w, edit, area);
     };
     defer pages.free(toned);
-    return reframe(gpa, toned, source.info.width, source.info.height, edit);
+    return reframe(gpa, toned, src_w, src_h, area, edit);
 }
 
-/// Turn linear transmittance into finished tones. Those are not logarithmic, so
-/// they need 32 bits: 16-bit floats leave only 2048 steps above middle grey.
-fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit) ![]f32 {
+/// A part of the scan, in source pixels.
+const Area = struct {
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+
+    fn whole(w: usize, h: usize) Area {
+        return .{ .x0 = 0, .y0 = 0, .w = w, .h = h };
+    }
+};
+
+/// Turn linear transmittance into finished tones, in `area`. Those are not
+/// logarithmic, so they need 32 bits: 16-bit floats leave only 2048 steps above
+/// middle grey.
+fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit, area: Area) ![]f32 {
     const curves = try gpa.create(masks.Curves);
     defer gpa.destroy(curves);
     curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
@@ -175,31 +193,77 @@ fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit
     defer raster.deinit();
     if (edit.masks.readsTones()) raster.reading = .{ .guide = try .of(gpa, pixels, src_w), .tone = edit.tone };
     try raster.drawAll(&edit.masks);
-    const toned = try gpa.alloc(f32, pixels.len);
-    parallel.rows(pixels.len / src_w, Develop{ .curves = curves, .raster = &raster, .layers = &layers, .pixels = pixels, .toned = toned, .w = src_w }, Develop.run);
+    const toned = try gpa.alloc(f32, area.w * area.h);
+    parallel.balanced(area.h, Develop{ .curves = curves, .raster = &raster, .layers = &layers, .pixels = pixels, .toned = toned, .src_w = src_w, .area = area }, Develop.run);
     return toned;
 }
 
-/// Crop, turn and straighten finished tones.
-fn reframe(gpa: std.mem.Allocator, toned: []const f32, src_w: usize, src_h: usize, edit: Edit) !Image {
-    const view = edit.view();
+/// The size of the cropped picture.
+fn cropSize(edit: Edit) [2]u32 {
     const g = edit.geometry;
-    const w: u32 = @intFromFloat(@max(1, @round(g.crop.width())));
-    const h: u32 = @intFromFloat(@max(1, @round(g.crop.height())));
+    return .{ @intFromFloat(@max(1, @round(g.crop.width()))), @intFromFloat(@max(1, @round(g.crop.height()))) };
+}
+
+/// Crop, turn and straighten finished tones, which are those of `area`.
+fn reframe(gpa: std.mem.Allocator, toned: []const f32, src_w: usize, src_h: usize, area: Area, edit: Edit) !Image {
+    const w, const h = cropSize(edit);
     const out = try gpa.alloc(u16, @as(usize, w) * h);
-    parallel.rows(h, Reframe{
-        .src = toned,
-        .src_w = src_w,
-        .src_h = src_h,
-        .out = out,
-        .w = w,
-        .crop = g.crop,
-        .map = view.mapping(),
-        .vignette = edit.vignette.over(g.crop),
-        .exact = g.angle == 0 and g.perspective.isNone() and !view.warp.active and !view.film.active,
-    }, Reframe.run);
+    parallel.balanced(h, Reframe.of(edit, toned, src_w, src_h, area, out), Reframe.run);
     return .{ .w = w, .h = h, .data = out };
 }
+
+/// The part of the scan that `reframe` reads from: where every pixel of the
+/// crop comes from, and the pixels around that which it interpolates.
+fn reach(gpa: std.mem.Allocator, src_w: usize, src_h: usize, edit: Edit) !Area {
+    const h = cropSize(edit)[1];
+    const bounds = try gpa.alloc([4]f32, h);
+    defer gpa.free(bounds);
+    const r: Reframe = .of(edit, &.{}, src_w, src_h, .whole(src_w, src_h), &.{});
+    parallel.balanced(h, Reach{ .r = r, .bounds = bounds }, Reach.run);
+    var b: [4]f32 = .{ std.math.inf(f32), std.math.inf(f32), -std.math.inf(f32), -std.math.inf(f32) };
+    for (bounds) |row| b = .{ @min(b[0], row[0]), @min(b[1], row[1]), @max(b[2], row[2]), @max(b[3], row[3]) };
+    // As `Reframe.at` and `bicubic` find their pixels; copying exactly reads
+    // pixels in this range as well.
+    if (!(b[0] <= b[2] and b[1] <= b[3])) return .whole(src_w, src_h);
+    const x0 = r.column(@floor(b[0] - 0.5) - 1);
+    const y0 = r.row(@floor(b[1] - 0.5) - 1);
+    const x1 = r.column(@floor(b[2] - 0.5) + 2);
+    const y1 = r.row(@floor(b[3] - 0.5) + 2);
+    return .{ .x0 = x0, .y0 = y0, .w = x1 - x0 + 1, .h = y1 - y0 + 1 };
+}
+
+const Reach = struct {
+    r: Reframe,
+    /// Of each row of the crop: least x and y, most x and y.
+    bounds: [][4]f32,
+
+    fn run(j: Reach, y0: usize, y1: usize) void {
+        for (y0..y1) |y| {
+            var lo_x: simd.F = @splat(std.math.inf(f32));
+            var lo_y = lo_x;
+            var hi_x: simd.F = @splat(-std.math.inf(f32));
+            var hi_y = hi_x;
+            if (j.r.w >= simd.n) {
+                var x: usize = 0;
+                while (x < j.r.w) : (x += simd.n) {
+                    // The last ones overlap those before, as `run` does them one by one.
+                    const p = j.r.map.applyLanes(j.r.placeLanes(@min(x, j.r.w - simd.n), y));
+                    lo_x = @min(lo_x, p.x);
+                    lo_y = @min(lo_y, p.y);
+                    hi_x = @max(hi_x, p.x);
+                    hi_y = @max(hi_y, p.y);
+                }
+            } else for (0..j.r.w) |x| {
+                const p = j.r.map.apply(j.r.place(x, y));
+                lo_x[0] = @min(lo_x[0], p.x);
+                lo_y[0] = @min(lo_y[0], p.y);
+                hi_x[0] = @max(hi_x[0], p.x);
+                hi_y[0] = @max(hi_y[0], p.y);
+            }
+            j.bounds[y] = .{ @reduce(.Min, lo_x), @reduce(.Min, lo_y), @reduce(.Max, hi_x), @reduce(.Max, hi_y) };
+        }
+    }
+};
 
 const Develop = struct {
     curves: *const masks.Curves,
@@ -207,19 +271,23 @@ const Develop = struct {
     layers: *const detail.Layers,
     pixels: []const f16,
     toned: []f32,
-    w: usize,
+    src_w: usize,
+    area: Area,
 
     fn run(d: Develop, y0: usize, y1: usize) void {
-        for (y0..y1) |y| for (d.toned[y * d.w ..][0..d.w], d.pixels[y * d.w ..][0..d.w], 0..) |*out, t, x| {
-            out.* = d.curves.eval(d.raster, d.layers, t, .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = @as(f32, @floatFromInt(y)) + 0.5 });
-        };
+        for (y0..y1) |y| {
+            const at = d.area.y0 + y;
+            d.curves.evalRow(d.raster, d.layers, d.pixels[at * d.src_w + d.area.x0 ..][0..d.area.w], d.area.x0, at, d.toned[y * d.area.w ..][0..d.area.w]);
+        }
     }
 };
 
 const Reframe = struct {
+    /// The tones of `area`.
     src: []const f32,
     src_w: usize,
     src_h: usize,
+    area: Area,
     out: []u16,
     w: usize,
     crop: geo.Rect,
@@ -228,22 +296,58 @@ const Reframe = struct {
     /// With nothing to straighten or undistort, pixels are copied rather than interpolated.
     exact: bool,
 
-    fn run(r: Reframe, y0: usize, y1: usize) void {
-        for (y0..y1) |y| for (0..r.w) |x| {
-            const place: geo.Vec = .{
-                .x = r.crop.x0 + @as(f32, @floatFromInt(x)) + 0.5,
-                .y = r.crop.y0 + @as(f32, @floatFromInt(y)) + 0.5,
-            };
-            const p = r.map.apply(place);
-            const v = if (r.exact) r.at(@floor(p.x), @floor(p.y)) else r.bicubic(p.x - 0.5, p.y - 0.5);
-            r.out[y * r.w + x] = @intFromFloat(r.vignette.apply(std.math.clamp(v, 0, 1), place) * 65535 + 0.5);
+    fn of(edit: Edit, src: []const f32, src_w: usize, src_h: usize, area: Area, out: []u16) Reframe {
+        const view = edit.view();
+        const g = edit.geometry;
+        return .{
+            .src = src,
+            .src_w = src_w,
+            .src_h = src_h,
+            .area = area,
+            .out = out,
+            .w = cropSize(edit)[0],
+            .crop = g.crop,
+            .map = view.mapping(),
+            .vignette = edit.vignette.over(g.crop),
+            .exact = g.angle == 0 and g.perspective.isNone() and !view.warp.active and !view.film.active,
         };
     }
 
+    fn run(r: Reframe, y0: usize, y1: usize) void {
+        for (y0..y1) |y| {
+            var x: usize = 0;
+            while (x + simd.n <= r.w) : (x += simd.n) r.out[y * r.w + x ..][0..simd.n].* = r.lanesAt(x, y);
+            while (x < r.w) : (x += 1) r.out[y * r.w + x] = r.one(x, y);
+        }
+    }
+
+    /// Of the pixel at `x`, `y` in the crop.
+    fn place(r: Reframe, x: usize, y: usize) geo.Vec {
+        return .{
+            .x = r.crop.x0 + @as(f32, @floatFromInt(x)) + 0.5,
+            .y = r.crop.y0 + @as(f32, @floatFromInt(y)) + 0.5,
+        };
+    }
+
+    fn one(r: Reframe, x: usize, y: usize) u16 {
+        const place_ = r.place(x, y);
+        const p = r.map.apply(place_);
+        const v = if (r.exact) r.at(@floor(p.x), @floor(p.y)) else r.bicubic(p.x - 0.5, p.y - 0.5);
+        return @intFromFloat(r.vignette.apply(std.math.clamp(v, 0, 1), place_) * 65535 + 0.5);
+    }
+
+    inline fn column(r: Reframe, x: f32) usize {
+        return @intFromFloat(std.math.clamp(x, 0, @as(f32, @floatFromInt(r.src_w - 1))));
+    }
+    inline fn row(r: Reframe, y: f32) usize {
+        return @intFromFloat(std.math.clamp(y, 0, @as(f32, @floatFromInt(r.src_h - 1))));
+    }
+    inline fn index(r: Reframe, x: f32, y: f32) usize {
+        return (r.row(y) - r.area.y0) * r.area.w + r.column(x) - r.area.x0;
+    }
+
     inline fn at(r: Reframe, x: f32, y: f32) f32 {
-        const ix: usize = @intFromFloat(std.math.clamp(x, 0, @as(f32, @floatFromInt(r.src_w - 1))));
-        const iy: usize = @intFromFloat(std.math.clamp(y, 0, @as(f32, @floatFromInt(r.src_h - 1))));
-        return r.src[iy * r.src_w + ix];
+        return r.src[r.index(x, y)];
     }
 
     inline fn bicubic(r: Reframe, x: f32, y: f32) f32 {
@@ -253,13 +357,97 @@ const Reframe = struct {
         const wy = mono.catmullRom(y - fy);
         var sum: f32 = 0;
         inline for (0..4) |j| {
-            var row: f32 = 0;
-            inline for (0..4) |i| row += wx[i] * r.at(fx + @as(f32, i) - 1, fy + @as(f32, j) - 1);
-            sum += wy[j] * row;
+            var row_: f32 = 0;
+            inline for (0..4) |i| row_ += wx[i] * r.at(fx + @as(f32, i) - 1, fy + @as(f32, j) - 1);
+            sum += wy[j] * row_;
+        }
+        return sum;
+    }
+
+    // The same for `simd.n` pixels of a row at once, step by step.
+
+    fn placeLanes(r: Reframe, x: usize, y: usize) simd.Vec {
+        const i: simd.U = std.simd.iota(u32, simd.n) + @as(simd.U, @splat(@intCast(x)));
+        return .{
+            .x = simd.splat(r.crop.x0) + @as(simd.F, @floatFromInt(i)) + simd.splat(0.5),
+            .y = simd.splat(r.crop.y0 + @as(f32, @floatFromInt(y)) + 0.5),
+        };
+    }
+
+    fn lanesAt(r: Reframe, x: usize, y: usize) [simd.n]u16 {
+        const place_ = r.placeLanes(x, y);
+        const p = r.map.applyLanes(place_);
+        const v = if (r.exact) r.atLanes(@floor(p.x), @floor(p.y)) else r.bicubicLanes(p.x - simd.splat(0.5), p.y - simd.splat(0.5));
+        const tones: @Vector(simd.n, u16) = @intFromFloat(r.vignette.applyLanes(simd.clamp(v, 0, 1), place_) * simd.splat(65535) + simd.splat(0.5));
+        return tones;
+    }
+
+    inline fn columnLanes(r: Reframe, x: simd.F) simd.U {
+        return @intFromFloat(simd.clamp(x, 0, @floatFromInt(r.src_w - 1)));
+    }
+    inline fn rowLanes(r: Reframe, y: simd.F) simd.U {
+        return @intFromFloat(simd.clamp(y, 0, @floatFromInt(r.src_h - 1)));
+    }
+    inline fn atLanes(r: Reframe, x: simd.F, y: simd.F) simd.F {
+        const u = simd.U;
+        const i = (r.rowLanes(y) - @as(u, @splat(@intCast(r.area.y0)))) * @as(u, @splat(@intCast(r.area.w))) + r.columnLanes(x) - @as(u, @splat(@intCast(r.area.x0)));
+        return simd.gather(f32, r.src, i);
+    }
+
+    inline fn bicubicLanes(r: Reframe, x: simd.F, y: simd.F) simd.F {
+        const fx = @floor(x);
+        const fy = @floor(y);
+        const wx = catmullRomLanes(x - fx);
+        const wy = catmullRomLanes(y - fy);
+        var sum: simd.F = @splat(0);
+        // Away from the edges nothing has to be held inside the scan, and the
+        // pixels around each are found from the first.
+        const inside = (fx >= simd.splat(1)) & (fx <= simd.splat(@floatFromInt(r.src_w - 3))) & (fy >= simd.splat(1)) & (fy <= simd.splat(@floatFromInt(r.src_h - 3)));
+        if (@reduce(.And, inside)) {
+            const u = simd.U;
+            const first = (@as(u, @intFromFloat(fy)) - @as(u, @splat(@intCast(r.area.y0 + 1)))) * @as(u, @splat(@intCast(r.area.w))) + @as(u, @intFromFloat(fx)) - @as(u, @splat(@intCast(r.area.x0 + 1)));
+            inline for (0..4) |j| {
+                const taps = tapsAcross(r, first, j * r.area.w);
+                var row_: simd.F = @splat(0);
+                inline for (0..4) |i| row_ += wx[i] * taps[i];
+                sum += wy[j] * row_;
+            }
+            return sum;
+        }
+        inline for (0..4) |j| {
+            var row_: simd.F = @splat(0);
+            inline for (0..4) |i| row_ += wx[i] * r.atLanes(fx + simd.splat(i) - simd.splat(1), fy + simd.splat(j) - simd.splat(1));
+            sum += wy[j] * row_;
         }
         return sum;
     }
 };
+
+/// Four pixels side by side, from `first + offset` on, for each lane: the
+/// first of them for every lane, then the second, and so on.
+fn tapsAcross(r: Reframe, first: simd.U, offset: usize) [4]simd.F {
+    const V4 = @Vector(4, f32);
+    var block: [simd.n]V4 = undefined;
+    inline for (&block, 0..) |*b, k| b.* = r.src[first[k] + offset ..][0..4].*;
+    var out: [4]simd.F = undefined;
+    inline for (0..4) |i| {
+        var v: simd.F = undefined;
+        inline for (0..simd.n) |k| v[k] = block[k][i];
+        out[i] = v;
+    }
+    return out;
+}
+
+/// `mono.catmullRom` for lanes, step by step the same.
+inline fn catmullRomLanes(t: simd.F) [4]simd.F {
+    const sp = simd.splat;
+    return .{
+        ((sp(-0.5) * t + sp(1)) * t - sp(0.5)) * t,
+        (sp(1.5) * t - sp(2.5)) * t * t + sp(1),
+        ((sp(-1.5) * t + sp(2)) * t + sp(0.5)) * t,
+        (sp(0.5) * t - sp(0.5)) * t * t,
+    };
+}
 
 /// The colours of a toned picture, three samples per pixel, or null if grey is
 /// all there is to it.
@@ -267,7 +455,7 @@ pub fn colored(gpa: std.mem.Allocator, image: Image, edit: *const Edit, color: C
     if (color == .never or edit.toning.isNeutral()) return null;
     const table: toning.Table = .of(edit.toning);
     const out = try gpa.alloc(u16, image.data.len * 3);
-    parallel.rows(image.h, Tone{ .table = &table, .grey = image, .out = out }, Tone.run);
+    parallel.balanced(image.h, Tone{ .table = &table, .grey = image, .out = out }, Tone.run);
     return out;
 }
 
@@ -338,9 +526,9 @@ test "unrotated export copies pixels exactly, oriented and cropped" {
     edit.geometry.flipHorizontal();
     edit.geometry.rotateClockwise();
     edit.geometry.crop = .{ .x0 = -3, .y0 = -4, .x1 = 2, .y1 = 6 };
-    const toned = try develop(gpa, &pixels, w, edit);
+    const toned = try develop(gpa, &pixels, w, edit, .whole(w, h));
     defer gpa.free(toned);
-    const image = try reframe(gpa, toned, w, h, edit);
+    const image = try reframe(gpa, toned, w, h, .whole(w, h), edit);
     defer gpa.free(image.data);
     try std.testing.expectEqual(@as(u32, 5), image.w);
     try std.testing.expectEqual(@as(u32, 10), image.h);
@@ -360,9 +548,9 @@ test "straightened export reproduces a smooth ramp" {
     for (pixels, 0..) |*p, i| p.* = @floatCast(std.math.pow(f32, 10, -0.2 - 0.02 * @as(f32, @floatFromInt(i % n))));
     var edit: Edit = .{ .geometry = .init(n, n, 0), .tone = .{ .toe = 0, .shoulder = 0 } };
     edit.geometry.straighten(10, edit.geometry.crop);
-    const toned = try develop(gpa, pixels, n, edit);
+    const toned = try develop(gpa, pixels, n, edit, .whole(n, n));
     defer gpa.free(toned);
-    const image = try reframe(gpa, toned, n, n, edit);
+    const image = try reframe(gpa, toned, n, n, .whole(n, n), edit);
     defer gpa.free(image.data);
     for (4..image.h - 4) |y| for (4..image.w - 4) |x| {
         const p = edit.geometry.toSource(.{
@@ -390,4 +578,135 @@ test "only a toned picture is exported in colour" {
     for (rgb[0..3]) |v| try std.testing.expect(v < 10);
     for (rgb[9..12]) |v| try std.testing.expect(v > 65525);
     try std.testing.expect(rgb[6] > 40000 and rgb[8] < 40000); // warm
+}
+
+/// Edits that go through every branch of developing: masks of each kind of
+/// grade, fog, every kind of detail, positives as well.
+fn testEdits(w: f32, h: f32) [4]Edit {
+    var all: [4]Edit = @splat(.{ .geometry = .init(w, h, 0) });
+    all[1].presence = .{ .texture = 0.4, .clarity = -0.3, .dehaze = 0.5 };
+    all[1].detail = .{ .sharpen = 0.7, .blur = 0.3, .keep_edges = 0.5, .masking = 0.3 };
+    all[2] = all[1];
+    all[2].presence.dehaze = -0.2;
+    all[2].tone.invert = false;
+    for (all[2..]) |*e| {
+        _ = e.masks.append(.{ .shape = .{ .linear = .{ .from = .{ .x = 0, .y = h * 0.2 }, .to = .{ .x = w * 0.3, .y = h * 0.7 } } }, .grade = .{ .exposure = 0.5, .clarity = 0.6, .dehaze = -0.4, .fog = 0.1, .sharpen = -0.5 } });
+        _ = e.masks.append(.{ .shape = .{ .radial = .{ .center = .{ .x = w / 2, .y = h / 2 }, .axis = .{ .x = w / 4, .y = 0 }, .other = h / 5 } }, .invert = true, .grade = .{ .texture = -0.6, .contrast = 0.3, .dehaze = 0.8, .blur = 0.4 } });
+    }
+    all[3].tone.base = -0.9;
+    all[3].presence = .{ .clarity = 0.5 };
+    return all;
+}
+
+fn testPixels(gpa: std.mem.Allocator, w: usize, h: usize, seed: u64) ![]f16 {
+    var prng: std.Random.DefaultPrng = .init(seed);
+    const random = prng.random();
+    const pixels = try gpa.alloc(f16, w * h);
+    for (pixels, 0..) |*p, i| {
+        // A gradient with grain, and now and then something far out.
+        const x: f32 = @floatFromInt(i % w);
+        const v = std.math.pow(f32, 10, -0.3 - 1.4 * x / @as(f32, @floatFromInt(w)) + 0.1 * random.floatNorm(f32));
+        p.* = @floatCast(if (random.uintLessThan(u32, 50) == 0) random.float(f32) * 2 - 0.2 else v);
+    }
+    return pixels;
+}
+
+test "developing several pixels at once gives what one at a time does" {
+    const gpa = std.testing.allocator;
+    const w = 157; // not a whole number of lanes
+    const h = 43;
+    const pixels = try testPixels(gpa, w, h, 7);
+    defer gpa.free(pixels);
+    for (testEdits(w, h)) |edit| {
+        const curves = try gpa.create(masks.Curves);
+        defer gpa.destroy(curves);
+        curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
+        var layers: detail.Layers = .{ .gpa = gpa };
+        defer layers.deinit();
+        _ = try layers.update(pixels, w, edit.layers(), true);
+        var raster: masks.Raster = .init(gpa, w, h, masks.Raster.detail);
+        defer raster.deinit();
+        try raster.drawAll(&edit.masks);
+        var row: [w]f32 = undefined;
+        for (0..h) |y| {
+            curves.evalRow(&raster, &layers, pixels[y * w ..][0..w], 0, y, &row);
+            for (row, pixels[y * w ..][0..w], 0..) |v, t, x| {
+                const one = curves.eval(&raster, &layers, t, .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = @as(f32, @floatFromInt(y)) + 0.5 });
+                if (!simd.same(one, v)) {
+                    std.debug.print("at {d},{d}: {e} one at a time, {e} at once\n", .{ x, y, one, v });
+                    return error.TestUnexpectedResult;
+                }
+            }
+        }
+        // And a part of it is that part of the whole.
+        const whole = try develop(gpa, pixels, w, edit, .whole(w, h));
+        defer gpa.free(whole);
+        const area: Area = .{ .x0 = 13, .y0 = 5, .w = 101, .h = 30 };
+        const part = try develop(gpa, pixels, w, edit, area);
+        defer gpa.free(part);
+        for (0..area.h) |y| try std.testing.expectEqualSlices(f32, whole[(area.y0 + y) * w + area.x0 ..][0..area.w], part[y * area.w ..][0..area.w]);
+    }
+}
+
+test "reframing several pixels at once, and only from what is needed, gives what one at a time does" {
+    const gpa = std.testing.allocator;
+    const w = 131;
+    const h = 97;
+    var prng: std.Random.DefaultPrng = .init(3);
+    const toned = try gpa.alloc(f32, w * h);
+    defer gpa.free(toned);
+    for (toned) |*v| v.* = prng.random().float(f32) * 1.2 - 0.1;
+    var edits: [7]Edit = @splat(.{ .geometry = .init(w, h, 0) });
+    edits[1].geometry.flipHorizontal();
+    edits[1].geometry.rotateClockwise();
+    edits[1].geometry.crop = .{ .x0 = -30, .y0 = -40, .x1 = 25, .y1 = 33 };
+    edits[2].geometry.straighten(7, edits[2].geometry.crop);
+    edits[3].geometry.perspective = .{ .vertical = 0.3, .horizontal = -0.2 };
+    edits[3].geometry.straighten(-3, .{ .x0 = -40, .y0 = -30, .x1 = 41, .y1 = 30 });
+    edits[4].vignette = .{ .edges = -1.5, .roundness = 0.5 };
+    edits[4].geometry.crop = .{ .x0 = -50, .y0 = -20, .x1 = 3, .y1 = 30 };
+    edits[5] = edits[2];
+    edits[5].vignette = .{ .edges = 1.2, .feather = 0.3 };
+    edits[6].geometry.crop = .{ .x0 = -2, .y0 = -3, .x1 = 3, .y1 = 2 }; // fewer pixels than lanes
+    for (edits, 0..) |edit, e| for ([_]bool{ false, true }) |warped| {
+        var r: Reframe = .of(edit, toned, w, h, .whole(w, h), &.{});
+        if (warped) {
+            r.map.warp = .fit(w, h, .{ 0.45, 0.55 }, .{ 0.08, -0.03, 0.01 });
+            r.exact = false;
+        }
+        const ow, const oh = cropSize(edit);
+        const want = try gpa.alloc(u16, @as(usize, ow) * oh);
+        defer gpa.free(want);
+        for (0..oh) |y| for (0..ow) |x| {
+            want[y * ow + x] = r.one(x, y);
+        };
+        // From only the part that is needed, as `render` does.
+        const area = blk: {
+            var probe = r;
+            probe.src = &.{};
+            const bounds = try gpa.alloc([4]f32, oh);
+            defer gpa.free(bounds);
+            Reach.run(.{ .r = probe, .bounds = bounds }, 0, oh);
+            var b: [4]f32 = .{ std.math.inf(f32), std.math.inf(f32), -std.math.inf(f32), -std.math.inf(f32) };
+            for (bounds) |row| b = .{ @min(b[0], row[0]), @min(b[1], row[1]), @max(b[2], row[2]), @max(b[3], row[3]) };
+            const x0 = r.column(@floor(b[0] - 0.5) - 1);
+            const y0 = r.row(@floor(b[1] - 0.5) - 1);
+            break :blk Area{ .x0 = x0, .y0 = y0, .w = r.column(@floor(b[2] - 0.5) + 2) - x0 + 1, .h = r.row(@floor(b[3] - 0.5) + 2) - y0 + 1 };
+        };
+        if (!warped) try std.testing.expectEqual(area, try reach(gpa, w, h, edit));
+        const part = try gpa.alloc(f32, area.w * area.h);
+        defer gpa.free(part);
+        for (0..area.h) |y| @memcpy(part[y * area.w ..][0..area.w], toned[(area.y0 + y) * w + area.x0 ..][0..area.w]);
+        const got = try gpa.alloc(u16, want.len);
+        defer gpa.free(got);
+        r.src = part;
+        r.area = area;
+        r.out = got;
+        r.run(0, oh);
+        std.testing.expectEqualSlices(u16, want, got) catch |err| {
+            std.debug.print("edit {d}, warped {}, area {any}\n", .{ e, warped, area });
+            return err;
+        };
+        if (e == 1 or e == 4) try std.testing.expect(area.w * area.h < w * h / 2);
+    };
 }

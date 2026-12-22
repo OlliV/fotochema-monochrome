@@ -154,6 +154,17 @@ pub const Document = struct {
     /// the reason is written to `err`. Without `start` no lens is corrected
     /// and no default preset used unless the saved edits say so.
     pub fn open(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8) !*Document {
+        return openAnd(gpa, io, path, first, err, true);
+    }
+
+    /// As `open`, but without drawing the edited picture into `pixels` and
+    /// `proxy` at the end: for exports and prints, which render it again from
+    /// `source` and `edit`.
+    pub fn openToRender(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8) !*Document {
+        return openAnd(gpa, io, path, first, err, false);
+    }
+
+    fn openAnd(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8, draw: bool) !*Document {
         @memset(err, 0);
         const owned = try gpa.dupeSentinel(u8, path, 0);
         errdefer gpa.free(owned);
@@ -211,7 +222,7 @@ pub const Document = struct {
         }
         if (d.versions.items.len == 0) try d.restore(.{});
         d.markSaved(has_edits);
-        d.renderSource();
+        if (draw) d.renderSource();
         return d;
     }
 

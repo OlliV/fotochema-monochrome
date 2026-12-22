@@ -120,10 +120,10 @@ pub fn scale(gpa: std.mem.Allocator, image: *Image, size: [2]u32) !void {
         }
     };
     var job: Job = .{ .in = image.data, .table = table, .across = across, .w = w, .to_w = to_w, .weights = try .init(arena, w, to_w) };
-    parallel.rows(image.h, job, Job.wide);
+    parallel.balanced(image.h, job, Job.wide);
     job.weights = try .init(arena, image.h, to_h);
     job.out = try gpa.alloc(u16, to_w * to_h);
-    parallel.rows(to_h, job, Job.high);
+    parallel.balanced(to_h, job, Job.high);
     gpa.free(image.data);
     image.* = .{ .w = size[0], .h = size[1], .data = job.out };
 }
@@ -184,7 +184,7 @@ pub fn sharpen(gpa: std.mem.Allocator, image: *Image, medium: Medium, strength: 
         }
     };
     const out = try gpa.alloc(u16, image.data.len);
-    parallel.rows(image.h, Job{ .in = image.data, .out = out, .w = image.w, .h = image.h, .kernel = kernel, .amount = amount }, Job.run);
+    parallel.balanced(image.h, Job{ .in = image.data, .out = out, .w = image.w, .h = image.h, .kernel = kernel, .amount = amount }, Job.run);
     gpa.free(image.data);
     image.data = out;
 }

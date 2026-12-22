@@ -398,4 +398,6 @@ test {
     _ = @import("tools/lens/correction.zig");
     _ = @import("export/export.zig");
     _ = @import("platform/shaders.zig");
+    _ = @import("simd.zig");
+    _ = @import("parallel.zig");
 }

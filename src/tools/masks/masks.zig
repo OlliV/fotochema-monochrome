@@ -11,6 +11,7 @@ const parallel = @import("../../parallel.zig");
 const local = @import("../detail.zig");
 const fog = @import("fog.zig");
 const Field = @import("../vignette.zig").Field;
+const simd = @import("../../simd.zig");
 const Vec = geo.Vec;
 
 pub const max = 16;
@@ -624,6 +625,25 @@ pub const Raster = struct {
     inline fn value(v: u16) f32 {
         return @floatFromInt(v);
     }
+
+    /// `sample` along a row, at `x` and `y`.
+    pub fn sampleLanes(r: *const Raster, index: usize, x: simd.F, y: f32) simd.F {
+        const data = r.layers[index].cover;
+        if (data.len == 0) return @splat(0);
+        const fx = simd.clamp(x / simd.splat(r.factor) - simd.splat(0.5), 0, @floatFromInt(r.w - 1));
+        const fy = std.math.clamp(y / r.factor - 0.5, 0, @as(f32, @floatFromInt(r.h - 1)));
+        const ix: simd.U = @intFromFloat(fx);
+        const iy: usize = @intFromFloat(fy);
+        const right = @min(ix + @as(simd.U, @splat(1)), @as(simd.U, @splat(@intCast(r.w - 1))));
+        const below = @min(iy + 1, r.h - 1);
+        const tx = fx - @floor(fx);
+        const ty = simd.splat(fy - @floor(fy));
+        const upper_row = data[iy * r.w ..][0..r.w];
+        const lower_row = data[below * r.w ..][0..r.w];
+        const upper = simd.lerp(simd.gather(u16, upper_row, ix), simd.gather(u16, upper_row, right), tx);
+        const lower = simd.lerp(simd.gather(u16, lower_row, ix), simd.gather(u16, lower_row, right), tx);
+        return simd.lerp(upper, lower, ty) / simd.splat(65535);
+    }
 };
 
 /// The tone curve of the whole picture, then one for each mask. Every one
@@ -689,6 +709,46 @@ pub const Curves = struct {
         var v = plain;
         for (c.tables[1..][0..c.count], 0..) |*t, i| v += r.sample(i, at) * (t.at(pos) - plain);
         return std.math.clamp(v, 0, 1);
+    }
+
+    /// `eval` of a row of pixels, `light[i]` at `x0 + i` in row `y`, into `out`.
+    pub fn evalRow(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, light: []const f16, x0: usize, y: usize, out: []f32) void {
+        const at_y = @as(f32, @floatFromInt(y)) + 0.5;
+        var i: usize = 0;
+        while (i + simd.n <= out.len) : (i += simd.n) {
+            const t: simd.F = @floatCast(@as(@Vector(simd.n, f16), light[i..][0..simd.n].*));
+            out[i..][0..simd.n].* = c.evalLanes(raster, layers, t, simd.middles(x0 + i), at_y);
+        }
+        for (out[i..], light[i..out.len], x0 + i..) |*o, t, x| o.* = c.eval(raster, layers, t, .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = at_y });
+    }
+
+    /// `evalShifted` without a shift, at `x` and `y`, step by step the same.
+    pub fn evalLanes(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: simd.F, x: simd.F, y: f32) simd.F {
+        // Each mask, where it is, read once rather than for every use.
+        var cover: [max]simd.F = undefined;
+        if (raster) |r| for (cover[0..c.count], 0..) |*v, i| {
+            v.* = r.sampleLanes(i, x, y);
+        };
+        var pos = tone.Lut.positionLanes(transmittance);
+        if (c.any_local) if (layers) |l| {
+            var m: local.MixLanes = .of(c.mixes[0]);
+            if (raster != null) for (c.mixes[1..][0..c.count], cover[0..c.count]) |mix, k| if (!mix.isNone()) m.add(mix, k);
+            const none = m.isNone();
+            if (!@reduce(.And, none)) {
+                const lg = simd.log2(@max(transmittance, simd.splat(1e-7)));
+                pos = @select(f32, none, pos, tone.Lut.positionOfLanes(local.applyLanes(lg, m, c.shape, l.sampleLanes(x, y))));
+            }
+        };
+        if (c.any_fog) if (raster != null) {
+            var f: simd.F = @splat(0);
+            for (c.fogs[0..c.count], cover[0..c.count]) |amount, k| f += if (amount != 0) simd.splat(amount) * k else simd.splat(0);
+            pos = tone.Lut.positionOfLanes(fog.clearLanes(tone.Lut.lightAtLanes(pos), f, c.shape.base));
+        };
+        const plain = c.tables[0].atLanes(pos);
+        if (raster == null or c.count == 0) return plain;
+        var v = plain;
+        for (c.tables[1..][0..c.count], cover[0..c.count]) |*t, k| v += k * (t.atLanes(pos) - plain);
+        return simd.clamp(v, 0, 1);
     }
 
     /// The finished tone, before toning: `eval` at `at` in source pixels,

@@ -7,6 +7,7 @@
 //!            straighten angle; the crop rectangle is axis-aligned here, and so
 //!            is the screen
 const std = @import("std");
+const simd = @import("../../simd.zig");
 
 pub const Vec = struct {
     x: f32,
@@ -64,6 +65,16 @@ pub const Projection = struct {
         // Behind the horizon there is nothing.
         if (w <= 1e-4 * m.w) return .{ .x = 1e9, .y = 1e9 };
         return .{ .x = (m.a * p.x + m.b * p.y + m.tx) / w, .y = (m.c * p.x + m.d * p.y + m.ty) / w };
+    }
+    /// `apply` for several points, step by step the same.
+    pub inline fn applyLanes(m: Projection, p: simd.Vec) simd.Vec {
+        const sp = simd.splat;
+        const w = sp(m.gx) * p.x + sp(m.gy) * p.y + sp(m.w);
+        const behind = w <= sp(1e-4 * m.w);
+        return .{
+            .x = @select(f32, behind, sp(1e9), (sp(m.a) * p.x + sp(m.b) * p.y + sp(m.tx)) / w),
+            .y = @select(f32, behind, sp(1e9), (sp(m.c) * p.x + sp(m.d) * p.y + sp(m.ty)) / w),
+        };
     }
     /// The map that applies `first`, then `m`.
     pub fn after(m: Projection, first: Projection) Projection {
@@ -278,6 +289,16 @@ pub const Warp = struct {
         const f = 1 + r2 * (m.k[0] + r2 * (m.k[1] + r2 * m.k[2]));
         return .{ .x = m.center.x + x * f, .y = m.center.y + y * f };
     }
+    /// `apply` for several points, step by step the same.
+    pub inline fn applyLanes(m: Warp, p: simd.Vec) simd.Vec {
+        if (!m.active) return p;
+        const sp = simd.splat;
+        const x = (p.x - sp(m.middle.x)) * sp(m.fill) + sp(m.middle.x) - sp(m.center.x);
+        const y = (p.y - sp(m.middle.y)) * sp(m.fill) + sp(m.middle.y) - sp(m.center.y);
+        const r2 = @min((x * x + y * y) * sp(m.inv_r2), sp(m.limit));
+        const f = sp(1) + r2 * (sp(m.k[0]) + r2 * (sp(m.k[1]) + r2 * sp(m.k[2])));
+        return .{ .x = sp(m.center.x) + x * f, .y = sp(m.center.y) + y * f };
+    }
 
     /// The opposite of `apply`, for points in and around the image.
     pub fn undo(m: Warp, p: Vec) Vec {
@@ -337,6 +358,9 @@ pub const Mapping = struct {
 
     pub inline fn apply(m: Mapping, p: Vec) Vec {
         return m.warp.apply(m.film.apply(m.frame.apply(p)));
+    }
+    pub inline fn applyLanes(m: Mapping, p: simd.Vec) simd.Vec {
+        return m.warp.applyLanes(m.film.applyLanes(m.frame.applyLanes(p)));
     }
 };
 

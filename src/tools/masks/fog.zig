@@ -17,6 +17,7 @@ const analysis = @import("../../analysis.zig");
 const geo = @import("../frame/geometry.zig");
 const mono = @import("../../mono.zig");
 const tone = @import("../../tone.zig");
+const simd = @import("../../simd.zig");
 const Rect = geo.Rect;
 const Vec = geo.Vec;
 
@@ -31,6 +32,18 @@ pub fn clear(l: f32, fog: f32, base: f32) f32 {
     const left = 1 - fog * @exp2((l - base) / gamma);
     // What is darker than the fog can't be, but noise can.
     return l - gamma * @log2(if (left > 0.2) left else @max(0.2 * @exp((left - 0.2) / 0.2), 1e-4));
+}
+
+/// `clear` for several pixels at once, step by step the same.
+pub fn clearLanes(l: simd.F, fog: simd.F, base: f32) simd.F {
+    const sp = simd.splat;
+    const left = sp(1) - fog * simd.exp2((l - sp(base)) / sp(gamma));
+    var kept = left;
+    // Rare, and slow to work out for every pixel.
+    if (@reduce(.Or, !(left > sp(0.2)))) inline for (0..simd.n) |k| {
+        if (!(left[k] > 0.2)) kept[k] = @max(0.2 * @exp((left[k] - 0.2) / 0.2), 1e-4);
+    };
+    return l - sp(gamma) * simd.log2(kept);
 }
 
 /// From the density fog gives to clear film.
@@ -802,4 +815,20 @@ test "a map survives being saved, and damage is refused" {
     try std.testing.expectError(error.InvalidCharacter, std.json.parseFromSlice(Map, gpa, "\"AQADAAIA\"", .{}));
     try std.testing.expectError(error.InvalidCharacter, std.json.parseFromSlice(Map, gpa, "\"?\"", .{}));
     try expect((Found{}).sampler().cover(.{ .x = 0, .y = 0 }) == 0);
+}
+
+test "clearing several pixels at once gives what one at a time does" {
+    var prng: std.Random.DefaultPrng = .init(5);
+    const r = prng.random();
+    for (0..4000) |_| {
+        var l: [simd.n]f32 = undefined;
+        var f: [simd.n]f32 = undefined;
+        for (&l, &f) |*a, *b| {
+            a.* = -2 - 8 * r.float(f32);
+            b.* = if (r.boolean()) 0 else r.float(f32) * 3;
+        }
+        const base = -1 - 2 * r.float(f32);
+        const v: [simd.n]f32 = clearLanes(l, f, base);
+        for (l, f, v) |a, b, got| try std.testing.expect(simd.same(clear(a, b, base), got));
+    }
 }

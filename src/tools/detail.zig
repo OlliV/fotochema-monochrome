@@ -11,6 +11,7 @@
 const std = @import("std");
 const parallel = @import("../parallel.zig");
 const Vec = @import("frame/geometry.zig").Vec;
+const simd = @import("../simd.zig");
 
 /// Sharpening and blur, at the scale of single pixels.
 pub const Detail = struct {
@@ -71,6 +72,12 @@ pub const Shape = struct {
     fn lightOf(s: Shape, x: f32) f32 {
         return if (s.invert) s.base - x * s.range else s.base + 2.2 * @log2(@max(x, 1e-3));
     }
+    fn toneOfLanes(s: Shape, l: simd.F) simd.F {
+        return if (s.invert) (simd.splat(s.base) - l) / simd.splat(s.range) else simd.exp2((l - simd.splat(s.base)) / simd.splat(2.2));
+    }
+    fn lightOfLanes(s: Shape, x: simd.F) simd.F {
+        return if (s.invert) simd.splat(s.base) - x * simd.splat(s.range) else simd.splat(s.base) + simd.splat(2.2) * simd.log2(@max(x, simd.splat(1e-3)));
+    }
 };
 
 /// What the layers hold at one place.
@@ -106,6 +113,62 @@ pub fn apply(l: f32, m: Mix, s: Shape, at: Sample) f32 {
 fn ramp(x: f32, from: f32, to: f32) f32 {
     const t = std.math.clamp((x - from) / (to - from), 0, 1);
     return t * t * (3 - 2 * t);
+}
+
+// The same for several pixels at once, for exports. `applyLanes` must do what
+// `apply` does, step by step; the tests check it.
+
+pub const MixLanes = struct {
+    sharpen: simd.F,
+    blur: simd.F,
+    texture: simd.F,
+    clarity: simd.F,
+    dehaze: simd.F,
+
+    pub fn of(m: Mix) MixLanes {
+        var r: MixLanes = undefined;
+        inline for (comptime std.meta.fieldNames(Mix)) |name| @field(r, name) = @splat(@field(m, name));
+        return r;
+    }
+    pub fn isNone(m: MixLanes) simd.B {
+        const zero: simd.F = @splat(0);
+        return (m.sharpen == zero) & (m.blur == zero) & (m.texture == zero) & (m.clarity == zero) & (m.dehaze == zero);
+    }
+    pub fn add(m: *MixLanes, other: Mix, k: simd.F) void {
+        inline for (comptime std.meta.fieldNames(Mix)) |name| @field(m, name) += k * @as(simd.F, @splat(@field(other, name)));
+    }
+};
+
+pub const SampleLanes = struct {
+    texture: simd.F = @splat(0),
+    clarity: simd.F = @splat(0),
+    veil: simd.F = @splat(0),
+    edge: simd.F = @splat(0),
+    fine: simd.F = @splat(0),
+    soft: simd.F = @splat(0),
+};
+
+pub fn applyLanes(l: simd.F, m: MixLanes, s: Shape, at: SampleLanes) simd.F {
+    const sp = simd.splat;
+    const zero = sp(0);
+    var v = l;
+    v += simd.clamp(m.blur, 0, 1) * (sp(1) - sp(s.keep_edges) * rampLanes(at.edge, 0.06, 0.4)) * at.soft;
+    const contour = rampLanes(at.edge, 0.15 * s.masking, 0.02 + 0.7 * s.masking);
+    v += @select(f32, m.sharpen > zero, simd.clamp(sp(2) * m.sharpen * at.fine * contour, -0.8, 0.8), @max(m.sharpen, sp(-1)) * at.fine);
+    v += at.texture * @select(f32, m.texture > zero, sp(1.6) * m.texture, @max(m.texture, sp(-1)));
+    const off = sp(2) * s.toneOfLanes(l) - sp(1);
+    v += at.clarity * @select(f32, m.clarity > zero, sp(1.2) * m.clarity, sp(0.9) * @max(m.clarity, sp(-1))) * @max(zero, sp(1) - off * off * off * off);
+    const hazy = m.dehaze != zero;
+    if (@reduce(.Or, hazy)) {
+        const haze = @select(f32, m.dehaze > zero, @min(m.dehaze, sp(1)) * sp(0.85) * simd.clamp(s.toneOfLanes(at.veil), 0, 0.85), sp(0.5) * m.dehaze);
+        v = @select(f32, hazy, s.lightOfLanes((s.toneOfLanes(v) - haze) / (sp(1) - haze)), v);
+    }
+    return v;
+}
+
+fn rampLanes(x: simd.F, from: f32, to: f32) simd.F {
+    const t = simd.clamp((x - simd.splat(from)) / simd.splat(to - from), 0, 1);
+    return t * t * (simd.splat(3) - simd.splat(2) * t);
 }
 
 /// Which layers have to be there.
@@ -257,6 +320,17 @@ pub const Layers = struct {
             if (i < l.soft.len) s.soft = l.soft[i];
         }
         return s;
+    }
+
+    /// `sample` along a row, at `x` and `y`.
+    pub fn sampleLanes(l: *const Layers, x: simd.F, y: f32) SampleLanes {
+        var r: SampleLanes = .{};
+        if (l.bands.len == 0) return r;
+        inline for (0..simd.n) |k| {
+            const s = l.sample(.{ .x = x[k], .y = y });
+            inline for (comptime std.meta.fieldNames(Sample)) |name| @field(r, name)[k] = @field(s, name);
+        }
+        return r;
     }
 
     /// Take apart a small picture of logarithms.
@@ -446,56 +520,118 @@ fn box(in: []const f32, out: []f32, tmp: []f32, w: usize, h: usize, r: usize) vo
 /// Smooths `p` except along the contours of `v` (a guided filter). What varies
 /// by less than `eps`, squared, counts as detail.
 fn smooth(v: []const f32, p: []const f32, t: Scratch, out: []f32, w: usize, h: usize, r: usize, eps: f32) void {
+    const job: Smooth = .{ .v = v, .p = p, .t = t, .out = out, .w = w, .eps = eps };
     box(v, t.mean, t.tmp, w, h, r);
     box(p, t.mean_p, t.tmp, w, h, r);
-    for (t.a, v) |*o, x| o.* = x * x;
-    box(t.a, t.a, t.tmp, w, h, r);
-    for (t.b, v, p) |*o, x, y| o.* = x * y;
-    box(t.b, t.b, t.tmp, w, h, r);
-    for (t.a, t.b, t.mean, t.mean_p) |*a, *b, m, mp| {
-        const k = (b.* - m * mp) / (@max(a.* - m * m, 0) + eps);
-        a.* = k;
-        b.* = mp - k * m;
-    }
+    parallel.rows(h, job, Smooth.squares);
     box(t.a, t.a, t.tmp, w, h, r);
     box(t.b, t.b, t.tmp, w, h, r);
-    for (out, t.a, t.b, v) |*o, a, b, x| o.* = a * x + b;
+    parallel.rows(h, job, Smooth.fit);
+    box(t.a, t.a, t.tmp, w, h, r);
+    box(t.b, t.b, t.tmp, w, h, r);
+    parallel.rows(h, job, Smooth.apply);
 }
+
+/// The steps of `smooth` that go pixel by pixel, a few rows at a time.
+const Smooth = struct {
+    v: []const f32,
+    p: []const f32,
+    t: Scratch,
+    out: []f32,
+    w: usize,
+    eps: f32,
+
+    fn squares(j: Smooth, y0: usize, y1: usize) void {
+        const at = y0 * j.w;
+        const n = (y1 - y0) * j.w;
+        for (j.t.a[at..][0..n], j.v[at..][0..n]) |*o, x| o.* = x * x;
+        for (j.t.b[at..][0..n], j.v[at..][0..n], j.p[at..][0..n]) |*o, x, y| o.* = x * y;
+    }
+    fn fit(j: Smooth, y0: usize, y1: usize) void {
+        const at = y0 * j.w;
+        const n = (y1 - y0) * j.w;
+        for (j.t.a[at..][0..n], j.t.b[at..][0..n], j.t.mean[at..][0..n], j.t.mean_p[at..][0..n]) |*a, *b, m, mp| {
+            const k = (b.* - m * mp) / (@max(a.* - m * m, 0) + j.eps);
+            a.* = k;
+            b.* = mp - k * m;
+        }
+    }
+    fn apply(j: Smooth, y0: usize, y1: usize) void {
+        const at = y0 * j.w;
+        const n = (y1 - y0) * j.w;
+        for (j.out[at..][0..n], j.t.a[at..][0..n], j.t.b[at..][0..n], j.v[at..][0..n]) |*o, a, b, x| o.* = a * x + b;
+    }
+};
 
 /// The largest or smallest value in a square of 2r+1. `out` may be `in`.
 fn extreme(in: []const f32, out: []f32, tmp: []f32, w: usize, h: usize, r: usize, largest: bool) void {
-    const Job = struct {
-        in: []const f32,
-        out: []f32,
-        w: usize,
-        h: usize,
-        r: usize,
-        sign: f32,
-        fn across(j: @This(), y0: usize, y1: usize) void {
-            for (y0..y1) |y| {
-                const a = j.in[y * j.w ..][0..j.w];
-                for (j.out[y * j.w ..][0..j.w], 0..) |*o, x| {
-                    var m = -std.math.inf(f32);
-                    for (a[x -| j.r..@min(j.w, x + j.r + 1)]) |v| m = @max(m, v * j.sign);
-                    o.* = m;
-                }
-            }
-        }
-        fn down(j: @This(), y0: usize, y1: usize) void {
-            for (y0..y1) |y| {
-                const o = j.out[y * j.w ..][0..j.w];
-                @memset(o, -std.math.inf(f32));
-                for (y -| j.r..@min(j.h, y + j.r + 1)) |k| for (o, j.in[k * j.w ..][0..j.w]) |*m, v| {
-                    m.* = @max(m.*, v);
-                };
-                for (o) |*m| m.* *= j.sign;
-            }
-        }
-    };
     const sign: f32 = if (largest) 1 else -1;
-    parallel.rows(h, Job{ .in = in, .out = tmp, .w = w, .h = h, .r = r, .sign = sign }, Job.across);
-    parallel.rows(h, Job{ .in = tmp, .out = out, .w = w, .h = h, .r = r, .sign = sign }, Job.down);
+    parallel.rows(h, extremeJob(in, tmp, w, h, r, sign), ExtremeJob.across);
+    parallel.rows(h, extremeJob(tmp, out, w, h, r, sign), ExtremeJob.down);
 }
+
+fn extremeJob(in: []const f32, out: []f32, w: usize, h: usize, r: usize, sign: f32) ExtremeJob {
+    return .{ .in = in, .out = out, .w = w, .h = h, .r = r, .sign = sign };
+}
+
+const ExtremeJob = struct {
+    in: []const f32,
+    out: []f32,
+    w: usize,
+    h: usize,
+    r: usize,
+    sign: f32,
+    fn across(j: @This(), y0: usize, y1: usize) void {
+        // The largest in each window, from the largest up to each place
+        // in blocks as long as a window, from the left and from the
+        // right (van Herk, Gil and Werman). A window spans two blocks,
+        // or lies in one. The largest of the same values is the same in
+        // any order, so this is what going through each window finds.
+        const k = 2 * j.r + 1;
+        const n = j.w + 2 * j.r; // with nothing on either side
+        const room = std.heap.page_allocator.alloc(f32, 3 * n) catch return j.slowly(y0, y1);
+        defer std.heap.page_allocator.free(room);
+        const padded = room[0..n];
+        const left = room[n..][0..n];
+        const right = room[2 * n ..][0..n];
+        @memset(padded[0..j.r], -std.math.inf(f32));
+        @memset(padded[j.r + j.w ..], -std.math.inf(f32));
+        for (y0..y1) |y| {
+            for (padded[j.r..][0..j.w], j.in[y * j.w ..][0..j.w]) |*p, v| p.* = v * j.sign;
+            var at: usize = 0;
+            while (at < n) : (at += k) {
+                const end = @min(n, at + k);
+                left[at] = padded[at];
+                for (at + 1..end) |i| left[i] = @max(left[i - 1], padded[i]);
+                right[end - 1] = padded[end - 1];
+                var i = end - 1;
+                while (i > at) : (i -= 1) right[i - 1] = @max(right[i], padded[i - 1]);
+            }
+            for (j.out[y * j.w ..][0..j.w], 0..) |*o, x| o.* = @max(right[x], left[x + 2 * j.r]);
+        }
+    }
+    /// The same, window by window.
+    fn slowly(j: @This(), y0: usize, y1: usize) void {
+        for (y0..y1) |y| {
+            const a = j.in[y * j.w ..][0..j.w];
+            for (j.out[y * j.w ..][0..j.w], 0..) |*o, x| {
+                var m = -std.math.inf(f32);
+                for (a[x -| j.r..@min(j.w, x + j.r + 1)]) |v| m = @max(m, v * j.sign);
+                o.* = m;
+            }
+        }
+    }
+    fn down(j: @This(), y0: usize, y1: usize) void {
+        for (y0..y1) |y| {
+            const o = j.out[y * j.w ..][0..j.w];
+            @memset(o, -std.math.inf(f32));
+            for (y -| j.r..@min(j.h, y + j.r + 1)) |k| for (o, j.in[k * j.w ..][0..j.w]) |*m, v| {
+                m.* = @max(m.*, v);
+            };
+            for (o) |*m| m.* *= j.sign;
+        }
+    }
+};
 
 /// How steep the picture is.
 const Slope = struct {
@@ -731,4 +867,57 @@ test "clarity raises contrast between areas without a halo at strong contours" {
     for (600..700) |x| try testing.expect(@abs(l.sample(.{ .x = @floatFromInt(x), .y = 300 }).clarity) < 0.2);
     // Nothing happens with everything at zero.
     try testing.expectEqual(@as(f32, -2.5), apply(-2.5, .{}, .{}, l.sample(.{ .x = 640, .y = 300 })));
+}
+
+test "detail for several pixels at once is what it is for one at a time" {
+    var prng: std.Random.DefaultPrng = .init(9);
+    const r = prng.random();
+    const fields = comptime std.meta.fieldNames(Sample);
+    for (0..3000) |round| {
+        const shape: Shape = .init(.{ .masking = r.float(f32), .keep_edges = r.float(f32) }, round % 2 == 0, -0.5 - r.float(f32), 0.5 + r.float(f32));
+        var l: [simd.n]f32 = undefined;
+        var mixes: [simd.n]Mix = undefined;
+        var samples: [simd.n]Sample = undefined;
+        for (&l, &mixes, &samples) |*a, *m, *s| {
+            a.* = -1 - 6 * r.float(f32);
+            inline for (comptime std.meta.fieldNames(Mix)) |name| @field(m, name) = if (r.uintLessThan(u8, 3) == 0) 0 else 3 * r.float(f32) - 1.5;
+            inline for (fields) |name| @field(s, name) = r.floatNorm(f32) * 0.3;
+            s.veil = -1 - 6 * r.float(f32);
+            s.edge = r.float(f32);
+        }
+        var m: MixLanes = .of(.{});
+        var s: SampleLanes = .{};
+        inline for (0..simd.n) |k| {
+            inline for (comptime std.meta.fieldNames(Mix)) |name| @field(m, name)[k] = @field(mixes[k], name);
+            inline for (fields) |name| @field(s, name)[k] = @field(samples[k], name);
+        }
+        const v: [simd.n]f32 = applyLanes(l, m, shape, s);
+        for (l, mixes, samples, v) |a, mix, sample, got| try std.testing.expect(simd.same(apply(a, mix, shape, sample), got));
+    }
+}
+
+test "the largest in each window, quickly, is what going through it finds" {
+    const gpa = std.testing.allocator;
+    var prng: std.Random.DefaultPrng = .init(4);
+    const r = prng.random();
+    for ([_][3]usize{ .{ 37, 5, 3 }, .{ 7, 3, 4 }, .{ 64, 9, 1 }, .{ 50, 2, 17 }, .{ 1, 1, 2 } }) |c| {
+        const w = c[0];
+        const h = c[1];
+        const in = try gpa.alloc(f32, w * h);
+        defer gpa.free(in);
+        for (in) |*v| v.* = switch (r.uintLessThan(u8, 4)) {
+            0 => 0,
+            1 => -0.0,
+            else => r.floatNorm(f32),
+        };
+        for ([_]f32{ 1, -1 }) |sign| {
+            const quick = try gpa.alloc(f32, w * h);
+            defer gpa.free(quick);
+            const slow = try gpa.alloc(f32, w * h);
+            defer gpa.free(slow);
+            ExtremeJob.across(extremeJob(in, quick, w, h, c[2], sign), 0, h);
+            ExtremeJob.slowly(extremeJob(in, slow, w, h, c[2], sign), 0, h);
+            for (quick, slow) |a, b| try std.testing.expect(simd.same(a, b));
+        }
+    }
 }

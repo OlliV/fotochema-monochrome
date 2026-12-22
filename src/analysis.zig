@@ -423,10 +423,7 @@ fn findHolder(gpa: std.mem.Allocator, proxy: *const Proxy, mask: []bool) !void {
     const w = proxy.w;
     const h = proxy.h;
     @memset(mask, false);
-    const sorted = try gpa.dupe(f32, proxy.data);
-    defer gpa.free(sorted);
-    std.mem.sort(f32, sorted, {}, std.sort.asc(f32));
-    const clear = sorted[sorted.len - 1 - sorted.len / 200];
+    const clear = try nth(gpa, proxy.data, proxy.data.len - 1 - proxy.data.len / 200);
     const limit = clear * 0.025; // 1.6 D above base
 
     var stack: std.ArrayList(u32) = .empty;
@@ -454,6 +451,68 @@ fn findHolder(gpa: std.mem.Allocator, proxy: *const Proxy, mask: []bool) !void {
                 try stack.append(gpa, @intCast(j));
             }
         };
+    }
+}
+
+/// What would be at `index` if `values` were sorted. Only 0 and -0 may come
+/// out the other way round, as they are no different to `<`.
+fn nth(gpa: std.mem.Allocator, values: []const f32, index: usize) !f32 {
+    // Floats are in the same order as these, apart from what isn't a number.
+    const key = struct {
+        fn of(v: f32) u32 {
+            const u: u32 = @bitCast(v);
+            return if (u >> 31 != 0) ~u else u | 0x80000000;
+        }
+    }.of;
+    for (values) |v| if (std.math.isNan(v)) {
+        // Where those go depends on how they are sorted.
+        const sorted = try gpa.dupe(f32, values);
+        defer gpa.free(sorted);
+        std.mem.sort(f32, sorted, {}, std.sort.asc(f32));
+        return sorted[index];
+    };
+    // The upper half of the key first, then the lower half among those.
+    const counts = try gpa.alloc(u32, 1 << 16);
+    defer gpa.free(counts);
+    @memset(counts, 0);
+    for (values) |v| counts[key(v) >> 16] += 1;
+    var rest = index;
+    var high: u32 = 0;
+    while (rest >= counts[high]) : (high += 1) rest -= counts[high];
+    @memset(counts, 0);
+    for (values) |v| {
+        const k = key(v);
+        if (k >> 16 == high) counts[k & 0xFFFF] += 1;
+    }
+    var low: u32 = 0;
+    while (rest >= counts[low]) : (low += 1) rest -= counts[low];
+    const k = high << 16 | low;
+    return @bitCast(if (k >> 31 != 0) k & 0x7FFFFFFF else ~k);
+}
+
+test "nth is what sorting finds" {
+    const gpa = std.testing.allocator;
+    var prng: std.Random.DefaultPrng = .init(11);
+    const r = prng.random();
+    for (0..40) |round| {
+        const values = try gpa.alloc(f32, 1 + r.uintLessThan(usize, 5000));
+        defer gpa.free(values);
+        for (values) |*v| v.* = switch (r.uintLessThan(u8, 6)) {
+            0 => -r.float(f32) * 10,
+            1 => @floatFromInt(r.uintLessThan(u8, 5)), // many the same
+            2 => std.math.floatTrueMin(f32) * @as(f32, @floatFromInt(r.uintLessThan(u8, 4))),
+            3 => if (round % 3 == 0) std.math.inf(f32) else 1e30,
+            else => r.float(f32) * std.math.pow(f32, 10, r.float(f32) * 6 - 3),
+        };
+        const sorted = try gpa.dupe(f32, values);
+        defer gpa.free(sorted);
+        std.mem.sort(f32, sorted, {}, std.sort.asc(f32));
+        for (0..20) |_| {
+            const i = r.uintLessThan(usize, values.len);
+            try std.testing.expectEqual(sorted[i], try nth(gpa, values, i));
+        }
+        try std.testing.expectEqual(sorted[0], try nth(gpa, values, 0));
+        try std.testing.expectEqual(sorted[values.len - 1], try nth(gpa, values, values.len - 1));
     }
 }
 

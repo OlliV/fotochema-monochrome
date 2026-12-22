@@ -117,7 +117,7 @@ const Job = struct {
 /// Render a picture as it is exported, at the size it is printed.
 fn render(gpa: std.mem.Allocator, io: std.Io, first: ?*Start, w: *const Work) !Rendered {
     var err: [256]u8 = undefined;
-    const d = try Document.open(gpa, io, w.path, first, &err);
+    const d = try Document.openToRender(gpa, io, w.path, first, &err);
     defer d.close();
     // Better to leave it out than to show it without its edits.
     if (d.foreign_sidecar) return error.UnreadableSidecar;

@@ -9,6 +9,7 @@
 //! dark parts of the picture.
 const std = @import("std");
 const Curve = @import("tools/curve.zig").Curve;
+const simd = @import("simd.zig");
 
 pub const Params = struct {
     invert: bool = true,
@@ -225,6 +226,21 @@ pub const Lut = struct {
     pub fn at(l: *const Lut, f: f32) f32 {
         const i: usize = @min(size - 2, @as(usize, @intFromFloat(f)));
         return std.math.lerp(l.data[i], l.data[i + 1], f - @as(f32, @floatFromInt(i)));
+    }
+
+    // The same for several pixels at once.
+    pub fn positionLanes(transmittance: simd.F) simd.F {
+        return positionOfLanes(simd.log2(@max(transmittance, simd.splat(1e-7))));
+    }
+    pub fn positionOfLanes(lg: simd.F) simd.F {
+        return simd.clamp((lg - simd.splat(min_log2)) / simd.splat(max_log2 - min_log2), 0, 1) * simd.splat(size - 1);
+    }
+    pub fn lightAtLanes(pos: simd.F) simd.F {
+        return simd.splat(min_log2) + pos / simd.splat(size - 1) * simd.splat(max_log2 - min_log2);
+    }
+    pub fn atLanes(l: *const Lut, f: simd.F) simd.F {
+        const i = @min(@as(simd.U, @splat(size - 2)), @as(simd.U, @intFromFloat(f)));
+        return simd.lerp(simd.gather(f32, &l.data, i), simd.gather(f32, &l.data, i + @as(simd.U, @splat(1))), f - @as(simd.F, @floatFromInt(i)));
     }
 };
 

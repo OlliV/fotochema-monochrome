@@ -3,6 +3,7 @@
 //! corrections for uneven light, which are for the scan.
 const std = @import("std");
 const geo = @import("frame/geometry.zig");
+const simd = @import("../simd.zig");
 
 pub const Vignette = struct {
     /// Stops at the corners.
@@ -58,6 +59,16 @@ pub const Field = struct {
         // Burning in darkens white as well. The other way white has to stay
         // below its limit, and black should not turn to fog.
         return if (gain <= 1) v * gain else v * gain / (1 + v * (gain - 1));
+    }
+
+    /// `apply` for several pixels, step by step the same.
+    pub inline fn applyLanes(f: *const Field, v: simd.F, p: simd.Vec) simd.F {
+        if (f.stops == 0) return v;
+        const sp = simd.splat;
+        const r = simd.hypot((p.x - sp(f.center.x)) * sp(f.scale.x), (p.y - sp(f.center.y)) * sp(f.scale.y));
+        const t = simd.clamp((r - sp(f.from)) / sp(f.to - f.from), 0, 1);
+        const gain = simd.exp2(sp(f.stops / 2.2) * t * t * (sp(3) - sp(2) * t));
+        return @select(f32, gain <= sp(1), v * gain, v * gain / (sp(1) + v * (gain - sp(1))));
     }
 };
 

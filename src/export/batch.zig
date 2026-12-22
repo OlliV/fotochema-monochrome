@@ -71,7 +71,7 @@ pub const Batch = struct {
     /// False if it was skipped.
     fn one(b: *Batch, path: []const u8, seq: usize, taken: *naming.Taken) !bool {
         var err: [256]u8 = undefined;
-        const d = try Document.open(b.gpa, b.io, path, b.first, &err);
+        const d = try Document.openToRender(b.gpa, b.io, path, b.first, &err);
         defer d.close();
         // Better to stop here than to export a picture without its edits.
         if (d.foreign_sidecar) return error.UnreadableSidecar;

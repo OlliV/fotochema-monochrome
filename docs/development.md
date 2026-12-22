@@ -58,7 +58,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tips.zig` | What the tooltips in the side panel say |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/bypass.zig` | Hiding tools and masks with the eye |
-| `src/parallel.zig`, `src/files.zig`, `src/natural.zig`, `src/srgb.zig` | Splitting work over the cores, safe writing of files, sorting by number, the sRGB curve |
+| `src/parallel.zig`, `src/simd.zig`, `src/files.zig`, `src/natural.zig`, `src/srgb.zig` | Splitting work over the cores, working on several pixels at once, safe writing of files, sorting by number, the sRGB curve |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m`; `shaders.zig` checks what the shader shares with C and Zig |
 | `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()`, `filmRuns()` and `stripStart()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
@@ -117,6 +117,8 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 | Vignette | `vignette` | `Field.apply` in `src/tools/vignette.zig` |
 | Bands of the test strip | `strip_shift` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar through `Curves.evalShifted`, after detail and fog |
 | Toning | `toned` | `Table` in `src/tools/toning.zig` |
+
+**Exports, several pixels at a time.** Exports go through the steps in the table above eight pixels at once, with functions ending in `Lanes` (`Curves.evalLanes`, `applyLanes` in `src/tools/detail.zig`, `clearLanes` in `src/tools/masks/fog.zig`, `Field.applyLanes`, `Mapping.applyLanes`, `Lut.atLanes` and the others next to them), and `bicubicLanes` in `src/export/export.zig`. Each does the same arithmetic in the same order as the function for one pixel beside it, so exports come out the same to the bit; a change to one needs the same change to the other. The tests compare them bit for bit, as they do `log2` and `exp2` in `src/simd.zig` with Zig's own; after a new version of Zig, run those over every float with `FC_EXHAUSTIVE=1 zig build test -Doptimize=ReleaseFast`.
 
 **A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Curves.finished` in `src/tools/masks/masks.zig`, which the scopes, the tone under the pointer in the status bar and thumbnails go through, and `src/export/export.zig`. What only tints, like toning, stays out of `Curves.finished`; thumbnails keep the toning beside the tones. Proofing comes after everything and is only in `image_fragment` and the status bar; its table is made from that of toning, so a step after toning has to go into `Table.of` in `src/proof.zig` as well. Clipping and zones (`marked` in the shader) are only in `image_fragment`; the zones there must match `zone` and `toneOfZone` in `src/tools/curve.zig`, and clipping the ends of the histogram in `Scopes.update`. `App.refresh` has to notice when its settings change.
 

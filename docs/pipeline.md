@@ -88,7 +88,7 @@ Opening a file happens on a worker thread. While editing, the CPU steps run on t
 
 ## Exporting
 
-All of it on the CPU, on a worker thread, with the large steps split over all cores. It starts again from the decoded RAW, at full size. The order differs from the viewer in one way: tones are finished before the picture is turned and straightened, because interpolating light instead leaves halos in dense film.
+All of it on the CPU, on a worker thread, with the large steps split over all cores and done several pixels at a time. It starts again from the decoded RAW, at full size, and develops only the part of it that the crop reads from. The order differs from the viewer in one way: tones are finished before the picture is turned and straightened, because interpolating light instead leaves halos in dense film.
 
 ```mermaid
 flowchart TB
