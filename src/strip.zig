@@ -29,7 +29,7 @@ pub const Strip = struct {
         return .{ at(crop, s.from), at(crop, s.to) };
     }
 
-    /// Which band a point is in. Must match `strip_band` in shaders.metal.
+    /// Which band a point is in. Must match `strip_shift` in shaders.metal.
     pub fn band(s: Strip, crop: geo.Rect, p: geo.Vec) usize {
         const e = s.ends(crop);
         const d: geo.Vec = .{ .x = e[1].x - e[0].x, .y = e[1].y - e[0].y };

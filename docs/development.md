@@ -114,7 +114,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, and a k
 | Tone table: its range and size | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
 | Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/masks.zig` |
 | Vignette | `vignette` | `Field.apply` in `src/vignette.zig` |
-| Bands of the test strip | `strip_shift` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar |
+| Bands of the test strip | `strip_shift` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar through `Curves.evalShifted`, after detail and fog |
 | Toning | `toned` | `Table` in `src/toning.zig` |
 
 **A new step on the finished tones** is needed in every place that shows them: `image_fragment`, `Scopes.update` in `src/analysis.zig`, the tone under the pointer in the status bar (`src/app.zig`), `src/browser/thumbnail.zig` and `src/export/export.zig`. What only tints, like toning, can skip the scopes and the pointer. Proofing comes after everything and is only in `image_fragment` and the status bar; its table is made from that of toning, so a step after toning has to go into `Table.of` in `src/proof.zig` as well. Clipping and zones (`marked` in the shader) are only in `image_fragment`; the zones there must match `zone` and `toneOfZone` in `src/curve.zig`, and clipping the ends of the histogram in `Scopes.update`. `App.refresh` has to notice when its settings change.
