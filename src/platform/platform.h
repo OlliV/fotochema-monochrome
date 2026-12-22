@@ -191,6 +191,9 @@ void fc_show_export_dialog(const char *directory, const char *message);
 // Asks before doing something; leads to fc_app_command(FC_CMD_CONFIRMED) if the
 // answer is yes. Without a window the answer is yes.
 void fc_confirm(const char *title, const char *message, const char *action);
+// Tells something that needs more room than the status bar. Without a window
+// it is printed.
+void fc_inform(const char *title, const char *message);
 // Asks to choose between two answers; leads to fc_app_menu(command, value)
 // with the value of the one chosen. Without a window, the first is chosen.
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value);
@@ -306,6 +309,7 @@ enum {
     FC_CMD_CLIPPING, FC_CMD_ZONES,
     FC_CMD_ROLL,        // measure what is selected as one roll, asking first if need be
     FC_CMD_ROLL_SHARE,  // the value is what the frames share: "both" or "base"
+    FC_CMD_DEVELOPMENT, // judge how what is selected was exposed and developed
 };
 
 // A text field over the interface, for as long as it is asked for: the first

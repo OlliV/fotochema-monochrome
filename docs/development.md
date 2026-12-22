@@ -49,6 +49,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/settings.zig` | The tools and their parts: which settings belong together |
 | `src/clipboard.zig`, `src/paste.zig` | Copy dialog, and changing several pictures at once |
 | `src/roll.zig` | Measuring frames as one roll: film base and range, allowing for the exposure of each scan |
+| `src/development.zig` | Judging how a roll was exposed and developed, from the density of its deep shadows and its range, and the report in words |
 | `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
 | `src/presets.zig`, `src/start.zig` | Saved presets, and what pictures without edits start with |
 | `src/keys.zig` | Every key, for tooltips, the status bar and the overview |
@@ -83,6 +84,8 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 They are found by averaging along short stretches in 24 directions, and over squares for spots, and comparing with how much that varies nearby. What sets marks apart from the picture is that everything around them is only grain, so both the area and the film right beside a mark are checked for more than that. Every candidate has to pass the same test as a stroke by hand, so what is outlined can be repaired.
 
 **Rolls.** Transmittance is relative to what the sensor holds, so a scan exposed a stop longer measures the same film a stop clearer. Each frame is first brought to one exposure by its shutter speed, ISO and aperture, and the base and range of the roll go back to each at its own. The base is the clearest film, apart from frames much clearer than most (light past the film) and frames clipped on the sensor; the range is the median. Measuring is a first pass of `Paste`, so writing, Stop and undo are those of pasting.
+
+**Exposure and development.** *Judge Exposure and Development…* measures each frame as `Paste` does for a roll, but changes nothing and ends with `fc_inform`, which prints the report in script runs. The film base is the clearest film on the whole scan, combined over the frames by `roll.combine`, so that frames cropped to the picture are measured against the real base; the deep shadows and bright highlights are the clearest and densest hundredth inside the crop. Development is judged only by frames whose shadows had enough exposure, as the toe of the film compresses the range of the others. The thresholds are constants at the top of `src/development.zig`.
 
 **Fog and bands.** Light that leaked in added *exposure*, so it is taken away from the exposure the film saw, assuming a contrast of 0.6. Uneven chemistry changed the *density* by the same amount in every tone, which is what a mask's exposure does. The search looks for a smooth surface of fog and a profile along each edge that together leave the picture with the fewest gradients. A band has to show up along nearly the whole edge, and fog has to be strongest at an edge and account for much of what the darkest tones nearby are, or it is taken for part of the picture.
 

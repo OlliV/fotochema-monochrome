@@ -14,6 +14,7 @@ const Start = @import("start.zig").Start;
 const Change = @import("document.zig").Change;
 const Document = @import("document.zig").Document;
 const roll = @import("roll.zig");
+const development = @import("development.zig");
 
 /// Measuring pictures as one roll: first all are measured, then each is given
 /// its share.
@@ -26,6 +27,9 @@ pub const Rolling = struct {
     found: ?roll.Roll = null,
     /// Pictures that could not be measured, or compared with the others.
     left: usize = 0,
+    /// Only judging how the film was exposed and developed, changing nothing:
+    /// what each picture measured for that.
+    judging: ?[]?development.Frame = null,
 
     fn give(r: *const Rolling, e: *@import("document.zig").Edit, at: usize) void {
         const l = r.found.?.levelsFor(r.frames[at].?).?;
@@ -105,6 +109,16 @@ pub const Paste = struct {
         return p;
     }
 
+    /// Measure `paths` to judge how they were exposed and developed, without
+    /// changing them.
+    pub fn createJudging(gpa: std.mem.Allocator, io: std.Io, paths: []const [:0]u8, start: ?*Start) !*Paste {
+        const p = try createRoll(gpa, io, false, paths, start);
+        const frames = try p.arena.allocator().alloc(?development.Frame, paths.len);
+        @memset(frames, null);
+        p.rolling.?.judging = frames;
+        return p;
+    }
+
     fn measuring(p: *const Paste) bool {
         return if (p.rolling) |r| r.measuring else false;
     }
@@ -118,7 +132,9 @@ pub const Paste = struct {
     pub fn status(p: *const Paste, buf: []u8) []const u8 {
         const i = @min(p.at, p.paths.len - 1);
         const file = std.fs.path.basename(p.paths[i]);
-        if (p.rolling) |r| return (if (r.measuring)
+        if (p.rolling) |r| return (if (r.judging != null)
+            std.fmt.bufPrint(buf, "Measuring the film {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
+        else if (r.measuring)
             std.fmt.bufPrint(buf, "Measuring as one roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else
             std.fmt.bufPrint(buf, "Giving the film base of the roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })) catch "Working…";
@@ -187,12 +203,22 @@ pub const Paste = struct {
     fn settle(p: *Paste) bool {
         const r = &p.rolling.?;
         r.measuring = false;
+        if (r.judging != null) {
+            p.at = p.paths.len;
+            return false;
+        }
         r.found = roll.combine(p.arena.allocator(), r.frames) catch null;
         p.at = if (r.found == null) p.paths.len else 0;
         return r.found != null;
     }
 
     fn work(p: *Paste) void {
+        if (p.rolling) |r| if (r.judging) |j| {
+            j[p.at] = p.measureFilm() catch null;
+            p.finished.store(true, .release);
+            c.fc_wake();
+            return;
+        };
         if (p.measuring()) {
             p.rolling.?.frames[p.at] = p.measure() catch null;
             p.finished.store(true, .release);
@@ -211,6 +237,14 @@ pub const Paste = struct {
         defer d.close();
         if (!d.edit.tone.invert) return null;
         return roll.measure(d);
+    }
+
+    fn measureFilm(p: *Paste) !?development.Frame {
+        var err: [256]u8 = undefined;
+        const d = try Document.open(p.gpa, p.io, p.paths[p.at], p.start, &err);
+        defer d.close();
+        if (!d.edit.tone.invert) return null;
+        return development.measure(d);
     }
 
     fn read(p: *Paste) !sidecar.Saved {

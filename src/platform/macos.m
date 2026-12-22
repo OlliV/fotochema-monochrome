@@ -1395,6 +1395,25 @@ void fc_confirm(const char *title, const char *message, const char *action) {
     });
 }
 
+void fc_inform(const char *title, const char *message) {
+    if (!view) {
+        printf("%s\n%s\n", title, message);
+        fflush(stdout);
+        return;
+    }
+    NSString *what = @(title), *why = @(message);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = what;
+        alert.informativeText = why;
+        [alert addButtonWithTitle:@"OK"];
+        [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            (void)r;
+            view.dirty = YES;
+        }];
+    });
+}
+
 bool fc_trash(const char *path) {
     @autoreleasepool {
         NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
@@ -1710,6 +1729,7 @@ static void buildMenus(void) {
     addCommand(image, @"Delete Version…", FC_CMD_VERSION_DELETE, @"", 0);
     addCommand(image, @"Edit Metadata…", FC_CMD_INFO, @"i", cmd | shift);
     addCommand(image, @"Measure as One Roll…", FC_CMD_ROLL, @"", 0);
+    addCommand(image, @"Judge Exposure and Development…", FC_CMD_DEVELOPMENT, @"", 0);
     addCommand(image, @"Save Preset…", FC_CMD_PRESET_SAVE, @"n", cmd | shift);
     addCommand(image, @"Save as Default…", FC_CMD_DEFAULT_SAVE, @"", 0);
     addCommand(image, @"Reset Default to Factory Settings…", FC_CMD_DEFAULT_RESET, @"", 0);

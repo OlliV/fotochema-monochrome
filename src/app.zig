@@ -51,6 +51,7 @@ const naming = @import("export/naming.zig");
 const Batch = batch.Batch;
 const clipboard = @import("clipboard.zig");
 const Paste = @import("paste.zig").Paste;
+const development = @import("development.zig");
 const preferences = @import("preferences.zig");
 const Change = @import("document.zig").Change;
 const Presets = @import("presets.zig").Presets;
@@ -864,6 +865,7 @@ pub const App = struct {
             c.FC_CMD_COPY,
             c.FC_CMD_PASTE,
             c.FC_CMD_ROLL,
+            c.FC_CMD_DEVELOPMENT,
             c.FC_CMD_EXPORT,
             c.FC_CMD_TRASH,
             c.FC_CMD_TRASH_EDITS,
@@ -1455,6 +1457,45 @@ pub const App = struct {
         a.advancePaste();
     }
 
+    /// Judge how the selected pictures, or the open one, were exposed and
+    /// developed, changing nothing.
+    fn judgeDevelopment(a: *App) void {
+        if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+        // What is measured is what was saved.
+        a.save();
+        const paths = a.targets() catch return;
+        defer a.freePaths(paths);
+        if (paths.len == 0) return a.notify("Select the pictures of the roll in the grid", .{});
+        a.pasting = Paste.createJudging(a.gpa, a.io, paths, &a.start) catch return a.notify("Not enough memory", .{});
+        a.notice[0] = 0;
+        a.advancePaste();
+    }
+
+    fn showJudgement(a: *App, p: *Paste, frames: []const ?development.Frame) void {
+        defer p.destroy();
+        if (p.cancel) return a.notify("Stopped measuring", .{});
+        const report = (development.judge(a.gpa, frames) catch return a.notify("Not enough memory", .{})) orelse
+            return a.notify("{s}", .{if (p.paths.len == 1) "No film to measure: is it a negative?" else "No film to measure in these: are they negatives?"});
+        defer a.gpa.free(report.each);
+        const names = a.gpa.alloc([]const u8, p.paths.len) catch return a.notify("Not enough memory", .{});
+        defer a.gpa.free(names);
+        for (names, p.paths) |*n, path| n.* = std.fs.path.stem(std.fs.path.basename(path));
+        var text: std.Io.Writer.Allocating = .init(a.gpa);
+        defer text.deinit();
+        development.describe(&text.writer, report, names) catch return a.notify("Not enough memory", .{});
+        text.writer.writeByte(0) catch return a.notify("Not enough memory", .{});
+        var buf: [96]u8 = undefined;
+        const title = (if (report.frames == 1)
+            std.fmt.bufPrintSentinel(&buf, "Exposure and development of {s}", .{names[
+                for (report.each, 0..) |j, i| {
+                    if (j != null) break i;
+                } else 0
+            ]}, 0)
+        else
+            std.fmt.bufPrintSentinel(&buf, "Exposure and development of {d} frames", .{report.frames}, 0)) catch return;
+        c.fc_inform(title.ptr, text.written().ptr);
+    }
+
     fn paste(a: *App) void {
         const clip = a.copied orelse return a.notify("Nothing has been copied yet", .{});
         a.change(.{ .from = &clip.edit, .parts = clip.parts }, clip.name, true);
@@ -1827,6 +1868,7 @@ pub const App = struct {
         if (!finished) return;
         a.pasting = null;
         const undo = if (a.inGrid()) "Cmd Z to undo" else "Cmd Z in the grid to undo";
+        if (p.rolling) |r| if (r.judging) |frames| return a.showJudgement(p, frames);
         if (p.rolling) |r| {
             const found = r.found orelse {
                 a.notify("{s}", .{if (p.cancel) "Stopped measuring" else "Fewer than two of these show film to measure as a roll"});
@@ -2196,6 +2238,8 @@ pub const App = struct {
             try m.add(try std.fmt.allocPrint(arena, "Measure {d} Pictures as One Roll…", .{many}), c.FC_CMD_ROLL, path, null, false);
             m.disable(busy);
         }
+        try m.add("Judge Exposure and Development…", c.FC_CMD_DEVELOPMENT, path, null, false);
+        m.disable(busy);
         try m.separator();
         try m.add(if (many > 1) try std.fmt.allocPrint(arena, "Export {d} Pictures…", .{many}) else "Export…", c.FC_CMD_EXPORT, path, null, false);
         m.disable(busy);
@@ -2258,6 +2302,7 @@ pub const App = struct {
             c.FC_CMD_COPY, c.FC_CMD_PRESET_SAVE, c.FC_CMD_DEFAULT_SAVE => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
             c.FC_CMD_VERSION_NEW => return if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_ROLL => return a.inGrid() and a.browser.picked() > 1 and a.pasting == null and a.batch == null and a.exporting == null,
+            c.FC_CMD_DEVELOPMENT => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
@@ -2306,6 +2351,7 @@ pub const App = struct {
             c.FC_CMD_DEFAULT_RESET => return a.askDefault(),
             c.FC_CMD_PASTE => return a.paste(),
             c.FC_CMD_ROLL => return a.askRoll(),
+            c.FC_CMD_DEVELOPMENT => return a.judgeDevelopment(),
             c.FC_CMD_VERSION_NEW => return a.change(.{ .add = true }, "", false),
             else => {},
         }

@@ -59,6 +59,10 @@ pub const Film = struct {
     base: f32, // log10 transmittance of the clearest film
     range: f32, // density of the densest film above that
     dense: f32, // log10 transmittance of the densest film, as measured
+    /// log10 transmittance of the deep shadows and the bright highlights of
+    /// the picture: the clearest and the densest hundredth of the film.
+    shadow: f32,
+    highlight: f32,
     frame: geo.Rect, // the film area in frame space
 };
 
@@ -119,6 +123,8 @@ pub fn measureFilm(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) 
         .base = clear,
         .range = std.math.clamp(clear - dense, 0.3, 3.5),
         .dense = dense,
+        .shadow = at.percentile(&hist, count, 0.99),
+        .highlight = at.percentile(&hist, count, 0.01),
         .frame = .{
             .x0 = std.math.lerp(g.crop.x0, g.crop.x1, cx[0]),
             .x1 = std.math.lerp(g.crop.x0, g.crop.x1, cx[1]),
