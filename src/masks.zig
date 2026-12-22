@@ -10,6 +10,7 @@ const geo = @import("geometry.zig");
 const parallel = @import("parallel.zig");
 const local = @import("detail.zig");
 const fog = @import("fog.zig");
+const Field = @import("vignette.zig").Field;
 const Vec = geo.Vec;
 
 pub const max = 16;
@@ -680,6 +681,15 @@ pub const Curves = struct {
         var v = plain;
         for (c.tables[1..][0..c.count], 0..) |*t, i| v += r.sample(i, at) * (t.at(pos) - plain);
         return std.math.clamp(v, 0, 1);
+    }
+
+    /// The finished tone, before toning: `eval` at `at` in source pixels,
+    /// then the vignette at `place` in the frame. The scopes, the tone under
+    /// the pointer and thumbnails all go through this, so that a new step on
+    /// the finished tones is added here once. Exports interpolate between the
+    /// two, so `src/export/export.zig` has its own, and the shader too.
+    pub fn finished(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec, edges: *const Field, place: Vec) f32 {
+        return edges.apply(std.math.clamp(c.eval(raster, layers, transmittance, at), 0, 1), place);
     }
 };
 

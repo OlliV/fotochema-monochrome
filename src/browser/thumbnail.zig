@@ -69,9 +69,9 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const
                 hits += 1;
             }
         };
-        const v = if (hits > 0) curves.eval(raster, layers, sum / hits, place) else 0;
         const middle: geo.Vec = .{ .x = std.math.lerp(crop.x0, crop.x1, at(x, out.w)), .y = std.math.lerp(crop.y0, crop.y1, at(y, out.h)) };
-        out.pixels[y * out.w + x] = @intFromFloat(edges.apply(std.math.clamp(v, 0, 1), middle) * 255 + 0.5);
+        const v = if (hits > 0) curves.finished(raster, layers, sum / hits, place, &edges, middle) else 0;
+        out.pixels[y * out.w + x] = @intFromFloat(v * 255 + 0.5);
     };
 }
 fn at(i: usize, n: usize) f32 {
