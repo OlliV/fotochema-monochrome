@@ -6,6 +6,7 @@
 const std = @import("std");
 const c = @import("c");
 const toning = @import("toning.zig");
+const srgb = @import("srgb.zig");
 const Text = @import("lens/correction.zig").Text;
 const Name = @import("masks.zig").Name;
 
@@ -92,7 +93,7 @@ pub const Table = struct {
         } else {
             const s = sheet(paper.kind);
             for (&relative, &absolute, seen) |*r, *a, rgb| for (r, a, rgb, s.white) |*x, *y, v, w| {
-                y.* = s.black + (w - s.black) * toning.toLight(v);
+                y.* = s.black + (w - s.black) * srgb.toLight(v);
                 x.* = y.* / w;
             };
         }
@@ -105,7 +106,7 @@ pub const Table = struct {
             const v = @as(f32, @floatFromInt(i)) / (size - 1);
             const light = toning.lightOf(absolute[i]);
             out.printed[i] = encode(light);
-            out.lost[i] = lightness(toning.toLight(v)) >= 1 and lightness(light) - darkest < 1;
+            out.lost[i] = lightness(srgb.toLight(v)) >= 1 and lightness(light) - darkest < 1;
             const colour = if (key.choice.warnings and out.lost[i]) mark else [3]f32{ encode(shown[i][0]), encode(shown[i][1]), encode(shown[i][2]) };
             out.data[i] = .{ colour[0] - v, colour[1] - v, colour[2] - v, 0 };
         }
@@ -137,7 +138,7 @@ fn throughProfile(paper: *const Paper, seen: *const [Table.size][3]f32, out: *[T
         if (!c.fc_proof(&buf, true, &black[0], 1, &black[0], &white)) return error.BadProfile;
         const least = std.math.clamp(toning.lightOf(decode(black[0])), 0, 0.5);
         for (&in) |*rgb| for (rgb) |*x| {
-            x.* = toning.toTone(least + (1 - least) * toning.toLight(x.*));
+            x.* = srgb.toTone(least + (1 - least) * srgb.toLight(x.*));
         };
     }
     if (!c.fc_proof(&buf, relative, &in[0], in.len, &out[0], &white)) return error.BadProfile;
@@ -169,11 +170,11 @@ fn onPaper(rgb: [3]f32, white: [3]f32) [3]f32 {
 }
 
 fn encode(light: f32) f32 {
-    return toning.toTone(std.math.clamp(light, 0, 1));
+    return srgb.toTone(std.math.clamp(light, 0, 1));
 }
 fn decode(rgb: [3]f32) [3]f32 {
     var out: [3]f32 = undefined;
-    for (&out, rgb) |*o, x| o.* = toning.toLight(std.math.clamp(x, 0, 1));
+    for (&out, rgb) |*o, x| o.* = srgb.toLight(std.math.clamp(x, 0, 1));
     return out;
 }
 
@@ -232,7 +233,7 @@ test "a printer profile" {
         const t: Table = try .of(.{ .choice = choice, .toning = .{} });
         try check(&t);
         // Its paper has 73% of the light of a perfect white.
-        try std.testing.expectApproxEqAbs(toning.toTone(0.735), t.printed[Table.size - 1], 0.01);
+        try std.testing.expectApproxEqAbs(srgb.toTone(0.735), t.printed[Table.size - 1], 0.01);
         choice.white = false;
         const plain: Table = try .of(.{ .choice = choice, .toning = .{} });
         for (plain.paper) |p| try expect(p > 0.98);

@@ -4,6 +4,9 @@
 //! It comes last and only adds colour, never changing how light anything is.
 //! So all before it, and exported files without toning, stay greyscale.
 const std = @import("std");
+const srgb = @import("srgb.zig");
+const toLight = srgb.toLight;
+const toTone = srgb.toTone;
 
 pub const Tint = extern struct {
     /// Degrees in Oklab: 0 is pink, 70 orange, 110 yellow, 250 blue.
@@ -128,12 +131,6 @@ pub fn lightOf(rgb: [3]f32) f32 {
 
 fn cube(v: f32) f32 {
     return v * v * v;
-}
-pub fn toLight(v: f32) f32 {
-    return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
-}
-pub fn toTone(v: f32) f32 {
-    return if (v <= 0.0031308) v * 12.92 else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055;
 }
 
 /// To show a hue by, display-encoded.

@@ -357,6 +357,7 @@ test {
     _ = @import("detail.zig");
     _ = @import("curve.zig");
     _ = @import("toning.zig");
+    _ = @import("srgb.zig");
     _ = @import("proof.zig");
     _ = @import("export/icc.zig");
     _ = @import("ui.zig");

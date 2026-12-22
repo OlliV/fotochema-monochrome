@@ -1,6 +1,7 @@
 //! The point curve: from tone to tone through points the user sets, and the
 //! zones that tones are named by.
 const std = @import("std");
+const srgb = @import("srgb.zig");
 
 pub const max = 16;
 
@@ -119,7 +120,7 @@ pub const zones = [_][]const u8{ "0", "I", "II", "III", "IV", "V", "VI", "VII", 
 /// reflects 18% of the light. They are evenly spaced to the eye.
 pub fn zone(tone: f32) f32 {
     const v = std.math.clamp(tone, 0, 1);
-    const y = if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+    const y = srgb.toLight(v);
     return if (y > 0.008856) 11.6 * std.math.cbrt(y) - 1.6 else 90.33 * y;
 }
 
@@ -127,7 +128,7 @@ pub fn zone(tone: f32) f32 {
 pub fn toneOfZone(z: f32) f32 {
     const l = (z + 1.6) / 11.6;
     const y = if (z > 0.8) l * l * l else z / 90.33;
-    return if (y <= 0.0031308) y * 12.92 else 1.055 * std.math.pow(f32, y, 1.0 / 2.4) - 0.055;
+    return srgb.toTone(y);
 }
 
 pub fn zoneName(tone: f32) []const u8 {
