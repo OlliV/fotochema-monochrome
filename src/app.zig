@@ -5022,13 +5022,16 @@ pub const App = struct {
             col.y += 1;
         }
         gaps[panels.count] = col.y;
+        // Where the controls end, measured before anything below moves the
+        // scroll: `col.y` is where they were drawn this frame.
+        const end = col.y + a.inspector_scroll;
         a.moveSection(body, &gaps);
         if (a.reveal_section) |s| {
             a.reveal_section = null;
             const y = gaps[std.mem.findScalar(Section, &a.panels.order, s).?];
             if (y < body.y0 or y > body.y1 - 300) a.inspector_scroll += y - body.y0;
         }
-        const overflow = @max(0, col.y + a.inspector_scroll + 12 - body.y0 - body.height());
+        const overflow = @max(0, end + 12 - body.y0 - body.height());
         a.inspector_scroll = std.math.clamp(a.inspector_scroll, 0, overflow);
     }
 
