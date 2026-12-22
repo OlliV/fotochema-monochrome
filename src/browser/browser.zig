@@ -181,7 +181,8 @@ pub const Browser = struct {
     jobs: [4]?*Job = @splat(null),
 
     /// Which item each atlas slot holds, and the frame it was last drawn in.
-    slots: [c.FC_THUMB_SLOTS]struct { tile: ?usize = null, used: u64 = 0 } = @splat(.{}),
+    /// `other` is the key of a picture that isn't a tile, or 0.
+    slots: [c.FC_THUMB_SLOTS]struct { tile: ?usize = null, other: u64 = 0, used: u64 = 0 } = @splat(.{}),
     frame: u64 = 1,
 
     pub fn deinit(b: *Browser) void {
@@ -832,15 +833,7 @@ pub const Browser = struct {
             const h: f32 = @floatFromInt(t.h);
             const k = @min((frame.width() - margin) / w, (frame.height() - margin) / h);
             const m = frame.center();
-            const across: usize = c.FC_THUMB_ACROSS;
-            const sx: f32 = @floatFromInt(slot % across);
-            const sy: f32 = @floatFromInt(slot / across);
-            // Stay half a texel inside, or the neighbouring picture shows.
-            const s: f32 = thumbnail.side;
-            const n: f32 = c.FC_THUMB_ACROSS;
-            u.thumbnail(rect(m.x - w * k / 2, m.y - h * k / 2, w * k, h * k), .{
-                (sx + 0.5 / s) / n, (sy + 0.5 / s) / n, (sx + (w - 0.5) / s) / n, (sy + (h - 0.5) / s) / n,
-            });
+            drawSlot(u, rect(m.x - w * k / 2, m.y - h * k / 2, w * k, h * k), slot, t);
         } else u.label(frame, switch (tile.state) {
             .failed => "No preview",
             .offline => "In the cloud",
@@ -868,6 +861,28 @@ pub const Browser = struct {
         return u.stars(name.center().x - Ui.stars_width(star_size) / 2, name.y1 + 6, star_size, item.rating, tileId(item) ^ ui_mod.id("stars"), hot);
     }
 
+    /// The atlas slot with a picture that isn't one of the tiles, uploaded if it
+    /// isn't there. `key` is never 0, and another picture gets another key.
+    /// Null while every slot is in use for this frame.
+    pub fn uploadOther(b: *Browser, key: u64, t: *const Thumb) ?usize {
+        for (&b.slots, 0..) |*s, k| if (s.other == key) {
+            s.used = b.frame;
+            return k;
+        };
+        const oldest = b.oldestSlot() orelse return null;
+        c.fc_upload_thumbnail(@intCast(oldest), &t.pixels, t.w, t.h, &toning.Table.of(t.toning).palette()[0]);
+        b.slots[oldest] = .{ .other = key, .used = b.frame };
+        return oldest;
+    }
+
+    fn oldestSlot(b: *const Browser) ?usize {
+        var oldest: usize = 0;
+        for (b.slots, 0..) |s, k| {
+            if (s.used < b.slots[oldest].used) oldest = k;
+        }
+        return if (b.slots[oldest].used == b.frame) null else oldest;
+    }
+
     /// The atlas slot with this tile's picture, or null if it has none yet.
     fn upload(b: *Browser, i: usize) ?usize {
         const tile = &b.tiles[i];
@@ -877,18 +892,26 @@ pub const Browser = struct {
             b.slots[s].used = b.frame;
             return s;
         };
-        var oldest: usize = 0;
-        for (b.slots, 0..) |s, k| {
-            if (s.used < b.slots[oldest].used) oldest = k;
-        }
-        const s = &b.slots[oldest];
-        if (s.used == b.frame) return null;
+        const oldest = b.oldestSlot() orelse return null;
         c.fc_upload_thumbnail(@intCast(oldest), &t.pixels, t.w, t.h, &toning.Table.of(t.toning).palette()[0]);
-        s.* = .{ .tile = i, .used = b.frame };
+        b.slots[oldest] = .{ .tile = i, .used = b.frame };
         tile.slot = @intCast(oldest);
         return oldest;
     }
 };
+
+/// Draw the picture in atlas `slot` over `r`.
+pub fn drawSlot(u: *Ui, r: Rect, slot: usize, t: *const Thumb) void {
+    const w: f32 = @floatFromInt(t.w);
+    const h: f32 = @floatFromInt(t.h);
+    const across: usize = c.FC_THUMB_ACROSS;
+    const sx: f32 = @floatFromInt(slot % across);
+    const sy: f32 = @floatFromInt(slot / across);
+    // Stay half a texel inside, or the neighbouring picture shows.
+    const s: f32 = thumbnail.side;
+    const n: f32 = c.FC_THUMB_ACROSS;
+    u.thumbnail(r, .{ (sx + 0.5 / s) / n, (sy + 0.5 / s) / n, (sx + (w - 0.5) / s) / n, (sy + (h - 0.5) / s) / n });
+}
 
 test "a filter shows one rating and up, or what has none" {
     const up: Filter = .{ .min = 3 };

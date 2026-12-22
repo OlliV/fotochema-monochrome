@@ -185,6 +185,37 @@ void fc_show_settings(void);
 // One of its tabs, by name ("General" if none matches), without showing it.
 bool fc_headless_settings(const char *png_path, const char *tab);
 
+// Pages of a PDF, in points from the top left.
+typedef struct {
+    float rect[4];             // x0 y0 x1 y1
+    const uint16_t *pixels;    // 16-bit grey (1 channel) or RGB (3), display-encoded
+    uint32_t width, height;
+    int channels;
+} FcPdfImage;
+typedef struct {
+    float x, y;                // the baseline, at the left, middle or right end of the text
+    float size;
+    int alignment;             // 0 left, 1 centre, 2 right
+    float grey;                // 0 is black
+    float width;               // shortened in the middle to fit, if not 0
+    const char *text;          // UTF-8
+} FcPdfText;
+typedef struct {
+    const FcPdfImage *images;
+    size_t image_count;
+    const FcPdfText *texts;
+    size_t text_count;
+} FcPdfPage;
+// Writes pages of `width` by `height` points. Grey pixels are in the colours of
+// `grey_icc`, RGB ones in those of `rgb_icc`. Any thread. False if it fails.
+bool fc_write_pdf(const char *path, float width, float height, const FcPdfPage *pages, size_t count,
+                  const uint8_t *grey_icc, size_t grey_len, const uint8_t *rgb_icc, size_t rgb_len, const char *title);
+// Shows the print dialog for a PDF, on paper of that size. Without a window it
+// only says what it would print.
+void fc_print_pdf(const char *path, const char *title, float width, float height);
+// Asks where to save a file; leads to fc_app_menu(command, path).
+void fc_choose_save(int command, const char *message, const char *name, const char *start);
+
 // Asks where and how to export, then for a folder if the options say so; leads
 // to fc_app_export. `directory` is where that question begins.
 void fc_show_export_dialog(const char *directory, const char *message);
@@ -310,6 +341,10 @@ enum {
     FC_CMD_ROLL,        // measure what is selected as one roll, asking first if need be
     FC_CMD_ROLL_SHARE,  // the value is what the frames share: "both" or "base"
     FC_CMD_DEVELOPMENT, // judge how what is selected was exposed and developed
+    FC_CMD_PRINT_PAGE,
+    FC_CMD_PRINT,       // the contact sheet, from the Print page
+    FC_CMD_SAVE_PDF,    // asks where; the value of the answer is the path
+    FC_CMD_SHEET_PAPER, // the value is a kind of paper, by its name in src/sheet.zig
 };
 
 // A text field over the interface, for as long as it is asked for: the first

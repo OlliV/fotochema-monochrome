@@ -114,6 +114,8 @@ flowchart TB
     class source,file data
 ```
 
+Contact sheets take each picture through the same steps, up to toning, at the size of its box on the paper and 300 pixels per inch. Instead of a file, the pixels go into a PDF made with Core Graphics, and a copy at most 512 pixels across goes to the GPU to show the sheet on the screen.
+
 Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the preview inside the RAW, which is quicker. They stay grey, and the GPU applies the toning when it draws them.
 
 ## What a change costs

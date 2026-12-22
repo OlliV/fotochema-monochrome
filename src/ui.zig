@@ -388,6 +388,11 @@ pub const Ui = struct {
         if (u.active != who or !u.in.released or !over) return null;
         return if (under == rating) 0 else under;
     }
+    /// Only the stars of a rating, in one colour, to look at rather than click.
+    pub fn starRow(u: *Ui, x: f32, y: f32, size: f32, rating: u8, color: Color) void {
+        const step = stars_width(size) / 5;
+        for (0..rating) |i| u.push(c.FC_KIND_STAR, rect(x + step * @as(f32, @floatFromInt(i)), y - size / 2, size, size), .{ 0, 0, 0, 0 }, color, 0, 0);
+    }
     pub fn stars_width(size: f32) f32 {
         return 5 * (size + 2);
     }

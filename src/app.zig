@@ -42,6 +42,8 @@ const FlatJob = @import("flat_file.zig").Job;
 const natural = @import("natural.zig");
 const Section = settings.Section;
 const browser = @import("browser/browser.zig");
+const printing = @import("print.zig");
+const sheet = @import("sheet.zig");
 const thumbnail = @import("browser/thumbnail.zig");
 const toning = @import("toning.zig");
 const proof = @import("proof.zig");
@@ -74,7 +76,7 @@ const long_press = 300;
 
 /// Every picture in the folder, one picture to look at, or one to work on. The
 /// last two are the same view with and without the controls.
-pub const Page = enum { grid, loupe, edit };
+pub const Page = enum { grid, loupe, edit, print };
 
 /// What is waiting for an answer.
 const Pending = struct {
@@ -372,9 +374,17 @@ pub const App = struct {
     show_axis: bool = false,
     /// The same for automated checks.
     keep_axis: bool = false,
+    /// The contact sheet of the Print page.
+    print: printing.Print,
+    /// Of what the grid would put on it, to tell when to gather it again.
+    sheet_key: u64 = 0,
+    /// While a slider is dragged, the number of columns before rounding.
+    sheet_columns: f32 = 0,
+    /// Scrolled towards the next page, but not far enough yet.
+    print_scroll: f32 = 0,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .export_presets = .init(gpa, io), .start = .init(gpa, io), .recent = .{ .gpa = gpa } };
+        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .export_presets = .init(gpa, io), .start = .init(gpa, io), .recent = .{ .gpa = gpa }, .print = .{ .gpa = gpa, .io = io } };
     }
 
     /// Once it is where it stays.
@@ -437,6 +447,7 @@ pub const App = struct {
         if (a.scanner != null and a.scanned.load(.acquire)) a.finishScan();
         if (a.exporting) |e| if (e.done.load(.acquire)) a.finishExport();
         if (a.measuring) |j| if (j.done.load(.acquire)) a.finishFlat(j);
+        a.pollPrint();
         // An export reads from the open document, so let it finish first.
         if (a.exporting != null) return;
         const thread = a.loader orelse return;
@@ -846,6 +857,12 @@ pub const App = struct {
             c.FC_CMD_FOLDER => if (value.len > 0) a.browser.go(value, "") else a.chooseFolder(),
             c.FC_CMD_FLAT_FILE => if (value.len > 0) a.measureFlat(value) else a.chooseFlat(),
             c.FC_CMD_PAPER => a.usePaper(value),
+            c.FC_CMD_SHEET_PAPER => {
+                var l = a.print.layout;
+                l.paper = std.meta.stringToEnum(sheet.Paper, value) orelse return;
+                return a.print.setLayout(l);
+            },
+            c.FC_CMD_SAVE_PDF => return if (value.len > 0) a.output(.{ .pdf = a.gpa.dupeSentinel(u8, value, 0) catch return }) else a.askPdf(),
             c.FC_CMD_ROLL_SHARE => return a.measureRoll(std.mem.eql(u8, value, "both")),
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
             c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
@@ -1111,8 +1128,10 @@ pub const App = struct {
 
     // ---- ratings, the Trash and exporting several
 
+    /// Whether what is selected in the grid is what commands are for, rather
+    /// than the open picture: also on the Print page, whose sheet it is.
     fn inGrid(a: *const App) bool {
-        return a.page == .grid;
+        return a.page == .grid or a.page == .print;
     }
 
     /// Rate what is selected, or just the item whose stars were clicked.
@@ -1947,6 +1966,7 @@ pub const App = struct {
         for (a.flats.items) |f| a.gpa.free(f);
         a.flats.deinit(a.gpa);
         a.waitForScan();
+        a.print.deinit();
         while (a.loader != null) {
             a.loader.?.join();
             a.loader = null;
@@ -2042,6 +2062,15 @@ pub const App = struct {
             'd' => return a.setPage(.edit),
             else => {},
         }
+        if (a.page == .print) {
+            switch (k) {
+                c.FC_KEY_LEFT, c.FC_KEY_UP => a.turnPage(-1),
+                c.FC_KEY_RIGHT, c.FC_KEY_DOWN => a.turnPage(1),
+                c.FC_KEY_ESCAPE => a.setPage(.grid),
+                else => {},
+            }
+            return;
+        }
         if (a.inGrid()) {
             const row: isize = @intCast(a.browser.grid.columns);
             switch (k) {
@@ -2125,8 +2154,16 @@ pub const App = struct {
         a.compare = false;
         a.page = page;
         a.fit = true;
-        c.fc_set_setting("page", if (page == .grid) "grid" else "edit");
+        c.fc_set_setting("page", switch (page) {
+            .grid => "grid",
+            .print => "print",
+            .loupe, .edit => "edit",
+        });
         const b = &a.browser;
+        if (page == .print) {
+            a.sheet_key = 0; // edits may have changed since
+            return;
+        }
         if (page == .grid) {
             if (b.selected.len > 0) b.setFilter(b.filter); // scrolls to the current picture
             return;
@@ -2296,7 +2333,8 @@ pub const App = struct {
             c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER, c.FC_CMD_KEYS => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
-            c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_CONFIRMED => return true,
+            c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_PRINT_PAGE, c.FC_CMD_CONFIRMED => return true,
+            c.FC_CMD_PRINT, c.FC_CMD_SAVE_PDF => return a.page != .print or a.print.count() > 0,
             c.FC_CMD_SELECT_ALL => return a.inGrid(),
             c.FC_CMD_DEFAULT_RESET => return a.start.preset != null,
             c.FC_CMD_COPY, c.FC_CMD_PRESET_SAVE, c.FC_CMD_DEFAULT_SAVE => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
@@ -2306,7 +2344,7 @@ pub const App = struct {
             c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
-            c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => if (a.inGrid()) return true,
+            c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => if (a.inGrid()) return a.page == .grid,
             c.FC_CMD_EXPORT => if (a.inGrid()) return a.targetCount() > 0 and a.batch == null and a.exporting == null and a.pasting == null,
             else => {},
         }
@@ -2340,6 +2378,9 @@ pub const App = struct {
             c.FC_CMD_GRID => return a.setPage(.grid),
             c.FC_CMD_LOUPE => return a.setPage(.loupe),
             c.FC_CMD_EDIT => return a.setPage(.edit),
+            c.FC_CMD_PRINT_PAGE => return a.setPage(.print),
+            c.FC_CMD_PRINT => return a.output(.print),
+            c.FC_CMD_SAVE_PDF => return a.askPdf(),
             c.FC_CMD_SELECT_ALL => return if (a.inGrid()) a.browser.pickAll(),
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5 => return a.rate(null, @intCast(cmd - c.FC_CMD_RATE_0)),
             c.FC_CMD_TRASH => return a.askTrash(true),
@@ -2355,6 +2396,7 @@ pub const App = struct {
             c.FC_CMD_VERSION_NEW => return a.change(.{ .add = true }, "", false),
             else => {},
         }
+        if (a.page == .print and (cmd == c.FC_CMD_ZOOM_IN or cmd == c.FC_CMD_ZOOM_OUT)) return;
         if (a.inGrid()) return switch (cmd) {
             c.FC_CMD_ZOOM_IN => a.browser.resizeCells(1.25),
             c.FC_CMD_ZOOM_OUT => a.browser.resizeCells(0.8),
@@ -2479,7 +2521,7 @@ pub const App = struct {
 
     /// Where the controls on the right begin.
     fn right(a: *const App) f32 {
-        return if (a.page == .edit) a.size.x - inspector_w else a.size.x;
+        return if (a.page == .edit or a.page == .print) a.size.x - inspector_w else a.size.x;
     }
 
     fn viewer(a: *const App) Rect {
@@ -2925,9 +2967,11 @@ pub const App = struct {
         a.releaseEye();
         a.browser.tick();
         // A second way to spend every core would only slow opening down.
-        a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.exporting == null and a.pasting == null;
+        a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.exporting == null and a.pasting == null and !a.print.busy();
         var action: ?browser.Action = null;
-        if (a.inGrid()) {
+        if (a.page == .print) {
+            a.printPane();
+        } else if (a.inGrid()) {
             action = a.browser.gridPane(u, a.viewer());
         } else {
             a.updateFit();
@@ -2943,6 +2987,7 @@ pub const App = struct {
         a.toolbar();
         a.statusBar();
         if (a.page == .edit) a.inspector();
+        if (a.page == .print) a.printPanel();
         if (a.browser.shown) if (a.browser.pane(u, .{ .x0 = 0, .y0 = toolbar_h, .x1 = browser.width, .y1 = a.size.y }, !a.inGrid(), a.loader != null)) |from_pane| {
             action = from_pane;
         };
@@ -2978,7 +3023,7 @@ pub const App = struct {
         a.ui.in = in;
         a.ui.cursor = c.FC_CURSOR_ARROW;
         keys.overview(&a.ui, a.size, switch (a.page) {
-            .grid => .grid,
+            .grid, .print => .grid,
             .loupe => .loupe,
             .edit => switch (a.tool) {
                 .view => null,
@@ -3057,6 +3102,7 @@ pub const App = struct {
         u.box(rect(icon.x0 + 1, icon.y0, 5, icon.height()), if (a.browser.shown) ink else alpha(ink, 0.35), 0);
         if (u.button(rect(48, 8, 64, 24), "Open…", .{})) c.fc_show_open_dialog();
         a.pageButtons();
+        if (a.page == .print) return a.printButtons();
         if (a.inGrid()) return a.gridButtons();
         const d = a.doc orelse return;
 
@@ -3099,7 +3145,7 @@ pub const App = struct {
 
     fn pageButtons(a: *App) void {
         const at = rect(a.size.x - inspector_w + 14, 8, 186, 24);
-        if (a.ui.segmented(at, &.{ "Grid", "Loupe", "Edit" }, @backingInt(a.page))) |i| a.setPage(@fromBackingInt(@intCast(i)));
+        if (a.ui.segmented(at, &.{ "Grid", "Loupe", "Edit", "Print" }, @backingInt(a.page))) |i| a.setPage(@fromBackingInt(@intCast(i)));
     }
 
     fn exportButton(a: *App, name: []const u8, enabled: bool) void {
@@ -3164,6 +3210,7 @@ pub const App = struct {
             u.box(rect(left, bar.y0, bar.width(), 2), theme.control, 0);
             if (part > 0) u.box(rect(left, bar.y0, bar.width() * part, 2), theme.accent, 0);
         }
+        if (a.page == .print) return a.printStatus(bar);
         if (a.inGrid()) {
             if (exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null) |text| return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
             const hint = "`0` – `5` rate · " ++ cap(.look) ++ " look closer · `⇧` or `⌘` click to select several · " ++ cap(.overview) ++ " all keys · pinch to resize";
@@ -4550,6 +4597,278 @@ pub const App = struct {
     }
 
     // ---- inspector -----------------------------------------------------------------
+
+    // ---- Print page --------------------------------------------------------
+
+    fn pollPrint(a: *App) void {
+        const p = &a.print;
+        if (a.page == .print) a.gatherSheet();
+        p.poll(&a.start, a.page == .print);
+        if (p.waiting == null or !p.ready()) return;
+        const what = p.waiting.?;
+        p.waiting = null;
+        defer if (what == .pdf) a.gpa.free(what.pdf);
+        a.writeSheet(what);
+    }
+
+    /// What the sheet is made of: the pictures selected in the grid, or all that
+    /// it shows if none are.
+    fn gatherSheet(a: *App) void {
+        const b = &a.browser;
+        const l = b.listing orelse return a.print.set(&.{});
+        const any = b.picked() > 0;
+        var h: std.hash.Wyhash = .init(0);
+        for (b.visible.items) |i| {
+            if (any and !b.tiles[i].picked) continue;
+            const item = l.items[i];
+            h.update(item.name);
+            h.update(std.mem.asBytes(&item.rating));
+            h.update(std.mem.asBytes(&item.stamp));
+            if (b.tiles[i].thumb != null) h.update("thumb");
+        }
+        h.update(std.mem.asBytes(&a.print.layout.look));
+        const signature = h.final() | 1;
+        if (signature == a.sheet_key) return;
+        a.sheet_key = signature;
+        var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        var entries: std.ArrayList(printing.Entry) = .empty;
+        for (b.visible.items) |i| {
+            if (any and !b.tiles[i].picked) continue;
+            const item = l.items[i];
+            var buf: [4096]u8 = undefined;
+            const path = arena.dupe(u8, b.pathOf(i, &buf) orelse continue) catch return;
+            const ratio: f32 = if (b.tiles[i].thumb) |t| @as(f32, @floatFromInt(t.h)) / @as(f32, @floatFromInt(@max(1, t.w))) else 0;
+            // From the file, as the listing may not have noticed edits saved since.
+            const edits = sidecar.summary(arena, a.io, path).edits;
+            entries.append(arena, .{ .path = path, .label = item.label, .rating = item.rating, .edits = edits, .ratio = ratio }) catch return;
+        }
+        a.print.set(entries.items);
+    }
+
+    fn turnPage(a: *App, by: isize) void {
+        const n: isize = @intCast(a.print.pages().count);
+        a.print.page = @intCast(std.math.clamp(@as(isize, @intCast(a.print.page)) + by, 0, n - 1));
+    }
+
+    fn askPdf(a: *App) void {
+        if (a.page != .print) a.setPage(.print);
+        a.gatherSheet();
+        if (a.print.count() == 0) return a.notify("There is nothing to put on a contact sheet here", .{});
+        var name_buf: [1024]u8 = undefined;
+        const folder = a.browser.folder;
+        const name = std.fmt.bufPrintSentinel(&name_buf, "{s} contact sheet.pdf", .{std.fs.path.basename(folder)}, 0) catch "Contact sheet.pdf";
+        const z = a.gpa.dupeSentinel(u8, folder, 0) catch return;
+        defer a.gpa.free(z);
+        c.fc_choose_save(c.FC_CMD_SAVE_PDF, "Save the contact sheet as a PDF.", name.ptr, z.ptr);
+    }
+
+    /// Print or save the sheet, as soon as every picture on it is rendered.
+    /// Takes the path of a PDF over.
+    fn output(a: *App, what: printing.Waiting) void {
+        if (a.page != .print) a.setPage(.print);
+        a.gatherSheet();
+        const p = &a.print;
+        p.forgetWaiting();
+        p.waiting = what;
+        if (p.count() == 0) {
+            p.forgetWaiting();
+            return a.notify("There is nothing to put on a contact sheet here", .{});
+        }
+        a.notice[0] = 0;
+        a.pollPrint();
+    }
+
+    fn writeSheet(a: *App, what: printing.Waiting) void {
+        var buf: [4096]u8 = undefined;
+        const path: [:0]const u8 = switch (what) {
+            .pdf => |path| path,
+            // Only for the print dialog to read; the system clears it away.
+            .print => blk: {
+                const folder = std.mem.trimEnd(u8, if (std.c.getenv("TMPDIR")) |t| std.mem.span(t) else "/tmp", "/");
+                break :blk std.fmt.bufPrintSentinel(&buf, "{s}/Fotochema contact sheet.pdf", .{folder}, 0) catch return;
+            },
+        };
+        a.print.writePdf(path) catch return a.notify("The contact sheet could not be written", .{});
+        const failed = a.print.failed();
+        var title_buf: [1024]u8 = undefined;
+        const title = std.fmt.bufPrintSentinel(&title_buf, "{s}", .{a.print.header(&title_buf)}, 0) catch "";
+        switch (what) {
+            .print => {
+                const size = a.print.pages().size;
+                c.fc_print_pdf(path.ptr, title.ptr, size.x, size.y);
+            },
+            .pdf => a.notify("Saved {s}{s}", .{ std.fs.path.basename(path), if (failed > 0) ", without the pictures that could not be opened" else "" }),
+        }
+    }
+
+    fn printPane(a: *App) void {
+        const u = &a.ui;
+        const v = a.viewer();
+        u.box(v, theme.viewer, 0);
+        a.gatherSheet();
+        const p = &a.print;
+        if (p.count() == 0) {
+            const text = if (a.browser.listing == null) "Pick a folder to make a contact sheet of" else "No pictures here to put on a contact sheet";
+            return u.label(rect(v.x0, v.center().y - 15, v.width(), 30), text, .title, theme.dim, .center);
+        }
+        const pages = p.pages();
+        const room = inset(v, 28);
+        const k = @min(room.width() / pages.size.x, room.height() / pages.size.y);
+        const m = room.center();
+        const sheet_at = rect(m.x - pages.size.x * k / 2, m.y - pages.size.y * k / 2, pages.size.x * k, pages.size.y * k);
+        u.box(.{ .x0 = sheet_at.x0 + 2, .y0 = sheet_at.y0 + 3, .x1 = sheet_at.x1 + 2, .y1 = sheet_at.y1 + 3 }, .{ 0, 0, 0, 0.35 }, 0);
+        u.box(sheet_at, .{ 1, 1, 1, 1 }, 0);
+        const ink: ui_mod.Color = .{ 0.1, 0.1, 0.1, 1 };
+        const onScreen = struct {
+            fn of(r: Rect, at: Rect, scale: f32) Rect {
+                return .{ .x0 = at.x0 + r.x0 * scale, .y0 = at.y0 + r.y0 * scale, .x1 = at.x0 + r.x1 * scale, .y1 = at.y0 + r.y1 * scale };
+            }
+        }.of;
+        var short: [1100]u8 = undefined;
+        if (pages.header) |h| {
+            var buf: [1024]u8 = undefined;
+            const r = onScreen(h, sheet_at, k);
+            const line = u.shortened(&short, .body, p.header(&buf), r.width() * 0.8);
+            u.label(r, line, .body, ink, .left);
+            if (pages.count > 1) u.label(r, std.fmt.bufPrint(&buf, "{d} / {d}", .{ p.page + 1, pages.count }) catch "", .body, theme.faint, .right);
+        }
+        const per = pages.perPage();
+        for (p.page * per..@min(p.count(), (p.page + 1) * per)) |i| {
+            const f = p.frame(i);
+            const box = onScreen(pages.place(i), sheet_at, k);
+            if (f.rendered) |*r| {
+                const at = sheet.fit(box, @floatFromInt(r.image.w), @floatFromInt(r.image.h));
+                if (a.browser.uploadOther(r.key, r.thumb)) |slot| browser.drawSlot(u, at, slot, r.thumb) else u.box(at, .{ 0.85, 0.85, 0.85, 1 }, 0);
+            } else {
+                const ratio = f.ratio();
+                const at = if (ratio > 0) sheet.fit(box, 1, ratio) else box;
+                u.box(at, .{ 0.9, 0.9, 0.9, 1 }, 0);
+                if (f.failed) u.label(at, "Can’t be opened", .body, .{ 0.5, 0.5, 0.5, 1 }, .center);
+            }
+            if (p.layout.labels == .none) continue;
+            const lab = onScreen(pages.label(i), sheet_at, k);
+            // Type smaller than the interface's would not fit; leave it to the PDF.
+            if (lab.height() < 11) continue;
+            const name = rect(lab.x0, lab.y0, lab.width(), @min(lab.height(), 14));
+            u.label(name, u.shortened(&short, .body, f.label, name.width()), .body, ink, .center);
+            if (p.layout.labels == .stars and f.rating > 0 and lab.height() >= 18) {
+                const size = @min(9, lab.height() - name.height() - 1);
+                const y = @min(name.y1 + 5, lab.y1 - size / 2);
+                const each = Ui.stars_width(size) / 5;
+                u.starRow(lab.center().x - each * @as(f32, @floatFromInt(f.rating)) / 2, y, size, f.rating, .{ 0.3, 0.3, 0.3, 1 });
+            }
+        }
+        if (u.hovering(v) and u.in.scroll.y != 0) {
+            a.print_scroll += u.in.scroll.y;
+            if (@abs(a.print_scroll) > 40) {
+                a.turnPage(if (a.print_scroll < 0) 1 else -1);
+                a.print_scroll = 0;
+            }
+        }
+    }
+
+    fn printButtons(a: *App) void {
+        const u = &a.ui;
+        const p = &a.print;
+        const pages = p.pages();
+        var buf: [128]u8 = undefined;
+        const end = a.size.x - inspector_w;
+        const n = p.count();
+        const what = std.fmt.bufPrint(&buf, "Contact sheet · {d} {s} on {d} {s}", .{ n, if (n == 1) "picture" else "pictures", pages.count, if (pages.count == 1) "page" else "pages" }) catch "";
+        if (128 + u.textWidth(.strong, what) < end - 250) u.text(.strong, 128, 24, what, theme.text);
+        if (u.button(rect(end - 236, 8, 28, 24), "←", .{ .enabled = p.page > 0 })) a.turnPage(-1);
+        u.label(rect(end - 206, 8, 110, 24), std.fmt.bufPrint(&buf, "Page {d} of {d}", .{ p.page + 1, pages.count }) catch "", .body, theme.dim, .center);
+        if (u.button(rect(end - 94, 8, 28, 24), "→", .{ .enabled = p.page + 1 < pages.count })) a.turnPage(1);
+    }
+
+    fn printStatus(a: *App, bar: Rect) void {
+        const u = &a.ui;
+        const p = &a.print;
+        const done = p.progress();
+        var buf: [256]u8 = undefined;
+        if (done[0] < done[1]) {
+            const part = @as(f32, @floatFromInt(done[0])) / @as(f32, @floatFromInt(@max(1, done[1])));
+            u.box(rect(bar.x0, bar.y0, bar.width(), 2), theme.control, 0);
+            if (part > 0) u.box(rect(bar.x0, bar.y0, bar.width() * part, 2), theme.accent, 0);
+        }
+        const text = if (a.notice[0] != 0)
+            std.mem.sliceTo(&a.notice, 0)
+        else if (done[0] < done[1])
+            std.fmt.bufPrint(&buf, "{s} {d} of {d}…", .{ if (p.waiting != null) "Preparing the sheet: rendering" else "Rendering", done[0] + 1, done[1] }) catch ""
+        else if (p.failed() > 0)
+            std.fmt.bufPrint(&buf, "{d} could not be opened, and will be left out", .{p.failed()}) catch ""
+        else if (a.browser.picked() > 0)
+            "Only the pictures selected in the grid · `←` `→` turn pages · " ++ cap(.overview) ++ " all keys"
+        else
+            "All pictures the grid shows; select some there for a sheet of only those · `←` `→` turn pages · " ++ cap(.overview) ++ " all keys";
+        u.rich(bar.x0 + 12, (bar.y0 + bar.y1) / 2, u.richFit(text, bar.width() - 24), theme.dim);
+    }
+
+    fn printPanel(a: *App) void {
+        const u = &a.ui;
+        const x = a.size.x - inspector_w;
+        u.box(.{ .x0 = x, .y0 = toolbar_h, .x1 = a.size.x, .y1 = a.size.y }, theme.panel, 0);
+        u.box(rect(x, 0, 1, a.size.y), theme.line, 0);
+        var col: Column = .{ .x = x + 14, .w = inspector_w - 28, .y = toolbar_h + 14 };
+        u.tips = &tips.sheet;
+        defer u.tips = &.{};
+        const p = &a.print;
+        var l = p.layout;
+        u.label(col.row(20), "Contact sheet", .strong, theme.text, .left);
+        col.y += 8;
+
+        u.label(col.row(18), "Pictures", .body, theme.dim, .left);
+        if (u.segmented(col.row(26), &.{ "As edited", "Straight" }, @backingInt(l.look))) |i| l.look = @fromBackingInt(@intCast(i));
+        col.y += 4;
+        u.label(col.row(18), if (l.look == .edited) "Each as you edited it" else "All at one exposure and contrast", .body, theme.faint, .left);
+        col.y += 12;
+
+        const paper_row = col.row(24);
+        u.label(paper_row, "Paper", .body, theme.dim, .left);
+        const at = rect(paper_row.x0 + 84, paper_row.y0, paper_row.width() - 84, 24);
+        var buf: [64]u8 = undefined;
+        u.explain(at, "Paper");
+        if (u.button(at, std.fmt.bufPrint(&buf, "{s} ▾", .{l.paper.title()}) catch "Paper ▾", .{})) a.showSheetPaperMenu(at);
+        col.y += 8;
+        if (u.segmented(col.row(26), &.{ "Portrait", "Landscape" }, @intFromBool(l.landscape))) |i| l.landscape = i == 1;
+        col.y += 12;
+
+        if (u.active != ui_mod.id("Columns")) a.sheet_columns = @floatFromInt(l.columns);
+        if (u.slider(col.row(26), "Columns", &a.sheet_columns, .{ .min = sheet.Layout.min_columns, .max = sheet.Layout.max_columns, .default = (sheet.Layout{}).columns, .decimals = 0 })) {
+            l.columns = @intFromFloat(@round(a.sheet_columns));
+        }
+        _ = u.slider(col.row(26), "Margins", &l.margin, .{ .min = 0, .max = 30, .default = (sheet.Layout{}).margin, .decimals = 0, .unit = " mm" });
+        _ = u.slider(col.row(26), "Between", &l.gap, .{ .min = 0, .max = 15, .default = (sheet.Layout{}).gap, .decimals = 0, .unit = " mm" });
+        col.y += 12;
+
+        u.label(col.row(18), "Under each picture", .body, theme.dim, .left);
+        if (u.segmented(col.row(26), &.{ "Nothing", "Name", "Name, stars" }, @backingInt(l.labels))) |i| l.labels = @fromBackingInt(@intCast(i));
+        col.y += 8;
+        if (u.checkbox(col.row(22), "Folder, film, camera and date at the top", l.header)) l.header = !l.header;
+        col.y += 12;
+
+        u.label(col.row(18), "Sharpen for", .body, theme.dim, .left);
+        const Medium = @FieldType(sheet.Layout, "sharpen");
+        const media = [_]Medium{ .off, .matte, .glossy };
+        const now = std.mem.findScalar(Medium, &media, l.sharpen) orelse 0;
+        if (u.segmented(col.row(26), &.{ "Nothing", "Matte paper", "Glossy paper" }, now)) |i| l.sharpen = media[i];
+        col.y += 20;
+
+        const buttons = Column.cells(col.row(28), 2);
+        if (u.button(buttons[0], "Save as PDF…", .{ .enabled = p.count() > 0 })) a.command(c.FC_CMD_SAVE_PDF);
+        if (u.button(buttons[1], if (p.waiting != null) "Preparing…" else "Print…", .{ .enabled = p.count() > 0 and p.waiting == null })) a.command(c.FC_CMD_PRINT);
+        if (!std.meta.eql(l, p.layout)) p.setLayout(l);
+    }
+
+    fn showSheetPaperMenu(a: *App, at: Rect) void {
+        var items: [std.enums.values(sheet.Paper).len]c.FcMenuItem = undefined;
+        for (std.enums.values(sheet.Paper), &items) |kind, *item| {
+            item.* = .{ .title = kind.title().ptr, .value = @tagName(kind), .command = c.FC_CMD_SHEET_PAPER, .checked = kind == a.print.layout.paper };
+        }
+        c.fc_popup_menu(&items, items.len, at.x0, at.y1);
+    }
 
     const Column = struct {
         x: f32,

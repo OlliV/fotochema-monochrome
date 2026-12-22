@@ -96,6 +96,7 @@ pub fn main(init: std.process.Init) !void {
     usePreferences();
     app.loadFlats();
     app.loadPapers();
+    app.print.load();
     var presets: [4096]u8 = @splat(0);
     c.fc_preset_folder(&presets, presets.len);
     app.setPresetFolder(std.mem.sliceTo(&presets, 0));
@@ -108,6 +109,7 @@ pub fn main(init: std.process.Init) !void {
     var page: [8]u8 = @splat(0);
     c.fc_get_setting("page", &page, page.len);
     if (page[0] == 'g') app.page = .grid;
+    if (page[0] == 'p') app.page = .print;
     var folder: [4096]u8 = @splat(0);
     c.fc_get_lens_folder(&folder, folder.len);
     app.setLensFolder(std.mem.sliceTo(&folder, 0));
@@ -134,7 +136,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
         const verb = step[0..colon];
         const arg = step[colon + 1 ..];
         var n: [4]f32 = @splat(0);
-        if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot")) {
+        if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.startsWith(u8, verb, "sheet")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
         }
@@ -202,6 +204,22 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             var path: [1024]u8 = undefined;
             const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
             if (!c.fc_headless_export(out.ptr, arg[@min(comma + 1, arg.len)..].ptr)) return error.RenderFailed;
+        } else if (std.mem.eql(u8, verb, "sheetpdf")) { // sheetpdf:out.pdf saves the contact sheet of the Print page
+            var path: [1024]u8 = undefined;
+            app.menu(c.FC_CMD_SAVE_PDF, try std.fmt.bufPrint(&path, "{s}", .{arg}));
+            while (app.print.waiting != null) {
+                _ = c.fc_headless_render("/dev/null", size[0], size[1], 1);
+                try io.sleep(.fromMilliseconds(5), .awake);
+                app.poll();
+            }
+            if (app.notice[0] != 0) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
+        } else if (std.mem.eql(u8, verb, "sheet")) { // sheet:columns=4 look=straight … sets the layout of the contact sheet
+            var l = app.print.layout;
+            var buf: [256]u8 = undefined;
+            const now = l.encode(&buf);
+            var joined: [512]u8 = undefined;
+            l = .decode(try std.fmt.bufPrint(&joined, "{s} {s}", .{ now, arg }));
+            app.print.setLayout(l);
         } else if (std.mem.eql(u8, verb, "browse")) { // browse:/folder
             app.browser.shown = true;
             app.browser.go(arg, "");
@@ -209,7 +227,7 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             var quiet: usize = 0;
             while (quiet < 2) {
                 _ = c.fc_headless_render("/dev/null", size[0], size[1], 1);
-                quiet = if (app.browser.busy() or app.loader != null or app.batch != null or app.pasting != null) 0 else quiet + 1;
+                quiet = if (app.browser.busy() or app.loader != null or app.batch != null or app.pasting != null or app.print.busy()) 0 else quiet + 1;
                 try io.sleep(.fromMilliseconds(5), .awake);
                 app.poll();
             }
@@ -350,6 +368,8 @@ test {
     _ = @import("panels.zig");
     _ = @import("bypass.zig");
     _ = @import("settings.zig");
+    _ = @import("sheet.zig");
+    _ = @import("print.zig");
     _ = @import("preferences.zig");
     _ = @import("presets.zig");
     _ = @import("metadata.zig");

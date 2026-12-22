@@ -17,6 +17,7 @@ pub const Key = enum {
     open,
     folder,
     @"export",
+    print,
     trash,
     preferences,
     overview,
@@ -97,6 +98,7 @@ fn info(k: Key) Info {
         .open => .{ .caps = "⌘O", .what = "Open a file" },
         .folder => .{ .caps = "⇧⌘O", .what = "Browse a folder" },
         .@"export" => .{ .caps = "⌘E", .what = "Export" },
+        .print => .{ .caps = "⌘P", .what = "Print a contact sheet" },
         .trash => .{ .caps = "⌘Delete", .what = "Move to the Trash" },
         .preferences => .{ .caps = "⌘,", .what = "Settings" },
         .overview => .{ .caps = "?", .what = "This overview" },
@@ -208,7 +210,7 @@ fn title(g: Group) []const u8 {
 
 fn keysOf(g: Group) []const Key {
     return switch (g) {
-        .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .open, .folder, .browser, .@"export", .trash, .preferences, .overview },
+        .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .open, .folder, .browser, .@"export", .print, .trash, .preferences, .overview },
         .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .clipping, .zones, .scan, .solo },
         .settings => &.{ .undo, .copy, .paste, .version, .preset, .metadata, .fine },
         .grid => &.{ .move, .extend, .select_all, .select_none, .look, .trash_here },

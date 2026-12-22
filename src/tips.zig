@@ -49,6 +49,26 @@ const ratio = "Crop to this shape. Click again to turn it the other way round.";
 const done = "Finish and put the tool away.";
 const sizes = cap(.smaller) ++ " smaller   " ++ cap(.larger) ++ " larger";
 
+/// On the Print page.
+pub const sheet = [_]Tip{
+    .{ .name = "As edited", .text = "Each picture as it looks in the editor, as it would be exported." },
+    .{ .name = "Straight", .text = "Every picture at the same exposure and contrast, without grade, toning, masks or repairs, as on a contact print. Shows which negatives are thin or dense. Measure the frames as one roll first, so that they share a film base." },
+    .{ .name = "Paper", .text = "The size of the paper. Choose the same in the print dialog." },
+    .{ .name = "Portrait", .text = "The paper upright." },
+    .{ .name = "Landscape", .text = "The paper on its side." },
+    .{ .name = "Columns", .text = "How many pictures go side by side. The rows follow from the shape most of them have." },
+    .{ .name = "Margins", .text = "White around the pictures. Most printers can't print the last few millimetres of the paper." },
+    .{ .name = "Between", .text = "White between the pictures." },
+    .{ .name = "Nothing", .text = "No name under the pictures." },
+    .{ .name = "Name", .text = "The file name under each picture." },
+    .{ .name = "Name, stars", .text = "The file name and the rating under each picture." },
+    .{ .name = "Folder, film, camera and date at the top", .text = "A line at the top of each page, with the film, camera and date of the first pictures that have them in their metadata." },
+    .{ .name = "Matte paper", .text = "Sharpens for matte paper, at the size the pictures are printed. Ink spreads on it, so it takes more." },
+    .{ .name = "Glossy paper", .text = "Sharpens for glossy paper, at the size the pictures are printed." },
+    .{ .name = "Save as PDF…", .text = "Writes the sheet as a PDF, every page, once all pictures are rendered." },
+    .{ .name = "Print…", .text = "Opens the print dialog for the sheet. Choose the same paper size there.", .keys = "`⌘` `P`" },
+};
+
 pub fn of(s: Section) []const Tip {
     return switch (s) {
         .source => &.{

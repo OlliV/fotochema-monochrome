@@ -44,7 +44,7 @@ pub fn build(b: *std.Build) void {
         .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/settings.m" },
         .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" },
     });
-    for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "ColorSync", "UniformTypeIdentifiers" }) |name| {
+    for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers" }) |name| {
         root.linkFramework(name, .{});
     }
 

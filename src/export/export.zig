@@ -263,7 +263,7 @@ const Reframe = struct {
 
 /// The colours of a toned picture, three samples per pixel, or null if grey is
 /// all there is to it.
-fn colored(gpa: std.mem.Allocator, image: Image, edit: *const Edit, color: Color) !?[]u16 {
+pub fn colored(gpa: std.mem.Allocator, image: Image, edit: *const Edit, color: Color) !?[]u16 {
     if (color == .never or edit.toning.isNeutral()) return null;
     const table: toning.Table = .of(edit.toning);
     const out = try gpa.alloc(u16, image.data.len * 3);

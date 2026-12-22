@@ -213,6 +213,19 @@ pub fn before(e: *const Edit, initial: *const Edit) Edit {
     return b;
 }
 
+/// What a straight proof keeps of an edit besides `common`: how the scan was
+/// turned into grey, and the film base and range, which measuring a roll makes
+/// the same for all its frames.
+const straight: Set = common.unionWith(.initMany(&.{ .method, .white_balance, .levels }));
+
+/// `e` as on a contact print: everything at one exposure and contrast, so that
+/// the negatives can be judged rather than the work on them.
+pub fn proof(e: *const Edit, initial: *const Edit) Edit {
+    var b = initial.*;
+    keep(&b, e, straight);
+    return b;
+}
+
 comptime {
     @setEvalBranchQuota(400_000);
     claim(Edit, "");
@@ -558,6 +571,22 @@ test "before keeps the frame, the polarity and the lens" {
     e.heal = &.{.{}};
     _ = e.masks.append(.{});
     try std.testing.expectEqual(framed, before(&e, &initial));
+}
+
+test "a straight proof keeps the film base and range, but none of the grade" {
+    const initial: Edit = .{ .geometry = .init(300, 200, 0), .tone = .{ .base = -0.4, .range = 1.5 } };
+    var e = initial;
+    e.geometry.rotateClockwise();
+    e.tone.base = -0.6;
+    e.tone.range = 1.8;
+    e.source.mode = .color;
+    const kept = e;
+    e.tone.exposure = 1;
+    e.tone.contrast = 0.4;
+    e.toning.shadows.amount = 0.3;
+    e.heal = &.{.{}};
+    _ = e.masks.append(.{});
+    try std.testing.expectEqual(kept, proof(&e, &initial));
 }
 
 test "which parts include a field" {
