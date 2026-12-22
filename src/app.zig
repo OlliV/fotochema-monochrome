@@ -3088,7 +3088,7 @@ pub const App = struct {
         const loading = a.loader != null;
         const failed = !loading and a.message[0] != 0;
         u.label(rect(v.x0, m.y - 60, v.width(), 30), if (loading) "Opening…" else if (failed) "Could not open the file" else "Open a scanned negative", .title, theme.text, .center);
-        const hint = if (failed) std.mem.sliceTo(&a.message, 0) else if (loading) "" else "Drop a 3FR or another RAW file here";
+        const hint = if (failed) std.mem.sliceTo(&a.message, 0) else if (loading) "" else "Drop a RAW file here";
         u.label(rect(v.x0, m.y - 24, v.width(), 20), hint, .body, theme.dim, .center);
         if (!loading and u.button(rect(m.x - 55, m.y + 12, 110, 28), "Open…", .{})) c.fc_show_open_dialog();
     }
