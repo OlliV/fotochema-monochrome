@@ -98,7 +98,7 @@ pub fn judge(gpa: std.mem.Allocator, frames: []const ?Frame) !?Report {
             only = f;
         };
         if (count != 1) return null;
-        break :single roll.Roll{ .base = only.?.clear - (only.?.exposure orelse 0), .range = 0, .frames = 1 };
+        break :single roll.Roll{ .base = only.?.clear - (only.?.exposure orelse 0), .range = 0, .frames = 1, .exposed = only.?.exposure != null };
     };
 
     const each = try gpa.alloc(?Judged, frames.len);
@@ -282,4 +282,19 @@ test "one frame is judged by its own edge" {
     // 0.9 is 1.7 zones short.
     try std.testing.expectEqual(-2, r.zonesOver().?);
     try std.testing.expectEqual(null, try judge(gpa, &.{ null, null }));
+}
+
+test "frames are judged without a recorded exposure, if none has one" {
+    const gpa = std.testing.allocator;
+    var a = frame(-0.6, -0.8, -2.2).?;
+    var b = frame(-0.61, -0.75, -1.9).?;
+    a.exposure = null;
+    b.exposure = null;
+    const r = (try judge(gpa, &.{ a, b })).?;
+    defer gpa.free(r.each);
+    try std.testing.expectEqual(2, r.frames);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.2), r.each[0].?.shadow, 1e-5);
+    const one = (try judge(gpa, &.{a})).?;
+    defer gpa.free(one.each);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.2), one.shadow, 1e-5);
 }
