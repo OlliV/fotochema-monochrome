@@ -1,0 +1,146 @@
+//! The shaders, and tests that what they share with Zig and C still agrees:
+//! the structs passed to them, the number of masks, the range and size of the
+//! tone table, the kinds of interface primitive and the textures of the
+//! layers. The shader is compiled when the app starts, so nothing else would
+//! notice; the picture would just be wrong.
+const std = @import("std");
+
+pub const source = @embedFile("shaders.metal");
+
+// ---------------------------------------------------------------- tests
+
+const c = @import("c");
+const masks = @import("../masks.zig");
+const tone = @import("../tone.zig");
+
+const Field = struct { name: []const u8, offset: usize, size: usize };
+
+/// The value of `name` in a `constant` declaration or an enum.
+fn constant(name: []const u8) !f64 {
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    while (lines.next()) |line| {
+        const decl = std.mem.trim(u8, line, " \t");
+        if (!std.mem.startsWith(u8, decl, "constant ") and !std.mem.startsWith(u8, decl, "enum ")) continue;
+        var parts = std.mem.tokenizeAny(u8, decl, ",;{}");
+        while (parts.next()) |part| {
+            const eq = std.mem.indexOfScalar(u8, part, '=') orelse continue;
+            var left = std.mem.tokenizeScalar(u8, part[0..eq], ' ');
+            var last: []const u8 = "";
+            while (left.next()) |w| last = w;
+            if (!std.mem.eql(u8, last, name)) continue;
+            const value = std.mem.trim(u8, part[eq + 1 ..], " \t");
+            return std.fmt.parseFloat(f64, std.mem.trimEnd(u8, value, "f")) catch error.NotANumber;
+        }
+    }
+    return error.NotFound;
+}
+
+/// A number of elements: a number, a constant, or a constant plus a number.
+fn count(expr: []const u8) !usize {
+    var total: usize = 0;
+    var terms = std.mem.tokenizeScalar(u8, expr, '+');
+    while (terms.next()) |t| {
+        const term = std.mem.trim(u8, t, " ");
+        total += std.fmt.parseInt(usize, term, 10) catch @intFromFloat(try constant(term));
+    }
+    return total;
+}
+
+/// The fields of a struct in the shader, laid out as Metal does.
+fn metalFields(gpa: std.mem.Allocator, name: []const u8) !struct { fields: []Field, size: usize } {
+    const head = try std.fmt.allocPrint(gpa, "struct {s} {{", .{name});
+    defer gpa.free(head);
+    const start = (std.mem.indexOf(u8, source, head) orelse return error.NotFound) + head.len;
+    const body = source[start..][0 .. std.mem.indexOf(u8, source[start..], "};") orelse return error.NotFound];
+    var list: std.ArrayList(Field) = .empty;
+    errdefer list.deinit(gpa);
+    var offset: usize = 0;
+    var largest: usize = 1;
+    var decls = std.mem.tokenizeScalar(u8, body, ';');
+    while (decls.next()) |d| {
+        const decl = std.mem.trim(u8, d, " \t\n");
+        if (decl.len == 0) continue;
+        const space = std.mem.indexOfScalar(u8, decl, ' ') orelse return error.Unparsed;
+        const ty = decl[0..space];
+        // Size and alignment are the same for these.
+        const size: usize = if (std.mem.eql(u8, ty, "float") or std.mem.eql(u8, ty, "int") or std.mem.eql(u8, ty, "uint"))
+            4
+        else if (std.mem.eql(u8, ty, "float2"))
+            8
+        else if (std.mem.eql(u8, ty, "float4"))
+            16
+        else
+            return error.UnknownType;
+        largest = @max(largest, size);
+        var names = std.mem.tokenizeScalar(u8, decl[space..], ',');
+        while (names.next()) |n| {
+            const field = std.mem.trim(u8, n, " \t\n");
+            const bracket = std.mem.indexOfScalar(u8, field, '[');
+            const elements = if (bracket) |b| try count(field[b + 1 .. std.mem.lastIndexOfScalar(u8, field, ']') orelse return error.Unparsed]) else 1;
+            offset = std.mem.alignForward(usize, offset, size);
+            try list.append(gpa, .{ .name = field[0 .. bracket orelse field.len], .offset = offset, .size = size * elements });
+            offset += size * elements;
+        }
+    }
+    return .{ .fields = try list.toOwnedSlice(gpa), .size = std.mem.alignForward(usize, offset, largest) };
+}
+
+fn expectSameLayout(comptime T: type, metal: []const u8) !void {
+    const gpa = std.testing.allocator;
+    const m = try metalFields(gpa, metal);
+    defer gpa.free(m.fields);
+    const names = comptime std.meta.fieldNames(T);
+    errdefer std.debug.print("{s} in shaders.metal differs from {s}\n", .{ metal, @typeName(T) });
+    try std.testing.expectEqual(names.len, m.fields.len);
+    inline for (names, 0..) |name, i| {
+        try std.testing.expectEqualStrings(name, m.fields[i].name);
+        try std.testing.expectEqual(@offsetOf(T, name), m.fields[i].offset);
+        try std.testing.expectEqual(@sizeOf(@FieldType(T, name)), m.fields[i].size);
+    }
+    try std.testing.expectEqual(@sizeOf(T), m.size);
+}
+
+test "the structs passed to the shaders have the same layout on both sides" {
+    try expectSameLayout(c.FcImageView, "ImageView");
+    try expectSameLayout(c.FcInstance, "Instance");
+}
+
+test "the shaders agree on the numbers they share" {
+    try std.testing.expectEqual(masks.max, c.FC_MASKS);
+    try std.testing.expectEqual(@as(f64, masks.max), try constant("max_masks"));
+    try std.testing.expectEqual(@as(f64, tone.Lut.size), try constant("lut_size"));
+    try std.testing.expectEqual(@as(f64, tone.Lut.min_log2), try constant("lut_min"));
+    try std.testing.expectEqual(@as(f64, tone.Lut.max_log2), try constant("lut_max"));
+    const kinds = .{
+        .{ "kind_box", c.FC_KIND_BOX },
+        .{ "kind_border", c.FC_KIND_BORDER },
+        .{ "kind_glyph", c.FC_KIND_GLYPH },
+        .{ "kind_line", c.FC_KIND_LINE },
+        .{ "kind_waveform", c.FC_KIND_WAVEFORM },
+        .{ "kind_thumb", c.FC_KIND_THUMB },
+        .{ "kind_star", c.FC_KIND_STAR },
+    };
+    inline for (kinds) |k| try std.testing.expectEqual(@as(f64, k[1]), try constant(k[0]));
+}
+
+test "the layers are the textures the shader reads them from" {
+    // `src/platform/macos.m` binds layer i to texture 3 + i.
+    const layers = .{ .{ "bands", c.FC_LAYER_BANDS }, .{ "fine", c.FC_LAYER_FINE }, .{ "soft", c.FC_LAYER_SOFT } };
+    inline for (layers) |l| {
+        const at = std.mem.indexOf(u8, source, "texture2d<float> " ++ l[0] ++ " [[texture(") orelse return error.NotFound;
+        const rest = source[at + ("texture2d<float> " ++ l[0] ++ " [[texture(").len ..];
+        try std.testing.expectEqual(3 + l[1], try std.fmt.parseInt(c_int, rest[0..std.mem.indexOfScalar(u8, rest, ')').?], 10));
+    }
+    try std.testing.expectEqual(3, c.FC_LAYERS);
+}
+
+test "a broken layout is noticed" {
+    const m = try metalFields(std.testing.allocator, "Screen");
+    defer std.testing.allocator.free(m.fields);
+    try std.testing.expectEqual(3, m.fields.len);
+    try std.testing.expectEqualStrings("scale", m.fields[1].name);
+    try std.testing.expectEqual(8, m.fields[1].offset);
+    try std.testing.expectEqual(16, m.size);
+    try std.testing.expectError(error.NotFound, constant("no_such_thing"));
+    try std.testing.expectEqual(17, try count("max_masks + 1"));
+}

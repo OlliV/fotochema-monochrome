@@ -3,7 +3,7 @@ using namespace metal;
 
 // ---- picture ----------------------------------------------------------------
 
-constant int max_masks = 16; // must match FC_MASKS
+constant int max_masks = 16; // FC_MASKS; checked by shaders.zig, as are the structs
 
 struct ImageView {
     float4 view, to_source_x, to_source_y, to_source_w, crop, background, lens_center, lens_k, film_center, film_k, film_r;
@@ -182,6 +182,9 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 
 // ---- interface ----------------------------------------------------------------
 
+// FC_KIND_ in platform.h.
+enum Kind { kind_box = 0, kind_border = 1, kind_glyph = 2, kind_line = 3, kind_waveform = 4, kind_thumb = 5, kind_star = 6 };
+
 struct Instance {
     float4 rect, uv, color, clip;
     float kind, radius, width, pad;
@@ -197,7 +200,7 @@ vertex UiOut ui_vertex(uint id [[vertex_id]], uint index [[instance_id]],
     constant Instance &i = list[index];
     float2 corner = float2(id & 1, id >> 1);
     // Room for antialiasing, except where the quad maps exactly onto texels.
-    float grow = (i.kind == 2 || i.kind == 4 || i.kind == 5) ? 0 : 1;
+    float grow = (i.kind == kind_glyph || i.kind == kind_waveform || i.kind == kind_thumb) ? 0 : 1;
     UiOut o;
     o.point = mix(i.rect.xy - grow, i.rect.zw + grow, corner);
     o.uv = mix(i.uv.xy, i.uv.zw, corner);
@@ -235,22 +238,22 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
     if (any(in.point < i.clip.xy) || any(in.point > i.clip.zw)) discard_fragment();
     float alpha = 0;
     switch (int(i.kind)) {
-    case 0: alpha = saturate(0.5 - box(in.point, i.rect, i.radius) * s.scale); break;
-    case 1: alpha = saturate(0.5 + i.width * 0.5 * s.scale - abs(box(in.point, i.rect, i.radius) + i.width * 0.5) * s.scale); break;
-    case 2: alpha = glyph; break;
-    case 3: {
+    case kind_box: alpha = saturate(0.5 - box(in.point, i.rect, i.radius) * s.scale); break;
+    case kind_border: alpha = saturate(0.5 + i.width * 0.5 * s.scale - abs(box(in.point, i.rect, i.radius) + i.width * 0.5) * s.scale); break;
+    case kind_glyph: alpha = glyph; break;
+    case kind_line: {
         float2 a = i.uv.xy, d = i.uv.zw - a, p = in.point - a;
         float dist = length(p - d * saturate(dot(p, d) / max(dot(d, d), 1e-6)));
         alpha = saturate(0.5 + (i.width * 0.5 - dist) * s.scale);
         break;
     }
-    case 4: alpha = wave; break;
-    case 5: {
+    case kind_waveform: alpha = wave; break;
+    case kind_thumb: {
         // A row for each slot of the atlas, 16 by 16.
         float2 slot = floor(in.uv * 16);
         return float4(palettes.sample(smooth, float2((thumb * 255 + 0.5) / 256, (slot.y * 16 + slot.x + 0.5) / 256)).rgb, 1);
     }
-    case 6: alpha = saturate(0.5 - star(in.point - (i.rect.xy + i.rect.zw) * 0.5, (i.rect.z - i.rect.x) * 0.5) * s.scale); break;
+    case kind_star: alpha = saturate(0.5 - star(in.point - (i.rect.xy + i.rect.zw) * 0.5, (i.rect.z - i.rect.x) * 0.5) * s.scale); break;
     }
     alpha *= i.color.a;
     return float4(i.color.rgb * alpha, alpha);
