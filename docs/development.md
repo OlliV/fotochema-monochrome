@@ -57,7 +57,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tips.zig` | What the tooltips in the side panel say |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/bypass.zig` | Hiding tools and masks with the eye |
-| `src/parallel.zig`, `src/files.zig`, `src/natural.zig` | Splitting work over the cores, safe writing of files, sorting by number |
+| `src/parallel.zig`, `src/files.zig`, `src/natural.zig`, `src/srgb.zig` | Splitting work over the cores, safe writing of files, sorting by number, the sRGB curve |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m` |
 | `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()` and `stripStart()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |

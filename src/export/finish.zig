@@ -2,6 +2,9 @@
 //! will be seen.
 const std = @import("std");
 const parallel = @import("../parallel.zig");
+const srgb = @import("../srgb.zig");
+const toLight = srgb.toLight;
+const toTone = srgb.toTone;
 
 /// 16-bit grey, sRGB tone curve.
 pub const Image = struct {
@@ -125,12 +128,6 @@ pub fn scale(gpa: std.mem.Allocator, image: *Image, size: [2]u32) !void {
     image.* = .{ .w = size[0], .h = size[1], .data = job.out };
 }
 
-fn toLight(v: f32) f32 {
-    return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
-}
-fn toTone(v: f32) f32 {
-    return if (v <= 0.0031308) v * 12.92 else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055;
-}
 fn store(v: f32) u16 {
     return @intFromFloat(std.math.clamp(v, 0, 1) * 65535 + 0.5);
 }
