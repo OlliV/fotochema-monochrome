@@ -309,21 +309,30 @@ const Render = struct {
                 '*' => {
                     const strong = i + 1 < s.len and s[i + 1] == '*';
                     const n: usize = if (strong) 2 else 1;
-                    const before_space = i == 0 or std.ascii.isWhitespace(s[i - 1]);
-                    const after_space = i + n >= s.len or std.ascii.isWhitespace(s[i + n]);
+                    // Which side of a word the stars are on, as CommonMark and so GitHub
+                    // decide it: `word*.` can only close, and `(*word` can open.
+                    const before: u8 = if (i == 0) ' ' else s[i - 1];
+                    const after: u8 = if (i + n >= s.len) ' ' else s[i + n];
+                    const can_open = !std.ascii.isWhitespace(after) and
+                        (!punctuation(after) or std.ascii.isWhitespace(before) or punctuation(before));
+                    const can_close = !std.ascii.isWhitespace(before) and
+                        (!punctuation(before) or std.ascii.isWhitespace(after) or punctuation(after));
                     const kind: @TypeOf(open[0]) = if (strong) .strong else .em;
                     const is_open = for (open[0..depth]) |o| {
                         if (o == kind) break true;
                     } else false;
-                    if (is_open and !before_space) {
+                    if (is_open and can_close) {
                         if (open[depth - 1] != kind) return r.invalid("* and ** are closed in the wrong order", .{});
                         depth -= 1;
                         try w.writeAll(if (strong) "</strong>" else "</em>");
-                    } else if (!is_open and !after_space) {
+                    } else if (can_open) {
                         if (depth == open.len) return r.invalid("emphasis nested too deep", .{});
                         open[depth] = kind;
                         depth += 1;
                         try w.writeAll(if (strong) "<strong>" else "<em>");
+                    } else if (can_close) {
+                        // GitHub would show these stars as they are.
+                        return r.invalid("{s} closes nothing; a space or the punctuation next to it may be on the wrong side", .{s[i .. i + n]});
                     } else {
                         try w.writeAll(s[i .. i + n]);
                     }
@@ -408,6 +417,12 @@ const Render = struct {
         return std.fmt.allocPrint(r.a, "{s}{s}", .{ try htmlName(r.a, page), target[hash..] });
     }
 };
+
+/// ASCII punctuation, which changes whether stars next to it open or close.
+/// Bytes of other letters and signs count as letters.
+fn punctuation(ch: u8) bool {
+    return ch < 0x80 and std.ascii.isPrint(ch) and !std.ascii.isAlphanumeric(ch) and ch != ' ';
+}
 
 fn blank(l: []const u8) bool {
     return std.mem.trim(u8, l, " \t").len == 0;
@@ -577,6 +592,12 @@ test "inline markup" {
         try renderForTest(a, "See [*Grade*](grading.md#paper-grades) and [mise](https://mise.jdx.dev)."),
     );
     try std.testing.expectError(error.Invalid, renderForTest(a, "an *open emphasis"));
+    // GitHub leaves the stars of `on* Auto*.` alone, so the build has to stop.
+    try std.testing.expectError(error.Invalid, renderForTest(a, "*One click on* Auto*. It stops.*"));
+    try std.testing.expectEqualStrings(
+        "<p>(<em>Every photosite</em>), <em>Copy…</em>, <em>A</em> Thin edges <em>mask that</em> Find found.</p>\n",
+        try renderForTest(a, "(*Every photosite*), *Copy…*, *A* Thin edges *mask that* Find found."),
+    );
     try std.testing.expectError(error.Invalid, renderForTest(a, "[dev](../development.md)"));
 }
 

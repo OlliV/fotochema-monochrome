@@ -24,11 +24,17 @@ The grade comes before *Lift*, *Gamma* and *Gain*, and *Contrast* after them, so
 
 *Split grade* is what *Contrast* can't do. Each filter only starts to darken the paper past a certain tone, so the print is soft above the tone where *Filter 5* starts, and steep below it. Changing *Filter 5* moves that bend, and so the shadows, without touching the highlights. With *Contrast* this would take *Shadows* or a point curve as well.
 
+![The Grade section with Split grade chosen: Filter 00 and Filter 5 in place of Paper grade](../images/split-grade.jpg)
+
 **Point curve.** A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
 **Presence and detail.** *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
 
 **Masks.** Up to sixteen, each with its own exposure, paper grade, fog, contrast, lift, gamma, gain, shadows, highlights, texture, clarity, dehaze, sharpness and blur on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle) or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned or straightened. Double-click a mask in the list to rename it, or drag it to another place; the order makes no difference to the picture. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
+
+![A statue in a niche with a red band down the left edge, and the side panel showing the mask's brush, its grade and Show in red](../images/masks.jpg)
+
+*A* Thin edges *mask that* Find fog and bands *found, selected and shown in red with* <kbd>O</kbd>.
 
 **Masks for some tones.** *Limit to tones* keeps any mask to a range of tones, so that a gradient over the sky stops at the skyline. Set the range with *Darkest* and *Lightest*, and with *Fade* how gradually it ends; or choose *Pick tone* and click something in the picture. The strip above the sliders shows every tone as it looks now, with a red line under those in the mask. *+ Tones* adds a mask for the whole picture and lets you pick a tone right away; take out what doesn’t belong with *Erase*, as anything else of the same tone is in it too. The range is counted before grading, so the mask stays on the same things while you change the grade, but not when you change the film base or range. It goes by shapes rather than single grains, so the grain stays as it is.
 

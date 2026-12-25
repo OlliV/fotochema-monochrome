@@ -6,6 +6,8 @@ The paper is A4, A3, Letter, Tabloid, 8 × 10 or 11 × 14 inches, upright or on 
 
 **Contact sheets** lay out the pictures chosen, or all that pass the rating filter if none are. *As edited* shows each picture as you edited it. *Straight* shows all of them at one exposure and contrast, as on a contact print: the frame, polarity, flat field and lens corrections are kept, and so are the film base and range, but not the grade, toning, masks or repairs. That shows which negatives are thin or dense, and which are worth the work. Measure the frames as one roll first, so that they share a film base.
 
+![The Print page: a contact sheet of five pictures in three columns on A4, with their names under them and the roll, film and camera at the top](../images/print.jpg)
+
 *Columns* sets how many pictures go side by side; the rows follow from the shape most pictures have, and pictures of another shape are fitted into the same space. *Margins* and *Between* are in millimetres. Under each picture can go its file name and its rating, and at the top of each page the folder, film, camera and date, from the metadata of the first pictures that have them.
 
 **Single** prints each picture chosen on a page of its own, or the current one if none are, always as edited. It fills the page inside the margins, or has the *Long edge* you set, and the size it comes to on the paper shows under the sliders. It sits in the middle, or *a little higher*, with more white below, which looks centred, as on a mounted print. A thin black line around it, as a filed negative carrier leaves, is drawn just outside the picture, so none of it is covered.

@@ -12,6 +12,15 @@ On sliders, drag anywhere on the row, hold <kbd>Shift</kbd> for fine control, an
 
 **Culling.** *Grid* shows the whole folder, *Loupe* one picture at a time. The grid starts with the previews inside the RAWs and soon replaces them with the pictures as edited. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating.
 
+![The grid: five scans of a roll in a row of thumbnails, one of them selected, with the folder on the left](../images/grid.jpg)
+
 **Before and after.** *Compare* (<kbd>Y</kbd>) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field and lens profile. Before has none of the rest: grade, toning, vignette, repairs and masks are off, and the film base and range are as first measured. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
 
+![A statue in an arched niche, divided down the middle: the scan before editing on the left, the edited picture on the right](../images/compare.jpg)
+
 **Clipping and zones.** *View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails and saved edits are not affected.
+
+
+![Statues under an arcade shown in flat greys, one for each zone, with the clouds under the pointer in red and Zone VII in the status bar](../images/zones.jpg)
+
+*Show Zones with the pointer on the clouds: everything else in Zone VII is red too.*
