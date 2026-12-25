@@ -1,9 +1,9 @@
 #!/bin/sh
 # Assembles and signs the app. Called by build.zig:
-#   bundle.sh OUT.app VERSION MIN_MACOS IDENTITY EXE INFO_PLIST ICON CREDITS [NAME LICENCE]...
+#   bundle.sh OUT.app VERSION MIN_MACOS IDENTITY EXE INFO_PLIST ICON CREDITS HELP_PAGES HELP_PLIST [NAME LICENCE]...
 set -eu
-app=$1 version=$2 macos=$3 identity=$4 exe=$5 plist=$6 icon=$7 credits=$8
-shift 8
+app=$1 version=$2 macos=$3 identity=$4 exe=$5 plist=$6 icon=$7 credits=$8 pages=$9 help_plist=${10}
+shift 10
 contents=$app/Contents
 rm -rf "$contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/Licenses"
@@ -15,6 +15,16 @@ sed -e "s/@VERSION@/$version/" -e "s/@MACOS@/$macos/" "$plist" > "$contents/Info
 plutil -lint -s "$contents/Info.plist"
 cp "$icon" "$contents/Resources/AppIcon.icns"
 cp "$credits" "$contents/Resources/Credits.html"
+# The help book: the pages tools/help.zig made, and an index for searching them.
+help="$contents/Resources/Fotochema Monochrome.help/Contents"
+mkdir -p "$help/Resources"
+cp -R "$pages" "$help/Resources/en.lproj"
+chmod -R u+w "$help"
+sed -e "s/@VERSION@/$version/" "$help_plist" > "$help/Info.plist"
+plutil -lint -s "$help/Info.plist"
+sips -s format png -Z 64 "$icon" --out "$help/Resources/en.lproj/images/icon.png" > /dev/null
+hiutil -I corespotlight -Caf "$help/Resources/search.cshelpindex" -s en "$help/Resources/en.lproj"
+mv "$help/Resources/search.cshelpindex" "$help/Resources/en.lproj/"
 while [ $# -gt 1 ]; do
     cat "$2" >> "$contents/Resources/Licenses/$1.txt"
     shift 2

@@ -12,6 +12,9 @@
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
 	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<!-- The help book in Resources, and the CFBundleIdentifier in its Help-Info.plist. -->
+	<key>CFBundleHelpBookFolder</key><string>Fotochema Monochrome.help</string>
+	<key>CFBundleHelpBookName</key><string>io.github.olliv.fotochema-monochrome.help</string>
 	<key>LSMinimumSystemVersion</key><string>@MACOS@</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
 	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Olli Vanhoja</string>

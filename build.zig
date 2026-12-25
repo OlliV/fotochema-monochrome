@@ -49,7 +49,8 @@ pub fn build(b: *std.Build) void {
     }
 
     const exe = b.addExecutable(.{ .name = "fotochema-monochrome", .root_module = root });
-    const app = bundle(b, exe, identity);
+    const help_tool = b.createModule(.{ .root_source_file = b.path("tools/help.zig"), .target = b.graph.host });
+    const app = bundle(b, exe, helpPages(b, help_tool), identity);
     b.getInstallStep().dependOn(&b.addInstallDirectory(.{
         .source_dir = app,
         .install_dir = .prefix,
@@ -62,11 +63,25 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Run the editor").dependOn(&run.step);
 
     const tests = b.addTest(.{ .root_module = root });
-    b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
+    const test_step = b.step("test", "Run unit tests");
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = help_tool })).step);
+}
+
+/// The pages of the help book, made from the user guide in docs/guide.
+fn helpPages(b: *std.Build, tool: *std.Build.Module) std.Build.LazyPath {
+    const run = b.addRunArtifact(b.addExecutable(.{ .name = "help", .root_module = tool }));
+    run.setName("help pages from docs/guide");
+    const pages = run.addOutputDirectoryArg("help");
+    // The pages and pictures it read, so that changing one makes the book again.
+    _ = run.addDepFileOutputArg2("help.d", .{});
+    run.addFileArg(b.path("assets/help.css"));
+    run.addDirectoryArg2(b.path("docs/guide"), .{ .make_absolute = true });
+    return pages;
 }
 
 /// The signed .app around the executable.
-fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, identity: []const u8) std.Build.LazyPath {
+fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, help: std.Build.LazyPath, identity: []const u8) std.Build.LazyPath {
     const run = b.addSystemCommand(&.{"/bin/sh"});
     run.setName("bundle " ++ app_name);
     run.addFileArg(b.path("tools/bundle.sh"));
@@ -76,6 +91,8 @@ fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, identity: []const u8) std
     run.addFileArg(b.path("assets/Info.plist"));
     run.addFileArg(b.path("assets/AppIcon.icns"));
     run.addFileArg(b.path("assets/Credits.html"));
+    run.addDirectoryArg(help);
+    run.addFileArg(b.path("assets/Help-Info.plist"));
     run.addArg("Fotochema Monochrome");
     run.addFileArg(b.path("LICENSE.txt"));
     for ([_][3][]const u8{

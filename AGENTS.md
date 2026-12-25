@@ -4,7 +4,8 @@ Fotochema Monochrome is a macOS photo editor for black-and-white negatives scann
 
 ## Where to read
 
-- [README.md](README.md): what the app does, for the people who use it. Keep source files and internals out of it.
+- [README.md](README.md): what the app is and how to install it.
+- [docs/guide/](docs/guide/README.md): what the app does, for the people who use it, on GitHub and as the app's help. Keep source files and internals out of it. A page that links outside the guide, or uses Markdown the converter doesn't know, fails the build; see [development.md](docs/development.md#the-user-guide-and-the-help).
 - [docs/development.md](docs/development.md): building, where things are, adding a setting, driving the app by script.
 - [docs/development.md, What has to stay in sync](docs/development.md#what-has-to-stay-in-sync): **read this before changing** the shader, anything that affects how a picture looks, keys, structs shared with C, or what is saved in files. The compiler doesn't catch most of it.
 - [docs/pipeline.md](docs/pipeline.md): what runs on the CPU and the GPU, and what each change makes it do again.
@@ -14,7 +15,7 @@ Fotochema Monochrome is a macOS photo editor for black-and-white negatives scann
 
 - `mise run test` and `zig fmt --check build.zig src`.
 - If it can be seen, look at it with `--script … shot:out.png`. For anything that affects the picture, compare an export with the screen as well.
-- Update the docs above if what they say has changed.
+- Update the docs above if what they say has changed. A change to the guide is checked by `mise run build`.
 
 ## Take care
 
