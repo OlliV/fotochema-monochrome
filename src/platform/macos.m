@@ -1861,6 +1861,7 @@ static void buildMenus(void) {
     addCommand(image, @"Edit Metadata…", FC_CMD_INFO, @"i", cmd | shift);
     addCommand(image, @"Measure as One Roll…", FC_CMD_ROLL, @"", 0);
     addCommand(image, @"Judge Exposure and Development…", FC_CMD_DEVELOPMENT, @"", 0);
+    addCommand(image, @"Find Distortion of Taking Lens", FC_CMD_BEND, @"", 0);
     addCommand(image, @"Save Preset…", FC_CMD_PRESET_SAVE, @"n", cmd | shift);
     addCommand(image, @"Save as Default…", FC_CMD_DEFAULT_SAVE, @"", 0);
     addCommand(image, @"Reset Default to Factory Settings…", FC_CMD_DEFAULT_RESET, @"", 0);

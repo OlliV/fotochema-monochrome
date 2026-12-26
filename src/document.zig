@@ -13,6 +13,7 @@ const heal = @import("tools/heal/heal.zig");
 const round = @import("tools/heal/patch.zig");
 const flat = @import("tools/flat/flat.zig");
 const perspective = @import("tools/frame/perspective.zig");
+const bend = @import("tools/lens/bend.zig");
 const settings = @import("settings.zig");
 const Vignette = @import("tools/vignette.zig").Vignette;
 const lens_default = @import("tools/lens/default.zig");
@@ -523,6 +524,23 @@ pub const Document = struct {
         var p = try perspective.solve(d.gpa, lines, std.math.hypot(g.src_w, g.src_h), mode, d.filmFocal()) orelse return null;
         p.aspect = d.edit.geometry.perspective.aspect;
         return p.besides(g.angle);
+    }
+
+    /// Work out from the lines in the picture how the taking lens bent them.
+    /// Null if there are too few.
+    pub fn findBend(d: *Document) !?bend.Found {
+        const bows = try d.measureBend();
+        defer d.gpa.free(bows);
+        return bend.vote(d.gpa, &.{bows});
+    }
+
+    /// The same for one of several pictures. The caller frees it.
+    pub fn measureBend(d: *Document) ![]bend.Bow {
+        d.renderSource();
+        const g = d.edit.geometry;
+        // A frame that was found is known to have its edges left out.
+        const crop = if (g.isCropped() and d.edit.original.film.found != .frame) g else null;
+        return bend.measure(d.gpa, &d.proxy, &d.edit.original, d.edit.scanView().warp, crop);
     }
 
     /// Find out where the film is and what its lens did there, after `e` got

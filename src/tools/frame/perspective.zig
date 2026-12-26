@@ -4,6 +4,8 @@ const std = @import("std");
 const geo = @import("geometry.zig");
 const analysis = @import("../../analysis.zig");
 const Proxy = @import("../../mono.zig").Proxy;
+const Contours = @import("contours.zig").Contours;
+const Fit = @import("contours.zig").Fit;
 const Vec = geo.Vec;
 const Perspective = geo.Perspective;
 
@@ -272,7 +274,6 @@ pub fn follow(guides: []const Guide, g: geo.Geometry, lens: ?f32) Perspective {
 pub fn findLines(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) ![]Line {
     const w = proxy.w;
     const h = proxy.h;
-    const n = w * h;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -295,64 +296,10 @@ pub fn findLines(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) ![
     const border = 0.025 * @min(area.crop.width(), area.crop.height());
     const inside: geo.Rect = .{ .x0 = area.crop.x0 + border, .y0 = area.crop.y0 + border, .x1 = area.crop.x1 - border, .y1 = area.crop.y1 - border };
 
-    const logs = try a.alloc(f32, n);
-    for (logs, proxy.data) |*o, v| o.* = @log2(@max(v, 1e-6));
-    const strength = try a.alloc(f32, n);
-    const angle = try a.alloc(f32, n);
-    @memset(strength, 0);
-    var counts: [256]u32 = @splat(0);
-    const top = 2.0;
-    for (1..h - 1) |y| for (1..w - 1) |x| {
-        const i = y * w + x;
-        // Sobel: smoothed along the contour.
-        const dx = (logs[i - w + 1] + 2 * logs[i + 1] + logs[i + w + 1] - logs[i - w - 1] - 2 * logs[i - 1] - logs[i + w - 1]) / 4;
-        const dy = (logs[i + w - 1] + 2 * logs[i + w] + logs[i + w + 1] - logs[i - w - 1] - 2 * logs[i - w] - logs[i - w + 1]) / 4;
-        strength[i] = @sqrt(dx * dx + dy * dy);
-        angle[i] = std.math.atan2(dy, dx);
-        counts[bucket(strength[i], top)] += 1;
-    };
-    // The strongest first, as far as they stand out from the rest.
-    var starts: [257]u32 = @splat(0);
-    for (0..256) |k| starts[k + 1] = starts[k] + counts[255 - k];
-    const order = try a.alloc(u32, starts[256]);
-    var next = starts;
-    for (1..h - 1) |y| for (1..w - 1) |x| {
-        const i = y * w + x;
-        const k = 255 - bucket(strength[i], top);
-        order[next[k]] = @intCast(i);
-        next[k] += 1;
-    };
-    const weakest = @max(0.06, strength[order[order.len / 4]] * 0.8);
-
-    const used = try a.alloc(bool, n);
-    @memset(used, false);
-    var region: std.ArrayList(u32) = .empty;
+    var contours: Contours = try .init(a, proxy);
     const shortest = 0.022 * @as(f32, @floatFromInt(@max(w, h)));
-    const alike = @cos(std.math.degreesToRadians(20.0));
-    for (order) |seed| {
-        if (strength[seed] < weakest) break;
-        if (used[seed]) continue;
-        region.clearRetainingCapacity();
-        try region.append(a, seed);
-        used[seed] = true;
-        var sx = @cos(angle[seed]);
-        var sy = @sin(angle[seed]);
-        var done: usize = 0;
-        while (done < region.items.len) : (done += 1) {
-            const i = region.items[done];
-            const len = @sqrt(sx * sx + sy * sy);
-            for ([_]usize{ i - w - 1, i - w, i - w + 1, i - 1, i + 1, i + w - 1, i + w, i + w + 1 }) |j| {
-                if (used[j] or strength[j] < weakest) continue;
-                const cx = @cos(angle[j]);
-                const cy = @sin(angle[j]);
-                if ((cx * sx + cy * sy) < alike * len) continue;
-                used[j] = true;
-                sx += cx;
-                sy += cy;
-                try region.append(a, @intCast(j));
-            }
-        }
-        const l = straight(region.items, strength, w, shortest) orelse continue;
+    while (try contours.next(a)) |region| {
+        const l = straight(region, contours.strength, w, shortest) orelse continue;
         var ends: [2]Vec = undefined;
         var out = false;
         for (&ends, [_]Vec{ l.a, l.b }) |*e, p| {
@@ -368,47 +315,12 @@ pub fn findLines(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) ![
     return found.toOwnedSlice(gpa);
 }
 
-fn bucket(v: f32, top: f32) usize {
-    return @intFromFloat(std.math.clamp(@sqrt(v / top), 0, 1) * 255);
-}
-
 /// The line through a group of pixels, if that is what they are.
 fn straight(region: []const u32, strength: []const f32, w: usize, shortest: f32) ?struct { a: Vec, b: Vec } {
     if (@as(f32, @floatFromInt(region.len)) < shortest) return null;
-    var sum: f32 = 0;
-    var mx: f32 = 0;
-    var my: f32 = 0;
-    for (region) |i| {
-        mx += strength[i] * @as(f32, @floatFromInt(i % w));
-        my += strength[i] * @as(f32, @floatFromInt(i / w));
-        sum += strength[i];
-    }
-    mx /= sum;
-    my /= sum;
-    var xx: f32 = 0;
-    var xy: f32 = 0;
-    var yy: f32 = 0;
-    for (region) |i| {
-        const x = @as(f32, @floatFromInt(i % w)) - mx;
-        const y = @as(f32, @floatFromInt(i / w)) - my;
-        xx += strength[i] * x * x;
-        xy += strength[i] * x * y;
-        yy += strength[i] * y * y;
-    }
-    const t = std.math.atan2(2 * xy, xx - yy) / 2;
-    const c = @cos(t);
-    const s = @sin(t);
-    const thick = @sqrt(@max(0, (xx * s * s - 2 * xy * c * s + yy * c * c) / sum));
-    var lo: f32 = 0;
-    var hi: f32 = 0;
-    for (region) |i| {
-        const along = (@as(f32, @floatFromInt(i % w)) - mx) * c + (@as(f32, @floatFromInt(i / w)) - my) * s;
-        lo = @min(lo, along);
-        hi = @max(hi, along);
-    }
-    const length = hi - lo;
-    if (length < shortest or thick > 1.3 or thick > length / 12) return null;
-    return .{ .a = .{ .x = mx + c * lo, .y = my + s * lo }, .b = .{ .x = mx + c * hi, .y = my + s * hi } };
+    const f: Fit = .of(region, strength, w);
+    if (f.length() < shortest or f.thick > 1.3 or f.thick > f.length() / 12) return null;
+    return .{ .a = .{ .x = f.x + f.c * f.lo, .y = f.y + f.s * f.lo }, .b = .{ .x = f.x + f.c * f.hi, .y = f.y + f.s * f.hi } };
 }
 
 // ---------------------------------------------------------------- tests

@@ -344,6 +344,7 @@ enum {
     FC_CMD_ROLL,        // measure what is selected as one roll, asking first if need be
     FC_CMD_ROLL_SHARE,  // the value is what the frames share: "both" or "base"
     FC_CMD_DEVELOPMENT, // judge how what is selected was exposed and developed
+    FC_CMD_BEND,        // find the distortion of the taking lens from what is selected
     FC_CMD_PRINT_PAGE,
     FC_CMD_PRINT,       // the contact sheet, from the Print page
     FC_CMD_SAVE_PDF,    // asks where; the value of the answer is the path

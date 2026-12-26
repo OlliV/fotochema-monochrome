@@ -884,6 +884,7 @@ pub const App = struct {
             c.FC_CMD_PASTE,
             c.FC_CMD_ROLL,
             c.FC_CMD_DEVELOPMENT,
+            c.FC_CMD_BEND,
             c.FC_CMD_EXPORT,
             c.FC_CMD_TRASH,
             c.FC_CMD_TRASH_EDITS,
@@ -1491,6 +1492,20 @@ pub const App = struct {
         a.advancePaste();
     }
 
+    /// Find the distortion of the lens that took the selected pictures from all
+    /// of them together, and correct it in each.
+    fn bendAll(a: *App) void {
+        if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+        // What is measured is what was saved.
+        a.save();
+        const paths = a.targets() catch return;
+        defer a.freePaths(paths);
+        if (paths.len == 0) return a.notify("Select pictures taken with the same lens in the grid", .{});
+        a.pasting = Paste.createBending(a.gpa, a.io, paths, &a.start) catch return a.notify("Not enough memory", .{});
+        a.notice[0] = 0;
+        a.advancePaste();
+    }
+
     fn showJudgement(a: *App, p: *Paste, frames: []const ?development.Frame) void {
         defer p.destroy();
         if (p.cancel) return a.notify("Stopped measuring", .{});
@@ -1889,7 +1904,19 @@ pub const App = struct {
         a.pasting = null;
         const undo = if (a.inGrid()) "Cmd Z to undo" else "Cmd Z in the grid to undo";
         if (p.rolling) |r| if (r.judging) |frames| return a.showJudgement(p, frames);
-        if (p.rolling) |r| {
+        if (p.rolling) |r| if (r.bending != null) {
+            const f = r.bend orelse {
+                a.notify("{s}", .{if (p.cancel) "Stopped measuring" else "Too few long straight lines in these pictures to go by. Add more from the same lens"});
+                return p.destroy();
+            };
+            if (p.failed == 0 and !p.cancel) {
+                var left: [96]u8 = undefined;
+                const others = if (r.left > 0) std.fmt.bufPrint(&left, " · {d} left alone, with another lens profile or unreadable", .{r.left}) catch "" else "";
+                a.notify("Set Distortion to {s}{d:.1}%, give or take {d:.1}, in {d} {s}, by the lines in {d}{s} · {s}", .{ if (f.bend < 0) "−" else "+", @abs(f.bend) * 100, @max(0.1, f.spread * 100), p.done.items.len, if (p.done.items.len == 1) "picture" else "pictures", f.pictures, others, undo });
+                return a.keepPasted(p);
+            }
+        };
+        if (p.rolling) |r| if (r.bending == null) {
             const found = r.found orelse {
                 a.notify("{s}", .{if (p.cancel) "Stopped measuring" else "Fewer than two of these show film to measure as a roll"});
                 return p.destroy();
@@ -1902,7 +1929,7 @@ pub const App = struct {
                 } else a.notify("Gave {d} pictures the film base of the roll{s} · {s}", .{ p.done.items.len, others, undo });
                 return a.keepPasted(p);
             }
-        }
+        };
         if (p.failed > 0) {
             a.notify("Changed {d} of {d}. {d} could not be changed, the first was {s}", .{ p.done.items.len, p.paths.len, p.failed, std.fs.path.basename(p.paths[p.first_failed]) });
         } else if (p.done.items.len < p.paths.len) {
@@ -2279,6 +2306,8 @@ pub const App = struct {
         if (a.inGrid() and many > 1) {
             try m.add(try std.fmt.allocPrint(arena, "Measure {d} Pictures as One Roll…", .{many}), c.FC_CMD_ROLL, path, null, false);
             m.disable(busy);
+            try m.add(try std.fmt.allocPrint(arena, "Find Distortion from {d} Pictures", .{many}), c.FC_CMD_BEND, path, null, false);
+            m.disable(busy);
         }
         try m.add("Judge Exposure and Development…", c.FC_CMD_DEVELOPMENT, path, null, false);
         m.disable(busy);
@@ -2346,6 +2375,7 @@ pub const App = struct {
             c.FC_CMD_VERSION_NEW => return if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_ROLL => return a.inGrid() and a.browser.picked() > 1 and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_DEVELOPMENT => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
+            c.FC_CMD_BEND => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
@@ -2398,6 +2428,7 @@ pub const App = struct {
             c.FC_CMD_PASTE => return a.paste(),
             c.FC_CMD_ROLL => return a.askRoll(),
             c.FC_CMD_DEVELOPMENT => return a.judgeDevelopment(),
+            c.FC_CMD_BEND => return if (a.inGrid()) a.bendAll() else a.autoBend(),
             c.FC_CMD_VERSION_NEW => return a.change(.{ .add = true }, "", false),
             else => {},
         }
@@ -3527,6 +3558,20 @@ pub const App = struct {
         a.hide(.perspective, false);
         const found = d.findTilt(a.beforeTilt(), mode) catch null;
         if (found) |p| a.setTilt(p) else a.notify("Too few straight lines in this picture to go by. Try Guided", .{});
+    }
+
+    fn autoBend(a: *App) void {
+        const d = a.doc.?;
+        a.hide(.original, false);
+        const before = d.edit.original;
+        a.useOriginal(d);
+        const found = d.findBend() catch null;
+        if (found) |f| if (f.isClear()) {
+            d.edit.original.bend = f.bend;
+            return;
+        };
+        d.edit.original = before;
+        a.notify("Too few long straight lines in this picture to go by. Select several from the same lens in the grid, and use the Image menu", .{});
     }
 
     fn followGuides(a: *App) void {
@@ -5404,9 +5449,7 @@ pub const App = struct {
         const u = &a.ui;
         const o = &d.edit.original;
         if (u.checkbox(col.row(22), "Correct the lens that exposed the film", o.enabled)) {
-            o.enabled = !o.enabled;
-            if (o.enabled and o.path.len == 0) if (a.originalMatch(d)) |m| a.useOriginalProfile(m.path);
-            d.settleOriginal(a.io, &d.edit, false);
+            if (o.enabled) o.enabled = false else a.useOriginal(d);
         }
         if (!o.enabled) return;
         col.y += 6;
@@ -5450,6 +5493,8 @@ pub const App = struct {
                 }
             }
         }
+        if (u.button(col.row(24), "Find Distortion", .{})) a.autoBend();
+        col.y += 2;
         _ = u.slider(col.row(24), "Distortion", &o.bend, .{ .min = -0.15, .max = 0.15, .default = 0, .scale = 100, .decimals = 1, .signed = true, .unit = "%", .salt = 1 });
         _ = u.slider(col.row(24), "Vignetting", &o.edges, .{ .min = -3, .max = 3, .default = 0, .signed = true, .salt = 1 });
 
@@ -5468,6 +5513,15 @@ pub const App = struct {
             o.offset = .{ p.x - g.src_w / 2, p.y - g.src_h / 2 };
         }
         a.show_axis = u.hovering(first) or u.hovering(second) or u.hovering(pair[1]) or u.active == ui_mod.id("Centre X") or u.active == ui_mod.id("Centre Y");
+    }
+
+    /// Turn the correction of the taking lens on, if it isn't.
+    fn useOriginal(a: *App, d: *Document) void {
+        const o = &d.edit.original;
+        if (o.enabled) return;
+        o.enabled = true;
+        if (o.path.len == 0) if (a.originalMatch(d)) |m| a.useOriginalProfile(m.path);
+        d.settleOriginal(a.io, &d.edit, false);
     }
 
     fn showFormatMenu(a: *App, at: Rect) void {

@@ -252,6 +252,14 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
             const gw = d.edit.geometry.src_w;
             const gh = d.edit.geometry.src_h;
             std.debug.print("{s} {s}: {s}, centre {d:.4} {d:.4}, size {d:.4} {d:.4}, ratio {d:.3}\n", .{ std.fs.path.basename(d.path), @tagName(film.found), @tagName(d.edit.original.actualFormat()), film.center[0] / gw, film.center[1] / gh, film.size[0] / gw, film.size[1] / gh, @max(film.size[0], film.size[1]) / @min(film.size[0], film.size[1]) });
+        } else if (std.mem.eql(u8, verb, "bend")) { // bend:0 prints the distortion of the taking lens found from the picture, on top of its profile; bend:1 without the profile
+            const d = app.doc orelse return error.BadStep;
+            d.edit.original.enabled = true;
+            d.settleOriginal(io, &d.edit, false);
+            if (n[0] != 0) d.edit.original.distortion = 0;
+            if (try d.findBend()) |f| {
+                std.debug.print("{s} bend {d:.4}, give or take {d:.4}, by {d} contours, {s}\n", .{ std.fs.path.basename(d.path), f.bend, f.spread, f.count, if (f.isClear()) "clear" else "unclear" });
+            } else std.debug.print("{s} bend: nothing to go by\n", .{std.fs.path.basename(d.path)});
         } else if (std.mem.eql(u8, verb, "axis")) { // axis:1 keeps the frame and the centre of its lens in sight
             app.keep_axis = n[0] != 0;
         } else if (std.mem.eql(u8, verb, "infodone")) { // infodone:ok or infodone:cancel after cmd opened the window
@@ -382,6 +390,7 @@ test {
     _ = @import("edits/presets.zig");
     _ = @import("metadata.zig");
     _ = @import("tools/lens/original.zig");
+    _ = @import("tools/lens/bend.zig");
     _ = @import("recent.zig");
     _ = @import("export/tags.zig");
     _ = @import("export/finish.zig");

@@ -1,6 +1,7 @@
 //! Doing the same to several pictures that are not open: pasting settings,
 //! applying a preset, starting a new version with one, or measuring them as
-//! one roll and giving each the film base, and maybe the range, of the roll.
+//! one roll and giving each the film base, and maybe the range, of the roll, or
+//! the distortion of the lens they were taken with.
 //!
 //! One after the other: a worker thread reads the RAW, because what is not
 //! replaced may have to be measured first, and the main thread writes the
@@ -15,6 +16,7 @@ const Change = @import("../document.zig").Change;
 const Document = @import("../document.zig").Document;
 const roll = @import("../roll/roll.zig");
 const development = @import("../roll/development.zig");
+const bend = @import("../tools/lens/bend.zig");
 
 /// Measuring pictures as one roll: first all are measured, then each is given
 /// its share.
@@ -30,8 +32,33 @@ pub const Rolling = struct {
     /// Only judging how the film was exposed and developed, changing nothing:
     /// what each picture measured for that.
     judging: ?[]?development.Frame = null,
+    /// Finding the distortion of the lens that took them all, instead of the
+    /// film base: what each picture measured for that.
+    bending: ?[]?Bent = null,
+    bend: ?bend.Found = null,
+    /// The picture that has the profile most of them have.
+    like: usize = 0,
 
-    fn give(r: *const Rolling, e: *@import("../document.zig").Edit, at: usize) void {
+    const Bent = struct {
+        bows: []const bend.Bow,
+        /// The distortion adds to that of a profile, so it is only the same for
+        /// pictures with the same one.
+        profile: []const u8,
+        strength: f32,
+
+        fn alike(a: Bent, b: Bent) bool {
+            return std.mem.eql(u8, a.profile, b.profile) and (a.profile.len == 0 or a.strength == b.strength);
+        }
+    };
+
+    fn give(r: *const Rolling, io: std.Io, d: *Document, at: usize) void {
+        const e = &d.edit;
+        if (r.bend) |f| {
+            e.original.enabled = true;
+            d.settleOriginal(io, e, false);
+            e.original.bend = f.bend;
+            return;
+        }
         const l = r.found.?.levelsFor(r.frames[at].?).?;
         e.tone.base = l.base;
         if (r.range) e.tone.range = l.range;
@@ -39,6 +66,7 @@ pub const Rolling = struct {
 
     /// Whether the picture gets anything.
     fn gets(r: *const Rolling, at: usize) bool {
+        if (r.bending) |all| return if (all[at]) |b| b.alike(all[r.like].?) else false;
         const f = r.frames[at] orelse return false;
         return r.found.?.levelsFor(f) != null;
     }
@@ -119,6 +147,17 @@ pub const Paste = struct {
         return p;
     }
 
+    /// Measure `paths`, taken with the same lens, to find its distortion, then
+    /// correct it in all of them.
+    pub fn createBending(gpa: std.mem.Allocator, io: std.Io, paths: []const [:0]u8, start: ?*Start) !*Paste {
+        const p = try createRoll(gpa, io, false, paths, start);
+        errdefer p.destroy();
+        const frames = try p.arena.allocator().alloc(?Rolling.Bent, paths.len);
+        @memset(frames, null);
+        p.rolling.?.bending = frames;
+        return p;
+    }
+
     fn measuring(p: *const Paste) bool {
         return if (p.rolling) |r| r.measuring else false;
     }
@@ -134,6 +173,11 @@ pub const Paste = struct {
         const file = std.fs.path.basename(p.paths[i]);
         if (p.rolling) |r| return (if (r.judging != null)
             std.fmt.bufPrint(buf, "Measuring the film {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
+        else if (r.bending != null)
+            (if (r.measuring)
+                std.fmt.bufPrint(buf, "Looking for straight lines {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
+            else
+                std.fmt.bufPrint(buf, "Correcting the distortion {d} of {d} · {s}", .{ i + 1, p.paths.len, file }))
         else if (r.measuring)
             std.fmt.bufPrint(buf, "Measuring as one roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else
@@ -207,12 +251,43 @@ pub const Paste = struct {
             p.at = p.paths.len;
             return false;
         }
+        if (r.bending) |all| {
+            r.bend = p.commonBend(all) catch null;
+            p.at = if (r.bend == null) p.paths.len else 0;
+            return r.bend != null;
+        }
         r.found = roll.combine(p.arena.allocator(), r.frames) catch null;
         p.at = if (r.found == null) p.paths.len else 0;
         return r.found != null;
     }
 
+    /// The distortion the pictures agree on, if it is clear.
+    fn commonBend(p: *Paste, all: []const ?Rolling.Bent) !?bend.Found {
+        var most: usize = 0;
+        for (all, 0..) |one, i| {
+            const b = one orelse continue;
+            var n: usize = 0;
+            for (all) |other| n += @intFromBool(if (other) |o| o.alike(b) else false);
+            if (n > most) {
+                most = n;
+                p.rolling.?.like = i;
+            }
+        }
+        if (most == 0) return null;
+        const arena = p.arena.allocator();
+        var list: std.ArrayList([]const bend.Bow) = .empty;
+        for (all, 0..) |one, i| if (p.rolling.?.gets(i)) try list.append(arena, one.?.bows);
+        const f = try bend.vote(p.gpa, list.items) orelse return null;
+        return if (f.isClear()) f else null;
+    }
+
     fn work(p: *Paste) void {
+        if (p.rolling) |r| if (r.bending) |all| if (r.measuring) {
+            all[p.at] = p.measureBend() catch null;
+            p.finished.store(true, .release);
+            c.fc_wake();
+            return;
+        };
         if (p.rolling) |r| if (r.judging) |j| {
             j[p.at] = p.measureFilm() catch null;
             p.finished.store(true, .release);
@@ -247,6 +322,19 @@ pub const Paste = struct {
         return development.measure(d);
     }
 
+    fn measureBend(p: *Paste) !Rolling.Bent {
+        var err: [256]u8 = undefined;
+        const d = try Document.open(p.gpa, p.io, p.paths[p.at], p.start, &err);
+        defer d.close();
+        d.edit.original.enabled = true;
+        d.settleOriginal(p.io, &d.edit, false);
+        const bows = try d.measureBend();
+        defer p.gpa.free(bows);
+        const arena = p.arena.allocator();
+        const o = &d.edit.original;
+        return .{ .bows = try arena.dupe(bend.Bow, bows), .profile = try arena.dupe(u8, o.path.slice()), .strength = o.distortion };
+    }
+
     fn read(p: *Paste) !sidecar.Saved {
         const path = p.paths[p.at];
         const arena = p.arena.allocator();
@@ -257,7 +345,7 @@ pub const Paste = struct {
         if (d.foreign_sidecar) return error.UnreadableSidecar;
         p.before = if (d.has_edits) try settings.dupe(arena, try d.snapshot(arena)) else .{};
         try d.apply(p.io, p.change);
-        if (p.rolling) |*r| r.give(&d.edit, p.at);
+        if (p.rolling) |*r| r.give(p.io, d, p.at);
         return settings.dupe(arena, try d.snapshot(arena));
     }
 
@@ -282,7 +370,7 @@ pub const Paste = struct {
         const before: sidecar.Saved = if (d.has_edits) try settings.dupe(arena, try d.snapshot(arena)) else .{};
         try p.done.ensureUnusedCapacity(arena, 1);
         try d.apply(p.io, p.change);
-        if (p.rolling) |*r| r.give(&d.edit, p.at);
+        if (p.rolling) |*r| r.give(p.io, d, p.at);
         d.commit();
         // Even if nothing changed, the picture has edits from now on.
         d.versions_changed = true;

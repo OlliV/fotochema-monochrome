@@ -124,6 +124,7 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Profile shape", .text = "How much of the distortion in the profile to correct. 100% is as measured." },
             .{ .name = "Profile light", .text = "How much of the light falloff in the profile to correct. 100% is as measured." },
             .{ .name = "Focused at", .text = "Distance the lens was focused at when the film was exposed." },
+            .{ .name = "Find Distortion", .text = "Sets Distortion so that long lines in the picture, as in buildings, become straight. To go by several pictures from one lens, select them in the grid and use the Image menu." },
             .{ .name = "Distortion", .text = "Bends straight lines that came out curved, by hand. Adds to the profile." },
             .{ .name = "Vignetting", .text = "Makes up for dark corners of the lens, in stops of light in the camera. Adds to the profile." },
             .{ .name = "Centre X", .text = "Moves the centre of the lens sideways, for a shifted lens or a frame that is partly covered. A cross shows where it is." },
