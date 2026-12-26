@@ -16,6 +16,13 @@ What was missed can be painted: along the line, or with a click on a spot. The a
 
 A disc that is nearly solid white or black, such as a bright spot from a window left open, has no picture left inside to bring back, and the app says so. Use *Dust* for it: make the brush a little larger than the disc and click its middle. In an even sky that is all it takes.
 
-If no edge stands out, nothing is changed and the status bar says so. Click the outline to select a patch, and *Remove* it if it isn't right. Everything inside is changed by about the same density, so where strong light has filled in the shadows but hardly touched the highlights, some of it will remain. Specks that are left along the edge are for *Dust*, with a small brush.
+| Before | After |
+|---|---|
+| ![A castle under a cloudy sky, with people waiting at a crossing; a large white disc like a moon hangs in the sky, and a faint darker disc lies over the stripes at the bottom](../images/patch-before.jpg) | ![The same picture with an even sky and an even crossing](../images/patch-after.jpg) |
+| ![The crossing from close up: the top of a round, darker patch lies over the stripes](../images/crossing-before.jpg) | ![The same stripes without the patch](../images/crossing-after.jpg) |
+
+The disc on the crossing was evened out with *Patches*, and the stripes under it are still the ones on the film. The moon has nothing under it, so one click with *Dust* covered it with sky from nearby. *Dust* also took three specks along the edge of the patch and a small, faint disc in the sky.
+
+If no edge stands out, nothing is changed and the status bar says so. Click the outline to select a patch, and *Remove* it if it isn't right. Everything inside is changed by about the same density, so where strong light has filled in the shadows but hardly touched the highlights, some of it will remain. Specks that are left along the edge are for *Dust*, with a small brush. Hide the outlines first (<kbd>O</kbd>), as a click on the outline selects the patch.
 
 Round spots that are in the same place in every scan are not on the film, but shadows of dust on the camera's sensor. They can be repaired like this too, but cleaning the sensor, or a *Flat field* with *Remove shadows of dust*, takes care of the whole roll.
