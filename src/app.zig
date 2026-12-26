@@ -172,6 +172,10 @@ pub const App = struct {
     layers: detail.Layers,
     /// Which of those the GPU has.
     shown_layers: [c.FC_LAYERS]bool = @splat(false),
+    /// Which mottle the GPU holds, and how much of it the GPU adds to the light
+    /// it has: only while the amount is being changed.
+    shown_flecks: ?u32 = null,
+    ahead: f32 = 0,
     /// The pixels changed since they were made.
     layers_stale: bool = true,
     /// Whether what masks limited to some tones go by is out of date.
@@ -472,6 +476,7 @@ pub const App = struct {
             a.matchLens();
             a.load_result = null;
             a.shown_source = null;
+            a.shown_flecks = null;
             a.shown_tone = null;
             a.shown_before = null;
             a.shown_view = null;
@@ -1315,6 +1320,7 @@ pub const App = struct {
         d.close();
         a.browser.setLive("");
         a.shown_source = null;
+        a.shown_flecks = null;
         a.shown_tone = null;
         a.shown_before = null;
         a.shown_view = null;
@@ -2666,6 +2672,12 @@ pub const App = struct {
             image.strip_line = .{ s.from.x, s.from.y, s.to.x, s.to.y };
             image.strip = .{ @floatFromInt(s.steps), strip_mod.shift(s.step, look.tone.invert), 0, 0 };
         }
+        if (a.ahead != 0) if (a.doc.?.flecks) |f| {
+            const cell: f32 = @floatFromInt(f.cell);
+            // Before editing is the same light unless it has pixels of its own.
+            const own = a.shown_before != null and a.ownBefore(look);
+            image.mottle = .{ a.ahead, if (own) 0 else a.ahead, g.src_w / (cell * @as(f32, @floatFromInt(f.w))), g.src_h / (cell * @as(f32, @floatFromInt(f.h))) };
+        };
         const s = a.curves.shape;
         const l = &a.layers;
         if (a.curves.any_local and l.bands.len > 0) {
@@ -2722,6 +2734,7 @@ pub const App = struct {
         }
         a.seen_edit = d.edit;
         const look = a.shown(d);
+        a.ahead = 0;
         var stale = false;
         // Film says which way vignetting goes, but hiding it does not change
         // the light.
@@ -2732,7 +2745,9 @@ pub const App = struct {
             light.mottle = .{};
         }
         const rendered = light.rendered();
-        if (a.shown_source == null or !std.meta.eql(a.shown_source.?, rendered) or !std.meta.eql(d.rendered, rendered)) {
+        if (a.dragsMottle(d, rendered)) |stops| {
+            a.ahead = stops;
+        } else if (a.shown_source == null or !std.meta.eql(a.shown_source.?, rendered) or !std.meta.eql(d.rendered, rendered)) {
             d.renderAs(rendered);
             const part = d.takeChanged();
             const whole = part.width() == d.source.info.width and part.height() == d.source.info.height;
@@ -2808,6 +2823,23 @@ pub const App = struct {
         r.stamp +%= 1;
         a.guide_stale = false;
         r.guide = detail.Guide.of(a.gpa, d.pixels, d.source.info.width) catch return a.notify("Not enough memory to limit masks to some tones", .{});
+    }
+
+    /// While the amount of mottle to take away is being changed, the GPU does it,
+    /// as doing it properly takes all repairs again. How much it has to add.
+    fn dragsMottle(a: *App, d: *Document, want: Rendered) ?f32 {
+        if (!a.ui.down or a.shown_source == null or !std.meta.eql(a.shown_source.?, d.rendered)) return null;
+        if (std.meta.eql(d.rendered.mottle, want.mottle)) return null;
+        const stops = d.mottleAhead(want) orelse return null;
+        if (a.shown_flecks == null or a.shown_flecks.? != d.flecks_stamp) {
+            const f = d.flecks.?;
+            const small = a.gpa.alloc(f16, f.data.len) catch return null;
+            defer a.gpa.free(small);
+            for (small, f.data) |*o, v| o.* = @floatCast(v);
+            c.fc_upload_layer(c.FC_LAYER_MOTTLE, small.ptr, @intCast(f.w), @intCast(f.h));
+            a.shown_flecks = d.flecks_stamp;
+        }
+        return stops;
     }
 
     /// Returns whether anything that can be seen from afar did change.

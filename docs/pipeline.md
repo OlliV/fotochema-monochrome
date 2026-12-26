@@ -134,7 +134,8 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Film base and range, with masks limited to some tones | Also those masks | Also those masks |
 | Texture, clarity, dehaze, sharpening and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
 | Sharpening or blur radius | That layer, tone tables, scopes | That layer |
-| Mottle | Finding it, the first time; all repairs, small copy, layers in use, scopes; tones without grain and the masks that go by them | Everything |
+| Mottle, while dragging its slider | Finding it, the first time | A few numbers; the mottle, as a small texture, the first time |
+| Mottle, on release | All repairs, small copy, layers in use, scopes; tones without grain and the masks that go by them | Everything |
 | Repair | The film around it, small copy, layers in use, scopes; tones without grain and the masks that go by them | That part of the scan, the layers, and those masks |
 | Find fog and bands | The search; then as for new masks | Those masks, tables |
 | Find dust or drying marks, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |

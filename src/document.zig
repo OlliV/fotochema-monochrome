@@ -132,6 +132,8 @@ pub const Document = struct {
     /// that was found in it. Only there once some is taken away.
     mottled: ?[]f16 = null,
     flecks: ?mottle.Field = null,
+    /// Changes whenever `flecks` holds something new.
+    flecks_stamp: u32 = 0,
     /// The repairs that were made in `pixels`.
     patches: std.ArrayList(heal.Patch) = .empty,
     /// The part of `pixels` that changed since `takeChanged`.
@@ -309,17 +311,49 @@ pub const Document = struct {
     /// Take away mottle from `pixels`, which hold no repairs. What was found is
     /// kept, so that only the first time takes long.
     fn evenOut(d: *Document, use_: mottle.Use) !void {
-        if (d.mottled) |from| @memcpy(d.pixels, from);
-        if (use_.amount == 0) return;
-        const from = d.mottled orelse try d.gpa.dupe(f16, d.pixels);
-        d.mottled = from;
-        if (d.flecks) |f| if (f.negative != use_.negative) {
+        if (use_.amount == 0) {
+            if (d.mottled) |from| @memcpy(d.pixels, from);
+            return;
+        }
+        errdefer if (d.mottled) |from| @memcpy(d.pixels, from);
+        const found = try d.findMottle(use_.negative);
+        try mottle.apply(d.gpa, found, use_.amount, d.mottled.?, d.pixels, d.source.info.width);
+    }
+
+    /// Without changing `pixels`. They may hold repairs.
+    fn findMottle(d: *Document, negative: bool) !mottle.Field {
+        if (d.mottled == null) {
+            const bare = try d.gpa.dupe(f16, d.pixels);
+            var i = d.patches.items.len;
+            while (i > 0) {
+                i -= 1;
+                d.patches.items[i].undo(bare, d.source.info.width);
+            }
+            d.mottled = bare;
+        }
+        if (d.flecks) |f| {
+            if (f.negative == negative) return f;
             f.deinit(d.gpa);
             d.flecks = null;
-        };
-        const found = d.flecks orelse try mottle.find(d.gpa, from, d.source.info.width, use_.negative);
+        }
+        const found = try mottle.find(d.gpa, d.mottled.?, d.source.info.width, negative);
         d.flecks = found;
-        mottle.apply(found, use_.amount, from, d.pixels, d.source.info.width);
+        d.flecks_stamp +%= 1;
+        return found;
+    }
+
+    /// How many stops to add to `pixels`, for each stop of mottle, so that they
+    /// look nearly as if rendered with other settings. Null if more than the
+    /// amount of mottle to take away is different. Much quicker than `renderAs`,
+    /// for while the amount is being changed; repairs stay as they are.
+    pub fn mottleAhead(d: *Document, want: Rendered) ?f32 {
+        var same = d.rendered;
+        same.mottle = want.mottle;
+        if (!d.drawn or !std.meta.eql(same, want)) return null;
+        const use_ = if (want.mottle.amount > 0) want.mottle else d.rendered.mottle;
+        if (use_.amount == 0) return null;
+        const found = d.findMottle(use_.negative) catch return null;
+        return found.stops(want.mottle.amount) - found.stops(d.rendered.mottle.amount);
     }
 
     fn forgetMottle(d: *Document) void {

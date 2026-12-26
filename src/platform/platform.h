@@ -49,6 +49,7 @@ typedef struct {
     float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones; the zone to show in red, or -1
     float strip_line[4];  // test strip: its darkest and its lightest end, as shares of the crop
     float strip[4];       // its number of bands, 0 for none, and the light that each band adds
+    float mottle[4];      // stops to add for each one of mottle, to the picture and to the one before editing; from a position in the picture to one in the mottle
 } FcImageView;
 
 typedef struct {
@@ -265,7 +266,7 @@ void fc_upload_toning(const float *values, size_t count);
 void fc_upload_proof(const float *values, size_t count);
 // What local contrast (four 16-bit floats per sample), sharpening and blur
 // (one per pixel) are made of. Null frees the memory.
-enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYERS };
+enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
 // How much mask `index` covers, all of one size. After a change of size, all
 // have to be uploaded again.

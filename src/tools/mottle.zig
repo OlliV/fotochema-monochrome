@@ -43,6 +43,9 @@ const soft = 1.3;
 /// Film that differs by more than this many times the usual unevenness is
 /// something else in the picture.
 const range = 5.5;
+/// Cells up to this size are worked on with vectors. Larger ones would take a
+/// scan of some 17,000 pixels.
+const widest = 8;
 /// Beyond this, in stops, even the calmest parts are full of detail.
 const most = 0.08;
 
@@ -57,6 +60,12 @@ pub const Field = struct {
 
     pub fn deinit(f: Field, gpa: std.mem.Allocator) void {
         gpa.free(f.data);
+    }
+
+    /// What taking away this much adds to the light where there is mottle, for
+    /// each stop of it.
+    pub fn stops(f: Field, amount: f32) f32 {
+        return if (f.negative) -amount else amount;
     }
 
     /// Which cell the middle of a pixel comes after, and how far on it is to the next.
@@ -116,14 +125,32 @@ const Shrink = struct {
         const n: f32 = @floatFromInt(s.cell * s.cell);
         for (y0..y1) |y| {
             const out = s.out[y * s.w ..][0..s.w];
-            @memset(out, 0);
-            for (0..s.cell) |dy| {
-                const line = s.pixels[(y * s.cell + dy) * s.src_w ..][0..s.src_w];
-                for (out, 0..) |*o, x| for (line[x * s.cell ..][0..s.cell]) |v| {
-                    o.* += v;
-                };
+            switch (s.cell) {
+                inline 1...widest => |cell| s.sums(cell, y, out),
+                else => s.sums(null, y, out),
             }
-            for (out) |*o| o.* = @log2(@max(1e-4, o.* / n));
+            var x: usize = 0;
+            while (x + simd.n <= s.w) : (x += simd.n) {
+                const v: F = out[x..][0..simd.n].*;
+                out[x..][0..simd.n].* = simd.log2(@max(simd.splat(1e-4), v / simd.splat(n)));
+            }
+            for (out[x..]) |*o| o.* = @log2(@max(1e-4, o.* / n));
+        }
+    }
+
+    inline fn sums(s: Shrink, comptime known: ?usize, y: usize, out: []f32) void {
+        const cell = known orelse s.cell;
+        @memset(out, 0);
+        for (0..cell) |dy| {
+            const line = s.pixels[(y * cell + dy) * s.src_w ..][0..s.src_w];
+            for (out, 0..) |*o, x| {
+                if (known) |k| {
+                    const v: @Vector(k, f16) = line[x * k ..][0..k].*;
+                    o.* += @reduce(.Add, @as(@Vector(k, f32), @floatCast(v)));
+                } else for (line[x * cell ..][0..cell]) |v| {
+                    o.* += v;
+                }
+            }
         }
     }
 };
@@ -148,11 +175,12 @@ const Pad = struct {
     }
 };
 
-/// Places to look at in each direction, on one side.
+/// Places to look at in each direction, on one side. Directions that follow
+/// each other are far apart, as the first ones often settle it.
 const ways = blk: {
     var out: [directions][reach / step][2]isize = undefined;
     for (&out, 0..) |*way, k| for (way, 1..) |*o, i| {
-        const angle = std.math.pi * @as(f64, k) / directions;
+        const angle = std.math.pi * @as(f64, k * 5 % directions) / directions;
         o.* = .{ @intFromFloat(@round(@cos(angle) * i * step)), @intFromFloat(@round(@sin(angle) * i * step)) };
     };
     break :blk out;
@@ -203,6 +231,8 @@ const Look = struct {
                 }
             }
             least = @min(least, sum / weight);
+            // Most film has no flecks, which soon shows.
+            if (@reduce(.Max, least) <= 0) return zero;
         }
         return @max(zero, least);
     }
@@ -211,37 +241,60 @@ const Look = struct {
 /// How much the film varies over the size of a fleck where there is little else,
 /// in stops. Null if there is no film.
 fn unevenness(gpa: std.mem.Allocator, film: []const f32, w: usize) !?f32 {
-    const side = 32;
     const h = film.len / w;
     const wide = try gpa.alloc(f32, film.len);
     defer gpa.free(wide);
     try blur(gpa, film, wide, w, 9);
-    var list: std.ArrayList(f32) = .empty;
-    defer list.deinit(gpa);
-    for (0..h / side) |by| for (0..w / side) |bx| {
-        var level: f32 = 0;
-        var mean: f32 = 0;
-        var squares: f32 = 0;
-        var darkest = std.math.inf(f32);
-        for (0..side) |dy| for (0..side) |dx| {
-            const i = (by * side + dy) * w + bx * side + dx;
-            const v = film[i] - wide[i];
-            level += film[i];
-            mean += v;
-            squares += v * v;
-            darkest = @min(darkest, film[i]);
-        };
-        const n = side * side;
-        // Neither the holder nor the bare light.
-        if (darkest < -10 or level / n > -0.15) continue;
-        mean /= n;
-        try list.append(gpa, @sqrt(@max(0, squares / n - mean * mean)));
-    };
-    if (list.items.len == 0) return null;
-    std.mem.sortUnstable(f32, list.items, {}, std.sort.asc(f32));
-    const v = list.items[list.items.len / 4];
+    const across = w / Blocks.side;
+    const all = try gpa.alloc(f32, across * (h / Blocks.side));
+    defer gpa.free(all);
+    if (all.len == 0) return null;
+    parallel.rows(h / Blocks.side, Blocks{ .film = film, .wide = wide, .w = w, .out = all }, Blocks.run);
+    // Those without film come last.
+    std.mem.sortUnstable(f32, all, {}, std.sort.asc(f32));
+    const count = std.mem.indexOfScalar(f32, all, std.math.inf(f32)) orelse all.len;
+    if (count == 0) return null;
+    const v = all[count / 4];
     return if (v > 1e-4) v else null;
 }
+
+/// The standard deviation of each block, or infinity where there is no film.
+const Blocks = struct {
+    film: []const f32,
+    wide: []const f32,
+    w: usize,
+    out: []f32,
+
+    const side = 32;
+    const V = @Vector(side, f32);
+
+    fn run(b: Blocks, y0: usize, y1: usize) void {
+        const across = b.w / side;
+        for (y0..y1) |by| for (b.out[by * across ..][0..across], 0..) |*o, bx| {
+            o.* = b.deviation((by * b.w + bx) * side);
+        };
+    }
+
+    fn deviation(b: Blocks, at: usize) f32 {
+        var level: V = @splat(0);
+        var sum: V = @splat(0);
+        var squares: V = @splat(0);
+        var darkest: V = @splat(std.math.inf(f32));
+        for (0..side) |dy| {
+            const film: V = b.film[at + dy * b.w ..][0..side].*;
+            const v = film - @as(V, b.wide[at + dy * b.w ..][0..side].*);
+            level += film;
+            sum += v;
+            squares += v * v;
+            darkest = @min(darkest, film);
+        }
+        const n = side * side;
+        // Neither the holder nor the bare light.
+        if (@reduce(.Min, darkest) < -10 or @reduce(.Add, level) / n > -0.15) return std.math.inf(f32);
+        const mean = @reduce(.Add, sum) / n;
+        return @sqrt(@max(0, @reduce(.Add, squares) / n - mean * mean));
+    }
+};
 
 /// Gaussian, with the edges repeated.
 fn blur(gpa: std.mem.Allocator, in: []const f32, out: []f32, w: usize, comptime sigma: f32) !void {
@@ -301,14 +354,33 @@ fn Blur(comptime sigma: f32) type {
     };
 }
 
-/// Take away part of the mottle. `in` and `out` may be the same.
-pub fn apply(field: Field, amount: f32, in: []const f16, out: []f16, src_w: usize) void {
-    parallel.rows(in.len / src_w, Apply{ .field = field, .by = if (field.negative) -amount else amount, .in = in, .out = out, .src_w = src_w }, Apply.run);
+/// Take away part of the mottle. `in` and `out` may be the same. The gain is
+/// worked out for each cell and then interpolated: it hardly changes from one
+/// to the next, and pixels are many.
+pub fn apply(gpa: std.mem.Allocator, field: Field, amount: f32, in: []const f16, out: []f16, src_w: usize) !void {
+    const gain = try gpa.alloc(f32, field.data.len);
+    defer gpa.free(gain);
+    parallel.rows(field.h, Gain{ .field = field, .by = field.stops(amount), .out = gain }, Gain.run);
+    parallel.balanced(in.len / src_w, Apply{ .field = field, .gain = gain, .in = in, .out = out, .src_w = src_w }, Apply.run);
 }
+
+const Gain = struct {
+    field: Field,
+    by: f32,
+    out: []f32,
+
+    fn run(g: Gain, y0: usize, y1: usize) void {
+        const in = g.field.data[y0 * g.field.w .. y1 * g.field.w];
+        const out = g.out[y0 * g.field.w ..][0..in.len];
+        var i: usize = 0;
+        while (i + simd.n <= in.len) : (i += simd.n) out[i..][0..simd.n].* = simd.exp2(simd.splat(g.by) * @as(F, in[i..][0..simd.n].*));
+        for (in[i..], out[i..]) |v, *o| o.* = @exp2(g.by * v);
+    }
+};
 
 const Apply = struct {
     field: Field,
-    by: f32,
+    gain: []const f32,
     in: []const f16,
     out: []f16,
     src_w: usize,
@@ -317,15 +389,46 @@ const Apply = struct {
         const f = a.field;
         for (y0..y1) |y| {
             const v = f.between(y, f.h);
-            const upper = f.data[v.i * f.w ..][0..f.w];
-            const lower = f.data[@min(v.i + 1, f.h - 1) * f.w ..][0..f.w];
-            for (a.in[y * a.src_w ..][0..a.src_w], a.out[y * a.src_w ..][0..a.src_w], 0..) |p, *o, x| {
-                const u = f.between(x, f.w);
-                const next = @min(u.i + 1, f.w - 1);
-                const stops = std.math.lerp(std.math.lerp(upper[u.i], upper[next], u.t), std.math.lerp(lower[u.i], lower[next], u.t), v.t);
-                o.* = @floatCast(@as(f32, p) * @exp2(a.by * stops));
+            const upper = a.gain[v.i * f.w ..][0..f.w];
+            const lower = a.gain[@min(v.i + 1, f.h - 1) * f.w ..][0..f.w];
+            const in = a.in[y * a.src_w ..][0..a.src_w];
+            const out = a.out[y * a.src_w ..][0..a.src_w];
+            switch (f.cell) {
+                inline 1...widest => |cell| row(cell, upper, lower, v.t, in, out),
+                else => for (0..a.src_w) |x| one(f, upper, lower, v.t, in, out, x),
             }
         }
+    }
+
+    /// From the middle of each cell to that of the next all pixels at once.
+    inline fn row(comptime cell: usize, upper: []const f32, lower: []const f32, t: f32, in: []const f16, out: []f16) void {
+        const V = @Vector(cell, f32);
+        const on: V = comptime blk: {
+            var o: [cell]f32 = undefined;
+            for (&o, 0..) |*x, i| x.* = (@as(f32, i) + if (cell % 2 == 0) 0.5 else 0) / cell;
+            break :blk o;
+        };
+        const half = cell / 2;
+        var here = std.math.lerp(upper[0], lower[0], t);
+        const first = @min(half, in.len);
+        for (in[0..first], out[0..first]) |p, *o| o.* = @floatCast(@as(f32, p) * here);
+        for (upper[1..], lower[1..], 0..) |u, l, i| {
+            const next = std.math.lerp(u, l, t);
+            const x = half + i * cell;
+            const p: @Vector(cell, f16) = in[x..][0..cell].*;
+            const gain = @mulAdd(V, @splat(next - here), on, @splat(here));
+            out[x..][0..cell].* = @as(@Vector(cell, f16), @floatCast(@as(V, @floatCast(p)) * gain));
+            here = next;
+        }
+        const last = @min(in.len, half + (upper.len - 1) * cell);
+        for (in[last..], out[last..]) |p, *o| o.* = @floatCast(@as(f32, p) * here);
+    }
+
+    fn one(f: Field, upper: []const f32, lower: []const f32, t: f32, in: []const f16, out: []f16, x: usize) void {
+        const u = f.between(x, f.w);
+        const next = @min(u.i + 1, f.w - 1);
+        const gain = std.math.lerp(std.math.lerp(upper[u.i], lower[u.i], t), std.math.lerp(upper[next], lower[next], t), u.t);
+        out[x] = @floatCast(@as(f32, in[x]) * gain);
     }
 };
 
@@ -375,7 +478,7 @@ test "flecks go, while lines, edges and grain stay" {
         defer field.deinit(gpa);
         const out = try gpa.alloc(f16, pixels.len);
         defer gpa.free(out);
-        apply(field, 1, pixels, out, TestFilm.w);
+        try apply(gpa, field, 1, pixels, out, TestFilm.w);
         for ([_][2]usize{ .{ 110, 110 }, .{ 230, 190 }, .{ 390, 230 }, .{ 550, 150 } }) |p| {
             const was = @abs(TestFilm.mean(pixels, p[0], p[1], 4) - TestFilm.mean(clean, p[0], p[1], 4));
             const left = @abs(TestFilm.mean(out, p[0], p[1], 4) - TestFilm.mean(clean, p[0], p[1], 4));
@@ -404,8 +507,30 @@ test "nothing to go by changes nothing" {
         @memset(pixels, t[2]);
         const field = try find(gpa, pixels, t[0], true);
         defer field.deinit(gpa);
-        apply(field, 1, pixels, pixels, t[0]);
+        try apply(gpa, field, 1, pixels, pixels, t[0]);
         for (pixels) |p| try std.testing.expectEqual(t[2], p);
     }
     try std.testing.expectEqual(Use{}, Use.of(.{ .amount = -1 }, false));
+}
+
+test "the gain lands on the right pixels, whatever the size of a cell" {
+    const gpa = std.testing.allocator;
+    const w = 101;
+    const h = 67;
+    var in: [w * h]f16 = undefined;
+    @memset(&in, 1);
+    var out: [w * h]f16 = undefined;
+    for (1..widest + 2) |cell| {
+        // Rises evenly to the right and down, and stays level beyond the last cells.
+        const field: Field = .{ .cell = cell, .w = w / cell, .h = h / cell, .data = try gpa.alloc(f32, (w / cell) * (h / cell)), .negative = false };
+        defer field.deinit(gpa);
+        for (field.data, 0..) |*v, i| v.* = @as(f32, @floatFromInt(cell)) * (0.002 * @as(f32, @floatFromInt(i % field.w)) + 0.001 * @as(f32, @floatFromInt(i / field.w)));
+        try apply(gpa, field, 0.5, &in, &out, w);
+        for (out, 0..) |o, i| {
+            const x = field.between(i % w, field.w);
+            const y = field.between(i / w, field.h);
+            const want = @as(f32, @floatFromInt(cell)) * (0.002 * (@as(f32, @floatFromInt(x.i)) + x.t) + 0.001 * (@as(f32, @floatFromInt(y.i)) + y.t));
+            try std.testing.expectApproxEqAbs(@exp2(0.5 * want), @as(f32, o), 0.0012);
+        }
+    }
 }

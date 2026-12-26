@@ -165,7 +165,7 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
         if (flecks.amount > 0) {
             const found = try mottle.find(gpa, pixels, src_w, flecks.negative);
             defer found.deinit(gpa);
-            mottle.apply(found, flecks.amount, pixels, pixels, src_w);
+            try mottle.apply(gpa, found, flecks.amount, pixels, pixels, src_w);
         }
         for (edit.heal) |spot| (try heal.apply(gpa, pixels, src_w, spot)).deinit(gpa);
         break :blk try develop(pages, pixels, src_w, edit, area);

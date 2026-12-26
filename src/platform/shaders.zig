@@ -125,13 +125,13 @@ test "the shaders agree on the numbers they share" {
 
 test "the layers are the textures the shader reads them from" {
     // `src/platform/macos.m` binds layer i to texture 3 + i.
-    const layers = .{ .{ "bands", c.FC_LAYER_BANDS }, .{ "fine", c.FC_LAYER_FINE }, .{ "soft", c.FC_LAYER_SOFT } };
+    const layers = .{ .{ "bands", c.FC_LAYER_BANDS }, .{ "fine", c.FC_LAYER_FINE }, .{ "soft", c.FC_LAYER_SOFT }, .{ "mottle", c.FC_LAYER_MOTTLE } };
     inline for (layers) |l| {
         const at = std.mem.indexOf(u8, source, "texture2d<float> " ++ l[0] ++ " [[texture(") orelse return error.NotFound;
         const rest = source[at + ("texture2d<float> " ++ l[0] ++ " [[texture(").len ..];
         try std.testing.expectEqual(3 + l[1], try std.fmt.parseInt(c_int, rest[0..std.mem.indexOfScalar(u8, rest, ')').?], 10));
     }
-    try std.testing.expectEqual(3, c.FC_LAYERS);
+    try std.testing.expectEqual(4, c.FC_LAYERS);
 }
 
 test "a broken layout is noticed" {
