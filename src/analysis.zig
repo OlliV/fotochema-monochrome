@@ -89,6 +89,10 @@ pub fn measureFilm(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) 
     const lo = -6.0;
     var hist: [bins]u32 = @splat(0);
     var count: u32 = 0;
+    // What was seen where, for the edges; not a number outside the film.
+    const seen = try gpa.create([nx * ny]f32);
+    defer gpa.destroy(seen);
+    @memset(seen, std.math.nan(f32));
     for (0..ny) |iy| for (0..nx) |ix| {
         const p = m.apply(.{
             .x = std.math.lerp(g.crop.x0, g.crop.x1, (@as(f32, @floatFromInt(ix)) + 0.5) / nx),
@@ -99,6 +103,7 @@ pub fn measureFilm(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) 
         cols[ix] += 1;
         rows[iy] += 1;
         const l = @log10(@max(proxy.data[i], 1e-6));
+        seen[iy * nx + ix] = l;
         hist[@intFromFloat(std.math.clamp((l - lo) / -lo * bins, 0, bins - 1))] += 1;
         count += 1;
     };
@@ -117,8 +122,12 @@ pub fn measureFilm(gpa: std.mem.Allocator, proxy: *const Proxy, view: geo.View) 
     };
     const clear = at.percentile(&hist, count, 0.998);
     const dense = at.percentile(&hist, count, 0.001);
-    const cx = span(&cols);
-    const cy = span(&rows);
+    // Where the film runs off the scan, the shadow of the holder can still
+    // reach in, too faint to be taken for it.
+    var cx = span(&cols);
+    var cy = span(&rows);
+    trimShade(nx, ny, seen, true, &cx, @abs(g.crop.width()) / nx);
+    trimShade(nx, ny, seen, false, &cy, @abs(g.crop.height()) / ny);
     return .{
         .base = clear,
         .range = std.math.clamp(clear - dense, 0.3, 3.5),
@@ -404,6 +413,48 @@ fn fitEdge(points: []const geo.Vec, length: f32) Edge {
     return .{ .tilt = tilt, .weight = count };
 }
 
+/// Move the ends of a `span` of the columns of `seen`, or of its rows, inwards
+/// past lines that are denser all along than those a little further in. The
+/// edge of a holder that is out of focus shades the film like that; a picture
+/// seldom does, and vignetting is far more gradual. `step` is how far apart
+/// the lines are, in pixels of the scan.
+fn trimShade(comptime nx: usize, comptime ny: usize, seen: *const [nx * ny]f32, columns: bool, ends: *[2]f32, step: f32) void {
+    const lines = if (columns) nx else ny;
+    const n: f32 = @floatFromInt(lines);
+    // Compared with lines about this many pixels of the proxy further in.
+    const apart = 6 * Proxy.factor;
+    const k: usize = @intFromFloat(std.math.clamp(@round(apart / @max(step, 1e-3)), 1, 16));
+    const most = lines * 3 / 100; // the shade is narrow; this is the picture
+    var first: usize = @intFromFloat(@round(ends[0] * n));
+    var last: usize = @intFromFloat(@round(ends[1] * n));
+    for (0..most) |_| {
+        if (last < first + 4 * k or !shaded(nx, ny, seen, columns, first, first + k)) break;
+        first += 1;
+    }
+    for (0..most) |_| {
+        if (last < first + 4 * k or !shaded(nx, ny, seen, columns, last - 1, last - 1 - k)) break;
+        last -= 1;
+    }
+    ends.* = .{ @as(f32, @floatFromInt(first)) / n, @as(f32, @floatFromInt(last)) / n };
+}
+
+/// Whether line `edge` is clearly denser than line `inner` along most of it.
+fn shaded(comptime nx: usize, comptime ny: usize, seen: *const [nx * ny]f32, columns: bool, edge: usize, inner: usize) bool {
+    const along = if (columns) ny else nx;
+    var darker: [@max(nx, ny)]f32 = undefined;
+    var count: usize = 0;
+    for (0..along) |t| {
+        const a = seen[if (columns) t * nx + edge else edge * nx + t];
+        const b = seen[if (columns) t * nx + inner else inner * nx + t];
+        if (std.math.isNan(a) or std.math.isNan(b)) continue;
+        darker[count] = b - a;
+        count += 1;
+    }
+    if (count < along / 4) return false;
+    std.mem.sort(f32, darker[0..count], {}, std.sort.asc(f32));
+    return darker[count / 2] > 0.08; // in density, over a few pixels
+}
+
 /// First and last position that is (almost) entirely film, as fractions.
 fn span(counts: []const u32) [2]f32 {
     var peak: u32 = 0;
@@ -566,6 +617,27 @@ test "film is measured without the holder" {
     // Frame coordinates are centred: the film's left edge is at 240 - 800.
     try std.testing.expect(film.frame.x0 > -560 and film.frame.x0 < -460);
     try std.testing.expect(film.frame.y1 < 440 and film.frame.y1 > 340);
+}
+
+test "the faint shade of a holder off the scan is left out of the film" {
+    const gpa = std.testing.allocator;
+    var proxy: Proxy = try .init(gpa, 1600, 1200);
+    defer proxy.deinit(gpa);
+    var prng: std.Random.DefaultPrng = .init(3);
+    const r = prng.random();
+    for (0..proxy.h) |y| for (0..proxy.w) |x| {
+        // The film runs off the right of the scan, where the holder's blurred
+        // edge darkens the last few pixels by far less than the holder.
+        const inside = x >= 30 and y >= 20 and y < 130;
+        const shade: f32 = if (x >= 195) 0.1 * @as(f32, @floatFromInt(x - 194)) else 0;
+        const picture = 0.05 + 0.1 * r.float(f32);
+        proxy.data[y * proxy.w + x] = if (inside) picture * std.math.pow(f32, 10, -shade) else 0.0001;
+    };
+    const film = (try measureFilm(gpa, &proxy, .{ .geometry = .init(1600, 1200, 0) })).?;
+    // The shade starts at 195 * 8 - 800, faintest there; the scan ends at 800.
+    try std.testing.expect(film.frame.x1 < 770 and film.frame.x1 > 740);
+    // The other side is where the holder ends, grown by 9 pixels of the proxy.
+    try std.testing.expectApproxEqAbs(@as(f32, 39 * 8 - 800), film.frame.x0, 8);
 }
 
 test "the tilt of the holder is found through blur, whatever is on the film" {
