@@ -124,7 +124,7 @@ const ShownTone = struct { tone: tone.Params, detail: detail.Detail, presence: d
 
 const heal_usual = 4.6;
 const heal_min = 1.6;
-const heal_max = 8;
+const heal_max = 9.25;
 /// Wider, as it is hard to see where exactly a drying mark runs.
 const drying_usual = 5.8;
 const dust_usual = 75;
@@ -218,14 +218,15 @@ pub const App = struct {
     brush: Brush = .{},
     /// Radius of the healing brush in source pixels, as a power of two.
     heal_size: f32 = heal_usual,
-    /// The brush takes away drying marks, with a size of its own.
-    drying: bool = false,
+    /// What the brush repairs. That for drying marks has a size of its own, and
+    /// patches need none.
+    healing: heal.Spot.Kind = .film,
     drying_size: f32 = drying_usual,
     /// The selected repair, if there are that many.
     healed: ?usize = null,
     /// Outline every repair while healing.
     heal_outlines: bool = true,
-    heal_drag: enum { none, paint, source } = .none,
+    heal_drag: enum { none, paint, disc, source } = .none,
     heal_start: [2]i32 = .{ 0, 0 },
     /// Sources the selected repair has had.
     heal_tried: [32][2]i32 = undefined,
@@ -2107,8 +2108,12 @@ pub const App = struct {
             'n' => if (a.tool == .heal) a.healAgain(),
             'h' => a.command(c.FC_CMD_HEAL),
             't' => a.cycleStrip(),
-            'a' => if (a.tool == .heal) a.toggleDust(),
-            'l' => if (a.tool == .heal) a.setDrying(!a.drying),
+            'a' => if (a.tool == .heal and a.healing != .patch) a.toggleDust(),
+            'l' => if (a.tool == .heal) a.setHealing(switch (a.healing) {
+                .film => .drying,
+                .drying => .patch,
+                .patch => .film,
+            }),
             'o' => if (a.tool == .heal) {
                 a.heal_outlines = !a.heal_outlines;
             } else {
@@ -3289,8 +3294,10 @@ pub const App = struct {
                 cap(.repair_dust) ++ " repair what is outlined in red · click one to leave it alone · `Esc` forget them"
             else if (a.selectedHeal() != null and a.selectedCopy() == null)
                 cap(.heal_remove) ++ " remove · " ++ sizes ++ finish
-            else if (a.drying and a.selectedHeal() == null)
-                "Click a spot or paint along a line left by drying · " ++ cap(.find_dust) ++ " find them · " ++ sizes ++ cap(.drying) ++ " dust · " ++ finish ++ " · click a repair to select it"
+            else if (a.healing == .patch and a.selectedHeal() == null)
+                "Drag from the middle of a round patch to its edge · " ++ cap(.drying) ++ " dust · " ++ finish ++ " · click an outline to select it"
+            else if (a.healing == .drying and a.selectedHeal() == null)
+                "Click a spot or paint along a line left by drying · " ++ cap(.find_dust) ++ " find them · " ++ sizes ++ cap(.drying) ++ " patches · " ++ finish ++ " · click a repair to select it"
             else if (a.selectedHeal() == null)
                 "Click a speck or paint along a hair · " ++ cap(.find_dust) ++ " find dust · " ++ cap(.drying) ++ " drying marks · " ++ sizes ++ finish ++ " · click a repair to select it"
             else
@@ -3651,16 +3658,15 @@ pub const App = struct {
     // ---- healing ---------------------------------------------------------------
 
     fn healRadius(a: *const App) f32 {
-        return @exp2(if (a.drying) a.drying_size else a.heal_size);
+        return @exp2(if (a.healing == .drying) a.drying_size else a.heal_size);
     }
 
     fn healSize(a: *App) *f32 {
-        return if (a.drying) &a.drying_size else &a.heal_size;
+        return if (a.healing == .drying) &a.drying_size else &a.heal_size;
     }
 
-    /// Whether the brush is for drying marks, or for dust.
-    fn setDrying(a: *App, on: bool) void {
-        a.drying = on;
+    fn setHealing(a: *App, kind: heal.Spot.Kind) void {
+        a.healing = kind;
         a.selectHeal(null);
         a.forgetDust();
     }
@@ -3712,7 +3718,7 @@ pub const App = struct {
     }
 
     fn healSense(a: *App) *f32 {
-        return if (a.drying) &a.drying_sense else &a.dust_sense;
+        return if (a.healing == .drying) &a.drying_sense else &a.dust_sense;
     }
 
     fn toggleDust(a: *App) void {
@@ -3733,7 +3739,7 @@ pub const App = struct {
         var arena: std.heap.ArenaAllocator = .init(a.gpa);
         a.dust = found: {
             const w = d.source.info.width;
-            const specks = (if (a.drying) residue.find(a.gpa, arena.allocator(), d.pixels, w) else dust.find(a.gpa, arena.allocator(), d.pixels, w, filmAlong(w, d.pixels.len / w))) catch break :found null;
+            const specks = (if (a.healing == .drying) residue.find(a.gpa, arena.allocator(), d.pixels, w) else dust.find(a.gpa, arena.allocator(), d.pixels, w, filmAlong(w, d.pixels.len / w))) catch break :found null;
             const left = arena.allocator().alloc(bool, specks.len) catch break :found null;
             @memset(left, false);
             break :found .{ .arena = arena, .specks = specks, .left = left, .scan = d.edit.rendered() };
@@ -3755,10 +3761,10 @@ pub const App = struct {
 
     /// Whether a mark is clear enough and in the part of the scan that is used.
     fn showsDust(a: *const App, s: dust.Speck) bool {
-        const least = 8 * std.math.pow(f32, dust.least_score / 8.0, (if (a.drying) a.drying_sense else a.dust_sense) / 100);
+        const least = 8 * std.math.pow(f32, dust.least_score / 8.0, (if (a.healing == .drying) a.drying_sense else a.dust_sense) / 100);
         if (s.score < least) return false;
         const g = &a.doc.?.edit.geometry;
-        if (a.drying) {
+        if (a.healing == .drying) {
             // Beyond the frame are the edges of the film, which look much the same.
             var inside: usize = 0;
             const xy = s.spots[0].points.xy;
@@ -3788,7 +3794,7 @@ pub const App = struct {
         a.forgetDust();
         a.selectHeal(null);
         // What was taken away with another mark is no loss.
-        if (made < spots.items.len and !a.drying) a.notify("No film nearby to repair {d} of them with", .{spots.items.len - made});
+        if (made < spots.items.len and a.healing != .drying) a.notify("No film nearby to repair {d} of them with", .{spots.items.len - made});
     }
 
     /// The mark at a position in the scan.
@@ -3832,13 +3838,15 @@ pub const App = struct {
             if (on_source) {
                 a.heal_drag = .source;
                 a.heal_start = d.edit.heal[a.healed.?].from;
+            } else if (a.healing == .patch) {
+                a.heal_drag = .disc;
             } else {
                 a.heal_drag = .paint;
                 a.stroke.clearRetainingCapacity();
                 a.strokeTo(u.mouse, a.healRadius() * 0.25);
             }
         } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) switch (a.heal_drag) {
-            .none => {},
+            .none, .disc => {},
             .paint => a.strokeTo(u.mouse, a.healRadius() * 0.25),
             .source => if (a.selectedHeal()) |i| {
                 const by = masks.sub(at, a.sourceAt(a.drag_mouse));
@@ -3849,7 +3857,20 @@ pub const App = struct {
             },
         };
         if (u.active == who and u.in.released) {
-            if (a.heal_drag == .paint) {
+            if (a.heal_drag == .disc) {
+                const middle = a.sourceAt(a.drag_mouse);
+                if (masks.length(masks.sub(u.mouse, a.drag_mouse)) < 3) {
+                    const hit = if (a.heal_outlines) a.healAt(at) else null;
+                    if (hit) |i| a.selectHeal(if (a.healed == i) null else i) else a.notify("Drag from the middle of the patch to its edge", .{});
+                } else {
+                    a.selectHeal(null);
+                    switch (d.addPatch(middle, masks.length(masks.sub(at, middle))) catch .none) {
+                        .patch => {},
+                        .none => a.notify("No edge of a patch stands out there; draw the circle closer to it", .{}),
+                        .too_strong => a.notify("Too strong to even out, there is hardly a picture left under it; cover it with Dust", .{}),
+                    }
+                }
+            } else if (a.heal_drag == .paint) {
                 const still = masks.length(masks.sub(u.mouse, a.drag_mouse)) < 3;
                 if (still and a.stroke.items.len > 1) a.stroke.shrinkRetainingCapacity(1);
                 const hit = if (still and a.heal_outlines) a.healAt(at) else null;
@@ -3861,7 +3882,7 @@ pub const App = struct {
                     const g = &d.edit.geometry;
                     a.selectHeal(null);
                     if (p.x >= 0 and p.y >= 0 and p.x < g.src_w and p.y < g.src_h) {
-                        if (a.drying) {
+                        if (a.healing == .drying) {
                             const found = d.addDrying(a.healRadius(), a.stroke.items) catch false;
                             if (!found) a.notify("Nothing stands out there; keep the mark well inside the brush, and paint along more of a line", .{});
                         } else {
@@ -3874,6 +3895,10 @@ pub const App = struct {
             a.heal_drag = .none;
         }
 
+        if (a.heal_drag == .disc) {
+            const r = masks.length(masks.sub(u.mouse, a.drag_mouse));
+            if (r >= 3) circle(u, a.drag_mouse, r, 0.9);
+        }
         if (a.heal_drag == .paint) {
             const width = @max(2, 2 * a.healRadius() * a.zoom / a.scale);
             for (a.stroke.items, 0..) |q, i| u.line(a.sourceToScreen(masks.vec(a.stroke.items[i -| 1])), a.sourceToScreen(masks.vec(q)), .{ 1, 1, 1, 0.35 }, width);
@@ -3898,7 +3923,7 @@ pub const App = struct {
                 if (len > 2 * r) outline(u, add(from, scaled(gap, r / len)), masks.sub(to, scaled(gap, r / len)), 0.5, pale);
             }
         }
-        if (over and a.heal_drag != .source and !(a.heal_drag == .none and (on_source or on_spot))) circle(u, u.mouse, @max(2, a.healRadius() * a.zoom / a.scale), 0.9);
+        if (over and a.healing != .patch and a.heal_drag != .source and !(a.heal_drag == .none and (on_source or on_spot))) circle(u, u.mouse, @max(2, a.healRadius() * a.zoom / a.scale), 0.9);
     }
 
     /// The outline of a repair or, dashed, of what it is made with.
@@ -3912,6 +3937,16 @@ pub const App = struct {
         const end = a.sourceToScreen(add(masks.vec(xy[xy.len - 1]), by));
         // Nothing to draw for those far out of sight.
         const v = inset(u.clip, -r - 2);
+        if (s.kind == .patch) {
+            // Its middle comes first.
+            last = end;
+            for (xy[1..]) |q| {
+                const p = a.sourceToScreen(masks.vec(q));
+                outline(u, last, p, strength, colour);
+                last = p;
+            }
+            return;
+        }
         if (xy.len == 1 and !v.contains(last)) return;
         if (xy.len == 1) return arc(u, last, r, 0, std.math.tau, source, strength, colour);
         for (xy[1..], 0..) |q, i| {
@@ -3940,12 +3975,13 @@ pub const App = struct {
         if (u.button(b[0], if (on) "Done" else "Heal", .{ .on = on })) a.command(c.FC_CMD_HEAL);
         if (u.button(b[1], "Show repairs", .{ .on = on and a.heal_outlines, .enabled = on })) a.heal_outlines = !a.heal_outlines;
         col.y += 4;
-        if (u.segmented(col.row(26), &.{ "Dust", "Drying marks" }, @intFromBool(a.drying))) |i| {
-            a.setDrying(i == 1);
+        if (u.segmented(col.row(26), &.{ "Dust", "Drying marks", "Patches" }, @backingInt(a.healing))) |i| {
+            a.setHealing(@fromBackingInt(@intCast(i)));
             if (!on) a.command(c.FC_CMD_HEAL);
         }
         var buf: [64]u8 = undefined;
-        _ = u.slider(col.row(24), "Size", a.healSize(), .{ .min = heal_min, .max = heal_max, .default = if (a.drying) drying_usual else heal_usual, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * a.healRadius()}) catch "" });
+        // A circle is drawn for a patch, not painted.
+        if (a.healing != .patch) _ = u.slider(col.row(24), "Size", a.healSize(), .{ .min = heal_min, .max = heal_max, .default = if (a.healing == .drying) drying_usual else heal_usual, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * a.healRadius()}) catch "" });
         const picked = on and a.selectedHeal() != null;
         const e = Column.cells(col.row(24), 3);
         if (u.button(e[0], "Other film", .{ .enabled = on and a.selectedCopy() != null })) a.healAgain();
@@ -3957,16 +3993,26 @@ pub const App = struct {
         col.y += 4;
         const found = a.countDust();
         const finding = on and a.foundDust() != null;
+        if (a.healing != .patch) a.findingRows(col, finding, found);
+        const text = if (finding) (if (found == 0) "Nothing found" else "Click a red outline to leave it alone") else if (count == 0) switch (a.healing) {
+            .film => "Click specks, paint along hairs and scratches",
+            .drying => "Click spots, paint along lines",
+            .patch => "Drag from the middle to the edge",
+        } else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
+        u.label(col.row(20), text, .body, theme.dim, .left);
+    }
+
+    fn findingRows(a: *App, col: *Column, finding: bool, found: usize) void {
+        const u = &a.ui;
         const f = Column.cells(col.row(24), 2);
         if (u.button(f[0], if (finding) "Forget" else "Find", .{ .on = finding })) a.toggleDust();
         u.explain(f[1], "Repair");
+        var buf: [32]u8 = undefined;
         var sense_buf: [16]u8 = undefined;
         const repair_text = if (finding) std.fmt.bufPrint(&buf, "Repair {d}", .{found}) catch "" else "Repair";
         if (u.button(f[1], repair_text, .{ .enabled = finding and found > 0 })) a.repairDust();
         _ = u.slider(col.row(24), "Sensitivity", a.healSense(), .{ .min = 0, .max = 100, .default = dust_usual, .text = std.fmt.bufPrint(&sense_buf, "{d:.0}", .{a.healSense().*}) catch "" });
         col.y += 4;
-        const text = if (finding) (if (found == 0) "Nothing found" else "Click a red outline to leave it alone") else if (count == 0) (if (a.drying) "Click spots, paint along lines" else "Click specks, paint along hairs and scratches") else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
-        u.label(col.row(20), text, .body, theme.dim, .left);
     }
 
     // ---- masks -----------------------------------------------------------------
@@ -4174,6 +4220,7 @@ pub const App = struct {
 
     fn resizeBrush(a: *App, by: f32) void {
         if (a.tool == .heal) {
+            if (a.healing == .patch) return;
             const size = a.healSize();
             size.* = std.math.clamp(size.* + by, heal_min, heal_max);
             return;

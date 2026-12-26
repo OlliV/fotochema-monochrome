@@ -152,7 +152,7 @@ fn info(k: Key) Info {
         .outlines => .{ .caps = "O", .what = "Show or hide outlines" },
         .other_film => .{ .caps = "N", .what = "Copy from other film" },
         .heal_remove => .{ .caps = "Delete", .what = "Remove the repair" },
-        .drying => .{ .caps = "L", .what = "Brush for drying marks, or for dust" },
+        .drying => .{ .caps = "L", .what = "Repair dust, drying marks or patches" },
         .find_dust => .{ .caps = "A", .what = "Find dust or drying marks, and drop them" },
         .repair_dust => .{ .caps = "Enter", .what = "Repair what was found" },
 

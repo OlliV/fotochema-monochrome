@@ -3,28 +3,37 @@
 //! Works on the scan's light values, before tone. What is copied keeps its own
 //! grain; only its density is shifted, smoothly, to meet what surrounds the
 //! repair. Repairs are made one after the other, so a later one may copy from
-//! an earlier one. Drying marks are repaired in another way, in `drying.zig`.
+//! an earlier one. Drying marks and round patches are repaired in other ways, in
+//! `drying.zig` and `patch.zig`.
 const std = @import("std");
 const drying = @import("drying.zig");
 const masks = @import("../masks/masks.zig");
+const round = @import("patch.zig");
 const Vec = @import("../frame/geometry.zig").Vec;
 
 pub const Spot = struct {
     /// Copy film from elsewhere, or only take away what drying left along a line,
-    /// see `drying.zig`. The latter needs no `from`.
-    kind: enum { film, drying } = .film,
+    /// see `drying.zig`, or what changed all of a disc, see `patch.zig`. The last
+    /// two need no `from`.
+    kind: Kind = .film,
+    /// Of the brush. For a patch, how soft its edge is.
     radius: f32 = 20,
     /// From the repair to the film it is made with, in whole source pixels.
     from: [2]i32 = .{ 0, 0 },
-    /// One for a speck, several along a hair. Never changed once made.
+    /// One for a speck, several along a hair. For a patch, its middle and then its
+    /// outline, evenly by angle. Never changed once made.
     points: masks.Points = .{},
+
+    pub const Kind = enum { film, drying, patch };
 
     fn size(s: Spot) f32 {
         return std.math.clamp(s.radius, 1, 2000);
     }
 
-    /// Distance from the middle of the repair, or of its source.
+    /// Distance from the middle of the repair, or of its source. For a patch, from
+    /// its outline, so that repairs inside it can still be reached.
     pub fn distance(s: Spot, p: Vec, source: bool) f32 {
+        if (s.kind == .patch) return round.distance(s, p);
         const q: Vec = if (source) masks.sub(p, masks.vec(s.from)) else p;
         var best = std.math.inf(f32);
         const xy = s.points.xy;
@@ -165,7 +174,8 @@ fn distances(gpa: std.mem.Allocator, s: Spot, area: Area, reach: f32) ![]f32 {
     return out;
 }
 
-fn toSegment(p: Vec, a: Vec, b: Vec) f32 {
+/// Squared distance from a line between two points.
+pub fn toSegment(p: Vec, a: Vec, b: Vec) f32 {
     const d = masks.sub(b, a);
     const q = masks.sub(p, a);
     const t = std.math.clamp(masks.dot(q, d) / @max(1e-6, masks.dot(d, d)), 0, 1);
@@ -179,13 +189,17 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
     const scan: Scan = .{ .pixels = pixels, .w = w, .h = h };
     const radius = s.size();
     const reach = radius + ringWidth(radius);
-    const area: Area = .around(s, radius, w, h);
+    const area: Area = .around(s, if (s.kind == .patch) round.reachBeyond(s) else radius, w, h);
     const n = area.width();
     const before = try gpa.alloc(f16, n * area.height());
     errdefer gpa.free(before);
     if (area.isEmpty()) return .{ .spot = s, .area = area, .before = before, .found = s.kind == .film };
     for (area.y0..area.y1, 0..) |y, i| @memcpy(before[i * n ..][0..n], pixels[y * w + area.x0 ..][0..n]);
-    if (s.kind == .drying) return .{ .spot = s, .area = area, .before = before, .found = try drying.apply(gpa, pixels, w, s, area, before) };
+    switch (s.kind) {
+        .film => {},
+        .drying => return .{ .spot = s, .area = area, .before = before, .found = try drying.apply(gpa, pixels, w, s, area, before) },
+        .patch => return .{ .spot = s, .area = area, .before = before, .found = try round.apply(gpa, pixels, w, s, area, before) },
+    }
 
     const outer: Area = .around(s, reach, w, h);
     const dist = try distances(gpa, s, outer, reach);

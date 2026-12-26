@@ -22,7 +22,7 @@ pub fn about(s: Section) []const u8 {
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
-        .heal => "Replaces dust and scratches with film from nearby, and takes away drying marks. The scan itself is not touched.",
+        .heal => "Replaces dust and scratches with film from nearby, and takes away drying marks and round patches. The scan itself is not touched.",
         .masks => "Up to sixteen parts of the picture, each with a grade of its own on top of the main one.",
         .info => "",
     };
@@ -230,6 +230,7 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Done", .text = done, .keys = cap(.done) },
             .{ .name = "Dust", .text = "The brush replaces specks, hairs and scratches with film from nearby.", .keys = cap(.drying) },
             .{ .name = "Drying marks", .text = "The brush looks for a faint line or round spot where water dried, and takes away only the density it adds. Paint along a line, click a spot; it needn’t be exact.", .keys = cap(.drying) },
+            .{ .name = "Patches", .text = "Drag from the middle of a round patch that came out lighter or darker to its edge; it needn’t be exact. Only the density it adds or takes is evened out, so the picture and its grain stay.", .keys = cap(.drying) },
             .{ .name = "Show repairs", .text = "Shows outlines, to select and change repairs. Without them a click always makes a new one.", .keys = cap(.outlines) },
             .{ .name = "Size", .text = "Width of the repair, in pixels of the scan. A little wider than the speck is best, and three or four times as wide as a drying mark’s line.", .keys = sizes },
             .{ .name = "Other film", .text = "Tries another place to copy from for the selected repair.", .keys = cap(.other_film) },

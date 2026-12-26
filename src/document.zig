@@ -10,6 +10,7 @@ const lens = @import("tools/lens/correction.zig");
 const masks = @import("tools/masks/masks.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
+const round = @import("tools/heal/patch.zig");
 const flat = @import("tools/flat/flat.zig");
 const perspective = @import("tools/frame/perspective.zig");
 const settings = @import("settings.zig");
@@ -351,6 +352,28 @@ pub const Document = struct {
     /// to be seen under the stroke.
     pub fn addDrying(d: *Document, radius: f32, points: []const [2]i32) !bool {
         return try d.addHeals(&.{.{ .kind = .drying, .radius = radius, .points = .{ .xy = points } }}) == 1;
+    }
+
+    /// Take away a round patch near a circle, from its middle and radius. Returns
+    /// what was found there.
+    pub fn addPatch(d: *Document, middle: geo.Vec, radius: f32) !std.meta.Tag(round.Found) {
+        const arena = d.arena.allocator();
+        d.renderSource();
+        const found = try round.find(d.gpa, arena, d.pixels, d.source.info.width, middle, radius);
+        if (found != .patch) return found;
+        const spot = found.patch;
+        errdefer d.repair(d.edit.heal);
+        const list = try arena.alloc(heal.Spot, d.edit.heal.len + 1);
+        @memcpy(list[0..d.edit.heal.len], d.edit.heal);
+        list[list.len - 1] = spot;
+        d.repair(list);
+        if (d.patches.items.len < list.len) return error.OutOfMemory;
+        if (!d.patches.getLast().found) {
+            d.repair(d.edit.heal);
+            return .none;
+        }
+        d.edit.heal = list;
+        return .patch;
     }
 
     /// Make several repairs, whose sources are still to be found. Returns how

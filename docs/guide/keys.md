@@ -12,7 +12,7 @@
 | <kbd>H</kbd> | Heal dust and scratches (<kbd>Enter</kbd> when done) |
 | <kbd>N</kbd>, <kbd>Delete</kbd> (repair selected) | Copy from other film, remove the repair |
 | <kbd>A</kbd> (healing) | Find dust or drying marks (<kbd>Enter</kbd> to repair them, <kbd>Esc</kbd> to drop them) |
-| <kbd>L</kbd> (healing) | Switch the brush between dust and drying marks |
+| <kbd>L</kbd> (healing) | Switch between dust, drying marks and patches |
 | <kbd>O</kbd> (healing) | Show or hide the outlines of repairs |
 | <kbd>M</kbd>, <kbd>Shift</kbd>+<kbd>M</kbd>, <kbd>K</kbd> | New gradient, radial or brush mask |
 | <kbd>O</kbd> | Show the selected mask in red |

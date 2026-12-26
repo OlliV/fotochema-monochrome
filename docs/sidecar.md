@@ -64,6 +64,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 Some are not written the way the struct looks:
 
 - Points of strokes and repairs are one string of whole source pixels: `"5,-6 700,8"`.
+- A repair with the `kind` `patch` has no use for `from` either. Its `points` are the middle and then the outline, evenly by angle from the direction of x, and its `radius` is how soft the edge is, in pixels. Apps from before there were patches refuse files with one.
 - The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.
 - A repair with the `kind` `drying` has no use for `from`, which stays `[0, 0]`. Apps from before there were kinds copy the film onto itself then, which changes nothing.
 - The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial`, `brush` or `found`. The last holds what the search for fog and bands saw, as `box`, the part of the scan it covers, and `map`.

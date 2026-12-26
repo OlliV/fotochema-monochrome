@@ -28,7 +28,7 @@ Frames with thin or dense shadows are named. Crop the frames to the picture firs
 | *Frame*: orientation, straightening and crop | ✓ |
 | *Perspective* | ✓ |
 | *Grade*, *Point curve*, *Toning*, *Presence*, *Detail*, *Vignette* | |
-| *Heal*: repairs of dust and drying marks | ✓ |
+| *Heal*: repairs of dust, drying marks and patches | ✓ |
 | *Masks*, also those found for fog and bands | |
 | Metadata | ✓ |
 
