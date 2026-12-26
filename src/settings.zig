@@ -25,6 +25,8 @@ pub const Section = enum {
     presence,
     detail,
     vignette,
+    /// Those all over the film; `heal` is for single places.
+    defects,
     heal,
     masks,
     /// Not a tool: it has a window of its own.
@@ -50,6 +52,7 @@ pub const Section = enum {
             .presence => "Presence",
             .detail => "Detail",
             .vignette => "Vignette",
+            .defects => "Film defects",
             .heal => "Heal",
             .masks => "Masks",
             .info => "Metadata",
@@ -102,6 +105,7 @@ pub const Part = enum {
     sharpening,
     blur,
     vignette,
+    mottle,
     heal,
     masks,
     info_camera,
@@ -153,6 +157,7 @@ pub const Part = enum {
             .sharpening => .{ .section = .detail, .title = "Sharpening", .fields = &.{ "detail.sharpen", "detail.radius", "detail.masking" } },
             .blur => .{ .section = .detail, .title = "Blur", .fields = &.{ "detail.blur", "detail.blur_radius", "detail.keep_edges" } },
             .vignette => .{ .section = .vignette, .title = "Vignette", .fields = &.{"vignette"} },
+            .mottle => .{ .section = .defects, .title = "Mottle", .fields = &.{"mottle"} },
             .heal => .{ .section = .heal, .title = "Heal", .fields = &.{"heal"}, .usual = false },
             .masks => .{ .section = .masks, .title = "Masks", .fields = &.{"masks"}, .usual = false },
             .info_camera => .{ .section = .info, .title = "Camera", .fields = &.{ "info.camera_make", "info.camera" }, .usual = false },
@@ -194,12 +199,13 @@ pub fn unfit(from: *const Edit, to: *const Edit, parts: Set) Set {
 }
 
 /// What a preset is made of unless the user says otherwise. The lens profile
-/// is found by itself, and the light has to do with how it was scanned.
-pub const look = usual.differenceWith(.initMany(&.{ .lens_profile, .lens_edges, .flat }));
+/// is found by itself, the light has to do with how it was scanned, and mottle
+/// with the film.
+pub const look = usual.differenceWith(.initMany(&.{ .lens_profile, .lens_edges, .flat, .mottle }));
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
-pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .flat, .levels, .orientation, .straighten, .crop, .perspective, .heal }));
+pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .flat, .levels, .orientation, .straighten, .crop, .perspective, .mottle, .heal }));
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
@@ -432,6 +438,7 @@ fn changed(initial: Edit) Edit {
     e.presence = .{ .texture = 0.1, .clarity = 0.2, .dehaze = 0.3 };
     e.detail = .{ .sharpen = 0.5, .blur = 0.1 };
     e.vignette.edges = 0.5;
+    e.mottle.amount = 0.5;
     _ = e.masks.append(.{ .invert = true, .strokes = &.{.{ .points = .{ .xy = &.{.{ 30, 40 }} } }} });
     e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};
     e.geometry.flipHorizontal();

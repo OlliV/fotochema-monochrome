@@ -25,4 +25,15 @@ The disc on the crossing was evened out with *Patches*, and the stripes under it
 
 If no edge stands out, nothing is changed and the status bar says so. Click the outline to select a patch, and *Remove* it if it isn't right. Everything inside is changed by about the same density, so where strong light has filled in the shadows but hardly touched the highlights, some of it will remain. Specks that are left along the edge are for *Dust*, with a small brush. Hide the outlines first (<kbd>O</kbd>), as a click on the outline selects the patch.
 
+**Mottle.** Roll film that is past its date, or was kept warm or damp, can pick up a pattern from its backing paper: small, soft, dark flecks all over the picture, best seen in skies and shadows. Raise *Mottle* under *Film defects* to even them out. At 100 everything that was found is taken away, and at 0 nothing. There is nothing to paint or to measure, as the app goes by how uneven the calm parts of the scan are. Only the density of the flecks is taken away, so the picture under them and the grain stay, and lines and edges are left alone. It is usually the whole roll that has it, so *Mottle* is among the settings that are copied and pasted unless you leave it out; see [Many pictures](many-pictures.md).
+
+| Before | After |
+|---|---|
+| ![A round castle between two statues under a pale, cloudy sky, which is covered in faint dark flecks](../images/mottle-before.jpg) | ![The same picture with a clean sky](../images/mottle-after.jpg) |
+| ![Part of the sky from close up: soft dark flecks between the clouds, and a few thin scratches](../images/mottle-sky-before.jpg) | ![The same clouds and scratches without the flecks](../images/mottle-sky-after.jpg) |
+
+This is *Mottle* at 100. The two close-ups have about five times the contrast, to show the flecks better. The clouds are still there, and so are the scratches, which are for *Dust*.
+
+Small, soft, dark spots that belong to the picture can look just like flecks, such as eyes in a face that is out of focus. Click the eye of *Film defects* to compare, and lower the slider if they get too light. A few flecks may stay in detailed parts of the picture, and numbers or symbols from the backing paper are too large to be found. Sharp specks and scratches are for *Dust*.
+
 Round spots that are in the same place in every scan are not on the film, but shadows of dust on the camera's sensor. They can be repaired like this too, but cleaning the sensor, or a *Flat field* with *Remove shadows of dust*, takes care of the whole roll.

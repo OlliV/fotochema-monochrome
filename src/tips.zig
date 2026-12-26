@@ -22,6 +22,7 @@ pub fn about(s: Section) []const u8 {
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
+        .defects => "Evens out flaws that are all over the film. For single specks, lines and patches there is Heal.",
         .heal => "Replaces dust and scratches with film from nearby, and takes away drying marks and round patches. The scan itself is not touched.",
         .masks => "Up to sixteen parts of the picture, each with a grade of its own on top of the main one.",
         .info => "",
@@ -225,6 +226,9 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Midpoint", .text = "How far out half of the effect is reached. 100% is the corners." },
             .{ .name = "Roundness", .text = "From an oval with the proportions of the crop to a circle." },
             .{ .name = "Feather", .text = "How gradually the edges change. 0 gives a hard line." },
+        },
+        .defects => &.{
+            .{ .name = "Mottle", .text = "Evens out small dark flecks all over the picture, as backing paper leaves on old roll film. Only their density is taken away; the picture and its grain stay." },
         },
         .heal => &.{
             .{ .name = "Heal", .text = "Click a speck, or paint along a hair or scratch.", .keys = cap(.heal) },

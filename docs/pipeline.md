@@ -14,9 +14,10 @@ flowchart TB
     subgraph cpu1["CPU, whole scan, all cores"]
         decode["Decode<br/>LibRaw"]
         light["Flat field, colour error,<br/>to monochrome,<br/>vignetting"]
+        mottle["Even out mottle"]
         heal["Repairs"]
         dust["Find dust or drying marks<br/>only when asked"]
-        decode --> light --> heal
+        decode --> light --> mottle --> heal
         heal -.-> dust
         dust -. "marks you keep" .-> heal
     end
@@ -69,7 +70,7 @@ flowchart TB
     classDef cpu fill:#cfe2f7,stroke:#2f6da8,color:#0b2c4a
     classDef gpu fill:#fbdcb8,stroke:#b8671a,color:#4a2706
     classDef data fill:#e4e4e4,stroke:#777777,color:#222222
-    class decode,light,heal,dust,layers,guide,proxy,curves,raster,tint,view,scopes cpu
+    class decode,light,mottle,heal,dust,layers,guide,proxy,curves,raster,tint,view,scopes cpu
     class place,sample,detail,fog,tone,edges,toning,ui gpu
     class raw,edit,trans,screen data
     classDef group fill:none,stroke:#888888,stroke-dasharray:4 3
@@ -133,6 +134,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Film base and range, with masks limited to some tones | Also those masks | Also those masks |
 | Texture, clarity, dehaze, sharpening and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
 | Sharpening or blur radius | That layer, tone tables, scopes | That layer |
+| Mottle | Finding it, the first time; all repairs, small copy, layers in use, scopes; tones without grain and the masks that go by them | Everything |
 | Repair | The film around it, small copy, layers in use, scopes; tones without grain and the masks that go by them | That part of the scan, the layers, and those masks |
 | Find fog and bands | The search; then as for new masks | Those masks, tables |
 | Find dust or drying marks, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
@@ -144,6 +146,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 |---|---|
 | Decode | `src/raw/libraw_shim.cpp` |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
+| Evening out mottle | `find` and `apply` in `src/tools/mottle.zig`, called by `Document.evenOut` and by `render` in `src/export/export.zig` |
 | Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks and `src/tools/heal/patch.zig` for patches |
 | Finding dust or drying marks | `find` in `src/tools/heal/dust.zig` or `src/tools/heal/residue.zig`, `Document.addHeals` to repair it |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |

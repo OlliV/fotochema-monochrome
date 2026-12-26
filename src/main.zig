@@ -362,6 +362,7 @@ test {
     _ = @import("tools/heal/heal.zig");
     _ = @import("tools/heal/drying.zig");
     _ = @import("tools/heal/patch.zig");
+    _ = @import("tools/mottle.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");
     _ = @import("tools/frame/geometry.zig");

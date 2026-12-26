@@ -11,6 +11,7 @@ const masks = @import("tools/masks/masks.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const round = @import("tools/heal/patch.zig");
+const mottle = @import("tools/mottle.zig");
 const flat = @import("tools/flat/flat.zig");
 const perspective = @import("tools/frame/perspective.zig");
 const bend = @import("tools/lens/bend.zig");
@@ -24,7 +25,7 @@ const Metadata = @import("metadata.zig").Metadata;
 const Paper = @import("proof.zig").Paper;
 
 /// What the pixels depend on.
-pub const Rendered = struct { source: mono.Settings, flat: flat.Use, optics: lens.Optics, heal: heal.List };
+pub const Rendered = struct { source: mono.Settings, flat: flat.Use, optics: lens.Optics, mottle: mottle.Use, heal: heal.List };
 
 /// Everything the user can change. Plain data, so undo is a list of copies. Only
 /// the brush strokes and repairs are elsewhere, where they stay as long as the document.
@@ -44,6 +45,8 @@ pub const Edit = struct {
     presence: detail.Presence = .{},
     detail: detail.Detail = .{},
     masks: masks.List = .{},
+    /// Evened out before the repairs, which may copy from anywhere.
+    mottle: mottle.Settings = .{},
     /// In the order they are made.
     heal: heal.List = heal.none,
     info: Metadata = .{},
@@ -64,7 +67,7 @@ pub const Edit = struct {
     }
 
     pub fn rendered(e: *const Edit) Rendered {
-        return .{ .source = e.source, .flat = e.flat.use(), .optics = e.optics(), .heal = e.heal };
+        return .{ .source = e.source, .flat = e.flat.use(), .optics = e.optics(), .mottle = .of(e.mottle, e.tone.invert), .heal = e.heal };
     }
 
     /// Which layers it takes to show this.
@@ -125,6 +128,10 @@ pub const Document = struct {
     rendered: Rendered,
     /// Whether `pixels` holds anything yet.
     drawn: bool = false,
+    /// `pixels` with neither mottle taken away nor repairs made, and the mottle
+    /// that was found in it. Only there once some is taken away.
+    mottled: ?[]f16 = null,
+    flecks: ?mottle.Field = null,
     /// The repairs that were made in `pixels`.
     patches: std.ArrayList(heal.Patch) = .empty,
     /// The part of `pixels` that changed since `takeChanged`.
@@ -265,6 +272,7 @@ pub const Document = struct {
         d.freeVersions();
         d.dropPatches(0);
         d.patches.deinit(gpa);
+        d.forgetMottle();
         d.arena.deinit();
         d.proxy.deinit(gpa);
         gpa.free(d.pixels);
@@ -281,9 +289,15 @@ pub const Document = struct {
     /// Render with other settings than the edit's, to look at.
     pub fn renderAs(d: *Document, want: Rendered) void {
         if (std.meta.eql(d.rendered, want) and d.drawn) return;
-        if (!d.drawn or !std.meta.eql(d.rendered.source, want.source) or !std.meta.eql(d.rendered.flat, want.flat) or !std.meta.eql(d.rendered.optics, want.optics)) {
+        const again = !d.drawn or !std.meta.eql(d.rendered.source, want.source) or !std.meta.eql(d.rendered.flat, want.flat) or !std.meta.eql(d.rendered.optics, want.optics);
+        if (again or !std.meta.eql(d.rendered.mottle, want.mottle)) {
             d.dropPatches(0);
-            d.develop(want, d.pixels);
+            if (again) {
+                d.forgetMottle();
+                d.develop(want, d.pixels);
+            }
+            // Without enough memory it stays.
+            d.evenOut(want.mottle) catch {};
             d.changed = .{ .x1 = d.source.info.width, .y1 = d.source.info.height };
         }
         d.repair(want.heal);
@@ -292,7 +306,30 @@ pub const Document = struct {
         d.proxy.update(d.pixels, d.source.info.width, d.changed.y0, d.changed.y1);
     }
 
-    /// Everything but the repairs, into `out`.
+    /// Take away mottle from `pixels`, which hold no repairs. What was found is
+    /// kept, so that only the first time takes long.
+    fn evenOut(d: *Document, use_: mottle.Use) !void {
+        if (d.mottled) |from| @memcpy(d.pixels, from);
+        if (use_.amount == 0) return;
+        const from = d.mottled orelse try d.gpa.dupe(f16, d.pixels);
+        d.mottled = from;
+        if (d.flecks) |f| if (f.negative != use_.negative) {
+            f.deinit(d.gpa);
+            d.flecks = null;
+        };
+        const found = d.flecks orelse try mottle.find(d.gpa, from, d.source.info.width, use_.negative);
+        d.flecks = found;
+        mottle.apply(found, use_.amount, from, d.pixels, d.source.info.width);
+    }
+
+    fn forgetMottle(d: *Document) void {
+        if (d.mottled) |p| d.gpa.free(p);
+        if (d.flecks) |f| f.deinit(d.gpa);
+        d.mottled = null;
+        d.flecks = null;
+    }
+
+    /// Everything but evening out mottle and the repairs, into `out`.
     pub fn develop(d: *Document, want: Rendered, out: []f16) void {
         const source = d.evened(want.flat);
         source.render(d.gpa, want.source, want.optics, out) catch {

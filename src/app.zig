@@ -2727,7 +2727,10 @@ pub const App = struct {
         // the light.
         var light = look;
         light.tone.invert = d.edit.tone.invert;
-        if (a.compare) light.heal = heal.none;
+        if (a.compare) {
+            light.heal = heal.none;
+            light.mottle = .{};
+        }
         const rendered = light.rendered();
         if (a.shown_source == null or !std.meta.eql(a.shown_source.?, rendered) or !std.meta.eql(d.rendered, rendered)) {
             d.renderAs(rendered);
@@ -4012,6 +4015,11 @@ pub const App = struct {
         arc(u, end, r, a1 - std.math.pi / 2.0, a1 + std.math.pi / 2.0, source, strength, colour);
     }
 
+    fn defectsSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        _ = u.slider(col.row(24), "Mottle", &d.edit.mottle.amount, .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 });
+    }
+
     fn healSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const on = a.tool == .heal;
@@ -5127,6 +5135,7 @@ pub const App = struct {
                     .presence => a.presenceSection(&col, d),
                     .detail => a.detailSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
+                    .defects => a.defectsSection(&col, d),
                     .heal => a.healSection(&col, d),
                     .masks => a.masksSection(&col, d),
                     .info => {},
