@@ -223,6 +223,13 @@ Where drops or runs of the last bath dried on the film, they leave faint outline
 
 What was missed can be painted: along the line, or with a click on a spot. The app looks for the line or spot under the brush and takes away only the density it adds, so grain stays as it is, and so does whatever crosses it, such as a wire. You needn't follow the line exactly: use a brush three or four times as wide as the line, and keep the line inside it. Paint longer stretches of a line, as a short dab is taken for a click on a spot, and each outline on its own where two run side by side. If nothing stands out, nothing is changed and the status bar says so. A higher contrast for a moment makes the marks easier to see.
 
+| Before | After |
+|---|---|
+| ![A large glowing moon under a bridge at night, with people sitting and standing in front; faint pale lines and spots in the dark sky](images/drying-before.jpg) | ![The same picture with an even sky](images/drying-after.jpg) |
+| ![The sky above the bridge from close up: thin pale lines run down it, one of them bent like an arch, with a few round spots between them](images/drying-sky-before.jpg) | ![The same sky without the lines and spots; the lamp, the wires and the grain are unchanged](images/drying-sky-after.jpg) |
+
+*Find* found 14 of these marks by itself, and the last 8 were painted by hand. The two close-ups have about four times the contrast, as the marks hardly show without it. The wires that cross them are still there. So are a few short, bright scratches, which are for *Dust*.
+
 ### Patches
 
 A whole area may have come out lighter or darker, for example where the window in the back of a roll film camera was, with the picture still visible inside. Copying other film over it would destroy what is there, such as the stripes of a crossing. Choose *Patches* under *Heal* (or press <kbd>L</kbd> until it is chosen), and then its shape. For *Round*, drag from the middle of the disc to its edge. The middle may be outside the picture if the disc is cut off. The circle needn't be exact: the app looks for the edge near it, which may be slightly oval, and shows what it found. It then measures how much lighter or darker the film is inside, following the lines of the picture across the edge, and evens that out. Smudges and lines right along the edge are evened out too, by following the lines of the picture across it. Picture and grain stay as they are.
