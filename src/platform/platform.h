@@ -163,7 +163,7 @@ enum { FC_RESIZE_OFF, FC_RESIZE_LONG, FC_RESIZE_SHORT, FC_RESIZE_MEGAPIXELS, FC_
 enum { FC_SHARPEN_OFF, FC_SHARPEN_SCREEN, FC_SHARPEN_MATTE, FC_SHARPEN_GLOSSY };
 enum { FC_COLOR_IF_TONED, FC_COLOR_NEVER };
 enum { FC_PLACE_LATER, FC_PLACE_BESIDE, FC_PLACE_FOLDER };            // where files go
-enum { FC_EXISTING_NUMBER, FC_EXISTING_REPLACE, FC_EXISTING_SKIP };  // if one is there
+enum { FC_EXISTING_NUMBER, FC_EXISTING_REPLACE, FC_EXISTING_SKIP, FC_EXISTING_ASK };  // if one is there
 typedef struct {
     int format;
     float quality;
@@ -248,6 +248,12 @@ void fc_choose_save(int command, const char *message, const char *name, const ch
 // Asks where and how to export, then for a folder if the options say so; leads
 // to fc_app_export. `directory` is where that question begins.
 void fc_show_export_dialog(const char *directory, const char *message);
+// Asks what to do about a file that is there already; leads to fc_app_existing.
+// `batch` if several pictures are exported, `more` if some come after this one.
+// Without a window the export is stopped.
+void fc_ask_existing(const char *path, bool batch, bool more);
+// Draws that question, with an example.
+bool fc_headless_ask_existing(const char *png_path, bool batch);
 // Asks before doing something; leads to fc_app_command(FC_CMD_CONFIRMED) if the
 // answer is yes. Without a window the answer is yes.
 void fc_confirm(const char *title, const char *message, const char *action);
@@ -395,6 +401,9 @@ void fc_app_left_fullscreen(void); // by any means
 void fc_app_folder_changed(void);  // the watched folder
 // `folder` is the one asked for after the options, or empty.
 void fc_app_export(const char *folder, const FcExportOptions *options);
+// What to do about the file asked about, an FC_EXISTING_ other than ASK, or -1
+// to stop. `all` if it goes for the rest of the export.
+void fc_app_existing(int existing, bool all);
 // Where the first picture would go, or what is wrong with the options. False if
 // something is.
 bool fc_app_export_example(const FcExportOptions *options, char *out, size_t size);

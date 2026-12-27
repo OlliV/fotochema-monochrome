@@ -21,6 +21,14 @@ pub const Batch = struct {
     at: std.atomic.Value(usize) = .init(0),
     cancel: std.atomic.Value(bool) = .init(false),
     done: std.atomic.Value(bool) = .init(false),
+    /// Set when the worker waits for `answer`, about the file `asked`.
+    asking: std.atomic.Value(bool) = .init(false),
+    asked: [4096]u8 = @splat(0),
+    /// Whether pictures are left that the answer could count for as well.
+    asked_more: bool = false,
+    replied: std.Io.Event = .unset,
+    reply: naming.Existing = .skip,
+    reply_all: bool = false,
     // Valid once `done`.
     written: usize = 0,
     /// Left alone because a file of that name was there.
@@ -45,6 +53,34 @@ pub const Batch = struct {
         b.gpa.destroy(b);
     }
 
+    /// Finishes the picture being written, and no more.
+    pub fn stop(b: *Batch) void {
+        b.cancel.store(true, .release);
+        b.replied.set(b.io);
+    }
+
+    /// What to do about the file `asked`, and with `all` about later ones too.
+    pub fn answer(b: *Batch, existing: naming.Existing, all: bool) void {
+        b.reply = existing;
+        b.reply_all = all;
+        b.replied.set(b.io);
+    }
+
+    /// Waits for the answer. Null if the export was stopped instead.
+    fn ask(b: *Batch, path: []const u8, more: bool) ?naming.Existing {
+        b.replied.reset();
+        // Stopped before the reset, which would have been missed.
+        if (b.cancel.load(.acquire)) return null;
+        _ = std.fmt.bufPrintSentinel(&b.asked, "{s}", .{path}, 0) catch return null;
+        b.asked_more = more;
+        b.asking.store(true, .release);
+        c.fc_wake();
+        b.replied.waitUncancelable(b.io);
+        if (b.cancel.load(.acquire)) return null;
+        if (b.reply_all) b.options.existing = b.reply;
+        return b.reply;
+    }
+
     pub fn status(b: *const Batch, buf: []u8) []const u8 {
         const i = @min(b.at.load(.acquire), b.paths.len - 1);
         return std.fmt.bufPrint(buf, "Exporting {d} of {d} · {s}", .{ i + 1, b.paths.len, std.fs.path.basename(b.paths[i]) }) catch "Exporting…";
@@ -57,8 +93,10 @@ pub const Batch = struct {
             if (b.cancel.load(.acquire)) break;
             b.at.store(i, .release);
             c.fc_wake();
-            if (b.one(path, i + 1, &taken)) |wrote| {
-                if (wrote) b.written += 1 else b.skipped += 1;
+            if (b.one(path, i + 1, &taken)) |result| switch (result) {
+                .written => b.written += 1,
+                .skipped => b.skipped += 1,
+                .stopped => break,
             } else |_| {
                 if (b.failed == 0) b.first_failed = i;
                 b.failed += 1;
@@ -68,23 +106,31 @@ pub const Batch = struct {
         c.fc_wake();
     }
 
-    /// False if it was skipped.
-    fn one(b: *Batch, path: []const u8, seq: usize, taken: *naming.Taken) !bool {
+    const Result = enum { written, skipped, stopped };
+
+    fn one(b: *Batch, path: []const u8, seq: usize, taken: *naming.Taken) !Result {
         var err: [256]u8 = undefined;
         const d = try Document.openToRender(b.gpa, b.io, path, b.first, &err);
         defer d.close();
         // Better to stop here than to export a picture without its edits.
         if (d.foreign_sidecar) return error.UnreadableSidecar;
         var buf: [4096]u8 = undefined;
-        const to = try target(&buf, b.io, d, b.options, b.folder, seq, taken) orelse return false;
+        const found = target(&buf, b.io, d, b.options, b.folder, seq, taken) catch |e| blk: {
+            if (e != error.Exists) return e;
+            var o = b.options;
+            o.existing = b.ask(std.mem.sliceTo(&buf, 0), seq < b.paths.len) orelse return .stopped;
+            break :blk try target(&buf, b.io, d, o, b.folder, seq, taken);
+        };
+        const to = found orelse return .skipped;
         _ = try exporter.run(b.gpa, b.io, &d.source, d.edit, to, b.options);
         if (b.first_written[0] == 0) _ = std.fmt.bufPrintSentinel(&b.first_written, "{s}", .{to}, 0) catch {};
-        return true;
+        return .written;
     }
 };
 
 /// The file to export the open version of `d` to, or null to leave it out.
 /// `chosen` is the folder asked for after the options. Makes the subfolder.
+/// `error.Exists` as from `naming.destination`.
 pub fn target(buf: []u8, io: std.Io, d: *const Document, o: exporter.Options, chosen: []const u8, seq: usize, taken: ?*naming.Taken) !?[:0]const u8 {
     var dir_buf: [4096]u8 = undefined;
     const dir = try naming.folder(&dir_buf, o.place, o.folder.slice(), if (o.in_subfolder) o.subfolder.slice() else null, d.path, chosen);

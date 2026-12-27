@@ -350,7 +350,7 @@ One picture or many, exporting starts with the same window. *Export to* is a fol
 | `{date}`, `{year}` | Date taken, from *Metadata…* |
 | `{film}`, `{camera}`, `{title}` | The same, from *Metadata…* |
 
-*Insert* adds them for you, and the line below shows what the first picture will be called. `{folder}_{seq:3} {film}` gives `Roll 12_007 HP5 Plus.jpg`. When a name has nothing to put in, the space or dash after it goes too, and a name that comes out empty is the RAW's. A picture with several versions gets `-v2` and so on unless the pattern has `{version}`. *If it exists* says what happens when a file of that name is there: a number is added to the new one, it is replaced, or the picture is skipped. Pictures of one export never replace each other.
+*Insert* adds them for you, and the line below shows what the first picture will be called. `{folder}_{seq:3} {film}` gives `Roll 12_007 HP5 Plus.jpg`. When a name has nothing to put in, the space or dash after it goes too, and a name that comes out empty is the RAW's. A picture with several versions gets `-v2` and so on unless the pattern has `{version}`. *If it exists* says what happens when a file of that name is there: a number is added to the new one, it is replaced, the picture is skipped, or, with *Ask each time*, the export waits and asks you which. When exporting several, the answer can count for the rest of them too. Pictures of one export never replace each other.
 
 ![The export window: where files go, the file name and what the first one will be called, then format, quality, colour, size, sharpening and metadata](images/export.jpg)
 

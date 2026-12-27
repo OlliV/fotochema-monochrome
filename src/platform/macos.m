@@ -1003,7 +1003,7 @@ static void copyText(char *to, size_t size, NSString *s) {
     _example.textColor = NSColor.secondaryLabelColor;
     _example.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
     [_example.widthAnchor constraintEqualToConstant:350].active = YES;
-    _existing = [self popup:@[ @"Add a number to the new one", @"Replace it", @"Skip the picture" ]]; // in FC_EXISTING order
+    _existing = [self popup:@[ @"Add a number to the new one", @"Replace it", @"Skip the picture", @"Ask each time" ]]; // in FC_EXISTING order
 
     _format = [self popup:@[ @"TIFF, 16-bit", @"JPEG XL, 16-bit", @"JPEG" ]]; // in FC_FORMAT order
     _lossless = [NSButton checkboxWithTitle:@"Lossless" target:self action:@selector(changed:)];
@@ -1561,6 +1561,57 @@ void fc_show_export_dialog(const char *directory, const char *message) {
             view.dirty = YES;
         }];
     });
+}
+
+static NSAlert *existingAlert(NSString *path, bool batch, bool more) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"“%@” is already in “%@”", path.lastPathComponent, path.stringByDeletingLastPathComponent.lastPathComponent];
+    alert.informativeText = @"Add a number to the new file to keep both, or replace the one that is there.";
+    [alert addButtonWithTitle:@"Add a Number"];
+    [alert addButtonWithTitle:@"Replace"].hasDestructiveAction = YES;
+    if (batch) [alert addButtonWithTitle:@"Skip"];
+    [alert addButtonWithTitle:batch ? @"Stop Exporting" : @"Cancel"].keyEquivalent = @"\e";
+    if (more) {
+        alert.showsSuppressionButton = YES;
+        alert.suppressionButton.title = @"Do the same for the rest of this export";
+    }
+    return alert;
+}
+
+void fc_ask_existing(const char *path, bool batch, bool more) {
+    if (!view) {
+        fprintf(stderr, "%s is there already, so the export was stopped. Say what to do with exportanswer first\n", path);
+        return fc_app_existing(-1, false);
+    }
+    NSString *file = @(path) ?: @"";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSAlert *alert = existingAlert(file, batch, more);
+        [NSApp requestUserAttention:NSInformationalRequest]; // the export waits
+        [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+            const int answer = r == NSAlertFirstButtonReturn ? FC_EXISTING_NUMBER : r == NSAlertSecondButtonReturn ? FC_EXISTING_REPLACE
+                : r == NSAlertThirdButtonReturn && batch ? FC_EXISTING_SKIP : -1;
+            fc_app_existing(answer, more && alert.suppressionButton.state == NSControlStateValueOn);
+            view.dirty = YES;
+        }];
+    });
+}
+
+bool fc_headless_ask_existing(const char *path, bool batch) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSAlert *alert = existingAlert(@"/Scans/Roll 12/Exports/B0002669.jpg", batch, batch);
+        alert.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        [alert layout];
+        NSView *content = alert.window.contentView;
+        NSBitmapImageRep *image = [content bitmapImageRepForCachingDisplayInRect:content.bounds];
+        [alert.window.appearance performAsCurrentDrawingAppearance:^{
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:image];
+            [NSColor.windowBackgroundColor setFill];
+            NSRectFill(content.bounds);
+            [content cacheDisplayInRect:content.bounds toBitmapImageRep:image];
+        }];
+        return [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@(path) atomically:YES];
+    }
 }
 
 uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t w, uint32_t h, int channels, int format, float quality,

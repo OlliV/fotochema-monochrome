@@ -19,6 +19,8 @@ pub const Existing = enum(c_int) {
     number = 0,
     replace = 1,
     skip = 2,
+    /// One of the above, asked for when it happens.
+    ask = 3,
 };
 
 /// What a name can be made from.
@@ -199,6 +201,7 @@ pub const Taken = struct {
 };
 
 /// The file to write, or null if it is there and should be left alone.
+/// `error.Exists` if that has to be asked; `buf` then holds its path.
 pub fn destination(buf: []u8, io: std.Io, dir: []const u8, name: []const u8, extension: []const u8, existing: Existing, taken: ?*Taken) !?[:0]const u8 {
     for (1..10000) |n| {
         const path = if (n == 1)
@@ -209,6 +212,7 @@ pub fn destination(buf: []u8, io: std.Io, dir: []const u8, name: []const u8, ext
         const there = if (std.Io.Dir.cwd().access(io, path, .{})) true else |e| e != error.FileNotFound;
         if (there and existing == .skip) return null;
         if (there and existing == .number) continue;
+        if (there and existing == .ask) return error.Exists;
         if (taken) |t| try t.add(path);
         return path;
     }
@@ -375,10 +379,15 @@ test "folders and files are found and made" {
     try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .number, null)).?, "/a-2.tif"));
     try std.testing.expectEqualStrings(first, (try destination(&path_buf, io, out, "a", ".tif", .replace, null)).?);
     try std.testing.expectEqual(null, try destination(&path_buf, io, out, "a", ".tif", .skip, null));
+    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "b", ".tif", .ask, null)).?, "/b.tif"));
+    try std.testing.expectError(error.Exists, destination(&path_buf, io, out, "a", ".tif", .ask, null));
+    try std.testing.expect(std.mem.endsWith(u8, std.mem.sliceTo(&path_buf, 0), "/a.tif"));
 
     // Two of the same name in one export are kept apart, even when replacing.
     var taken: Taken = .{ .gpa = std.testing.allocator };
     defer taken.deinit();
     try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .replace, &taken)).?, "/a.tif"));
     try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .replace, &taken)).?, "/a-2.tif"));
+    // Nor is there anything to ask about a file this export wrote itself.
+    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .ask, &taken)).?, "/a-3.tif"));
 }

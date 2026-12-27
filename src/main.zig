@@ -48,6 +48,9 @@ export fn fc_app_wake() void {
 export fn fc_app_export(folder: [*:0]const u8, options: *const c.FcExportOptions) void {
     app.exportChosen(std.mem.span(folder), .fromC(options.*));
 }
+export fn fc_app_existing(existing: c_int, all: bool) void {
+    app.existingChosen(std.enums.fromInt(@import("export/naming.zig").Existing, existing), all);
+}
 export fn fc_app_export_token(i: usize, name: *[*:0]const u8, what: *[*:0]const u8) bool {
     const tokens = @import("export/naming.zig").tokens;
     if (i >= tokens.len) return false;
@@ -238,7 +241,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "exportto")) { // exportto:folder[,preset name] the open picture, named as the preset says
         const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
         app.exportOpen(arg[0..comma], app.export_presets.get(arg[@min(comma + 1, arg.len)..]) orelse .{ .format = .jpeg });
-        while (app.exporting != null) if (!try wait(io)) return;
+        while (app.exporting != null or app.asked != null) if (!try wait(io)) return;
         if (app.notice[0] != 0) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
     } else if (std.mem.eql(u8, verb, "exportexample")) { // exportexample:preset name prints where it would go
         var out: [512]u8 = undefined;
@@ -256,6 +259,17 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         var path: [1024]u8 = undefined;
         const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
         if (!c.fc_headless_export(out.ptr, arg[@min(comma + 1, arg.len)..].ptr)) return error.RenderFailed;
+    } else if (std.mem.eql(u8, verb, "exportanswer")) { // exportanswer:number|replace|skip|stop[,all] when a file is there and the preset says to ask
+        var it = std.mem.splitScalar(u8, arg, ',');
+        const word = it.first();
+        const existing = std.meta.stringToEnum(@import("export/naming.zig").Existing, word);
+        if (existing == .ask or existing == null and !std.mem.eql(u8, word, "stop")) return error.BadStep;
+        app.scripted_answer = .{ .existing = existing, .all = it.next() != null };
+    } else if (std.mem.eql(u8, verb, "exportaskshot")) { // exportaskshot:out.png[,batch] of that question
+        const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
+        var path: [1024]u8 = undefined;
+        const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
+        if (!c.fc_headless_ask_existing(out.ptr, comma < arg.len)) return error.RenderFailed;
     } else if (std.mem.eql(u8, verb, "sheetpdf")) { // sheetpdf:out.pdf saves the pages of the Print page
         var path: [1024]u8 = undefined;
         app.menu(c.FC_CMD_SAVE_PDF, try std.fmt.bufPrint(&path, "{s}", .{arg}));
