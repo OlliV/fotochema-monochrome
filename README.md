@@ -9,13 +9,13 @@ Edits are saved next to the scans, and the scans themselves are never changed.
 ## Key features
 
 - **[From RAW to monochrome](docs/guide.md#raw-to-monochrome)** without demosaicing, so every photosite counts.
-- **[Darkroom-style grading](docs/guide.md#grading)**: test strips, paper grades and split grade, a curve in zones, masks and toning.
+- **[Darkroom-style grading](docs/guide.md#grading)**: test strips, paper grades and split grade, a curve in zones, masks, and toning.
 - **[Repairs](docs/guide.md#dust-and-scratches)** that find dust, scratches and drying marks for you, and even out patches and mottle from backing paper.
 - **[Corrections for both lenses](docs/guide.md#two-lenses)**, the one that scanned the film and the one that took the picture, with Adobe lens profiles or by hand. [Flat fields](docs/guide.md#flat-field) even out the light panel.
 - **[Whole rolls](docs/guide.md#working-on-many-pictures)**: rate and compare in a grid, measure the frames together, judge exposure and development, and use presets and versions.
 - **[Proofing](docs/guide.md#proofing-for-paper) and [printing](docs/guide.md#printing)**: see a picture as it will look on paper, and print contact sheets or single prints.
 - **[Export](docs/guide.md#export)** to 16-bit TIFF, JPEG XL and JPEG, with [metadata](docs/guide.md#metadata) for the film, camera and lens that took the picture.
-- **[Works with AI assistants](docs/guide.md#working-with-an-assistant)** over MCP: Claude, or another assistant that takes MCP servers, can see, measure and edit pictures in the window you have open. It is off until you turn it on, and your own edits are kept.
+- **[Works with AI assistants](docs/guide.md#working-with-an-assistant)** over MCP: Claude, or another assistant that takes MCP servers, can see, measure, and edit pictures in the window you have open. It is off until you turn it on, and your own edits are kept.
 
 ## Cameras and scanners
 
