@@ -52,7 +52,7 @@ cd ~/fotochema-monochrome && git pull && ~/.local/bin/mise install && ~/.local/b
 
 ### Removing
 
-Move *Fotochema Monochrome* from Applications to the Trash, and the `fotochema-monochrome` folder in your home folder too. Your scans and the edits saved next to them stay where they are.
+Move *Fotochema Monochrome* from Applications to the Trash, and the `fotochema-monochrome` folder in your home folder too. Your scans and the edits saved next to them stay where they are. If you set up Claude to work with the app, remove the extension in Claude’s settings as well.
 
 ## User guide
 

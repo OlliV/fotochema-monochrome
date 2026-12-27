@@ -6,15 +6,19 @@ const settings = @import("settings.zig");
 const preferences = @import("preferences.zig");
 const exporter = @import("export/export.zig");
 const by_name = @import("by_name.zig");
-const mcp = @import("mcp/mcp.zig");
+const headless = @import("mcp/headless.zig");
+const relay = @import("mcp/relay.zig");
+const Live = @import("mcp/live.zig").Live;
 
 const shaders = @import("platform/shaders.zig").source;
 
 var app: App = undefined;
+/// Only in the app with a window.
+var live: ?Live = null;
 
 pub const panic = std.debug.FullPanic(struct {
     fn panic(message: []const u8, first: ?usize) noreturn {
-        mcp.giveBackOutput();
+        headless.giveBackOutput();
         std.debug.defaultPanic(message, first);
     }
 }.panic);
@@ -39,6 +43,7 @@ export fn fc_app_command_enabled(cmd: c_int) bool {
 }
 export fn fc_app_wake() void {
     app.poll();
+    if (live) |*l| l.poll();
 }
 export fn fc_app_export(folder: [*:0]const u8, options: *const c.FcExportOptions) void {
     app.exportChosen(std.mem.span(folder), .fromC(options.*));
@@ -75,6 +80,7 @@ export fn fc_app_save() void {
     app.save();
 }
 export fn fc_app_quit() void {
+    if (live) |*l| l.deinit();
     app.quit();
 }
 export fn fc_app_preferences_changed() void {
@@ -86,17 +92,19 @@ fn usePreferences() void {
     const strip = preferences.stripStart();
     app.strip.steps = strip.steps;
     app.strip.step = strip.step;
+    if (live) |*l| l.set(preferences.letsAssistants());
 }
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--mcp")) return relay.run(init.gpa, init.io);
     app = .init(init.gpa, init.io);
     app.begin();
     defer app.deinit();
     if (args.len > 2 and std.mem.eql(u8, args[1], "--script")) return script(init.io, args[2..]);
-    if (args.len > 1 and std.mem.eql(u8, args[1], "--mcp")) {
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--mcp-headless")) {
         if (!c.fc_headless_init(shaders)) return error.NoGpu;
-        return mcp.serve(&app, init.io, args[2..]);
+        return headless.serve(&app, init.io, args[2..]);
     }
     c.fc_keep_settings();
     var layout: [256]u8 = @splat(0);
@@ -106,6 +114,8 @@ pub fn main(init: std.process.Init) !void {
     c.fc_get_setting("copy", &copy, copy.len);
     app.copy_parts = settings.parse(std.mem.sliceTo(&copy, 0), settings.usual);
     app.loadRecent();
+    live = .init(&app, init.io);
+    waits = false;
     usePreferences();
     app.loadFlats();
     app.loadPapers();
@@ -150,6 +160,16 @@ fn script(io: std.Io, steps: []const [:0]const u8) !void {
 
 /// Of the window that isn't there: its width, height and pixels per point.
 pub const usual_size: [3]f32 = .{ 1440, 900, 2 };
+
+/// Whether a step waits for what it started. Not in a window, which has to go on.
+var waits = true;
+
+fn wait(io: std.Io) !bool {
+    if (!waits) return false;
+    try io.sleep(.fromMilliseconds(5), .awake);
+    app.poll();
+    return true;
+}
 
 /// Wait for background work, for no longer than `most` milliseconds. Returns
 /// whether all of it is done.
@@ -200,7 +220,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         app.setPresetFolder(arg);
     } else if (std.mem.eql(u8, verb, "menu")) { // menu:command,value as if chosen from a popup menu
         const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
-        app.menu(try std.fmt.parseInt(c_int, arg[0..comma], 10), arg[@min(comma + 1, arg.len)..]);
+        app.menu(by_name.command(arg[0..comma]) orelse return error.NoSuchCommand, arg[@min(comma + 1, arg.len)..]);
     } else if (std.mem.eql(u8, verb, "openflat")) { // openflat:light.3fr evens out the light by that
         app.menu(c.FC_CMD_FLAT_FILE, arg);
         while (app.measuring != null) {
@@ -213,18 +233,12 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "exportall")) { // exportall:folder[,preset name], as JPEG without one
         const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
         app.exportAll(arg[0..comma], app.export_presets.get(arg[@min(comma + 1, arg.len)..]) orelse .{ .format = .jpeg });
-        while (app.batch != null) {
-            try io.sleep(.fromMilliseconds(5), .awake);
-            app.poll();
-        }
+        while (app.batch != null) if (!try wait(io)) return;
         std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
     } else if (std.mem.eql(u8, verb, "exportto")) { // exportto:folder[,preset name] the open picture, named as the preset says
         const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
         app.exportOpen(arg[0..comma], app.export_presets.get(arg[@min(comma + 1, arg.len)..]) orelse .{ .format = .jpeg });
-        while (app.exporting != null) {
-            try io.sleep(.fromMilliseconds(5), .awake);
-            app.poll();
-        }
+        while (app.exporting != null) if (!try wait(io)) return;
         if (app.notice[0] != 0) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
     } else if (std.mem.eql(u8, verb, "exportexample")) { // exportexample:preset name prints where it would go
         var out: [512]u8 = undefined;
@@ -356,7 +370,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         const eq = std.mem.findScalarLast(u8, arg, '=') orelse return error.BadStep;
         try by_name.slide(&app, size.*, arg[0..eq], try std.fmt.parseFloat(f32, arg[eq + 1 ..]));
     } else if (std.mem.eql(u8, verb, "text")) { // text:what was typed into the open text field
-        app.finishText(arg, true);
+        c.fc_type_text(arg.ptr);
     } else if (std.mem.eql(u8, verb, "key")) {
         const k: u32 = if (std.mem.eql(u8, arg, "up")) c.FC_KEY_UP else if (std.mem.eql(u8, arg, "down")) c.FC_KEY_DOWN else if (std.mem.eql(u8, arg, "left")) c.FC_KEY_LEFT else if (std.mem.eql(u8, arg, "right")) c.FC_KEY_RIGHT else if (std.mem.eql(u8, arg, "enter")) c.FC_KEY_ENTER else if (std.mem.eql(u8, arg, "escape")) c.FC_KEY_ESCAPE else arg[0];
         // A capital letter is that key with Shift, as the window sends it.
@@ -416,7 +430,9 @@ test {
     _ = @import("export/icc.zig");
     _ = @import("ui.zig");
     _ = @import("by_name.zig");
-    _ = @import("mcp/mcp.zig");
+    _ = @import("mcp/tools.zig");
+    _ = @import("mcp/protocol.zig");
+    _ = @import("mcp/live.zig");
     _ = @import("tips.zig");
     _ = @import("tools/vignette.zig");
     _ = @import("strip.zig");

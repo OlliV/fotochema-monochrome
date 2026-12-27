@@ -27,6 +27,13 @@ test parseRoll {
     try std.testing.expectEqual(.ask, parseRoll("everything"));
 }
 
+/// Whether assistants may use the window that is open: setting `assistant`.
+pub fn letsAssistants() bool {
+    var buf: [8]u8 = @splat(0);
+    c.fc_get_setting("assistant", &buf, buf.len);
+    return buf[0] == '1';
+}
+
 /// Which way film lies in the holder: setting `film`. Scratches from the
 /// camera and the tank run along it. `either` when it isn't known.
 pub const FilmRuns = enum { either, long, short };

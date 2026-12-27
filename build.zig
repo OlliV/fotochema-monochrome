@@ -35,13 +35,15 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "c", .module = headers.createModule() }},
     });
+    // Assistants look things up in it.
+    root.addAnonymousImport("guide", .{ .root_source_file = b.path("docs/guide.md") });
     root.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
     root.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
     root.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
     root.linkLibrary(libraw);
     root.linkLibrary(libjxl.build(b, target));
     root.addCSourceFiles(.{
-        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/settings.m" },
+        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/settings.m", "src/platform/assistant.m" },
         .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" },
     });
     for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers" }) |name| {
@@ -93,6 +95,8 @@ fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, help: std.Build.LazyPath,
     run.addFileArg(b.path("assets/Credits.html"));
     run.addDirectoryArg(help);
     run.addFileArg(b.path("assets/Help-Info.plist"));
+    run.addFileArg(b.path("assets/assistant/manifest.json"));
+    run.addFileArg(b.path("assets/assistant/start.sh"));
     run.addArg("Fotochema Monochrome");
     run.addFileArg(b.path("LICENSE.txt"));
     for ([_][3][]const u8{

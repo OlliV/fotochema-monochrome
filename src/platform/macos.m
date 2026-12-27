@@ -501,7 +501,7 @@ static uint32_t modifiers(NSEvent *e) {
 // ---- text field
 
 @interface TextField : NSTextField <NSTextFieldDelegate>
-@property BOOL cancelled;
+@property BOOL cancelled, entered;
 @end
 
 static TextField *textField;
@@ -519,7 +519,7 @@ static TextField *textField;
 - (void)controlTextDidEndEditing:(NSNotification *)n {
     if (textField != self) return;
     textField = nil;
-    fc_app_text(self.cancelled ? NULL : self.stringValue.UTF8String, [n.userInfo[@"NSTextMovement"] integerValue] == NSTextMovementReturn);
+    fc_app_text(self.cancelled ? NULL : self.stringValue.UTF8String, self.entered || [n.userInfo[@"NSTextMovement"] integerValue] == NSTextMovementReturn);
     view.dirty = YES;
     // Not while the window is still busy changing what has the keyboard.
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -557,6 +557,21 @@ void fc_edit_text(const char *text, float x, float y, float w, float h) {
 
 void fc_end_text(void) {
     if (textField) [view.window makeFirstResponder:view];
+}
+
+void fc_type_text(const char *text) {
+    if (!textField) return fc_app_text(text, true);
+    textField.stringValue = @(text) ?: @"";
+    textField.entered = YES;
+    fc_end_text();
+}
+
+int fc_user_busy(void) {
+    if (!view) return FC_USER_FREE;
+    if (view.window.attachedSheet || NSApp.modalWindow) return FC_USER_ASKED;
+    if (NSApp.active && NSEvent.pressedMouseButtons) return FC_USER_DRAGS;
+    if (textField) return FC_USER_TYPES;
+    return fc_fields_open() ? FC_USER_FILLS_IN : FC_USER_FREE;
 }
 
 // ---- services ---------------------------------------------------------------
@@ -871,7 +886,7 @@ static NSMenu *submenu(NSMenu *menu, NSMutableDictionary<NSString *, NSMenu *> *
 }
 
 void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
-    if (!view) {
+    if (!view || fc_assistant_is_acting()) {
         for (size_t i = 0; i < count; i++) {
             const FcMenuItem it = items[i];
             if (!it.title) { fprintf(stderr, "  --\n"); continue; }
@@ -1384,7 +1399,7 @@ bool fc_headless_export(const char *path, const char *preset) {
 static bool asks; // headless, but with somebody to answer
 
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value) {
-    if (!view && asks) {
+    if ((!view && asks) || fc_assistant_is_acting()) {
         fprintf(stderr, "Asks: %s\n%s\n  menu:%d,%s  %s\n  menu:%d,%s  %s\n", title, message, command, first_value, first, command, second_value, second);
         return;
     }
@@ -1428,7 +1443,7 @@ void fc_confirm(const char *title, const char *message, const char *action) {
 }
 
 void fc_inform(const char *title, const char *message) {
-    if (!view) {
+    if (!view || fc_assistant_is_working()) {
         printf("%s\n%s\n", title, message);
         fflush(stdout);
         return;

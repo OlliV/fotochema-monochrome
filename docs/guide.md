@@ -360,7 +360,20 @@ One picture or many, exporting starts with the same window. *Export to* is a fol
 
 ### Settings
 
-*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one.
+*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Assistant* is about [working with an assistant](#working-with-an-assistant).
+
+### Working with an assistant
+
+An AI assistant such as Claude can edit with you, in the window you have open. Ask it for things like *“make this print a little softer, but keep the blacks”* or *“do a first pass on this roll and tell me which frames need my eye”*. It sees the pictures, measures them and uses the same controls as you do.
+
+To set it up, open *Settings › Assistant* and click *Add to Claude…*. The Claude app opens and asks whether to install the extension. For another assistant that takes MCP servers, *Copy Setup* puts what it needs on the clipboard, to paste into its settings. Either button also turns on *Let assistants use the app*. Turn that off to keep all of them out; nothing can connect then.
+
+- **You stay in charge.** The title bar says when an assistant is working. It waits while you drag something, type or have a question open, and <kbd>Cmd</kbd>+<kbd>Z</kbd> undoes what it did, a step at a time.
+- **Your edits stay as they are.** If a picture has edits already, the assistant starts a new version called *Assistant* for its own, and yours is still under *Version*. When it changes several pictures at once and any of them has edits, all of them get a new version. Stars are the same for all versions, so those it does change.
+- **Deleting is up to you.** The app asks as always, and only you can answer.
+- **Pictures leave your Mac.** What the assistant looks at is sent to the company that runs it. Without one, the app sends nothing.
+
+If the app isn't open, it opens when the assistant first needs it.
 
 ### Copying a preview
 

@@ -1140,7 +1140,7 @@ pub const App = struct {
 
     /// Whether what is selected in the grid is what commands are for, rather
     /// than the open picture: also on the Print page, whose sheet it is.
-    fn inGrid(a: *const App) bool {
+    pub fn inGrid(a: *const App) bool {
         return a.page == .grid or a.page == .print;
     }
 
@@ -1892,7 +1892,7 @@ pub const App = struct {
         if (!std.meta.eql(before, a.doc.?.edit.geometry)) a.fit = true;
     }
 
-    fn changeAll(a: *App, what: Change, name: []const u8, pasted: bool) void {
+    pub fn changeAll(a: *App, what: Change, name: []const u8, pasted: bool) void {
         if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
         const paths = a.targets() catch return;
         defer a.freePaths(paths);

@@ -108,7 +108,7 @@ const Area = struct {
         const end = r.height(pictures);
         r.scroll = std.math.clamp(r.scroll, 0, @max(0, end - r.body.height()));
     }
-    fn height(r: *const Area, pictures: usize) f32 {
+    pub fn height(r: *const Area, pictures: usize) f32 {
         const last = if (pictures > 0) r.picture(pictures - 1) else if (r.folders > 0) r.folder(r.folders - 1) else return 0;
         return last.y1 + r.scroll + pad - r.body.y0;
     }

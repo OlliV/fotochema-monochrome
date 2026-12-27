@@ -22,7 +22,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 |---|---|
 | `src/main.zig` | Start of the app, and the script mode below |
 | `src/by_name.zig` | Pressing buttons and moving sliders by their names, for scripts and agents |
-| `src/mcp/` | The app as an MCP server for coding agents: the server, its tools (`tools.json`), changing an edit as JSON, and the scratch copies it works on |
+| `src/mcp/` | The app as an MCP server: the tools (`tools.zig`), without a window for coding agents (`headless.zig`), in the open window for assistants (`live.zig`, reached through `relay.zig`), changing an edit as JSON, and scratch copies |
 | `src/raw/` | C wrapper around LibRaw |
 | `src/mono.zig` | Photosites to linear transmittance |
 | `src/tools/` | The tools of the side panel: a file each, or a folder for the larger ones (`flat/`, `lens/`, `frame/`, `heal/`, `masks/`) |
@@ -65,7 +65,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/bypass.zig` | Hiding tools and masks with the eye |
 | `src/parallel.zig`, `src/simd.zig`, `src/files.zig`, `src/natural.zig`, `src/srgb.zig` | Splitting work over the cores, working on several pixels at once, safe writing of files, sorting by number, the sRGB curve |
-| `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m`; `shaders.zig` checks what the shader shares with C and Zig |
+| `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m`, setting up assistants in `assistant.m`; `shaders.zig` checks what the shader shares with C and Zig |
 | `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()`, `filmRuns()` and `stripStart()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
 | `docs/guide.md`, `docs/images/` | The user guide, and its pictures; also the app's help, see below |
@@ -183,14 +183,17 @@ Prefer `press`, `slide` and names of commands to places and numbers, which chang
 
 ## Using the app from a coding agent
 
-With `--mcp` the app is an [MCP](https://modelcontextprotocol.io) server on stdin and stdout: the same as script mode, but it keeps the picture open between calls, and returns screenshots directly. `.mcp.json` registers it for Claude Code in this repository, from `zig-out/`, so run `mise run build` first. If the server wasn't built yet when the session began, reconnect it with `/mcp`.
+With `--mcp-headless` the app is an [MCP](https://modelcontextprotocol.io) server on stdin and stdout: the same as script mode, but it keeps the picture open between calls, and returns screenshots directly. `.mcp.json` registers it for Claude Code in this repository, from `zig-out/`, so run `mise run build` first. If the server wasn't built yet when the session began, reconnect it with `/mcp`.
 
 | Tool | Does |
 |---|---|
 | `open` | Opens a RAW, or a folder in the grid |
 | `run` | Carries out the steps above, waits for background work, and returns what was printed and the state of the app |
-| `look` | Returns the window or the picture alone, or a part of either |
+| `look` | Returns the window, the picture alone, a part of either, or the whole grid however long |
 | `get_edit`, `set_edit` | Read and change settings as JSON, in the form of [sidecars](sidecar.md) |
+| `pictures` | Lists the pictures of the folder, and selects them |
+| `measure` | Percentiles, zones and clipping of the open picture, film base and range |
+| `guide` | Finds parts of the [user guide](guide.md), which is built in |
 
 - **Copies.** `open` works on a clone of the RAW and its sidecar in a scratch folder, which is deleted when the server ends. With `copy: false` it opens the file itself. Then edits are saved when another picture or page is opened, as in the app, and deleting uses the real Trash. A folder on a disk that can't clone files has to be opened that way.
 - **Questions** are printed with the step that says yes, unlike in script runs, which take the answer to be yes.
@@ -198,3 +201,14 @@ With `--mcp` the app is an [MCP](https://modelcontextprotocol.io) server on stdi
 - **After a new build**, the next call starts the new app in place of the old one, with the same picture open. Edits to copies are kept; those to the user's own files are only kept if they were saved.
 
 What the app prints is caught in a file and returned with the call, so `std.debug.print` works for debugging. A new step in `step` in `src/main.zig` is there for scripts and agents alike.
+
+## Assistants in the open window
+
+What the guide calls [working with an assistant](guide.md#working-with-an-assistant) has the same tools (`src/mcp/tools.zig`), described for people without the source in `src/mcp/live.json`.
+
+- **`--mcp`** is what an assistant starts: a go-between (`src/mcp/relay.zig`) that answers all but tool calls itself. Those it passes on over a socket in `~/Library/Application Support/Fotochema Monochrome/Assistant/`, opening the app if need be. The app only listens while the setting `assistant` is `1`, and only to the same user.
+- **In the app**, `src/mcp/live.zig` carries out a call on the main thread, one step each time the app is woken, so the window goes on. Steps that would wait in a loop have to use `wait` in `src/main.zig`, which doesn't in a window. Only the steps in `live_steps` are allowed.
+- **Keeping the user's edits.** `Call.settleEdit` compares the edit before and after each step and moves a change to a version of its own; `settleRoll` does it beforehand for commands that change what is selected in the grid. **A new command that changes several pictures has to be added there**, and one that deletes something has to ask with `fc_confirm`.
+- **The extension for the Claude app** is a zip of `assets/assistant/`, made by `tools/bundle.sh`. It holds no program, only a script that finds the app, so it doesn't need to be installed again when the app is updated.
+
+To try it without touching the settings of the app you use, copy the built app, give the copy another `CFBundleIdentifier`, sign it again with `codesign --force --sign -`, and set `defaults write THAT.IDENTIFIER assistant 1`. Each identifier has its own settings and socket, but presets are shared.

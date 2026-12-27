@@ -1,9 +1,10 @@
 #!/bin/sh
 # Assembles and signs the app. Called by build.zig:
-#   bundle.sh OUT.app VERSION MIN_MACOS IDENTITY EXE INFO_PLIST ICON CREDITS HELP_PAGES HELP_PLIST [NAME LICENCE]...
+#   bundle.sh OUT.app VERSION MIN_MACOS IDENTITY EXE INFO_PLIST ICON CREDITS HELP_PAGES HELP_PLIST MANIFEST START [NAME LICENCE]...
 set -eu
 app=$1 version=$2 macos=$3 identity=$4 exe=$5 plist=$6 icon=$7 credits=$8 pages=$9 help_plist=${10}
-shift 10
+manifest=${11} start=${12}
+shift 12
 contents=$app/Contents
 rm -rf "$contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/Licenses"
@@ -25,6 +26,15 @@ plutil -lint -s "$help/Info.plist"
 sips -s format png -Z 64 "$icon" --out "$help/Resources/en.lproj/images/icon.png" > /dev/null
 hiutil -I corespotlight -Caf "$help/Resources/search.cshelpindex" -s en "$help/Resources/en.lproj"
 mv "$help/Resources/search.cshelpindex" "$help/Resources/en.lproj/"
+# The extension that sets up the Claude app: a zip that Settings opens with it.
+extension=$(mktemp -d)
+trap 'rm -rf "$extension"' EXIT
+sed -e "s/@VERSION@/$version/" "$manifest" > "$extension/manifest.json"
+plutil -convert json -o /dev/null "$extension/manifest.json"
+cp "$start" "$extension/start.sh"
+sips -s format png -Z 512 "$icon" --out "$extension/icon.png" > /dev/null
+(cd "$extension" && zip -q -X extension.mcpb manifest.json start.sh icon.png)
+mv "$extension/extension.mcpb" "$contents/Resources/Fotochema Monochrome.mcpb"
 while [ $# -gt 1 ]; do
     cat "$2" >> "$contents/Resources/Licenses/$1.txt"
     shift 2

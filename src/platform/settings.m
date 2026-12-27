@@ -2,6 +2,7 @@
 // One tab per subject; a new subject is a new page in `pages`, and a new choice
 // within one is a row in its grid.
 #import <AppKit/AppKit.h>
+#import "assistant.h"
 #import "platform.h"
 
 // In macos.m: the export options as the export dialogs start with them.
@@ -16,6 +17,8 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSTextField *lensFolder;
 @property(nonatomic) NSButton *lensStop;
 @property(nonatomic) NSPopUpButton *roll, *film, *stripSteps, *stripStop;
+@property(nonatomic) NSButton *assistant, *addClaude, *setupCopier;
+@property(nonatomic) NSTextField *assistantState;
 @end
 
 static SettingsController *settings;
@@ -130,7 +133,26 @@ static NSViewController *page(NSString *title, NSView *inside) {
     fc_export_defaults_keep();
     NSViewController *exporting = page(@"Export", export);
 
-    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ] ]) {
+    _assistant = [NSButton checkboxWithTitle:@"Let assistants use the app" target:self action:@selector(letAssistants:)];
+    _assistantState = note(@"");
+    _addClaude = [NSButton buttonWithTitle:@"Add to Claude…" target:self action:@selector(addToClaude:)];
+    _setupCopier = [NSButton buttonWithTitle:@"Copy Setup" target:self action:@selector(copyAssistantSetup:)];
+    NSViewController *assistant = page(@"Assistant", grid(@[
+        @[ heading(@"Assistants") ],
+        @[ empty, _assistant ],
+        @[ empty, _assistantState ],
+        @[ empty, note(@"An assistant such as Claude can then edit with you in the window you have open. You see all it does, can take over at any time, and undo it with ⌘Z. It leaves edits you made as they are and starts a new version for its own. Only you can confirm deleting something.") ],
+        @[ empty, note(@"Pictures it looks at are sent to the company that runs the assistant. Only apps you use on this Mac can connect.") ],
+        @[ heading(@"Set Up") ],
+        @[ name(@"Claude:"), _addClaude ],
+        @[ empty, note(fc_assistant_has_claude() ? @"Opens the Claude app, which asks whether to install the extension. That is all there is to do." : @"Needs the Claude app, from claude.ai/download.") ],
+        @[ name(@"Other apps:"), _setupCopier ],
+        @[ empty, note(@"For assistants that take MCP servers: paste it where their settings ask for one.") ],
+    ]));
+    _addClaude.enabled = fc_assistant_has_claude();
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:FCAssistantChanged object:nil];
+
+    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ assistant, @"sparkles" ] ]) {
         NSTabViewItem *item = [NSTabViewItem tabViewItemWithViewController:p[0]];
         item.image = [NSImage imageWithSystemSymbolName:p[1] accessibilityDescription:item.label];
         [self addTabViewItem:item];
@@ -165,6 +187,12 @@ static NSViewController *page(NSString *title, NSView *inside) {
     fc_get_setting("film", film, sizeof film);
     const NSInteger runs = [@[ @"either", @"long", @"short" ] indexOfObject:@(film)];
     [_film selectItemAtIndex:runs == NSNotFound ? 0 : runs];
+    char lets[8];
+    fc_get_setting("assistant", lets, sizeof lets);
+    _assistant.state = lets[0] == '1';
+    NSDate *used = fc_assistant_last_used();
+    _assistantState.stringValue = lets[0] != '1' ? @"Off. Nothing can connect." : !used ? @"On. None has used it since the app was opened." :
+        [@"On. Last used at " stringByAppendingFormat:@"%@.", [NSDateFormatter localizedStringFromDate:used dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle]];
     char strip[16];
     fc_get_setting("strip", strip, sizeof strip);
     NSArray<NSString *> *parts = [@(strip) componentsSeparatedByString:@","];
@@ -203,6 +231,27 @@ static NSViewController *page(NSString *title, NSView *inside) {
 
 - (void)chooseFilm:(NSPopUpButton *)sender {
     fc_set_setting("film", (const char *[]){"either", "long", "short"}[MIN(MAX(sender.indexOfSelectedItem, 0), 2)]);
+}
+
+- (void)turnAssistants:(bool)on {
+    fc_set_setting("assistant", on ? "1" : "0");
+    fc_app_preferences_changed();
+    [self refresh];
+}
+
+- (void)letAssistants:(NSButton *)sender { [self turnAssistants:sender.state == NSControlStateValueOn]; }
+
+// Setting one up is of no use while they are kept out.
+- (void)addToClaude:(id)sender {
+    [self turnAssistants:true];
+    fc_assistant_add_to_claude(_window);
+}
+
+- (void)copyAssistantSetup:(id)sender {
+    [self turnAssistants:true];
+    fc_copy_text(fc_assistant_setup().UTF8String);
+    _setupCopier.title = @"Copied";
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ self.setupCopier.title = @"Copy Setup"; });
 }
 
 - (void)chooseStrip:(id)sender {

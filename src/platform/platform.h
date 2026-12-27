@@ -77,6 +77,8 @@ bool fc_headless_render(const char *png_path, float width, float height, float s
 uint8_t *fc_headless_jpeg(float width, float height, float scale, const float *region, float quality, size_t *size);
 // Print questions and wait for the answer, rather than take it to be yes.
 void fc_headless_ask(void);
+// Something typed into the text field that is open, and Return.
+void fc_type_text(const char *text);
 bool fc_headless_clip(const char *png_path); // the picture that was copied; script runs have a clipboard of their own
 
 void fc_submit(const FcFrame *frame);  // only valid inside fc_app_render
@@ -193,6 +195,23 @@ bool fc_headless_export(const char *png_path, const char *preset);
 void fc_show_settings(void);
 // One of its tabs, by name ("General" if none matches), without showing it.
 bool fc_headless_settings(const char *png_path, const char *tab);
+
+// Assistants (src/platform/assistant.m, src/mcp/live.zig). They come in over a
+// socket in a folder of the user's own. All return -1 if that fails.
+int fc_assistant_listen(void);        // also if another copy of the app has it
+void fc_assistant_unlisten(int socket);
+int fc_assistant_accept(int socket);  // only programs of the same user
+int fc_assistant_connect(void);
+void fc_open_app(void);               // this one, with a window
+// Between these, what the app has to tell is printed for the assistant.
+void fc_assistant_working(bool on);
+// Between these, menus and choices are printed instead of shown.
+void fc_assistant_acts(bool on);
+bool fc_assistant_is_working(void);
+bool fc_assistant_is_acting(void);
+// What the user is doing in the window.
+enum { FC_USER_FREE, FC_USER_TYPES, FC_USER_FILLS_IN, FC_USER_DRAGS, FC_USER_ASKED };
+int fc_user_busy(void);
 
 // Pages of a PDF, in points from the top left.
 typedef struct {

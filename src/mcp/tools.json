@@ -1,61 +1,10 @@
 [
-  {
-    "name": "open",
-    "description": "Open a RAW, or a folder of them in the grid. By default this works on a copy (an instant clone, with its saved edits) in a scratch folder, so nothing happens to the originals. Pass copy: false only if the user wants their own files edited: then edits are saved next to the RAW whenever you go to another picture or page, and ratings at once, as in the app. Returns what is open.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "path": { "type": "string", "description": "Absolute path of a RAW or a folder" },
-        "copy": { "type": "boolean", "default": true }
-      },
-      "required": ["path"],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "run",
-    "description": "Use the interface: carry out steps in order, wait for background work, and return what the app printed and its state. Stops at the first step that fails. Without steps it only waits and reports.\nSteps: press:Crop, press:Grade/Reset or press:Reset#2 (click by name; opens the section and scrolls), slide:Grade/Contrast=20 (in the units shown), controls:Grade (list a section's controls; controls: for all), key:c (capital = with Shift; also up down left right enter escape), cmd:rotate_cw (a menu command: undo, redo, grid, loupe, edit, print_page, select_all, rate_3, auto, copy, paste, export… as FC_CMD_ in src/platform/platform.h), menu:NUMBER,VALUE (choose from a popup menu, which prints its items when pressed), click:x,y double:x,y context:x,y drag:x0,y0,x1,y1 move:x,y scroll:x,y,dx,dy (points in the window, 1440 by 900 unless size:w,h,scale), text:… (type into the open field), save:, export:/path/out.jpg,90, lenses: (find lens profiles, which are not used until then), presets:/folder, and the rest in docs/development.md.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "steps": { "type": "array", "items": { "type": "string" } },
-        "look": { "type": "boolean", "default": false, "description": "Also return the window as it is afterwards" }
-      },
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "look",
-    "description": "See the window, or the picture alone with its edits as on the screen.",
-    "annotations": { "readOnlyHint": true },
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "what": { "type": "string", "enum": ["window", "picture"], "default": "window" },
-        "region": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "x0, y0, x1, y1 of a part to see closer: in points for the window, in fractions 0 to 1 for the picture" },
-        "longest": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 1440, "description": "Pixels of the long side. The picture is never enlarged" }
-      },
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "get_edit",
-    "description": "Read the settings of the open picture as JSON, as they are saved in sidecars (docs/sidecar.md). Without a path: only what differs from a freshly opened picture. Long data such as measured light is left out.",
-    "annotations": { "readOnlyHint": true },
-    "inputSchema": {
-      "type": "object",
-      "properties": { "path": { "type": "string", "description": "Everything in one part, such as tone, tone.printing or masks.0.grade" } },
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "set_edit",
-    "description": "Change several settings at once, as one step of undo. Quicker and more exact than sliders. Only what is given changes. Lists are replaced as a whole, or one item by its number: {\"tone\": {\"contrast\": 0.2}, \"masks\": {\"0\": {\"grade\": {\"exposure\": 1}}}}. Values are as get_edit shows them, not as sliders do, and are not limited to what a slider can reach. For crop, rotation and perspective use the interface, which keeps them consistent.",
-    "inputSchema": {
-      "type": "object",
-      "properties": { "set": { "type": "object" } },
-      "required": ["set"],
-      "additionalProperties": false
-    }
-  }
+  {"name": "open", "description": "Open a RAW, or a folder of them in the grid. By default this works on a copy (an instant clone, with its saved edits) in a scratch folder, so nothing happens to the originals. Pass copy: false only if the user wants their own files edited: then edits are saved next to the RAW whenever you go to another picture or page, and ratings at once, as in the app. Returns what is open.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Absolute path of a RAW or a folder"}, "copy": {"type": "boolean", "default": true}}, "required": ["path"], "additionalProperties": false}},
+  {"name": "run", "description": "Use the interface: carry out steps in order, wait for background work, and return what the app printed and its state. Stops at the first step that fails. Without steps it only waits and reports.\nSteps: press:Crop, press:Grade/Reset or press:Reset#2 (click by name; opens the section and scrolls), slide:Grade/Contrast=20 (in the units shown), controls:Grade (list a section's controls; controls: for all), key:c (capital = with Shift; also up down left right enter escape), cmd:rotate_cw (a menu command: undo, redo, grid, loupe, edit, print_page, select_all, rate_3, auto, copy, paste, export… as FC_CMD_ in src/platform/platform.h), menu:NUMBER,VALUE (choose from a popup menu, which prints its items when pressed), click:x,y double:x,y context:x,y drag:x0,y0,x1,y1 move:x,y scroll:x,y,dx,dy (points in the window, 1440 by 900 unless size:w,h,scale), text:… (type into the open field), save:, export:/path/out.jpg,90, lenses: (find lens profiles, which are not used until then), presets:/folder, and the rest in docs/development.md.", "inputSchema": {"type": "object", "properties": {"steps": {"type": "array", "items": {"type": "string"}}, "look": {"type": "boolean", "default": false, "description": "Also return the window as it is afterwards"}}, "additionalProperties": false}},
+  {"name": "look", "description": "See the window, the picture alone with its edits as on the screen, or the whole grid of the folder with names and stars, however long (it goes to the grid for that).", "annotations": {"readOnlyHint": true}, "inputSchema": {"type": "object", "properties": {"what": {"type": "string", "enum": ["window", "picture", "grid"], "default": "window"}, "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "x0, y0, x1, y1 of a part to see closer: in points for the window, in fractions 0 to 1 for the picture"}, "longest": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Pixels of the long side: 1440 unless given, 2000 for the grid. The picture is never enlarged"}}, "additionalProperties": false}},
+  {"name": "get_edit", "description": "Read the settings of the open picture as JSON, as they are saved in sidecars (docs/sidecar.md). Without a path: only what differs from a freshly opened picture. Long data such as measured light is left out.", "annotations": {"readOnlyHint": true}, "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Everything in one part, such as tone, tone.printing or masks.0.grade"}}, "additionalProperties": false}},
+  {"name": "set_edit", "description": "Change several settings at once, as one step of undo. Quicker and more exact than sliders. Only what is given changes. Lists are replaced as a whole, or one item by its number: {\"tone\": {\"contrast\": 0.2}, \"masks\": {\"0\": {\"grade\": {\"exposure\": 1}}}}. Values are as get_edit shows them, not as sliders do, and are not limited to what a slider can reach. For crop, rotation and perspective use the interface, which keeps them consistent.", "inputSchema": {"type": "object", "properties": {"set": {"type": "object"}}, "required": ["set"], "additionalProperties": false}},
+  {"name": "pictures", "description": "List the pictures of the folder that is shown, with their stars and whether they have edits, or select some in the grid first. Commands in the grid apply to the selected ones: cmd:rate_3, cmd:roll, cmd:development, cmd:paste, cmd:export.", "inputSchema": {"type": "object", "properties": {"select": {"type": "array", "items": {"type": "string"}, "description": "Names, with or without extension, or [\"all\"]. [] selects none. Leave it out to only list"}}, "additionalProperties": false}},
+  {"name": "measure", "description": "Numbers for the open picture: how dark and light it is, in percentiles and zones, what is pure black or white, and the film base and range in use and as measured.", "annotations": {"readOnlyHint": true}, "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}},
+  {"name": "guide", "description": "Look something up in the user guide of the app: what a tool does and how to use it. A heading returns that part, other words the paragraphs that mention them, no topic the list of headings.", "annotations": {"readOnlyHint": true}, "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}, "additionalProperties": false}}
 ]

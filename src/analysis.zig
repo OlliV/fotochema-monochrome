@@ -16,6 +16,7 @@ pub const Scopes = struct {
 
     histogram: [256]f32 = @splat(0), // 0..1, normalised for display
     waveform: [wave_w * wave_h]u8 = @splat(0), // row 0 is white
+    share: [256]f32 = @splat(0), // fraction of the picture with each tone
     clipped_black: f32 = 0, // fraction of the picture
     clipped_white: f32 = 0,
 
@@ -41,6 +42,8 @@ pub const Scopes = struct {
         const n: f32 = @floatFromInt(@max(1, total));
         s.clipped_black = @as(f32, @floatFromInt(bins[0])) / n;
         s.clipped_white = @as(f32, @floatFromInt(bins[255])) / n;
+
+        for (&s.share, bins) |*x, b| x.* = @as(f32, @floatFromInt(b)) / n;
 
         // Scale to the tallest interior bin so that clipping spikes at the ends
         // don't flatten everything else.

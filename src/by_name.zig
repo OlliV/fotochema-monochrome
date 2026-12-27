@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("c");
 const App = @import("app.zig").App;
 const Section = @import("settings.zig").Section;
+const tips = @import("tips.zig");
 const Control = @import("ui.zig").Control;
 
 /// `crop` for `FC_CMD_CROP`, or its number.
@@ -68,16 +69,24 @@ fn controls(app: *const App) []const Control {
     return if (app.ui.record) |*r| r.controls.items else &.{};
 }
 
+/// Pixels per point to draw with. A window needs its own, or it would have to
+/// draw all letters again.
+pub var scale: f32 = 1;
+
+/// Sections that were opened to find something in them.
+pub var opened: std.EnumSet(Section) = .empty;
+
 /// Twice, as the side panel only notices after drawing that it was scrolled too
 /// far, and then everything in it moves.
-fn draw(size: [3]f32) void {
-    for (0..2) |_| _ = c.fc_headless_render(null, size[0], size[1], 1);
+pub fn draw(size: [3]f32) void {
+    for (0..2) |_| _ = c.fc_headless_render(null, size[0], size[1], scale);
 }
 
 /// Returns whether there is a section of that name that was closed.
 fn openSection(app: *App, name: []const u8) bool {
     for (Section.tools) |s| if (same(name, s.title()) and app.panels.collapsed.contains(s)) {
         app.panels.collapsed.remove(s);
+        opened.insert(s);
         return true;
     };
     return false;
@@ -165,9 +174,15 @@ pub fn list(app: *App, size: [3]f32, section: []const u8) void {
         if (k.on) std.debug.print(" [on]", .{});
         if (!k.enabled) std.debug.print(" [disabled]", .{});
         if (k.inView()) std.debug.print(" @{d:.0},{d:.0}", .{ k.at.center().x, k.at.center().y });
+        if (section.len > 0) if (tipFor(k)) |tip| std.debug.print(" · {s}", .{tip});
         std.debug.print("\n", .{});
     }
     if (!any) std.debug.print("Nothing is called {s}. Sections are only there on the Edit page, with a picture open\n", .{section});
+}
+
+fn tipFor(k: *const Control) ?[]const u8 {
+    for (Section.tools) |s| if (same(k.group, s.title())) for (tips.of(s)) |t| if (std.mem.eql(u8, t.name, k.name)) return t.text;
+    return null;
 }
 
 test "controls are found by name, section and number" {
