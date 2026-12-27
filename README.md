@@ -8,7 +8,7 @@ Edits are saved next to the scans, and the scans themselves are never changed.
 
 ## Cameras and scanners
 
-Scans have to be RAW files: from nearly any camera with a Bayer sensor, from monochrome cameras, or from film scanners through VueScan, SilverFast or Nikon Scan. Fujifilm X-Trans, Sigma Foveon, JPEG and TIFF are not supported for now. [Cameras and scanners](docs/guide/cameras.md) has the details.
+Scans have to be RAW files: from nearly any camera with a Bayer sensor, from monochrome cameras, or from film scanners through VueScan, SilverFast or Nikon Scan. Fujifilm X-Trans, Sigma Foveon, JPEG and TIFF are not supported for now. [Cameras and scanners](docs/guide.md#cameras-and-scanners) has the details.
 
 ## Installing
 
@@ -56,7 +56,7 @@ Move *Fotochema Monochrome* from Applications to the Trash, and the `fotochema-m
 
 ## User guide
 
-The [user guide](docs/guide/README.md) explains every tool. The same pages are in the app, under *Help › Fotochema Monochrome Help*.
+The [user guide](docs/guide.md) explains every tool. It is in the app too, under *Help › Fotochema Monochrome Help*.
 
 ## Development
 

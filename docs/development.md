@@ -1,6 +1,6 @@
 # Development
 
-The app is written in Zig, with a thin layer of Objective-C and Metal for the window and drawing. What it does is in the [user guide](guide/README.md). [pipeline.md](pipeline.md) has diagrams of the whole pipeline: what runs on the CPU, what on the GPU, and what each change makes it do again.
+The app is written in Zig, with a thin layer of Objective-C and Metal for the window and drawing. What it does is in the [user guide](guide.md). [pipeline.md](pipeline.md) has diagrams of the whole pipeline: what runs on the CPU, what on the GPU, and what each change makes it do again.
 
 ## Building
 
@@ -66,7 +66,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, the Settings window in `settings.m`; `shaders.zig` checks what the shader shares with C and Zig |
 | `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()`, `filmRuns()` and `stripStart()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
-| `docs/guide/`, `docs/images/` | The user guide, and its pictures; also the app's help, see below |
+| `docs/guide.md`, `docs/images/` | The user guide, and its pictures; also the app's help, see below |
 | `tools/help.zig`, `assets/help.css`, `assets/Help-Info.plist` | Turning the guide into the help book |
 
 ## How some of it works
@@ -145,7 +145,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 - The number of masks: `max` in `src/tools/masks/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked).
 - The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`, including `Place` and `Existing` in `src/export/naming.zig`. Its *Insert* menu is made from `tokens` there.
 
-**Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. Menu titles that name a key (“key H”) and the table in [the guide](guide/keys.md) are written by hand.
+**Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. Menu titles that name a key (“key H”) and the table in [the guide](guide.md#keys) are written by hand.
 
 **Files people already have.** Old pictures must look the same as before.
 
@@ -154,17 +154,17 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 - Export presets have a format of their own, in `src/export/presets.zig`.
 - If thumbnails come out differently for the same edit, raise `version` in `Header` in `src/browser/thumbnail.zig`, or the cached ones stay.
 
-**Words.** A new or renamed control needs its tooltip in `src/tips.zig`, found by the control's name, and its place in the [user guide](guide/README.md). A new step in the pipeline, or one that moves between CPU and GPU, belongs in [pipeline.md](pipeline.md), and a new source file in the table above and, if it has tests, in the list at the end of `src/main.zig`.
+**Words.** A new or renamed control needs its tooltip in `src/tips.zig`, found by the control's name, and its place in the [user guide](guide.md). A new step in the pipeline, or one that moves between CPU and GPU, belongs in [pipeline.md](pipeline.md), and a new source file in the table above and, if it has tests, in the list at the end of `src/main.zig`.
 
 To check that the screen and an export agree, use `shot` and `export` from the script mode below on the same picture.
 
 ## The user guide and the help
 
-The guide in `docs/guide` is read in two places: on GitHub, and in the app under *Help › Fotochema Monochrome Help*. The build turns it into an Apple help book, `Fotochema Monochrome.help` in the app's Resources, which macOS shows and can search.
+The guide, `docs/guide.md`, is read in two places: on GitHub, and in the app under *Help › Fotochema Monochrome Help*. The build turns it into an Apple help book, `Fotochema Monochrome.help` in the app's Resources, which macOS shows and can search.
 
-- `tools/help.zig` makes a page of HTML from each Markdown file. It knows only the Markdown the guide uses: headings, paragraphs, lists, tables, fenced code, `*` and `**`, code spans, links, pictures and tags such as `<kbd>`. Anything else, such as quotes or `_emphasis_`, fails the build rather than come out wrong. So do stars that GitHub would show as they are, such as the second in `*on* Auto*.`, where a closing star comes after a word and before punctuation.
-- `README.md` in the folder is the contents, and becomes the first page. Its links give the order of the pages and their *Next* links. Every page has to be linked from it.
-- Pages link to each other as `grading.md` or `grading.md#paper-grades`, and to pictures as `../images/name.jpg`, so the same links work on GitHub. A link to a page or heading that isn't there fails the build. Links to the web are fine; links to anything else in the repository, such as `development.md`, are refused, as the app doesn't have it.
+- `tools/help.zig` makes a page of HTML from each `##` heading, as Help Viewer's search finds pages rather than places in them. The page is named after the heading, and starts with links to its `###` sections. The tool knows only the Markdown the guide uses: headings, paragraphs, lists, tables, fenced code, `*` and `**`, code spans, links, pictures and tags such as `<kbd>`. Anything else, such as quotes or `_emphasis_`, fails the build rather than come out wrong. So do stars that GitHub would show as they are, such as the second in `*on* Auto*.`, where a closing star comes after a word and before punctuation.
+- What comes before the first `##` becomes the first page. Its list of links is the contents, and has to name every `##` heading, in order; the *Next* links follow it too.
+- Links go to headings by the anchors GitHub gives them, such as `#paper-grades`, and pictures are `images/name.jpg`, so the same links work on GitHub. A heading that occurs twice gets `-1` after its second anchor. A link to a heading that isn't there fails the build. Links to the web are fine; links to anything else in the repository, such as `development.md`, are refused, as the app doesn't have it.
 - `tools/bundle.sh` puts the pages in the bundle with `assets/Help-Info.plist`, and has `hiutil` index them for searching. `CFBundleHelpBookName` in `assets/Info.plist` is the help book's `CFBundleIdentifier`.
 
 Help Viewer keeps its own copy of a help book. If an older version keeps showing after a change, quit it, then delete `~/Library/Caches/com.apple.helpd` and `~/Library/Group Containers/group.com.apple.helpviewer.content`, which macOS makes again.

@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The help book, made from docs/guide. CFBundleIdentifier is the app's CFBundleHelpBookName. -->
+	<!-- The help book, made from docs/guide.md. CFBundleIdentifier is the app's CFBundleHelpBookName. -->
 	<key>CFBundleIdentifier</key><string>io.github.olliv.fotochema-monochrome.help</string>
 	<key>CFBundleName</key><string>Fotochema Monochrome Help</string>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>

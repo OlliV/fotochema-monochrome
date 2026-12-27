@@ -1,4 +1,4 @@
-/* The help pages, made from docs/guide by tools/help.zig. */
+/* The help pages, made from docs/guide.md by tools/help.zig. */
 :root { color-scheme: light dark; --rule: #d0d0d0; --soft: #f2f2f2; --link: #0a5bc4; }
 @media (prefers-color-scheme: dark) { :root { --rule: #4a4a4a; --soft: #2a2a2a; --link: #6aa9ff; } }
 body { font: 13px/1.5 -apple-system, system-ui, sans-serif; max-width: 46em; margin: 0 auto; padding: 1em 2em 3em; }
@@ -17,3 +17,5 @@ th { background: var(--soft); text-align: left; }
 td img { display: block; }
 nav { font-size: 0.92em; margin: 0.5em 0; }
 nav.next { margin-top: 2.5em; padding-top: 0.8em; border-top: 1px solid var(--rule); }
+nav.sections { margin: 1em 0 1.5em; }
+nav.sections ul { margin: 0.3em 0 0; padding-left: 1.5em; }

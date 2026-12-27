@@ -68,15 +68,15 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = help_tool })).step);
 }
 
-/// The pages of the help book, made from the user guide in docs/guide.
+/// The pages of the help book, made from the user guide, docs/guide.md.
 fn helpPages(b: *std.Build, tool: *std.Build.Module) std.Build.LazyPath {
     const run = b.addRunArtifact(b.addExecutable(.{ .name = "help", .root_module = tool }));
-    run.setName("help pages from docs/guide");
+    run.setName("help pages from docs/guide.md");
     const pages = run.addOutputDirectoryArg("help");
-    // The pages and pictures it read, so that changing one makes the book again.
+    // The guide and the pictures it shows, so that changing one makes the book again.
     _ = run.addDepFileOutputArg2("help.d", .{});
     run.addFileArg(b.path("assets/help.css"));
-    run.addDirectoryArg2(b.path("docs/guide"), .{ .make_absolute = true });
+    run.addFileArg2(b.path("docs/guide.md"), .{ .make_absolute = true });
     return pages;
 }
 

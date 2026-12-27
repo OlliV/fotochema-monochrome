@@ -7,12 +7,13 @@ run = "zig build run -Doptimize=ReleaseFast --"
 
 [tasks.build]
 description = "Build Fotochema Monochrome.app into zig-out/"
-run = "zig build -Doptimize=ReleaseFast"
+# A file the new app no longer has would be left in the old one and break its signature.
+run = ['rm -rf "zig-out/Fotochema Monochrome.app"', "zig build -Doptimize=ReleaseFast"]
 
 [tasks.install]
 description = "Build the app and copy it to /Applications"
 depends = ["build"]
-run = 'ditto "zig-out/Fotochema Monochrome.app" "/Applications/Fotochema Monochrome.app"'
+run = 'rm -rf "/Applications/Fotochema Monochrome.app" && ditto "zig-out/Fotochema Monochrome.app" "/Applications/Fotochema Monochrome.app"'
 
 [tasks.test]
 description = "Run the unit tests"

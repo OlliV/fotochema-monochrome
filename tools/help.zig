@@ -1,17 +1,20 @@
-//! Turns the user guide in docs/guide into the HTML pages of the app's help
+//! Turns the user guide, docs/guide.md, into the HTML pages of the app's help
 //! book. Called by build.zig:
-//!   help OUT_DIR DEPFILE STYLE.css GUIDE_DIR
+//!   help OUT_DIR DEPFILE STYLE.css GUIDE.md
 //!
-//! DEPFILE lists every page and picture it read, for the build to watch.
+//! DEPFILE lists the guide and every picture it shows, for the build to watch.
+//!
+//! The guide is one file, but the help has a page for each ## heading, as Help
+//! Viewer finds pages and not places in them. What comes before the first ##
+//! is index.html, whose list of links has to name every page in order. Each
+//! page starts with links to its ### sections. Links in the guide are to
+//! headings, `#paper-grades`, and to pictures, `images/name.jpg`.
 //!
 //! It knows only the Markdown the guide uses, as GitHub shows it: headings,
 //! paragraphs, lists, tables, fenced code, emphasis, code spans, links,
-//! images and inline tags such as <kbd>. Anything else, a link to a page or
-//! anchor that isn't there, or a page missing from the contents, fails the
-//! build, so the guide reads the same on GitHub and in the app.
-//!
-//! README.md becomes index.html and its links give the order of the pages.
-//! Pages link to each other as `name.md` and to pictures as `../images/…`.
+//! images and inline tags such as <kbd>. Anything else, a link to a heading
+//! that isn't there, or a page missing from the contents, fails the build, so
+//! the guide reads the same on GitHub and in the app.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -23,74 +26,49 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(a);
     if (args.len != 5) fail("usage: help OUT_DIR DEPFILE STYLE.css GUIDE_DIR", .{});
     const cwd = std.Io.Dir.cwd();
-    const guide = try cwd.openDir(io, args[4], .{ .iterate = true });
     const out = try cwd.createDirPathOpen(io, args[1], .{});
+    const name = std.fs.path.basename(args[4]);
+    const folder = std.fs.path.dirname(args[4]) orelse ".";
+    const dir = try cwd.openDir(io, folder, .{});
 
-    var pages: std.ArrayList(Page) = .empty;
-    try pages.append(a, try .read(a, io, guide, "README.md"));
-    for (pages.items[0].links.items) |link| {
-        if (link.page.len == 0 or std.mem.eql(u8, link.page, "README.md")) continue;
-        if (find(pages.items, link.page) != null) continue;
-        try pages.append(a, try .read(a, io, guide, link.page));
-    }
-
-    // Every page has to be reachable from the contents.
-    var it = guide.iterate();
-    while (try it.next(io)) |entry| {
-        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".md")) continue;
-        if (find(pages.items, entry.name) == null)
-            fail("{s}: not linked from README.md, the contents of the help", .{entry.name});
-    }
-
-    var images: std.StringHashMapUnmanaged(void) = .empty;
-    for (pages.items) |page| {
-        for (page.links.items) |link| {
-            const target = if (link.page.len == 0) page else pages.items[
-                find(pages.items, link.page) orelse
-                    fail("{s}:{d}: {s} is not linked from README.md", .{ page.name, link.line, link.page })
-            ];
-            if (link.anchor.len > 0 and !target.ids.contains(link.anchor))
-                fail("{s}:{d}: {s} has no heading #{s}", .{ page.name, link.line, target.name, link.anchor });
-        }
-        for (page.images.items) |image| try images.put(a, image, {});
-    }
+    const text = dir.readFileAlloc(io, name, a, .limited(1 << 20)) catch |e| fail("{s}: {t}", .{ name, e });
+    var guide: Guide = .{ .a = a };
+    guide.read(text) catch |e| switch (e) {
+        error.Invalid => fail("{s}:{d}: {s}", .{ name, guide.line, guide.why }),
+        else => return e,
+    };
+    const pages = guide.pages.items;
 
     try out.createDirPath(io, "images");
-    var images_it = images.keyIterator();
+    var images_it = guide.images.keyIterator();
     while (images_it.next()) |image| {
-        const from = try std.fmt.allocPrint(a, "../images/{s}", .{image.*});
-        const to = try std.fmt.allocPrint(a, "images/{s}", .{image.*});
-        guide.copyFile(from, out, to, io, .{}) catch |e| fail("docs/images/{s}: {t}", .{ image.*, e });
+        const path = try std.fmt.allocPrint(a, "images/{s}", .{image.*});
+        dir.copyFile(path, out, path, io, .{}) catch |e| fail("docs/images/{s}: {t}", .{ image.*, e });
     }
     try cwd.copyFile(args[3], out, "style.css", io, .{});
 
     var deps: Writer.Allocating = .init(a);
     try deps.writer.writeAll("help:");
-    for (pages.items) |page| try dependency(&deps.writer, args[4], page.name);
-    images_it = images.keyIterator();
-    while (images_it.next()) |image| try dependency(&deps.writer, args[4], try std.fmt.allocPrint(a, "../images/{s}", .{image.*}));
+    try dependency(&deps.writer, folder, name);
+    images_it = guide.images.keyIterator();
+    while (images_it.next()) |image| try dependency(&deps.writer, folder, try std.fmt.allocPrint(a, "images/{s}", .{image.*}));
     try deps.writer.writeByte('\n');
     try cwd.writeFile(io, .{ .sub_path = args[2], .data = deps.written() });
 
-    for (pages.items, 0..) |page, i| {
+    for (pages, 0..) |page, i| {
         var html: Writer.Allocating = .init(a);
-        try page.write(a, &html.writer, pages.items[0].title, if (i == 0) null else pages.items[0], if (i + 1 < pages.items.len) pages.items[i + 1] else null);
-        try out.writeFile(io, .{ .sub_path = try htmlName(a, page.name), .data = html.written() });
+        try page.write(&html.writer, if (i == 0) null else pages[0], if (i + 1 < pages.len) pages[i + 1] else null);
+        try out.writeFile(io, .{ .sub_path = page.file, .data = html.written() });
     }
 }
 
 /// One file in a Makefile-style list of dependencies, with its spaces escaped.
-fn dependency(w: *Writer, guide: []const u8, name: []const u8) !void {
+fn dependency(w: *Writer, folder: []const u8, name: []const u8) !void {
     try w.writeByte(' ');
-    for ([_][]const u8{ guide, "/", name }) |part| for (part) |ch| {
+    for ([_][]const u8{ folder, "/", name }) |part| for (part) |ch| {
         if (ch == ' ') try w.writeByte('\\');
         try w.writeByte(ch);
     };
-}
-
-fn find(pages: []const Page, name: []const u8) ?usize {
-    for (pages, 0..) |page, i| if (std.mem.eql(u8, page.name, name)) return i;
-    return null;
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
@@ -98,77 +76,133 @@ fn fail(comptime fmt: []const u8, args: anytype) noreturn {
     std.process.exit(1);
 }
 
-/// What a page links to, checked once every page has been read.
-const Link = struct { page: []const u8, anchor: []const u8, line: usize };
+const Error = error{ Invalid, OutOfMemory, WriteFailed };
 
-const Page = struct {
-    name: []const u8,
-    title: []const u8 = "",
-    summary: []const u8 = "",
-    body: []const u8 = "",
-    ids: std.StringHashMapUnmanaged(void) = .empty,
-    links: std.ArrayList(Link) = .empty,
-    images: std.ArrayList([]const u8) = .empty,
+const Heading = struct { id: []const u8, title: []const u8 };
 
-    fn read(a: Allocator, io: std.Io, guide: std.Io.Dir, name: []const u8) !Page {
-        const text = guide.readFileAlloc(io, name, a, .limited(1 << 20)) catch |e| fail("{s}: {t}", .{ name, e });
-        var page: Page = .{ .name = name };
-        var html: Writer.Allocating = .init(a);
-        var r: Render = .{ .a = a, .page = &page, .w = &html.writer };
-        r.blocks(text) catch |e| switch (e) {
-            error.Invalid => fail("{s}:{d}: {s}", .{ name, r.line, r.why }),
-            else => return e,
-        };
-        if (page.title.len == 0) fail("{s}: has no # title", .{name});
-        page.body = html.written();
-        return page;
+/// The whole guide, and where in the help its headings went.
+const Guide = struct {
+    a: Allocator,
+    pages: std.ArrayList(Page) = .empty,
+    /// Where each anchor on GitHub is in the help, `grading.html#toning`.
+    anchors: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The anchors, by the line of the heading.
+    ids: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
+    images: std.StringHashMapUnmanaged(void) = .empty,
+    /// Where it went wrong, and how, after error.Invalid.
+    line: usize = 0,
+    why: []const u8 = "",
+
+    fn invalid(g: *Guide, comptime fmt: []const u8, args: anytype) Error {
+        g.why = try std.fmt.allocPrint(g.a, fmt, args);
+        return error.Invalid;
     }
 
-    fn write(page: Page, a: Allocator, w: *Writer, book: []const u8, contents: ?Page, next: ?Page) !void {
+    fn read(g: *Guide, text: []const u8) Error!void {
+        var all: std.ArrayList([]const u8) = .empty;
+        var split = std.mem.splitScalar(u8, text, '\n');
+        while (split.next()) |l| try all.append(g.a, std.mem.trimEnd(u8, l, "\r"));
+        const lines = all.items;
+
+        // Links can go to headings further down, so those come first.
+        try g.outline(lines);
+        for (g.pages.items, 0..) |*page, i| {
+            const end = if (i + 1 < g.pages.items.len) g.pages.items[i + 1].start else lines.len;
+            var html: Writer.Allocating = .init(g.a);
+            var r: Render = .{ .a = g.a, .guide = g, .page = page, .w = &html.writer };
+            try r.blocks(lines[0..end], page.start + 1);
+            page.body = html.written();
+        }
+
+        const listed = g.pages.items[0].links.items;
+        g.line = 1;
+        for (g.pages.items[1..], 0..) |page, i| {
+            if (i >= listed.len or !std.mem.eql(u8, listed[i], page.file))
+                return g.invalid("the contents don't have \"{s}\", or not in its place", .{page.title});
+        }
+        if (listed.len != g.pages.items.len - 1) return g.invalid("the contents have more links than there are pages", .{});
+    }
+
+    /// Finds the pages and sections, and gives them the anchors GitHub does.
+    fn outline(g: *Guide, lines: []const []const u8) Error!void {
+        var code = false;
+        for (lines, 0..) |l, i| {
+            g.line = i + 1;
+            if (std.mem.startsWith(u8, l, "```")) code = !code;
+            const h = if (code) null else headingLine(l);
+            if (g.pages.items.len == 0 and h == null and !blank(l)) return g.invalid("the guide starts with its # title", .{});
+            const level = if (h) |x| x.level else continue;
+            if ((level == 1) != (g.pages.items.len == 0)) return g.invalid("the guide has one # title, at the top", .{});
+
+            const title = try plain(g.a, h.?.text);
+            const base = try slug(g.a, title);
+            var id = base;
+            var n: usize = 1;
+            while (g.anchors.contains(id)) : (n += 1) id = try std.fmt.allocPrint(g.a, "{s}-{d}", .{ base, n });
+            try g.ids.put(g.a, i, id);
+
+            if (level <= 2) {
+                const file = if (level == 1) "index.html" else try std.fmt.allocPrint(g.a, "{s}.html", .{id});
+                if (level == 2 and std.mem.eql(u8, id, "index")) return g.invalid("index is the name of the first page", .{});
+                try g.pages.append(g.a, .{ .file = file, .title = title, .start = i });
+                try g.anchors.put(g.a, id, file);
+            } else {
+                const page = &g.pages.items[g.pages.items.len - 1];
+                if (level == 3) try page.sections.append(g.a, .{ .id = id, .title = title });
+                try g.anchors.put(g.a, id, try std.fmt.allocPrint(g.a, "{s}#{s}", .{ page.file, id }));
+            }
+        }
+        if (g.pages.items.len == 0) return g.invalid("the guide is empty", .{});
+    }
+};
+
+const Page = struct {
+    file: []const u8,
+    title: []const u8,
+    /// Index of the line with its heading.
+    start: usize,
+    summary: []const u8 = "",
+    body: []const u8 = "",
+    sections: std.ArrayList(Heading) = .empty,
+    /// The files and places in the help it links to.
+    links: std.ArrayList([]const u8) = .empty,
+
+    fn write(page: Page, w: *Writer, contents: ?Page, next: ?Page) !void {
         try w.writeAll("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
         try w.print("<title>{f}</title>\n", .{escaped(page.title)});
         // Marks the page Help Viewer opens first.
-        if (contents == null) try w.print("<meta name=\"AppleTitle\" content=\"{f}\">\n", .{escaped(book)});
+        if (contents == null) try w.print("<meta name=\"AppleTitle\" content=\"{f}\">\n", .{escaped(page.title)});
         // Shown under the page in Help Viewer's search results.
         if (page.summary.len > 0) try w.print("<meta name=\"description\" content=\"{f}\">\n", .{escaped(page.summary)});
         try w.writeAll("<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n");
-        if (contents) |c| try w.print("<nav><a href=\"index.html\">{f}</a></nav>\n", .{escaped(c.title)});
-        try w.writeAll("<main>\n");
+        if (contents) |c| try w.print("<nav><a href=\"{s}\">{f}</a></nav>\n", .{ c.file, escaped(c.title) });
+        try w.print("<main>\n<h1>{f}</h1>\n", .{escaped(page.title)});
+        if (page.sections.items.len > 1) {
+            try w.writeAll("<nav class=\"sections\">On this page:\n<ul>\n");
+            for (page.sections.items) |s| try w.print("<li><a href=\"#{s}\">{f}</a></li>\n", .{ s.id, escaped(s.title) });
+            try w.writeAll("</ul>\n</nav>\n");
+        }
         try w.writeAll(page.body);
         try w.writeAll("</main>\n");
-        if (next) |n| try w.print("<nav class=\"next\">Next: <a href=\"{s}\">{f}</a></nav>\n", .{ try htmlName(a, n.name), escaped(n.title) });
+        if (next) |n| try w.print("<nav class=\"next\">Next: <a href=\"{s}\">{f}</a></nav>\n", .{ n.file, escaped(n.title) });
         try w.writeAll("</body>\n</html>\n");
     }
 };
 
-fn htmlName(a: Allocator, md: []const u8) ![]const u8 {
-    if (std.mem.eql(u8, md, "README.md")) return "index.html";
-    return std.fmt.allocPrint(a, "{s}.html", .{md[0 .. md.len - ".md".len]});
-}
-
 const Render = struct {
     a: Allocator,
+    guide: *Guide,
     page: *Page,
     w: *Writer,
-    line: usize = 0,
-    why: []const u8 = "",
-
-    const Error = error{ Invalid, OutOfMemory, WriteFailed };
 
     fn invalid(r: *Render, comptime fmt: []const u8, args: anytype) Error {
-        r.why = try std.fmt.allocPrint(r.a, fmt, args);
-        return error.Invalid;
+        return r.guide.invalid(fmt, args);
     }
 
-    fn blocks(r: *Render, text: []const u8) Error!void {
-        var all: std.ArrayList([]const u8) = .empty;
-        var split = std.mem.splitScalar(u8, text, '\n');
-        while (split.next()) |l| try all.append(r.a, std.mem.trimEnd(u8, l, "\r"));
-        const lines = all.items;
-
-        var i: usize = 0;
+    fn blocks(r: *Render, lines: []const []const u8, start: usize) Error!void {
+        var i = start;
         while (i < lines.len) {
-            r.line = i + 1;
+            r.guide.line = i + 1;
             const l = lines[i];
             if (blank(l)) {
                 i += 1;
@@ -181,7 +215,7 @@ const Render = struct {
                 try r.w.writeAll("</code></pre>\n");
                 i = end + 1;
             } else if (headingLine(l)) |h| {
-                try r.heading(h.level, h.text);
+                try r.heading(h.level, h.text, r.guide.ids.get(i).?);
                 i += 1;
             } else if (l[0] == '|' and i + 1 < lines.len and delimiter(lines[i + 1])) {
                 i = try r.table(lines, i);
@@ -202,23 +236,11 @@ const Render = struct {
         }
     }
 
-    fn heading(r: *Render, level: usize, text: []const u8) Error!void {
-        const plain_text = try plain(r.a, text);
-        if (level == 1) {
-            if (r.page.title.len > 0) return r.invalid("a page has one # title", .{});
-            r.page.title = plain_text;
-            try r.w.writeAll("<h1>");
-        } else {
-            // The anchors GitHub makes, so that links work in both places.
-            const base = try slug(r.a, plain_text);
-            var id = base;
-            var n: usize = 1;
-            while (r.page.ids.contains(id)) : (n += 1) id = try std.fmt.allocPrint(r.a, "{s}-{d}", .{ base, n });
-            try r.page.ids.put(r.a, id, {});
-            try r.w.print("<h{d} id=\"{s}\">", .{ level, id });
-        }
+    /// One level up from the guide, where the page's own heading is a ##.
+    fn heading(r: *Render, level: usize, text: []const u8, id: []const u8) Error!void {
+        try r.w.print("<h{d} id=\"{s}\">", .{ level - 1, id });
         try r.inlines(text);
-        try r.w.print("</h{d}>\n", .{level});
+        try r.w.print("</h{d}>\n", .{level - 1});
     }
 
     fn table(r: *Render, lines: []const []const u8, start: usize) Error!usize {
@@ -236,7 +258,7 @@ const Render = struct {
         try r.w.writeAll("</thead>\n<tbody>\n");
         var i = start + 2;
         while (i < lines.len and lines[i].len > 0 and lines[i][0] == '|') : (i += 1) {
-            r.line = i + 1;
+            r.guide.line = i + 1;
             try r.row(try cells(r.a, lines[i]), aligns, "td");
         }
         try r.w.writeAll("</tbody>\n</table>\n");
@@ -261,7 +283,7 @@ const Render = struct {
         while (i < lines.len) {
             const first = item(lines[i]) orelse break;
             if (first.ordered != ordered) break;
-            r.line = i + 1;
+            r.guide.line = i + 1;
             var parts: std.ArrayList([]const u8) = .empty;
             try parts.append(r.a, first.text);
             i += 1;
@@ -397,24 +419,20 @@ const Render = struct {
         if (depth > 0) return r.invalid("{s} isn't closed", .{if (open[depth - 1] == .em) "*" else "**"});
     }
 
-    /// Where a link goes in the help book. Links between pages are checked later.
+    /// Where a link goes in the help book.
     fn href(r: *Render, target: []const u8, image: bool) Error![]const u8 {
         if (std.mem.startsWith(u8, target, "https://") or std.mem.startsWith(u8, target, "http://")) return target;
-        if (std.mem.startsWith(u8, target, "../images/")) {
-            const name = target["../images/".len..];
+        if (std.mem.startsWith(u8, target, "images/")) {
+            const name = target["images/".len..];
             if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null) return r.invalid("pictures go straight in docs/images: {s}", .{target});
-            try r.page.images.append(r.a, name);
-            return target[3..];
+            try r.guide.images.put(r.a, name, {});
+            return target;
         }
-        if (image) return r.invalid("pictures are in docs/images, as ../images/name: {s}", .{target});
-        const hash = std.mem.indexOfScalar(u8, target, '#') orelse target.len;
-        const page = target[0..hash];
-        const anchor = if (hash < target.len) target[hash + 1 ..] else "";
-        if (page.len > 0 and (!std.mem.endsWith(u8, page, ".md") or std.mem.indexOfScalar(u8, page, '/') != null))
-            return r.invalid("help pages link only to each other, to pictures and to the web: {s}", .{target});
-        try r.page.links.append(r.a, .{ .page = page, .anchor = anchor, .line = r.line });
-        if (page.len == 0) return target;
-        return std.fmt.allocPrint(r.a, "{s}{s}", .{ try htmlName(r.a, page), target[hash..] });
+        if (image) return r.invalid("pictures are in docs/images, as images/name: {s}", .{target});
+        if (target.len == 0 or target[0] != '#') return r.invalid("the guide links only to its own headings, to pictures and to the web: {s}", .{target});
+        const to = r.guide.anchors.get(target[1..]) orelse return r.invalid("there is no heading {s}", .{target});
+        try r.page.links.append(r.a, to);
+        return to;
     }
 };
 
@@ -567,12 +585,11 @@ fn writeEscaped(s: []const u8, w: *Writer) Writer.Error!void {
     };
 }
 
+/// The page "Page" of a guide with this text on it.
 fn renderForTest(a: Allocator, text: []const u8) ![]const u8 {
-    var page: Page = .{ .name = "test.md" };
-    var html: Writer.Allocating = .init(a);
-    var r: Render = .{ .a = a, .page = &page, .w = &html.writer };
-    try r.blocks(text);
-    return html.written();
+    var guide: Guide = .{ .a = a };
+    try guide.read(try std.mem.concat(a, u8, &.{ "# Guide\n\n- [Page](#page)\n- [Grading](#grading)\n\n## Page\n\n", text, "\n\n## Grading\n\n### Paper grades\n" }));
+    return guide.pages.items[1].body;
 }
 
 test "inline markup" {
@@ -589,7 +606,7 @@ test "inline markup" {
     );
     try std.testing.expectEqualStrings(
         "<p>See <a href=\"grading.html#paper-grades\"><em>Grade</em></a> and <a href=\"https://mise.jdx.dev\">mise</a>.</p>\n",
-        try renderForTest(a, "See [*Grade*](grading.md#paper-grades) and [mise](https://mise.jdx.dev)."),
+        try renderForTest(a, "See [*Grade*](#paper-grades) and [mise](https://mise.jdx.dev)."),
     );
     try std.testing.expectError(error.Invalid, renderForTest(a, "an *open emphasis"));
     // GitHub leaves the stars of `on* Auto*.` alone, so the build has to stop.
@@ -598,7 +615,8 @@ test "inline markup" {
         "<p>(<em>Every photosite</em>), <em>Copy…</em>, <em>A</em> Thin edges <em>mask that</em> Find found.</p>\n",
         try renderForTest(a, "(*Every photosite*), *Copy…*, *A* Thin edges *mask that* Find found."),
     );
-    try std.testing.expectError(error.Invalid, renderForTest(a, "[dev](../development.md)"));
+    try std.testing.expectError(error.Invalid, renderForTest(a, "[dev](development.md)"));
+    try std.testing.expectError(error.Invalid, renderForTest(a, "[gone](#gone)"));
 }
 
 test "blocks" {
@@ -606,14 +624,12 @@ test "blocks" {
     defer arena.deinit();
     const a = arena.allocator();
     try std.testing.expectEqualStrings(
-        "<h1>Keys</h1>\n<h2 id=\"two-lenses-and-more\">Two lenses, and more</h2>\n<ul>\n<li>one\ngoes on</li>\n<li>two</li>\n</ul>\n" ++
+        "<h2 id=\"two-lenses-and-more\">Two lenses, and more</h2>\n<ul>\n<li>one\ngoes on</li>\n<li>two</li>\n</ul>\n" ++
             "<table>\n<thead>\n<tr><th>Key</th><th style=\"text-align:center\">Kept</th></tr>\n</thead>\n<tbody>\n" ++
             "<tr><td><code>a|b</code></td><td style=\"text-align:center\">✓</td></tr>\n<tr><td>x</td><td style=\"text-align:center\"></td></tr>\n</tbody>\n</table>\n" ++
             "<pre><code>mise run &lt;x&gt;\n</code></pre>\n",
         try renderForTest(a,
-            \\# Keys
-            \\
-            \\## Two lenses, and more
+            \\### Two lenses, and more
             \\
             \\- one
             \\  goes on
@@ -630,4 +646,49 @@ test "blocks" {
             \\```
         ),
     );
+}
+
+test "pages" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var guide: Guide = .{ .a = a };
+    try guide.read(
+        \\# Guide
+        \\
+        \\- [One](#one)
+        \\- [Two more](#two-more)
+        \\
+        \\## One
+        \\
+        \\See [there](#export-1).
+        \\
+        \\### Export
+        \\
+        \\```
+        \\## not a page
+        \\```
+        \\
+        \\## Two more
+        \\
+        \\### Export
+    );
+    const pages = guide.pages.items;
+    try std.testing.expectEqual(3, pages.len);
+    try std.testing.expectEqualStrings("index.html", pages[0].file);
+    try std.testing.expectEqualStrings("two-more.html", pages[2].file);
+    try std.testing.expectEqualStrings(
+        "<p>See <a href=\"two-more.html#export-1\">there</a>.</p>\n<h2 id=\"export\">Export</h2>\n<pre><code>## not a page\n</code></pre>\n",
+        pages[1].body,
+    );
+    try std.testing.expectEqualStrings("<h2 id=\"export-1\">Export</h2>\n", pages[2].body);
+
+    // A page the contents leave out, or have in the wrong place.
+    for ([_][]const u8{
+        "# Guide\n\n- [One](#one)\n\n## One\n\n## Two\n",
+        "# Guide\n\n- [Two](#two)\n- [One](#one)\n\n## One\n\n## Two\n",
+    }) |text| {
+        var bad: Guide = .{ .a = a };
+        try std.testing.expectError(error.Invalid, bad.read(text));
+    }
 }

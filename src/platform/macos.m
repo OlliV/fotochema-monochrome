@@ -1906,7 +1906,7 @@ static void buildMenus(void) {
     [window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
     NSApp.windowsMenu = window;
     NSMenu *help = addMenu(bar, @"Help");
-    // Opens the help book named in Info.plist, made from docs/guide.
+    // Opens the help book named in Info.plist, made from docs/guide.md.
     [help addItemWithTitle:@"Fotochema Monochrome Help" action:@selector(showHelp:) keyEquivalent:@"?"];
     addCommand(help, @"Keyboard Shortcuts  (key ?)", FC_CMD_KEYS, @"", 0);
     NSApp.helpMenu = help;
