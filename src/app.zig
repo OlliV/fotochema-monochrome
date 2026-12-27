@@ -5746,11 +5746,12 @@ pub const App = struct {
     fn printingSliders(a: *App, col: *Column, p: *tone.Printing, which: usize) void {
         const u = &a.ui;
         if (p.split) {
-            const time: Ui.Slider = .{ .min = -6, .max = 2, .default = 0, .decimals = 1, .signed = true, .salt = which };
+            // Reset to the times closest to grade 2.
+            const usual: tone.Printing = .{};
+            var time: Ui.Slider = .{ .min = tone.Printing.shortest, .max = 2, .default = usual.soft, .decimals = 1, .signed = true, .salt = which };
             _ = u.slider(col.row(24), "Filter 00", &p.soft, time);
-            var hard = time;
-            hard.default = tone.Printing.splitLike(tone.Printing.neutral).hard;
-            _ = u.slider(col.row(24), "Filter 5", &p.hard, hard);
+            time.default = usual.hard;
+            _ = u.slider(col.row(24), "Filter 5", &p.hard, time);
             return;
         }
         // Dragging goes smoothly, and the grade follows in halves.

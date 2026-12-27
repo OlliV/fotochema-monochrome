@@ -6,7 +6,7 @@
 
 *Seven bands half a stop apart, from 1½ stops darker on the left to 1½ stops lighter on the right. The middle band is the exposure the picture had.*
 
-**Paper grades.** *Grade* prints the picture as on variable-contrast paper. With *One grade*, *Paper grade* goes from 00, the softest, to 5, the hardest, in half grades, and 2 leaves the picture as it is. As with filters that need the same printing time, a light grey stays where it is and the other tones move apart from it, so a harder grade may need less *Exposure* to keep the shadows open. *Split grade* prints in two exposures, through the softest filter and through the hardest, each in stops from the time of a print through one filter: *Filter 00* mostly sets the highlights and *Filter 5* the shadows, and their densities add up as on the paper. Switching to it starts with the two times closest to the grade you had. A mask can be printed on a grade of its own, as when burning in a sky through another filter; *As picture* keeps the main one. The grades are saved with the edit and are in every export.
+**Paper grades.** *Grade* prints the picture as on variable-contrast paper. With *One grade*, *Paper grade* goes from 00, the softest, to 5, the hardest, in half grades, and 2 leaves the picture as it is. As with filters that need the same printing time, a light grey stays where it is and the other tones move apart from it, so a harder grade may need less *Exposure* to keep the shadows open. *Split grade* prints in two exposures, through the softest filter and through the hardest, each in stops from the time of a print through one filter: the balance between them sets the contrast, and both together how dark the print is. Switching to it starts with the two times closest to the grade you had, so the picture changes little. A mask can be printed on a grade of its own, as when burning in a sky through another filter; *As picture* keeps the main one. The grades are saved with the edit and are in every export.
 
 *One grade* and *Contrast* do much the same: both make the tones steeper or flatter around one of them. A grade turns around a light grey, as if *Pivot* were at 70%, and goes in the steps of paper; *Contrast* turns around *Pivot*, by any amount. With *Pivot* at 70%, and *Lift*, *Gamma* and *Gain* at 0, each grade looks exactly like a setting of *Contrast*:
 
@@ -22,7 +22,9 @@
 
 The grade comes before *Lift*, *Gamma* and *Gain*, and *Contrast* after them, so with those changed the two part a little. A mask's own grade turns around the same light grey, while a mask's *Contrast* turns around the main *Pivot*.
 
-*Split grade* is what *Contrast* can't do. Each filter only starts to darken the paper past a certain tone, so the print is soft above the tone where *Filter 5* starts, and steep below it. Changing *Filter 5* moves that bend, and so the shadows, without touching the highlights. With *Contrast* this would take *Shadows* or a point curve as well.
+*Split grade* works like the paper, which mixes emulsions of the same contrast. Light through *Filter 5* darkens them all together, and light through *Filter 00* one after the other. More of *Filter 5* darkens the shadows most and makes the print harder; more of *Filter 00* darkens the highlights too and makes it softer. Move both by the same amount to change only the exposure. The print is never harder than grade 5, and tones run gently into white and black.
+
+As in the darkroom, a split grade over the whole picture looks much like a single grade in between, with the highlights a little softer and the shadows a little deeper. Its strength is in setting highlights and shadows one at a time, and in masks: burn in a sky with more of *Filter 00*, or deepen a shadow with more of *Filter 5*.
 
 ![The Grade section with Split grade chosen: Filter 00 and Filter 5 in place of Paper grade](../images/split-grade.jpg)
 
