@@ -12,17 +12,47 @@ Scans have to be RAW files: from nearly any camera with a Bayer sensor, from mon
 
 ## Installing
 
-There is no download yet, so the app is built on your Mac. That needs macOS 15, [mise](https://mise.jdx.dev) and the Xcode command line tools. The first build takes a couple of minutes.
+There is no ready-made download yet, so your Mac builds the app itself. You don't need to know anything about programming: copy a few lines into Terminal and wait. You need macOS 15 or later and an internet connection.
+
+Open **Terminal** (press ⌘Space, type `Terminal`, press Return). Then do the steps in order: paste the line, press Return, and wait for it to finish before going on.
+
+**1. Install Apple's command line tools.** A window opens; click *Install* and wait until it says it is done. If Terminal says they are already installed, go on to the next step.
 
 ```bash
-mise install
+xcode-select --install
 ```
+
+**2. Install [mise](https://mise.jdx.dev)**, a small tool that fetches what the build needs. You can ignore what it says about activating it.
 
 ```bash
-mise run install
+curl https://mise.run | sh
 ```
 
-This puts *Fotochema Monochrome* in Applications.
+**3. Download Fotochema Monochrome** into a folder in your home folder.
+
+```bash
+git clone https://github.com/OlliV/fotochema-monochrome.git ~/fotochema-monochrome
+```
+
+**4. Build and install it.** If it asks whether you trust the folder's `mise.toml`, answer yes. The first time takes a few minutes.
+
+```bash
+cd ~/fotochema-monochrome && ~/.local/bin/mise install && ~/.local/bin/mise run install
+```
+
+*Fotochema Monochrome* is now in your Applications folder, and opens like any other app.
+
+### Updating
+
+Quit the app, then paste this into Terminal:
+
+```bash
+cd ~/fotochema-monochrome && git pull && ~/.local/bin/mise install && ~/.local/bin/mise run install
+```
+
+### Removing
+
+Move *Fotochema Monochrome* from Applications to the Trash, and the `fotochema-monochrome` folder in your home folder too. Your scans and the edits saved next to them stay where they are.
 
 ## User guide
 
