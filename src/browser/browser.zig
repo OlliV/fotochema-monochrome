@@ -656,6 +656,7 @@ pub const Browser = struct {
 
         const back = rect(r.x0 + pad, r.y0 + 8, 24, 24);
         const can_go_up = std.fs.path.dirname(b.folder) != null;
+        u.called(back, "Folder above");
         const go_up = u.button(back, "", .{ .enabled = can_go_up });
         const m = back.center();
         const ink = if (can_go_up) theme.text else theme.faint;
@@ -665,6 +666,7 @@ pub const Browser = struct {
         var short: [1100]u8 = undefined;
         var title: [1110]u8 = undefined;
         const text = std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, b.title, name.width() - 30)}) catch "▾";
+        u.called(name, "Folder");
         if (u.button(name, text, .{})) action = .{ .folder_menu = name };
 
         const y = r.y0 + header_h + filter_h / 2 - 3;
@@ -695,6 +697,7 @@ pub const Browser = struct {
             const f = area.folder(i);
             if (f.y1 < area.body.y0 or f.y0 > area.body.y1) continue;
             const who = ui_mod.id(item.name) ^ ui_mod.id("browser");
+            u.note(.{ .kind = .folder, .name = item.name, .at = f });
             _ = u.grab(f, who);
             const hot = u.hot(f, who);
             if (hot) u.box(f, theme.control, 4);
@@ -865,6 +868,7 @@ pub const Browser = struct {
         const tile = &b.tiles[i];
         const hot = u.hot(r, tileId(item));
         const now = std.mem.eql(u8, item.name, b.selected);
+        u.note(.{ .kind = .picture, .name = item.name, .at = r, .text = if (item.stamp.edits != 0) "edited" else "", .on = if (marks) tile.picked else now });
         const frame = rect(r.x0, r.y0, r.width(), picture_h);
         const marked = marks and tile.picked;
         u.box(if (marked) r else frame, if (marked) theme.line else if (hot) theme.control else theme.well, 4);

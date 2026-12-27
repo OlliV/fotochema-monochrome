@@ -8,13 +8,14 @@ Fotochema Monochrome is a macOS photo editor for black-and-white negatives scann
 - [docs/guide.md](docs/guide.md): what the app does, for the people who use it, on GitHub and as the app's help. Keep source files and internals out of it. A link to anything outside the guide but the web, or Markdown the converter doesn't know, fails the build; see [development.md](docs/development.md#the-user-guide-and-the-help).
 - [docs/development.md](docs/development.md): building, where things are, adding a setting, driving the app by script.
 - [docs/development.md, What has to stay in sync](docs/development.md#what-has-to-stay-in-sync): **read this before changing** the shader, anything that affects how a picture looks, keys, structs shared with C, or what is saved in files. The compiler doesn't catch most of it.
+- [docs/development.md, Using the app from a coding agent](docs/development.md#using-the-app-from-a-coding-agent): the app as an MCP server. The quickest way to try something in it.
 - [docs/pipeline.md](docs/pipeline.md): what runs on the CPU and the GPU, and what each change makes it do again.
 - [docs/sidecar.md](docs/sidecar.md): the format of saved edits. **Read this before** renaming, removing or changing the meaning of a setting, or changing a default.
 
 ## Before calling a change done
 
 - `mise run test` and `zig fmt --check build.zig src`.
-- If it can be seen, look at it with `--script … shot:out.png`. For anything that affects the picture, compare an export with the screen as well.
+- If it can be seen, look at it with the MCP server `fotochema` (`open`, `run`, `look`), or with `--script … shot:out.png`. For anything that affects the picture, compare an export with the screen as well.
 - Update the docs above if what they say has changed. A change to the guide is checked by `mise run build`.
 
 ## Take care

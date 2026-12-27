@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fotochema": {
+      "command": "zig-out/Fotochema Monochrome.app/Contents/MacOS/fotochema-monochrome",
+      "args": ["--mcp"]
+    }
+  }
+}

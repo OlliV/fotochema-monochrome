@@ -2074,7 +2074,7 @@ pub const App = struct {
     }
 
     /// A completed change: remember it for undo, and save it shortly.
-    fn commit(a: *App) void {
+    pub fn commit(a: *App) void {
         const d = a.doc orelse return;
         d.commit();
         if (d.needsSaving()) c.fc_save_soon();
@@ -2702,13 +2702,21 @@ pub const App = struct {
         return image;
     }
 
-    /// Put the picture on the clipboard as it is shown, with what is marked
-    /// in red, but whole and without anything drawn on top.
-    fn copyPicture(a: *App, d: *const Document) void {
+    const Whole = struct { image: c.FcImageView, w: f32, h: f32, own_before: bool };
+
+    /// The picture as it is shown, with what is marked in red, but whole and
+    /// without anything drawn on top. `part` is the part of it to take, in
+    /// fractions, and `longest` how many pixels its long side has at most.
+    pub fn wholePicture(a: *App, d: *const Document, part: Rect, longest: f32) Whole {
         a.refresh();
-        const longest = 2048;
         const look = a.shown(d);
-        const crop = look.geometry.crop;
+        const full = look.geometry.crop;
+        const crop: Rect = .{
+            .x0 = std.math.lerp(full.x0, full.x1, part.x0),
+            .y0 = std.math.lerp(full.y0, full.y1, part.y0),
+            .x1 = std.math.lerp(full.x0, full.x1, part.x1),
+            .y1 = std.math.lerp(full.y0, full.y1, part.y1),
+        };
         const k = @max(1, @max(crop.width(), crop.height()) / longest);
         const w = @max(1, @round(crop.width() / k));
         const h = @max(1, @round(crop.height() / k));
@@ -2723,8 +2731,22 @@ pub const App = struct {
             const x = std.math.lerp(v.x0, v.x1, a.splitIn(r));
             image.split = (a.center.x + (x - v.center().x) * a.scale / a.zoom - crop.x0) / k;
         }
-        const own_before = a.shown_before != null and a.ownBefore(&look);
-        if (c.fc_copy_picture(&image, own_before, @intFromFloat(w), @intFromFloat(h))) a.notify("Copied the preview, {d:.0} × {d:.0} pixels", .{ w, h }) else a.notify("The preview could not be copied", .{});
+        return .{ .image = image, .w = w, .h = h, .own_before = a.shown_before != null and a.ownBefore(&look) };
+    }
+
+    fn copyPicture(a: *App, d: *const Document) void {
+        const p = a.wholePicture(d, .{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 }, 2048);
+        if (c.fc_copy_picture(&p.image, p.own_before, @intFromFloat(p.w), @intFromFloat(p.h))) a.notify("Copied the preview, {d:.0} × {d:.0} pixels", .{ p.w, p.h }) else a.notify("The preview could not be copied", .{});
+    }
+
+    /// Scroll the side panel so that this place in it comes into view.
+    pub fn scrollTo(a: *App, r: Rect, clip: Rect) void {
+        if (r.x0 >= a.size.x - inspector_w) a.inspector_scroll += r.center().y - clip.center().y;
+    }
+
+    /// Whether something is still being worked on in the background.
+    pub fn isBusy(a: *const App) bool {
+        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.measuring != null or a.scanner != null or a.print.busy();
     }
 
     /// Bring everything derived from the edit up to date.
@@ -3176,6 +3198,7 @@ pub const App = struct {
         u.box(bar, theme.panel, 0);
         u.box(rect(0, toolbar_h - 1, a.size.x, 1), theme.line, 0);
         const toggle = rect(12, 8, 30, 24);
+        u.called(toggle, "Browser");
         if (u.button(toggle, "", .{})) a.toggleBrowser();
         const icon = inset(toggle, 6);
         const ink = if (a.browser.shown) theme.text else theme.dim;
@@ -4652,6 +4675,7 @@ pub const App = struct {
             if (chosen) {
                 const close = rect(row.x1 - 48, row.y0, 24, 24);
                 u.explain(close, "Remove mask");
+                u.note(.{ .kind = .button, .name = "Remove mask", .at = close });
                 if (u.grab(close, ui_mod.id("remove mask"))) remove = true;
             }
             const eye = rect(row.x1 - 24, row.y0, 24, 24);
@@ -4670,6 +4694,7 @@ pub const App = struct {
             a.eyeButton(eye, .{ .mask = i }, behind);
             var name_buf: [80]u8 = undefined;
             const name = maskName(list, i, &name_buf);
+            u.note(.{ .kind = .row, .name = name, .at = rect(row.x0, row.y0, row.width() - 48, row.height()), .on = chosen });
             var short_buf: [96]u8 = undefined;
             const room_for_name = row.width() - 8 - 52;
             if (a.renaming == i and row.y0 >= u.clip.y0 and row.y1 <= u.clip.y1) {
@@ -5204,6 +5229,7 @@ pub const App = struct {
             // A scanner evens out its own light, and its lens has no profile.
             if (d.source.sensor() == .scan and (s == .flat or s == .lens)) continue;
             u.tips = tips.of(s);
+            u.inGroup(s.title());
             const open_before = !a.panels.collapsed.contains(s);
             a.heading(&col, s, d);
             if (open_before) {
@@ -5231,6 +5257,7 @@ pub const App = struct {
             u.box(rect(col.x, col.y, col.w, 1), theme.line, 0);
             col.y += 1;
         }
+        u.inGroup("");
         gaps[panels.count] = col.y;
         // Where the controls end, measured before anything below moves the
         // scroll: `col.y` is where they were drawn this frame.
@@ -5303,6 +5330,7 @@ pub const App = struct {
             handle.x1 = reset.x0 - 6;
         }
         u.tell(handle, tips.about(s), "");
+        u.note(.{ .kind = .section, .name = s.title(), .at = handle, .on = is_open });
         const who = ui_mod.id("section") +% @as(u64, @backingInt(s));
         if (u.grab(handle, who)) {
             a.held_section = s;
@@ -5346,6 +5374,7 @@ pub const App = struct {
             .mask => |i| ui_mod.id("mask eye") +% i,
         };
         u.tell(r, tips.eye, "");
+        u.note(.{ .kind = .button, .name = "Eye", .at = r, .on = !a.isHidden(eye) });
         if (u.grab(r, who)) {
             const was = a.isHidden(eye);
             a.setHidden(eye, !was);

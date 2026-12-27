@@ -72,13 +72,19 @@ enum { FC_FONT_BODY = 0, FC_FONT_STRONG = 1, FC_FONT_TITLE = 2, FC_FONT_COUNT = 
 
 void fc_run(const char *shaders);
 bool fc_headless_init(const char *shaders);
-bool fc_headless_render(const char *png_path, float width, float height, float scale);
+bool fc_headless_render(const char *png_path, float width, float height, float scale); // no file without a path
+// As a JPEG in memory, to be freed with free(); NULL if that failed. `region` is x0 y0 x1 y1 in points.
+uint8_t *fc_headless_jpeg(float width, float height, float scale, const float *region, float quality, size_t *size);
+// Print questions and wait for the answer, rather than take it to be yes.
+void fc_headless_ask(void);
 bool fc_headless_clip(const char *png_path); // the picture that was copied; script runs have a clipboard of their own
 
 void fc_submit(const FcFrame *frame);  // only valid inside fc_app_render
 // Draw the picture that was last uploaded in this size and put it on the
 // clipboard. Not inside fc_app_render.
 bool fc_copy_picture(const FcImageView *view, bool own_before, uint32_t width, uint32_t height);
+// The same as a JPEG, as fc_headless_jpeg.
+uint8_t *fc_headless_picture(const FcImageView *image, bool own_before, uint32_t width, uint32_t height, float quality, size_t *size);
 void fc_request_redraw(void);          // main thread
 void fc_request_redraw_in(double seconds);
 void fc_wake(void);                    // any thread; leads to fc_app_wake

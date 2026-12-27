@@ -123,8 +123,9 @@ void fc_submit(const FcFrame *f) {
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
 }
 
-/// What was drawn, once that is done.
-static NSData *pngOf(id<MTLTexture> target, id<MTLCommandBuffer> commands) {
+/// What was drawn, once that is done. `quality` is for JPEG, and 0 makes it a
+/// PNG. `region` is in pixels.
+static NSData *encoded(id<MTLTexture> target, id<MTLCommandBuffer> commands, CGRect region, float quality) {
     [commands commit];
     [commands waitUntilCompleted];
     if (commands.error) { NSLog(@"%@", commands.error); return nil; }
@@ -139,32 +140,45 @@ static NSData *pngOf(id<MTLTexture> target, id<MTLCommandBuffer> commands) {
     CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, data, NULL, false, kCGRenderingIntentDefault);
-    NSMutableData *png = [NSMutableData new];
-    CGImageDestinationRef file = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
-    CGImageDestinationAddImage(file, image, NULL);
-    const bool ok = CGImageDestinationFinalize(file);
+    CGImageRef part = CGImageCreateWithImageInRect(image, region);
+    NSMutableData *out = [NSMutableData new];
+    UTType *type = quality > 0 ? UTTypeJPEG : UTTypePNG;
+    CGImageDestinationRef file = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, (__bridge CFStringRef)type.identifier, 1, NULL);
+    NSDictionary *how = quality > 0 ? @{(__bridge id)kCGImageDestinationLossyCompressionQuality : @(quality)} : nil;
+    if (part) CGImageDestinationAddImage(file, part, (__bridge CFDictionaryRef)how);
+    const bool ok = part && CGImageDestinationFinalize(file);
     CFRelease(file);
+    CGImageRelease(part);
     CGImageRelease(image);
     CGColorSpaceRelease(space);
     CGDataProviderRelease(data);
-    return ok ? png : nil;
+    return ok ? out : nil;
+}
+
+static NSData *pngOf(id<MTLTexture> target, id<MTLCommandBuffer> commands) {
+    return encoded(target, commands, CGRectMake(0, 0, target.width, target.height), 0);
+}
+
+/// Only the picture, as a PNG, or a JPEG with a `quality` above 0.
+static NSData *pictureData(const FcImageView *image, bool own_before, uint32_t w, uint32_t h, float quality) {
+    id<MTLTexture> target = newTexture(kFormat, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    if (!target) return nil;
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = target;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    encoder = [commands renderCommandEncoderWithDescriptor:pass];
+    screen = (Screen){{w, h}, 1, 0};
+    fc_submit(&(FcFrame){.has_image = true, .own_before = own_before, .image = *image});
+    [encoder endEncoding];
+    encoder = nil;
+    return encoded(target, commands, CGRectMake(0, 0, w, h), quality);
 }
 
 bool fc_copy_picture(const FcImageView *view, bool own_before, uint32_t w, uint32_t h) {
     @autoreleasepool {
-        id<MTLTexture> target = newTexture(kFormat, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
-        if (!target) return false;
-        id<MTLCommandBuffer> commands = [queue commandBuffer];
-        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = target;
-        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        encoder = [commands renderCommandEncoderWithDescriptor:pass];
-        screen = (Screen){{w, h}, 1, 0};
-        fc_submit(&(FcFrame){.has_image = true, .own_before = own_before, .image = *view});
-        [encoder endEncoding];
-        encoder = nil;
-        NSData *png = pngOf(target, commands);
+        NSData *png = pictureData(view, own_before, w, h, 0);
         // Older programs only take TIFF.
         NSData *tiff = png ? [NSBitmapImageRep imageRepWithData:png].TIFFRepresentation : nil;
         if (!tiff) return false;
@@ -1367,7 +1381,13 @@ bool fc_headless_export(const char *path, const char *preset) {
     }
 }
 
+static bool asks; // headless, but with somebody to answer
+
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value) {
+    if (!view && asks) {
+        fprintf(stderr, "Asks: %s\n%s\n  menu:%d,%s  %s\n  menu:%d,%s  %s\n", title, message, command, first_value, first, command, second_value, second);
+        return;
+    }
     if (!view) return fc_app_menu(command, first_value);
     NSString *what = @(title), *why = @(message), *one = @(first), *other = @(second);
     NSString *one_value = @(first_value), *other_value = @(second_value);
@@ -1387,6 +1407,10 @@ void fc_choose(const char *title, const char *message, int command, const char *
 }
 
 void fc_confirm(const char *title, const char *message, const char *action) {
+    if (!view && asks) {
+        fprintf(stderr, "Asks: %s\n%s\n  cmd:confirmed  %s\n", title, message, action);
+        return;
+    }
     if (!view) return fc_app_command(FC_CMD_CONFIRMED);
     NSString *what = @(title), *why = @(message), *yes = @(action);
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1968,10 +1992,43 @@ bool fc_headless_render(const char *path, float w, float h, float scale) {
         id<MTLTexture> target = newTexture(kFormat, w * scale, h * scale, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         drawInto(target, commands, w, h, scale);
+        if (!path) { // only for what drawing brings up to date
+            [commands commit];
+            [commands waitUntilCompleted]; // textures may be written to next
+            return !commands.error;
+        }
         NSData *png = pngOf(target, commands);
         return [png writeToFile:@(path) atomically:NO];
     }
 }
+
+/// `data` as memory to be freed with free().
+static uint8_t *handOver(NSData *data, size_t *size) {
+    uint8_t *out = data.length ? malloc(data.length) : NULL;
+    if (out) memcpy(out, data.bytes, data.length);
+    *size = out ? data.length : 0;
+    return out;
+}
+
+uint8_t *fc_headless_jpeg(float w, float h, float scale, const float *region, float quality, size_t *size) {
+    @autoreleasepool {
+        id<MTLTexture> target = newTexture(kFormat, w * scale, h * scale, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        *size = 0;
+        if (!target) return NULL;
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        drawInto(target, commands, w, h, scale);
+        const CGRect part = CGRectMake(region[0] * scale, region[1] * scale, (region[2] - region[0]) * scale, (region[3] - region[1]) * scale);
+        return handOver(encoded(target, commands, CGRectIntegral(part), quality), size);
+    }
+}
+
+uint8_t *fc_headless_picture(const FcImageView *image, bool own_before, uint32_t w, uint32_t h, float quality, size_t *size) {
+    @autoreleasepool {
+        return handOver(pictureData(image, own_before, w, h, quality), size);
+    }
+}
+
+void fc_headless_ask(void) { asks = true; }
 
 bool fc_headless_clip(const char *path) {
     @autoreleasepool {

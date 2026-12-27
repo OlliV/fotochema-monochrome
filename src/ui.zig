@@ -77,6 +77,28 @@ pub fn id(name: []const u8) Id {
     return std.hash.Wyhash.hash(1, name);
 }
 
+/// A control as it was drawn, for scripts to find by name.
+pub const Control = struct {
+    kind: Kind,
+    /// Of the section of the side panel it is in, or "".
+    group: []const u8,
+    name: []const u8,
+    /// What it says, if that isn't its name.
+    text: []const u8 = "",
+    at: Rect,
+    /// What can be seen of the part of the window it scrolls in.
+    clip: Rect,
+    on: bool = false,
+    enabled: bool = true,
+    slider: ?struct { value: f32, min: f32, max: f32, track: f32 } = null,
+
+    pub const Kind = enum { button, choice, checkbox, slider, stars, section, row, folder, picture };
+
+    pub fn inView(k: *const Control) bool {
+        return k.clip.contains(k.at.center());
+    }
+};
+
 pub const Ui = struct {
     gpa: std.mem.Allocator,
     list: std.ArrayList(c.FcInstance) = .empty,
@@ -100,8 +122,58 @@ pub const Ui = struct {
     /// Print the names of controls that have no tooltip.
     check_tips: bool = false,
 
+    /// The controls drawn last, if a script wants to know.
+    record: ?struct {
+        arena: std.heap.ArenaAllocator,
+        controls: std.ArrayList(Control) = .empty,
+        group: []const u8 = "",
+        /// The name of what is drawn there next, where it shows another.
+        named: ?struct { at: Rect, name: []const u8 } = null,
+    } = null,
+
     pub fn deinit(u: *Ui) void {
         u.list.deinit(u.gpa);
+        if (u.record) |*r| r.arena.deinit();
+    }
+
+    // ---- controls by name
+
+    /// The controls drawn next belong to this section.
+    pub fn inGroup(u: *Ui, name: []const u8) void {
+        if (u.record) |*r| r.group = name;
+    }
+
+    /// What scripts call the control drawn there next, if it shows no name or
+    /// one that changes. `explain` does this as well.
+    pub fn called(u: *Ui, at: Rect, name: []const u8) void {
+        const r = if (u.record) |*r| r else return;
+        if (r.named) |n| if (std.meta.eql(n.at, at)) return;
+        r.named = .{ .at = at, .name = name };
+    }
+
+    /// Widgets do this by themselves. `k` needs no group and clip.
+    pub fn note(u: *Ui, k: struct { kind: Control.Kind, name: []const u8, at: Rect, text: []const u8 = "", on: bool = false, enabled: bool = true, slider: @FieldType(Control, "slider") = null }) void {
+        const r = if (u.record) |*r| r else return;
+        const arena = r.arena.allocator();
+        var name = k.name;
+        var text_ = k.text;
+        if (r.named) |n| if (std.meta.eql(n.at, k.at) and !std.mem.eql(u8, n.name, k.name)) {
+            name = n.name;
+            if (text_.len == 0) text_ = k.name;
+        };
+        r.named = null;
+        // Out of memory: a script misses a control, and says so.
+        r.controls.append(arena, .{
+            .kind = k.kind,
+            .group = r.group,
+            .name = arena.dupe(u8, name) catch return,
+            .text = arena.dupe(u8, text_) catch return,
+            .at = k.at,
+            .clip = u.clip,
+            .on = k.on,
+            .enabled = k.enabled,
+            .slider = k.slider,
+        }) catch {};
     }
 
     pub fn ensureFonts(u: *Ui, scale: f32) void {
@@ -117,6 +189,12 @@ pub const Ui = struct {
         u.tips = &.{};
         u.tip = null;
         u.told = null;
+        if (u.record) |*r| {
+            _ = r.arena.reset(.retain_capacity);
+            r.controls = .empty;
+            r.group = "";
+            r.named = null;
+        }
     }
 
     pub fn end(u: *Ui) void {
@@ -151,6 +229,7 @@ pub const Ui = struct {
     /// Widgets do this by themselves with the name they show. If that isn't the
     /// one in the list, do it before.
     pub fn explain(u: *Ui, r: Rect, name: []const u8) void {
+        u.called(r, name);
         if (u.tips.len == 0) return;
         if (u.told) |t| if (std.meta.eql(t, r)) return;
         for (u.tips) |t| if (std.mem.eql(u8, t.name, name)) return u.tell(r, t.text, t.keys);
@@ -344,6 +423,7 @@ pub const Ui = struct {
 
     pub fn button(u: *Ui, r: Rect, name: []const u8, state: ButtonState) bool {
         u.explain(r, name);
+        u.note(.{ .kind = .button, .name = name, .at = r, .on = state.on, .enabled = state.enabled });
         const who = id(name) ^ @as(u32, @bitCast(r.x0)) ^ (@as(u64, @as(u32, @bitCast(r.y0))) << 32);
         const over = state.enabled and u.hot(r, who);
         if (state.enabled) _ = u.grab(r, who);
@@ -362,6 +442,7 @@ pub const Ui = struct {
         for (names, 0..) |name, i| {
             const cell = inset(rect(r.x0 + w * @as(f32, @floatFromInt(i)), r.y0, w, r.height()), 2);
             u.explain(cell, name);
+            u.note(.{ .kind = .choice, .name = name, .at = cell, .on = i == selected });
             const who = id(name) ^ @as(u32, @bitCast(cell.y0));
             if (u.grab(cell, who)) result = i;
             const on = i == selected;
@@ -376,6 +457,7 @@ pub const Ui = struct {
     pub fn stars(u: *Ui, x: f32, y: f32, size: f32, rating: u8, who: Id, empty: bool) ?u8 {
         const step = stars_width(size) / 5;
         const area = rect(x - 1, y - size / 2 - 3, step * 5, size + 6);
+        if (empty) u.note(.{ .kind = .stars, .name = "Rating", .at = area, .text = "*****"[0..@min(rating, 5)] });
         _ = u.grab(area, who);
         const over = u.hot(area, who);
         const under: u8 = @intFromFloat(std.math.clamp((u.mouse.x - area.x0) / step, 0, 4) + 1);
@@ -407,6 +489,7 @@ pub const Ui = struct {
     /// `salt` tells apart boxes with the same name.
     pub fn tick(u: *Ui, r: Rect, name: []const u8, state: Tick, font: Font, salt: u64) bool {
         u.explain(r, name);
+        u.note(.{ .kind = .checkbox, .name = name, .at = r, .text = if (state == .some) "some" else "", .on = state == .on });
         const who = id(name) +% salt;
         const clicked = u.grab(r, who);
         const b = rect(r.x0, (r.y0 + r.y1) / 2 - 7, 14, 14);
@@ -453,6 +536,9 @@ pub const Ui = struct {
             const speed: f32 = if (u.in.shift) 0.1 else 1;
             v.* = std.math.clamp(v.* + u.in.delta.x / track.width() * (s.max - s.min) * speed, s.min, s.max);
         }
+        var buf: [32]u8 = undefined;
+        const shown = s.text orelse formatValue(&buf, v.*, s);
+        u.note(.{ .kind = .slider, .name = name, .at = r, .text = shown, .slider = .{ .value = v.* * s.scale, .min = s.min * s.scale, .max = s.max * s.scale, .track = track.width() } });
         const hot_now = u.hot(r, who);
         if (hot_now or u.active == who) u.cursor = c.FC_CURSOR_EW;
 
@@ -478,8 +564,7 @@ pub const Ui = struct {
         const cy = (r.y0 + r.y1) / 2;
         u.box(.{ .x0 = x - knob, .x1 = x + knob, .y0 = cy - knob, .y1 = cy + knob }, if (hot_now or u.active == who) grey(0.95) else grey(0.72), knob);
 
-        var buf: [32]u8 = undefined;
-        u.label(r, s.text orelse formatValue(&buf, v.*, s), .body, if (changed) theme.text else theme.dim, .right);
+        u.label(r, shown, .body, if (changed) theme.text else theme.dim, .right);
         return v.* != before;
     }
 };
