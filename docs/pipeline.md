@@ -41,7 +41,7 @@ flowchart TB
         place["Find the place<br/>in the scan"]
         sample["Sample the light<br/>from texture and mipmaps"]
         detail["Sharpen, blur, texture,<br/>clarity, dehaze"]
-        fog["Take away fog"]
+        fog["Remove fogging"]
         tone["Tone, with masks"]
         edges["Vignette"]
         toning["Toning,<br/>or as in print;<br/>clipping or zones"]
