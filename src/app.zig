@@ -160,6 +160,17 @@ const Export = struct {
     done: std.atomic.Value(bool) = .init(false),
 };
 
+/// An export of the open picture that waits to hear what to do about a file
+/// that is there already.
+const Asked = struct {
+    folder: []u8,
+    options: exporter.Options,
+    path: []u8,
+};
+
+/// What scripts answer to that question.
+pub const ScriptedAnswer = struct { existing: ?naming.Existing, all: bool };
+
 pub const App = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
@@ -326,6 +337,8 @@ pub const App = struct {
     next_path: ?[]u8 = null,
     message: [256]u8 = @splat(0), // why the last open failed
     exporting: ?*Export = null,
+    asked: ?Asked = null,
+    scripted_answer: ?ScriptedAnswer = null,
     notice: [256]u8 = @splat(0), // status line, until the next action
 
     browser: browser.Browser,
@@ -449,7 +462,10 @@ pub const App = struct {
     /// Adopt finished background work. Called on the main thread.
     pub fn poll(a: *App) void {
         a.browser.poll();
-        if (a.batch) |b| if (b.done.load(.acquire)) a.finishBatch();
+        if (a.batch) |b| {
+            if (b.asking.swap(false, .acquire)) a.askExisting(std.mem.sliceTo(&b.asked, 0), b.asked_more);
+            if (b.done.load(.acquire)) a.finishBatch();
+        }
         defer a.advancePaste();
         defer a.syncRating();
         if (a.scanner != null and a.scanned.load(.acquire)) a.finishScan();
@@ -457,7 +473,7 @@ pub const App = struct {
         if (a.measuring) |j| if (j.done.load(.acquire)) a.finishFlat(j);
         a.pollPrint();
         // An export reads from the open document, so let it finish first.
-        if (a.exporting != null) return;
+        if (a.exporting != null or a.asked != null) return;
         const thread = a.loader orelse return;
         if (!a.loaded.load(.acquire)) return;
         thread.join();
@@ -1058,7 +1074,7 @@ pub const App = struct {
 
     fn showExport(a: *App) void {
         const d = a.doc orelse return;
-        if (a.exporting != null) return;
+        if (a.exporting != null or a.asked != null) return;
         var dir: [4096]u8 = undefined;
         const dir_z = std.fmt.bufPrintSentinel(&dir, "{s}", .{std.fs.path.dirname(d.path) orelse "."}, 0) catch return;
         a.export_open = true;
@@ -1075,11 +1091,54 @@ pub const App = struct {
     /// for after them, if it was.
     pub fn exportOpen(a: *App, folder: []const u8, options: exporter.Options) void {
         const d = a.doc orelse return;
-        if (a.exporting != null) return;
+        if (a.exporting != null or a.asked != null) return;
         var buf: [4096]u8 = undefined;
-        const found = batch.target(&buf, a.io, d, options, folder, 1, null) catch |e| return a.notify("Export could not start ({s})", .{@errorName(e)});
+        const found = batch.target(&buf, a.io, d, options, folder, 1, null) catch |e| {
+            if (e != error.Exists) return a.notify("Export could not start ({s})", .{@errorName(e)});
+            const path = std.mem.sliceTo(&buf, 0);
+            const folder_copy = a.gpa.dupe(u8, folder) catch return;
+            const path_copy = a.gpa.dupe(u8, path) catch return a.gpa.free(folder_copy);
+            a.asked = .{ .folder = folder_copy, .options = options, .path = path_copy };
+            return a.askExisting(path, false);
+        };
         const to = found orelse return a.notify("{s} is there already, so it was left alone", .{std.fs.path.basename(std.mem.sliceTo(&buf, 0))});
         a.exportTo(to, options);
+    }
+
+    /// Ask what to do about `path`, which is there already. `several` if there
+    /// are more pictures to come. Leads to `existingChosen`.
+    fn askExisting(a: *App, path: []const u8, several: bool) void {
+        if (a.scripted_answer) |s| {
+            std.debug.print("Asked about {s}{s}\n", .{ std.fs.path.basename(path), if (several) ", with more to come" else "" });
+            return a.existingChosen(s.existing, s.all);
+        }
+        var buf: [4096]u8 = undefined;
+        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return a.existingChosen(null, false);
+        c.fc_ask_existing(z.ptr, a.batch != null, several);
+    }
+
+    /// The answer, null to stop.
+    pub fn existingChosen(a: *App, existing: ?naming.Existing, all: bool) void {
+        if (a.batch) |b| return if (existing) |x| b.answer(x, all) else b.stop();
+        const asked = a.asked orelse return;
+        a.asked = null;
+        defer a.forgetAsked(asked);
+        const d = a.doc orelse return;
+        var o = asked.options;
+        o.existing = existing orelse return;
+        if (o.existing == .replace) {
+            // Only the file that was asked about, should the picture have
+            // changed its name since, such as by going to another version.
+            var buf: [4096]u8 = undefined;
+            const to = (batch.target(&buf, a.io, d, o, asked.folder, 1, null) catch null) orelse "";
+            if (!std.mem.eql(u8, to, asked.path)) o.existing = .ask;
+        }
+        a.exportOpen(asked.folder, o);
+    }
+
+    fn forgetAsked(a: *App, asked: Asked) void {
+        a.gpa.free(asked.folder);
+        a.gpa.free(asked.path);
     }
 
     /// Where the first picture the export dialog is for would go, for it to
@@ -1105,14 +1164,18 @@ pub const App = struct {
         const dir = naming.folder(&dir_buf, .folder, base, if (o.in_subfolder) o.subfolder.slice() else null, first.path, "") catch return say(out, "", false);
         var path_buf: [4096]u8 = undefined;
         var path: []const u8 = std.fmt.bufPrint(&path_buf, "{s}/{s}{s}", .{ dir, name, o.format.extension() }) catch return say(out, "", false);
-        var there = false;
+        var there: []const u8 = "";
         if (o.place != .later) {
             var real_buf: [4096]u8 = undefined;
             const real = naming.folder(&real_buf, o.place, o.folder.slice(), if (o.in_subfolder) o.subfolder.slice() else null, first.path, "") catch return say(out, "", false);
             var to_buf: [4096]u8 = undefined;
-            if (naming.destination(&to_buf, a.io, real, name, o.format.extension(), o.existing, null) catch null) |to| {
-                path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir, std.fs.path.basename(to) }) catch path;
-            } else there = true;
+            if (naming.destination(&to_buf, a.io, real, name, o.format.extension(), o.existing, null)) |found| {
+                if (found) |to| {
+                    path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir, std.fs.path.basename(to) }) catch path;
+                } else there = " · is there already, so it is skipped";
+            } else |e| if (e == error.Exists) {
+                there = " · is there already, so you will be asked";
+            }
         }
         if (std.mem.startsWith(u8, path, "./")) path = path[2..];
         const home = std.c.getenv("HOME");
@@ -1126,7 +1189,7 @@ pub const App = struct {
                 .beside => ", next to the RAW",
                 .folder => "",
             },
-            if (there) " · is there already, so it is skipped" else "",
+            there,
         }, 0) catch return say(out, "", true);
         return true;
     }
@@ -1333,7 +1396,7 @@ pub const App = struct {
     }
 
     fn showBatch(a: *App) void {
-        if (a.batch != null or a.exporting != null or a.pasting != null) return;
+        if (a.batch != null or a.exporting != null or a.asked != null or a.pasting != null) return;
         const paths = a.targets() catch return;
         const n = paths.len;
         a.freePaths(a.to_export);
@@ -1982,13 +2045,14 @@ pub const App = struct {
 
     /// Finishes the picture being written, and no more.
     fn stopBatch(a: *App) void {
-        if (a.batch) |b| b.cancel.store(true, .release);
+        if (a.batch) |b| b.stop();
         a.finishBatch();
     }
 
     pub fn deinit(a: *App) void {
         a.finishExport();
         a.stopBatch();
+        if (a.asked) |x| a.forgetAsked(x);
         if (a.pasting) |p| p.destroy();
         if (a.pasted) |p| p.destroy();
         if (a.form) |f| f.clip.destroy();
@@ -3233,7 +3297,7 @@ pub const App = struct {
         const r = rect(a.size.x - 98, 8, 84, 24);
         if (a.batch) |b| {
             const stopping = b.cancel.load(.acquire);
-            if (a.ui.button(r, if (stopping) "Stopping…" else "Stop", .{ .enabled = !stopping })) b.cancel.store(true, .release);
+            if (a.ui.button(r, if (stopping) "Stopping…" else "Stop", .{ .enabled = !stopping })) b.stop();
             return;
         }
         if (a.pasting) |p| {
