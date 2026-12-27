@@ -3,28 +3,39 @@
 //! Works on the scan's light values, before tone. What is copied keeps its own
 //! grain; only its density is shifted, smoothly, to meet what surrounds the
 //! repair. Repairs are made one after the other, so a later one may copy from
-//! an earlier one. Drying marks and round patches are repaired in other ways, in
+//! an earlier one. Drying marks and patches are repaired in other ways, in
 //! `drying.zig` and `patch.zig`.
 const std = @import("std");
 const drying = @import("drying.zig");
 const masks = @import("../masks/masks.zig");
-const round = @import("patch.zig");
+const patching = @import("patch.zig");
 const Vec = @import("../frame/geometry.zig").Vec;
 
 pub const Spot = struct {
     /// Copy film from elsewhere, or only take away what drying left along a line,
-    /// see `drying.zig`, or what changed all of a disc, see `patch.zig`. The last
-    /// two need no `from`.
+    /// see `drying.zig`, or what changed all of a disc or a rectangle, see
+    /// `patch.zig`. Only the first needs a `from`.
     kind: Kind = .film,
     /// Of the brush. For a patch, how soft its edge is.
     radius: f32 = 20,
     /// From the repair to the film it is made with, in whole source pixels.
     from: [2]i32 = .{ 0, 0 },
     /// One for a speck, several along a hair. For a patch, its middle and then its
-    /// outline, evenly by angle. Never changed once made.
+    /// outline, evenly by angle; for a rectangle, as many along each side, starting
+    /// at a corner. Never changed once made.
     points: masks.Points = .{},
 
-    pub const Kind = enum { film, drying, patch };
+    pub const Kind = enum {
+        film,
+        drying,
+        patch,
+        rectangle,
+
+        /// Evens out all that is inside an outline.
+        pub fn isPatch(k: Kind) bool {
+            return k == .patch or k == .rectangle;
+        }
+    };
 
     fn size(s: Spot) f32 {
         return std.math.clamp(s.radius, 1, 2000);
@@ -33,7 +44,7 @@ pub const Spot = struct {
     /// Distance from the middle of the repair, or of its source. For a patch, from
     /// its outline, so that repairs inside it can still be reached.
     pub fn distance(s: Spot, p: Vec, source: bool) f32 {
-        if (s.kind == .patch) return round.distance(s, p);
+        if (s.kind.isPatch()) return patching.distance(s, p);
         const q: Vec = if (source) masks.sub(p, masks.vec(s.from)) else p;
         var best = std.math.inf(f32);
         const xy = s.points.xy;
@@ -189,7 +200,7 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
     const scan: Scan = .{ .pixels = pixels, .w = w, .h = h };
     const radius = s.size();
     const reach = radius + ringWidth(radius);
-    const area: Area = .around(s, if (s.kind == .patch) round.reachBeyond(s) else radius, w, h);
+    const area: Area = .around(s, if (s.kind.isPatch()) patching.reachBeyond(s) else radius, w, h);
     const n = area.width();
     const before = try gpa.alloc(f16, n * area.height());
     errdefer gpa.free(before);
@@ -198,7 +209,7 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
     switch (s.kind) {
         .film => {},
         .drying => return .{ .spot = s, .area = area, .before = before, .found = try drying.apply(gpa, pixels, w, s, area, before) },
-        .patch => return .{ .spot = s, .area = area, .before = before, .found = try round.apply(gpa, pixels, w, s, area, before) },
+        .patch, .rectangle => return .{ .spot = s, .area = area, .before = before, .found = try patching.apply(gpa, pixels, w, s, area, before) },
     }
 
     const outer: Area = .around(s, reach, w, h);

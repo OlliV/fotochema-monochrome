@@ -22,6 +22,7 @@ const lens_default = @import("tools/lens/default.zig");
 const bypass = @import("bypass.zig");
 const masks = @import("tools/masks/masks.zig");
 const heal = @import("tools/heal/heal.zig");
+const patching = @import("tools/heal/patch.zig");
 const dust = @import("tools/heal/dust.zig");
 const residue = @import("tools/heal/residue.zig");
 const fog = @import("tools/masks/fog.zig");
@@ -230,7 +231,9 @@ pub const App = struct {
     healed: ?usize = null,
     /// Outline every repair while healing.
     heal_outlines: bool = true,
-    heal_drag: enum { none, paint, disc, source } = .none,
+    heal_drag: enum { none, paint, disc, side, source } = .none,
+    /// The first side of a rectangle, in the scan, while its width is still to come.
+    heal_side: ?[2]Vec = null,
     heal_start: [2]i32 = .{ 0, 0 },
     /// Sources the selected repair has had.
     heal_tried: [32][2]i32 = undefined,
@@ -2141,11 +2144,12 @@ pub const App = struct {
             'n' => if (a.tool == .heal) a.healAgain(),
             'h' => a.command(c.FC_CMD_HEAL),
             't' => a.cycleStrip(),
-            'a' => if (a.tool == .heal and a.healing != .patch) a.toggleDust(),
+            'a' => if (a.tool == .heal and !a.healing.isPatch()) a.toggleDust(),
             'l' => if (a.tool == .heal) a.setHealing(switch (a.healing) {
                 .film => .drying,
                 .drying => .patch,
-                .patch => .film,
+                .patch => .rectangle,
+                .rectangle => .film,
             }),
             'o' => if (a.tool == .heal) {
                 a.heal_outlines = !a.heal_outlines;
@@ -2164,7 +2168,9 @@ pub const App = struct {
             c.FC_KEY_UP => a.step(-browser.columns),
             c.FC_KEY_DOWN => a.step(browser.columns),
             c.FC_KEY_ENTER, c.FC_KEY_ESCAPE => {
-                if (a.tool == .heal and a.foundDust() != null) {
+                if (a.tool == .heal and a.heal_side != null) {
+                    a.heal_side = null;
+                } else if (a.tool == .heal and a.foundDust() != null) {
                     if (k == c.FC_KEY_ENTER) a.repairDust() else a.forgetDust();
                 } else if (a.held_section != null) a.held_section = null else if (a.solo) a.setSolo(false) else a.setTool(.view);
             },
@@ -3358,10 +3364,14 @@ pub const App = struct {
             .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish else "Drag the ends of a line to adjust · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish,
             .heal => if (a.dust != null)
                 cap(.repair_dust) ++ " repair what is outlined in red · click one to leave it alone · `Esc` forget them"
+            else if (a.heal_side != null)
+                "Move to the opposite side and click · hold `Shift` for a square · `Esc` start over"
             else if (a.selectedHeal() != null and a.selectedCopy() == null)
                 cap(.heal_remove) ++ " remove · " ++ sizes ++ finish
             else if (a.healing == .patch and a.selectedHeal() == null)
-                "Drag from the middle of a round patch to its edge · " ++ cap(.drying) ++ " dust · " ++ finish ++ " · click an outline to select it"
+                "Drag from the middle of a round patch to its edge · " ++ cap(.drying) ++ " rectangles · " ++ finish ++ " · click an outline to select it"
+            else if (a.healing == .rectangle and a.selectedHeal() == null)
+                "Drag along one side of a rectangular patch, from corner to corner · " ++ cap(.drying) ++ " dust · " ++ finish ++ " · click an outline to select it"
             else if (a.healing == .drying and a.selectedHeal() == null)
                 "Click a spot or paint along a line left by drying · " ++ cap(.find_dust) ++ " find them · " ++ sizes ++ cap(.drying) ++ " patches · " ++ finish ++ " · click a repair to select it"
             else if (a.selectedHeal() == null)
@@ -3766,6 +3776,7 @@ pub const App = struct {
     fn selectHeal(a: *App, i: ?usize) void {
         a.healed = i;
         a.heal_tries = 0;
+        a.heal_side = null;
     }
 
     fn removeHeal(a: *App) void {
@@ -3903,6 +3914,25 @@ pub const App = struct {
         return @max(s.radius, 4 * a.scale / a.zoom);
     }
 
+    fn tellPatch(a: *App, found: std.meta.Tag(patching.Found)) void {
+        switch (found) {
+            .patch => {},
+            .none => a.notify("No edge of a patch stands out there; draw the outline closer to it", .{}),
+            .too_strong => a.notify("Too strong to even out, there is hardly a picture left under it; cover it with Dust", .{}),
+        }
+    }
+
+    /// From a side that was drawn to where the mouse is, or as wide as it is long.
+    fn drawnBox(a: *App, side: [2]Vec, at: Vec) patching.Box {
+        var box: patching.Box = .through(side[0], side[1], at);
+        if (a.ui.in.shift) {
+            const d = masks.sub(side[1], side[0]);
+            const left = masks.dot(masks.sub(at, side[0]), .{ .x = -d.y, .y = d.x }) >= 0;
+            box = .through(side[0], side[1], add(side[0], if (left) Vec{ .x = -d.y, .y = d.x } else Vec{ .x = d.y, .y = -d.x }));
+        }
+        return box;
+    }
+
     fn healPane(a: *App, v: Rect, who: ui_mod.Id) void {
         const u = &a.ui;
         const d = a.doc.?;
@@ -3918,15 +3948,15 @@ pub const App = struct {
             if (on_source) {
                 a.heal_drag = .source;
                 a.heal_start = d.edit.heal[a.healed.?].from;
-            } else if (a.healing == .patch) {
-                a.heal_drag = .disc;
+            } else if (a.healing.isPatch()) {
+                a.heal_drag = if (a.healing == .patch) .disc else .side;
             } else {
                 a.heal_drag = .paint;
                 a.stroke.clearRetainingCapacity();
                 a.strokeTo(u.mouse, a.healRadius() * 0.25);
             }
         } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) switch (a.heal_drag) {
-            .none, .disc => {},
+            .none, .disc, .side => {},
             .paint => a.strokeTo(u.mouse, a.healRadius() * 0.25),
             .source => if (a.selectedHeal()) |i| {
                 const by = masks.sub(at, a.sourceAt(a.drag_mouse));
@@ -3944,11 +3974,24 @@ pub const App = struct {
                     if (hit) |i| a.selectHeal(if (a.healed == i) null else i) else a.notify("Drag from the middle of the patch to its edge", .{});
                 } else {
                     a.selectHeal(null);
-                    switch (d.addPatch(middle, masks.length(masks.sub(at, middle))) catch .none) {
-                        .patch => {},
-                        .none => a.notify("No edge of a patch stands out there; draw the circle closer to it", .{}),
-                        .too_strong => a.notify("Too strong to even out, there is hardly a picture left under it; cover it with Dust", .{}),
+                    a.tellPatch(d.addPatch(middle, masks.length(masks.sub(at, middle))) catch .none);
+                }
+            } else if (a.heal_drag == .side) {
+                if (a.heal_side) |side| {
+                    const box = a.drawnBox(side, at);
+                    if (2 * box.half[1] * a.zoom / a.scale < 4) {
+                        a.notify("Move to the opposite side of the patch first", .{});
+                    } else {
+                        a.selectHeal(null);
+                        // Drawn to within a few points on the screen, so it helps to zoom in.
+                        a.tellPatch(d.addBox(box, 10 * a.scale / a.zoom) catch .none);
                     }
+                } else if (masks.length(masks.sub(u.mouse, a.drag_mouse)) < 3) {
+                    const hit = if (a.heal_outlines) a.healAt(at) else null;
+                    if (hit) |i| a.selectHeal(if (a.healed == i) null else i) else a.notify("Drag along one side of the patch", .{});
+                } else {
+                    a.selectHeal(null);
+                    a.heal_side = .{ a.sourceAt(a.drag_mouse), at };
                 }
             } else if (a.heal_drag == .paint) {
                 const still = masks.length(masks.sub(u.mouse, a.drag_mouse)) < 3;
@@ -3979,6 +4022,10 @@ pub const App = struct {
             const r = masks.length(masks.sub(u.mouse, a.drag_mouse));
             if (r >= 3) circle(u, a.drag_mouse, r, 0.9);
         }
+        if (a.heal_side) |side| {
+            const q = a.drawnBox(side, at).corners();
+            for (q, 0..) |p, i| outline(u, a.sourceToScreen(p), a.sourceToScreen(q[(i + 1) % 4]), 0.9, pale);
+        } else if (a.heal_drag == .side) outline(u, a.drag_mouse, u.mouse, 0.9, pale);
         if (a.heal_drag == .paint) {
             const width = @max(2, 2 * a.healRadius() * a.zoom / a.scale);
             for (a.stroke.items, 0..) |q, i| u.line(a.sourceToScreen(masks.vec(a.stroke.items[i -| 1])), a.sourceToScreen(masks.vec(q)), .{ 1, 1, 1, 0.35 }, width);
@@ -4003,7 +4050,7 @@ pub const App = struct {
                 if (len > 2 * r) outline(u, add(from, scaled(gap, r / len)), masks.sub(to, scaled(gap, r / len)), 0.5, pale);
             }
         }
-        if (over and a.healing != .patch and a.heal_drag != .source and !(a.heal_drag == .none and (on_source or on_spot))) circle(u, u.mouse, @max(2, a.healRadius() * a.zoom / a.scale), 0.9);
+        if (over and !a.healing.isPatch() and a.heal_drag != .source and !(a.heal_drag == .none and (on_source or on_spot))) circle(u, u.mouse, @max(2, a.healRadius() * a.zoom / a.scale), 0.9);
     }
 
     /// The outline of a repair or, dashed, of what it is made with.
@@ -4017,10 +4064,9 @@ pub const App = struct {
         const end = a.sourceToScreen(add(masks.vec(xy[xy.len - 1]), by));
         // Nothing to draw for those far out of sight.
         const v = inset(u.clip, -r - 2);
-        if (s.kind == .patch) {
-            // Its middle comes first.
+        if (s.kind.isPatch()) {
             last = end;
-            for (xy[1..]) |q| {
+            for (patching.outline(s)) |q| {
                 const p = a.sourceToScreen(masks.vec(q));
                 outline(u, last, p, strength, colour);
                 last = p;
@@ -4060,13 +4106,20 @@ pub const App = struct {
         if (u.button(b[0], if (on) "Done" else "Heal", .{ .on = on })) a.command(c.FC_CMD_HEAL);
         if (u.button(b[1], "Show repairs", .{ .on = on and a.heal_outlines, .enabled = on })) a.heal_outlines = !a.heal_outlines;
         col.y += 4;
-        if (u.segmented(col.row(26), &.{ "Dust", "Drying marks", "Patches" }, @backingInt(a.healing))) |i| {
+        if (u.segmented(col.row(26), &.{ "Dust", "Drying marks", "Patches" }, if (a.healing.isPatch()) 2 else @backingInt(a.healing))) |i| {
             a.setHealing(@fromBackingInt(@intCast(i)));
             if (!on) a.command(c.FC_CMD_HEAL);
         }
+        if (a.healing.isPatch()) {
+            col.y += 4;
+            if (u.segmented(col.row(26), &.{ "Round", "Rectangle" }, if (a.healing == .patch) 0 else 1)) |i| {
+                a.setHealing(if (i == 0) .patch else .rectangle);
+                if (!on) a.command(c.FC_CMD_HEAL);
+            }
+        }
         var buf: [64]u8 = undefined;
-        // A circle is drawn for a patch, not painted.
-        if (a.healing != .patch) _ = u.slider(col.row(24), "Size", a.healSize(), .{ .min = heal_min, .max = heal_max, .default = if (a.healing == .drying) drying_usual else heal_usual, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * a.healRadius()}) catch "" });
+        // The outline of a patch is drawn, not painted.
+        if (!a.healing.isPatch()) _ = u.slider(col.row(24), "Size", a.healSize(), .{ .min = heal_min, .max = heal_max, .default = if (a.healing == .drying) drying_usual else heal_usual, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * a.healRadius()}) catch "" });
         const picked = on and a.selectedHeal() != null;
         const e = Column.cells(col.row(24), 3);
         if (u.button(e[0], "Other film", .{ .enabled = on and a.selectedCopy() != null })) a.healAgain();
@@ -4078,11 +4131,12 @@ pub const App = struct {
         col.y += 4;
         const found = a.countDust();
         const finding = on and a.foundDust() != null;
-        if (a.healing != .patch) a.findingRows(col, finding, found);
+        if (!a.healing.isPatch()) a.findingRows(col, finding, found);
         const text = if (finding) (if (found == 0) "Nothing found" else "Click a red outline to leave it alone") else if (count == 0) switch (a.healing) {
             .film => "Click specks, paint along hairs and scratches",
             .drying => "Click spots, paint along lines",
             .patch => "Drag from the middle to the edge",
+            .rectangle => "Drag along one side, then click the opposite one",
         } else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
         u.label(col.row(20), text, .body, theme.dim, .left);
     }
@@ -4305,7 +4359,7 @@ pub const App = struct {
 
     fn resizeBrush(a: *App, by: f32) void {
         if (a.tool == .heal) {
-            if (a.healing == .patch) return;
+            if (a.healing.isPatch()) return;
             const size = a.healSize();
             size.* = std.math.clamp(size.* + by, heal_min, heal_max);
             return;

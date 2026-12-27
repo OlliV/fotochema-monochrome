@@ -10,7 +10,7 @@ const lens = @import("tools/lens/correction.zig");
 const masks = @import("tools/masks/masks.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
-const round = @import("tools/heal/patch.zig");
+const patching = @import("tools/heal/patch.zig");
 const mottle = @import("tools/mottle.zig");
 const flat = @import("tools/flat/flat.zig");
 const perspective = @import("tools/frame/perspective.zig");
@@ -428,10 +428,19 @@ pub const Document = struct {
 
     /// Take away a round patch near a circle, from its middle and radius. Returns
     /// what was found there.
-    pub fn addPatch(d: *Document, middle: geo.Vec, radius: f32) !std.meta.Tag(round.Found) {
-        const arena = d.arena.allocator();
+    pub fn addPatch(d: *Document, middle: geo.Vec, radius: f32) !std.meta.Tag(patching.Found) {
         d.renderSource();
-        const found = try round.find(d.gpa, arena, d.pixels, d.source.info.width, middle, radius);
+        return d.addFound(try patching.find(d.gpa, d.arena.allocator(), d.pixels, d.source.info.width, middle, radius));
+    }
+
+    /// The same for one near a rectangle, drawn no more than `loose` pixels off.
+    pub fn addBox(d: *Document, box: patching.Box, loose: f32) !std.meta.Tag(patching.Found) {
+        d.renderSource();
+        return d.addFound(try patching.findBox(d.gpa, d.arena.allocator(), d.pixels, d.source.info.width, box, loose));
+    }
+
+    fn addFound(d: *Document, found: patching.Found) !std.meta.Tag(patching.Found) {
+        const arena = d.arena.allocator();
         if (found != .patch) return found;
         const spot = found.patch;
         errdefer d.repair(d.edit.heal);
