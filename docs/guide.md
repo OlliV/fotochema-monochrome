@@ -193,6 +193,18 @@ Burns in or lightens the edges of the finished picture, as under an enlarger. It
 
 Tints the shadows and the highlights of the finished picture separately, with *Balance* setting where they meet. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue* and *Split* are starting points; click one again to remove it. Toning is the very last step and only adds colour: lightness, pure black and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
 
+| Untoned | Selenium | Sepia | Split |
+|---|---|---|---|
+| ![A statue with raised hands in a tall stone arch, in neutral greys](images/toning-none.jpg) | ![The same picture with plum-coloured shadows and almost neutral stone](images/toning-selenium.jpg) | ![The same picture in warm yellowish brown](images/toning-sepia.jpg) | ![The same picture with cream-coloured stone and plum-brown shadows](images/toning-split.jpg) |
+
+| Gold | Iron blue | Copper | Sepia and blue |
+|---|---|---|---|
+| ![The same picture in slightly bluish greys](images/toning-gold.jpg) | ![The same picture in strong blue, deepest in the shadows](images/toning-iron-blue.jpg) | ![The same picture in reddish brown](images/toning-copper.jpg) | ![The same picture with cream-coloured stone and dark blue shadows](images/toning-sepia-blue.jpg) |
+
+*One picture with each of the buttons, and nothing else changed. The last one has no button: it is set by hand, as if toned in sepia first and then in blue, with* Shadows *at 250° and* Highlights *at 76°, both with an* Amount *of 40, and* Balance *at +10.*
+
+On paper the colour depends as much on the paper, its developer and the time in the bath as on the toner. Selenium hardly shows on many neutral papers and turns warm ones purplish brown, and sepia goes from yellow to a cold brown. Go by a print you like, and set the *Amount* and hue to match. Toners change the density a little too, which these don’t: selenium and blue deepen the blacks and sepia lightens the print, so change the *Exposure* or grade if you want that as well.
+
 ## Dust and scratches
 
 ### Heal
