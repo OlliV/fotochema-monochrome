@@ -17,6 +17,7 @@ static const CGFloat kControlWidth = 270;
 @property(nonatomic) NSMutableArray<NSControl *> *controls; // tagged with their index
 @property(nonatomic) NSMutableArray<NSString *> *values;    // what the app has
 @property(nonatomic) NSMutableArray<NSArray<NSString *> *> *all, *matching;
+@property(nonatomic) NSMutableIndexSet *picks; // FC_FIELD_PICK: typing leaves the list alone
 @property(nonatomic) NSArray<NSButton *> *buttons; // for commands
 @property(nonatomic) NSButton *ok, *cancel;
 @property(nonatomic) NSMutableIndexSet *refused; // what is in these makes no sense
@@ -42,6 +43,7 @@ static FieldsWindow *window;
     _all = [NSMutableArray new];
     _matching = [NSMutableArray new];
     _typed = -1;
+    _picks = [NSMutableIndexSet new];
     _refused = [NSMutableIndexSet new];
 
     NSGridView *grid = [NSGridView gridViewWithNumberOfColumns:2 rows:0];
@@ -74,7 +76,8 @@ static FieldsWindow *window;
         [_values addObject:@""];
         [_all addObject:@[]];
         [_matching addObject:@[]];
-        if (fields[i].kind == FC_FIELD_SUGGEST) ((NSComboBox *)control).dataSource = self; // asks for its rows at once
+        if (fields[i].kind == FC_FIELD_PICK) [_picks addIndex:i];
+        if ([control isKindOfClass:NSComboBox.class]) ((NSComboBox *)control).dataSource = self; // asks for its rows at once
         NSTextField *label = [NSTextField labelWithString:@(fields[i].label)];
         label.textColor = NSColor.secondaryLabelColor;
         NSGridRow *row = [grid addRowWithViews:@[ label, shown ]];
@@ -147,10 +150,10 @@ static FieldsWindow *window;
         return choice;
     }
     NSTextField *field;
-    if (f->kind == FC_FIELD_SUGGEST) {
+    if (f->kind == FC_FIELD_SUGGEST || f->kind == FC_FIELD_PICK) {
         NSComboBox *combo = [NSComboBox new];
         combo.usesDataSource = YES;
-        combo.numberOfVisibleItems = 14;
+        combo.numberOfVisibleItems = f->kind == FC_FIELD_PICK ? 20 : 14; // the short list in full
         field = combo;
     } else {
         field = [NSTextField new];
@@ -253,7 +256,7 @@ static FieldsWindow *window;
 - (void)controlTextDidChange:(NSNotification *)n {
     NSControl *control = n.object;
     _typed = control.tag;
-    if (![control isKindOfClass:NSComboBox.class]) return;
+    if (![control isKindOfClass:NSComboBox.class] || [_picks containsIndex:control.tag]) return;
     NSComboBox *combo = (NSComboBox *)control;
     [self match:control.tag words:control.currentEditor.string];
     const BOOL any = control.currentEditor.string.length > 0 && _matching[control.tag].count > 0;

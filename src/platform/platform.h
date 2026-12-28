@@ -123,7 +123,9 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y);
 // brings it up to date, but leaves alone a field that is being typed in and
 // those with something the app refused. A place is "latitude, longitude", and can
 // be picked on a map. The buttons are as many as the first time.
-enum { FC_FIELD_LINE, FC_FIELD_PARAGRAPH, FC_FIELD_SUGGEST, FC_FIELD_CHOICE, FC_FIELD_PLACE };
+// Any text will do for SUGGEST and PICK, too. The list of SUGGEST opens and
+// narrows down while typing; the one of PICK is short and only opens when asked to.
+enum { FC_FIELD_LINE, FC_FIELD_PARAGRAPH, FC_FIELD_SUGGEST, FC_FIELD_CHOICE, FC_FIELD_PLACE, FC_FIELD_PICK };
 typedef struct {
     const char *label, *hint;
     const char *group;  // a heading to put above it, may be null

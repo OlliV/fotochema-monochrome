@@ -1971,7 +1971,10 @@ pub const App = struct {
     }
 
     fn suggest(a: *App, arena: std.mem.Allocator, f: metadata.Field) !void {
-        if (f.info().kind != .suggest and f.info().kind != .choice) return;
+        switch (f.info().kind) {
+            .suggest, .choice, .pick => {},
+            .line, .paragraph, .place => return,
+        }
         const list = try a.suggestions(arena, f);
         c.fc_suggest(@backingInt(f), list.ptr, list.len);
     }
@@ -1998,6 +2001,8 @@ pub const App = struct {
             .camera_make => &cameras.makers,
             .lens_make => &metadata.lens_makers,
             .film => &metadata.films,
+            .shutter => &metadata.shutters,
+            .aperture => &metadata.apertures,
             .status => &metadata.statuses,
             else => &.{},
         };

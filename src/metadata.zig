@@ -151,7 +151,7 @@ pub const Field = enum {
         hint: [:0]const u8 = "",
         /// Starts a group of fields.
         group: ?[:0]const u8 = null,
-        kind: enum(c_int) { line = c.FC_FIELD_LINE, paragraph = c.FC_FIELD_PARAGRAPH, suggest = c.FC_FIELD_SUGGEST, choice = c.FC_FIELD_CHOICE, place = c.FC_FIELD_PLACE } = .line,
+        kind: enum(c_int) { line = c.FC_FIELD_LINE, paragraph = c.FC_FIELD_PARAGRAPH, suggest = c.FC_FIELD_SUGGEST, choice = c.FC_FIELD_CHOICE, place = c.FC_FIELD_PLACE, pick = c.FC_FIELD_PICK } = .line,
     };
 
     pub fn info(f: Field) Info {
@@ -163,8 +163,8 @@ pub const Field = enum {
             .focal => .{ .label = "Focal length", .hint = "80 mm" },
             .film => .{ .label = "Film", .hint = "Ilford HP5 Plus 400", .group = "Exposure", .kind = .suggest },
             .iso => .{ .label = "ISO", .hint = "400" },
-            .shutter => .{ .label = "Shutter speed", .hint = "1/125 s" },
-            .aperture => .{ .label = "Aperture", .hint = "f/8" },
+            .shutter => .{ .label = "Shutter speed", .hint = "1/125 s", .kind = .pick },
+            .aperture => .{ .label = "Aperture", .hint = "f/8", .kind = .pick },
             .date => .{ .label = "Date taken", .hint = "1998-10-12 14:05, or only 1998-10" },
             .location => .{ .label = "Location", .hint = "60.169900, 24.938400", .kind = .place },
             .title => .{ .label = "Title", .group = "Description" },
@@ -294,6 +294,18 @@ pub const lens_makers = [_][:0]const u8{
     "Zeiss",
     "Zenzanon",
     "Zoomar",
+};
+
+/// Full stops, as on the dials of most cameras. Written as `get` does.
+pub const shutters = [_][:0]const u8{
+    "30 s",   "15 s",   "8 s",     "4 s",     "2 s",     "1 s",      "1/2 s",    "1/4 s",    "1/8 s",    "1/15 s",
+    "1/30 s", "1/60 s", "1/125 s", "1/250 s", "1/500 s", "1/1000 s", "1/2000 s", "1/4000 s", "1/8000 s",
+};
+
+/// Full stops, and in between what many lenses open up to. Written as `get` does.
+pub const apertures = [_][:0]const u8{
+    "f/1",   "f/1.2", "f/1.4", "f/1.8", "f/2",  "f/2.8", "f/3.5", "f/4",  "f/4.5",
+    "f/5.6", "f/8",   "f/11",  "f/16",  "f/22", "f/32",  "f/45",  "f/64",
 };
 
 /// Black and white films to suggest.
@@ -544,11 +556,13 @@ test "fields are understood the way people write them" {
     try expectField(.shutter, "2\"", "2 s");
     try expectField(.shutter, "2,5 s", "2.5 s");
     try expectField(.shutter, "4 min", "240 s");
+    for (shutters) |s| try expectField(.shutter, s, s);
     try expectField(.shutter, "1/0", null);
     try expectField(.shutter, "fast", null);
     try expectField(.aperture, "5,6", "f/5.6");
     try expectField(.aperture, "F8", "f/8");
     try expectField(.aperture, "f/2.8", "f/2.8");
+    for (apertures) |s| try expectField(.aperture, s, s);
     try expectField(.focal, "80mm", "80 mm");
     try expectField(.focal, "wide", null);
     try expectField(.iso, "ISO 400", "400");
