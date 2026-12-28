@@ -137,6 +137,7 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Mottle, while dragging its slider | Finding it, the first time | A few numbers; the mottle, as a small texture, the first time |
 | Mottle, on release | All repairs, small copy, layers in use, scopes; tones without grain and the masks that go by them | Everything |
 | Repair | The film around it, small copy, layers in use, scopes; tones without grain and the masks that go by them | That part of the scan, the layers, and those masks |
+| Hiding repairs, showing them again, undo and redo of them | Copying film back; the rest as for a repair | As for a repair |
 | Find fog and bands | The search; then as for new masks | Those masks, tables |
 | Find dust or drying marks, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
 | Channel mix, white balance, flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |

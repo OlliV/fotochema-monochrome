@@ -136,6 +136,10 @@ pub const Document = struct {
     flecks_stamp: u32 = 0,
     /// The repairs that were made in `pixels`.
     patches: std.ArrayList(heal.Patch) = .empty,
+    /// Repairs that were taken back, the next one to make last. They hold the
+    /// repaired film, so that showing hidden repairs again takes no time. Only
+    /// good for the pixels as they are.
+    undone: std.ArrayList(heal.Patch) = .empty,
     /// The part of `pixels` that changed since `takeChanged`.
     changed: heal.Area = .{},
     proxy: mono.Proxy,
@@ -274,6 +278,8 @@ pub const Document = struct {
         d.freeVersions();
         d.dropPatches(0);
         d.patches.deinit(gpa);
+        d.forgetUndone();
+        d.undone.deinit(gpa);
         d.forgetMottle();
         d.arena.deinit();
         d.proxy.deinit(gpa);
@@ -294,6 +300,7 @@ pub const Document = struct {
         const again = !d.drawn or !std.meta.eql(d.rendered.source, want.source) or !std.meta.eql(d.rendered.flat, want.flat) or !std.meta.eql(d.rendered.optics, want.optics);
         if (again or !std.meta.eql(d.rendered.mottle, want.mottle)) {
             d.dropPatches(0);
+            d.forgetUndone();
             if (again) {
                 d.forgetMottle();
                 d.develop(want, d.pixels);
@@ -393,6 +400,15 @@ pub const Document = struct {
         d.dropPatches(keep);
         for (list[keep..]) |spot| {
             d.patches.ensureUnusedCapacity(d.gpa, 1) catch return;
+            if (d.undone.getLastOrNull()) |next| if (std.meta.eql(next.spot, spot)) {
+                next.swap(d.pixels, d.source.info.width);
+                d.patches.appendAssumeCapacity(next);
+                _ = d.undone.pop();
+                d.changed = d.changed.join(next.area);
+                continue;
+            };
+            // The others were made on top of another one.
+            d.forgetUndone();
             const patch = heal.apply(d.gpa, d.pixels, d.source.info.width, spot) catch return;
             d.patches.appendAssumeCapacity(patch);
             d.changed = d.changed.join(patch.area);
@@ -402,10 +418,18 @@ pub const Document = struct {
     fn dropPatches(d: *Document, keep: usize) void {
         while (d.patches.items.len > keep) {
             const patch = d.patches.pop().?;
-            patch.undo(d.pixels, d.source.info.width);
-            patch.deinit(d.gpa);
+            patch.swap(d.pixels, d.source.info.width);
             d.changed = d.changed.join(patch.area);
+            d.undone.append(d.gpa, patch) catch {
+                patch.deinit(d.gpa);
+                d.forgetUndone();
+            };
         }
+    }
+
+    fn forgetUndone(d: *Document) void {
+        for (d.undone.items) |p| p.deinit(d.gpa);
+        d.undone.clearRetainingCapacity();
     }
 
     /// What has to be sent to the GPU again.
@@ -831,4 +855,54 @@ pub fn filmFromFile(e: *Edit, polarity: c_int) void {
         c.FC_POSITIVE => e.tone.invert = false,
         else => {},
     }
+}
+
+test "repairs shown again are the ones that were hidden" {
+    const gpa = std.testing.allocator;
+    const w = 200;
+    const film = try gpa.alloc(f16, w * 200);
+    defer gpa.free(film);
+    var random: std.Random.DefaultPrng = .init(1);
+    for (film) |*p| p.* = @floatCast(0.4 + 0.1 * random.random().float(f32));
+    const pixels = try gpa.dupe(f16, film);
+    defer gpa.free(pixels);
+
+    // Only what `repair` needs.
+    var d: Document = undefined;
+    d.gpa = gpa;
+    d.pixels = pixels;
+    d.source.info.width = w;
+    d.patches = .empty;
+    d.undone = .empty;
+    d.changed = .{};
+    defer {
+        d.dropPatches(0);
+        d.patches.deinit(gpa);
+        d.forgetUndone();
+        d.undone.deinit(gpa);
+    }
+    // They overlap, so the order matters.
+    const at = [_][1][2]i32{ .{.{ 80, 80 }}, .{.{ 86, 80 }}, .{.{ 92, 84 }} };
+    var list: [3]heal.Spot = undefined;
+    for (&list, &at) |*s, *xy| s.* = .{ .radius = 8, .from = .{ 40, 30 }, .points = .{ .xy = xy } };
+    d.repair(&list);
+    const repaired = try gpa.dupe(f16, pixels);
+    defer gpa.free(repaired);
+    const kept = d.patches.items[2].before.ptr;
+
+    d.repair(heal.none);
+    try std.testing.expectEqualSlices(f16, film, pixels);
+    d.repair(&list);
+    try std.testing.expectEqualSlices(f16, repaired, pixels);
+    try std.testing.expectEqual(kept, d.patches.items[2].before.ptr); // not made anew
+
+    // Without the first, the others have to be made on other film.
+    d.repair(list[1..]);
+    const others = try gpa.dupe(f16, pixels);
+    defer gpa.free(others);
+    try std.testing.expectEqual(0, d.undone.items.len);
+    d.repair(heal.none);
+    d.forgetUndone();
+    d.repair(list[1..]);
+    try std.testing.expectEqualSlices(f16, others, pixels);
 }

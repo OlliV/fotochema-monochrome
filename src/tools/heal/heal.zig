@@ -140,6 +140,13 @@ pub const Patch = struct {
         const n = p.area.width();
         for (p.area.y0..p.area.y1, 0..) |y, i| @memcpy(pixels[y * w + p.area.x0 ..][0..n], p.before[i * n ..][0..n]);
     }
+    /// Take the repair back, or make it again, and keep the other for next time.
+    pub fn swap(p: Patch, pixels: []f16, w: usize) void {
+        const n = p.area.width();
+        for (p.area.y0..p.area.y1, 0..) |y, i| {
+            for (pixels[y * w + p.area.x0 ..][0..n], p.before[i * n ..][0..n]) |*a, *b| std.mem.swap(f16, a, b);
+        }
+    }
     pub fn deinit(p: Patch, gpa: std.mem.Allocator) void {
         gpa.free(p.before);
     }
