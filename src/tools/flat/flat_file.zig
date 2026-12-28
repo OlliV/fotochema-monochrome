@@ -58,7 +58,7 @@ fn measure(gpa: std.mem.Allocator, path: [:0]const u8, problem: *[256]u8) !flat.
     var raw: ?*c.FcRaw = null;
     var info: c.FcRawInfo = undefined;
     var why: [160]u8 = @splat(0);
-    if (c.fc_raw_open(path.ptr, &raw, &info, &why, why.len) != 0) {
+    if (c.fc_raw_open(path.ptr, &raw, &info, &why, why.len, null) != 0) {
         _ = std.fmt.bufPrint(problem[0..255], "{s} can’t be opened: {s}", .{ std.fs.path.basename(path), std.mem.sliceTo(&why, 0) }) catch {};
         return error.Unreadable;
     }

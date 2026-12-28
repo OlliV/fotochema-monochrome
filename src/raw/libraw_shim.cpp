@@ -6,9 +6,77 @@
 #include <memory>
 #include <new>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+
+// The file in memory, as LibRaw reads some kinds a few bytes at a time, where
+// each call to read a file would take longer than decoding what it returns.
+class Whole : public LibRaw_buffer_datastream {
+    const size_t bytes;
+    uint32_t *const done;
+    size_t next = 0;
+
+    // Decoders go through the file from one end to the other.
+    void tell_progress() {
+        const size_t at = size_t(tell());
+        if (!done || at < next) return;
+        next = at + bytes / 200 + 1;
+        __atomic_store_n(done, uint32_t(for_reading + (1000 - for_reading) * uint64_t(at) / bytes), __ATOMIC_RELAXED);
+    }
+
+public:
+    // Thousandths. It is quick, unless the file is on a slow disk.
+    static const uint32_t for_reading = 200;
+
+    Whole(void *data, size_t n, uint32_t *done_) : LibRaw_buffer_datastream(data, n), bytes(n ? n : 1), done(done_) {}
+    int read(void *to, size_t size, size_t count) override {
+        const int got = LibRaw_buffer_datastream::read(to, size, count);
+        if (unpacking) tell_progress();
+        return got;
+    }
+    int seek(INT64 by, int from) override {
+        const int rc = LibRaw_buffer_datastream::seek(by, from);
+        if (unpacking) tell_progress(); // before that it goes all over the file
+        return rc;
+    }
+    bool unpacking = false;
+};
+
+struct Free {
+    void operator()(void *p) const { free(p); }
+};
+typedef std::unique_ptr<void, Free> Bytes;
+
+// Null if it can't be read.
+static Bytes read_whole(const char *path, size_t *size, uint32_t *done) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return nullptr;
+    Bytes data;
+    struct stat s;
+    if (fstat(fileno(f), &s) == 0 && S_ISREG(s.st_mode)) {
+        const size_t n = size_t(s.st_size);
+        data.reset(malloc(n ? n : 1));
+        size_t got = 0;
+        while (data && got < n) {
+            const size_t want = n - got < (4u << 20) ? n - got : 4u << 20;
+            const size_t now = fread(static_cast<char *>(data.get()) + got, 1, want, f);
+            got += now;
+            if (now < want) {
+                if (ferror(f)) data.reset();
+                break; // it became shorter
+            }
+            if (done) __atomic_store_n(done, uint32_t(1 + uint64_t(Whole::for_reading - 1) * got / n), __ATOMIC_RELAXED);
+        }
+        *size = got;
+    }
+    fclose(f);
+    return data;
+}
 
 struct FcRaw {
+    // Before `lib`, which has to go first.
+    std::unique_ptr<Whole> file;
     LibRaw lib;
     std::atomic<bool> damaged{false};
     // Red, green and blue of a file that has all three at every pixel, such
@@ -106,15 +174,22 @@ static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
     return -1;
 }
 
-extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char *err, size_t n) {
+extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char *err, size_t n, uint32_t *done) {
     FcRaw *raw = new (std::nothrow) FcRaw;
     if (!raw) return fail(raw, err, n, "Out of memory");
     LibRaw &lib = raw->lib;
     lib.set_dataerror_handler(on_data_error, raw);
 
-    int rc = lib.open_file(path);
+    size_t size = 0;
+    Bytes bytes = read_whole(path, &size, done);
+    if (!bytes) return fail(raw, err, n, libraw_strerror(LIBRAW_IO_ERROR));
+    raw->file.reset(new (std::nothrow) Whole(bytes.get(), size, done));
+    if (!raw->file) return fail(raw, err, n, "Out of memory");
+    int rc = lib.open_datastream(raw->file.get());
     if (rc != LIBRAW_SUCCESS) return fail(raw, err, n, libraw_strerror(rc));
+    raw->file->unpacking = true;
     rc = lib.unpack();
+    bytes.reset(); // nothing reads from it after this
     if (rc == LIBRAW_IO_ERROR) return fail(raw, err, n, "The file is damaged or incomplete");
     if (rc != LIBRAW_SUCCESS) return fail(raw, err, n, libraw_strerror(rc));
     if (raw->damaged) return fail(raw, err, n, "The file is damaged or incomplete");

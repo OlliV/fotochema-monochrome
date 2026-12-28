@@ -38,8 +38,11 @@ typedef struct {
     double latitude, longitude;
 } FcRawInfo;
 
-// Returns 0 on success. On failure `err` holds a human-readable reason.
-int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char *err, size_t err_len);
+// Returns 0 on success. On failure `err` holds a human-readable reason. `done`
+// (may be null) is set to how many thousandths of the work are done, for
+// another thread to read. It stays as it was until the first of the file has
+// arrived, which takes long if it has to be downloaded.
+int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char *err, size_t err_len, uint32_t *done);
 void fc_raw_close(FcRaw *raw);
 
 // Only what is needed for a thumbnail, without decoding the picture: whether a

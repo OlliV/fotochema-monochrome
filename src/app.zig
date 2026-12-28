@@ -378,6 +378,10 @@ pub const App = struct {
     loaded: std.atomic.Value(bool) = .init(false),
     load_result: ?*Document = null,
     load_path: ?[]u8 = null,
+    opening: document.Opening = .{},
+    /// Whether the file is still in the cloud, and how much of the download was told.
+    from_cloud: bool = false,
+    downloaded: ?f32 = null,
     next_path: ?[]u8 = null,
     message: [256]u8 = @splat(0), // why the last open failed
     exporting: ?*Export = null,
@@ -487,6 +491,16 @@ pub const App = struct {
         a.load_path = copy;
         a.message[0] = 0;
         a.loaded.store(false, .release);
+        a.opening = .{};
+        a.downloaded = null;
+        a.from_cloud = false;
+        var modified: i64 = 0;
+        var size: u64 = 0;
+        var full: [4096]u8 = undefined;
+        if (std.fmt.bufPrintSentinel(&full, "{s}", .{copy}, 0)) |p| {
+            if (!c.fc_file_info(p.ptr, &modified, &size, &a.from_cloud)) a.from_cloud = false;
+            c.fc_follow_download(if (a.from_cloud) p.ptr else null);
+        } else |_| {}
         a.loader = std.Thread.spawn(.{}, load, .{a}) catch {
             a.gpa.free(copy);
             a.load_path = null;
@@ -494,8 +508,24 @@ pub const App = struct {
         };
     }
 
+    /// How far the file has got that is being opened.
+    fn openingNow(a: *App) ?browser.Browser.Opening {
+        if (a.loader == null) return null;
+        c.fc_request_redraw_in(0.04);
+        const phase = @as(f32, @floatFromInt(@mod(a.milliseconds(), 1200))) / 1200;
+        // The one that was clicked comes after it.
+        if (a.next_path != null) return .{ .text = "Opening…", .share = null, .phase = phase };
+        const share = a.opening.share();
+        // Downloading takes much longer than the rest.
+        const most = 0.9;
+        if (share) |s| return .{ .text = "Opening…", .share = if (a.downloaded != null) most + (1 - most) * s else s, .phase = phase };
+        const told = c.fc_download_share();
+        if (told >= 0) a.downloaded = @max(a.downloaded orelse 0, told);
+        return .{ .text = if (a.from_cloud) "Downloading…" else "Opening…", .share = if (a.downloaded) |s| most * s else null, .phase = phase };
+    }
+
     fn load(a: *App) void {
-        a.load_result = Document.open(a.gpa, a.io, a.load_path.?, &a.start, &a.message) catch |e| blk: {
+        a.load_result = Document.openShown(a.gpa, a.io, a.load_path.?, &a.start, &a.message, &a.opening) catch |e| blk: {
             if (a.message[0] == 0) _ = std.fmt.bufPrint(&a.message, "{s}\x00", .{@errorName(e)}) catch {};
             break :blk null;
         };
@@ -523,6 +553,7 @@ pub const App = struct {
         if (!a.loaded.load(.acquire)) return;
         thread.join();
         a.loader = null;
+        c.fc_follow_download(null);
         if (a.load_result) |doc| {
             a.notice[0] = 0;
             if (doc.foreign_sidecar) a.notify("The saved edits could not be read, so this starts fresh. The old file will be kept as .bak", .{});
@@ -3204,6 +3235,7 @@ pub const App = struct {
         defer u.mouse = mouse;
         u.begin(if (covered) .{} else in);
         a.releaseEye();
+        const opening = a.openingNow();
         a.browser.tick();
         // A second way to spend every core would only slow opening down.
         a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.exporting == null and a.pasting == null and !a.print.busy();
@@ -3214,24 +3246,24 @@ pub const App = struct {
             action = a.browser.gridPane(u, a.viewer());
         } else {
             a.updateFit();
-            if (a.doc != null) a.viewerPane() else a.emptyState();
+            if (a.doc != null) a.viewerPane() else a.emptyState(opening);
         }
         if (a.solo) {
-            a.soloStatus();
+            a.soloStatus(opening);
             a.keysPane(in);
             return u.end();
         }
         a.drawAxis();
         a.show_axis = false; // unless the inspector says so again
         a.toolbar();
-        a.statusBar();
+        a.statusBar(opening);
         if (a.page == .edit) a.inspector();
         if (a.page == .print) a.printPanel();
         if (a.browser.shown) if (a.browser.pane(u, .{ .x0 = 0, .y0 = toolbar_h, .x1 = browser.width, .y1 = a.size.y }, switch (a.page) {
             .grid => .none,
             .print => .pick,
             .loupe, .edit => .open,
-        }, a.loader != null)) |from_pane| {
+        }, opening)) |from_pane| {
             action = from_pane;
         };
         if (choosing) |form| {
@@ -3310,23 +3342,24 @@ pub const App = struct {
     }
 
     /// What can't wait until the status bar is back.
-    fn soloStatus(a: *App) void {
+    fn soloStatus(a: *App, opening: ?browser.Browser.Opening) void {
         const u = &a.ui;
-        const text = if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else return;
+        const text = if (opening) |o| o.text else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else return;
         const w = u.textWidth(.body, text) + 28;
         const r = rect((a.size.x - w) / 2, a.size.y - 52, w, 28);
         u.box(r, .{ 0, 0, 0, 0.7 }, 14);
         u.label(r, text, .body, theme.text, .center);
+        if (opening) |o| u.progress(rect(r.x0 + 14, r.y1 - 4, r.width() - 28, 2), o.share, o.phase);
     }
 
-    fn emptyState(a: *App) void {
+    fn emptyState(a: *App, opening: ?browser.Browser.Opening) void {
         const u = &a.ui;
         const v = a.viewer();
         u.box(v, theme.viewer, 0);
         const m = v.center();
-        const loading = a.loader != null;
+        const loading = opening != null;
         const failed = !loading and a.message[0] != 0;
-        u.label(rect(v.x0, m.y - 60, v.width(), 30), if (loading) "Opening…" else if (failed) "Could not open the file" else "Open a scanned negative", .title, theme.text, .center);
+        u.label(rect(v.x0, m.y - 60, v.width(), 30), if (opening) |o| o.text else if (failed) "Could not open the file" else "Open a scanned negative", .title, theme.text, .center);
         const hint = if (failed) std.mem.sliceTo(&a.message, 0) else if (loading) "" else "Drop a RAW file here";
         u.label(rect(v.x0, m.y - 24, v.width(), 20), hint, .body, theme.dim, .center);
         if (!loading and u.button(rect(m.x - 55, m.y + 12, 110, 28), "Open…", .{})) c.fc_show_open_dialog();
@@ -3440,7 +3473,7 @@ pub const App = struct {
         return if (a.doc) |d| d.rating else null;
     }
 
-    fn statusBar(a: *App) void {
+    fn statusBar(a: *App, opening: ?browser.Browser.Opening) void {
         const u = &a.ui;
         const left = a.viewer().x0;
         const bar = rect(left, a.size.y - status_h, a.right() - left, status_h);
@@ -3455,7 +3488,7 @@ pub const App = struct {
         if (if (finished) |f| @as(f32, @floatFromInt(@min(f[0], f[1]))) / @as(f32, @floatFromInt(@max(1, f[1]))) else repaired orelse searched) |part| {
             u.box(rect(left, bar.y0, bar.width(), 2), theme.control, 0);
             if (part > 0) u.box(rect(left, bar.y0, bar.width() * part, 2), theme.accent, 0);
-        }
+        } else if (opening) |o| u.progress(rect(left, bar.y0, bar.width(), 2), o.share, o.phase);
         if (a.page == .print) return a.printStatus(bar);
         if (a.inGrid()) {
             if (exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null) |text| return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
@@ -3468,7 +3501,7 @@ pub const App = struct {
         if (a.page == .loupe) a.versionButtons(rect(stars_x - 226, bar.y0 + 3, 210, 20));
         const room = (if (a.page == .loupe) stars_x - 226 else stars_x) - left - 24;
         var repairs: [32]u8 = undefined;
-        const message: ?[]const u8 = exporting orelse if (a.loader != null) "Opening…" else if (repaired) |part| std.fmt.bufPrint(&repairs, "Repairing… {d:.0}%", .{100 * part}) catch "" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null;
+        const message: ?[]const u8 = exporting orelse if (opening) |o| o.text else if (repaired) |part| std.fmt.bufPrint(&repairs, "Repairing… {d:.0}%", .{100 * part}) catch "" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null;
         if (message) |text| {
             var short: [1200]u8 = undefined;
             u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, u.shortened(&short, .body, text, room), .body, theme.dim, .left);

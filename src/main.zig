@@ -225,6 +225,8 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "menu")) { // menu:command,value as if chosen from a popup menu
         const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
         app.menu(by_name.command(arg[0..comma]) orelse return error.NoSuchCommand, arg[@min(comma + 1, arg.len)..]);
+    } else if (std.mem.eql(u8, verb, "openstart")) { // openstart:scan.3FR goes on while it is being opened; settle:0 waits for it
+        app.open(arg);
     } else if (std.mem.eql(u8, verb, "openflat")) { // openflat:light.3fr evens out the light by that
         app.menu(c.FC_CMD_FLAT_FILE, arg);
         while (app.measuring != null) {

@@ -642,8 +642,17 @@ pub const Browser = struct {
         pick,
     };
 
-    /// The pane on the left. `opening` is true while a file is being read.
-    pub fn pane(b: *Browser, u: *Ui, r: Rect, mode: Pictures, opening: bool) ?Action {
+    /// The selected picture, while its file is being read.
+    pub const Opening = struct {
+        text: []const u8,
+        /// Null if it can't be told.
+        share: ?f32,
+        /// For what moves meanwhile, from 0 to 1 over and over.
+        phase: f32,
+    };
+
+    /// The pane on the left.
+    pub fn pane(b: *Browser, u: *Ui, r: Rect, mode: Pictures, opening: ?Opening) ?Action {
         const pictures = mode != .none;
         u.box(r, theme.panel, 0);
         u.box(.{ .x0 = r.x1 - 1, .x1 = r.x1, .y0 = r.y0, .y1 = r.y1 }, theme.line, 0);
@@ -766,7 +775,7 @@ pub const Browser = struct {
             const place = area.picture(at);
             if (place.y1 < area.body.y0 or place.y0 > area.body.y1) continue;
             const who = tileId(l.items[i]);
-            if (b.drawTile(u, i, place, area.picture_h, true, true, false)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
+            if (b.drawTile(u, i, place, area.picture_h, true, true, null)) |n| action = .{ .rate = .{ .item = i, .rating = n } };
             if (u.hot(place, who) and u.in.menu) {
                 // One that is selected stands for all of them.
                 if (!b.tiles[i].picked) b.click(i, false, false) else b.setCurrent(i);
@@ -863,7 +872,7 @@ pub const Browser = struct {
 
     /// Returns a rating if one was clicked.
     /// `marks`: show which are selected.
-    fn drawTile(b: *Browser, u: *Ui, i: usize, r: Rect, picture_h: f32, in_grid: bool, marks: bool, opening: bool) ?u8 {
+    fn drawTile(b: *Browser, u: *Ui, i: usize, r: Rect, picture_h: f32, in_grid: bool, marks: bool, opening: ?Opening) ?u8 {
         const item = b.listing.?.items[i];
         const tile = &b.tiles[i];
         const hot = u.hot(r, tileId(item));
@@ -885,10 +894,11 @@ pub const Browser = struct {
             .offline => "In the cloud",
             else => "",
         }, .body, theme.faint, .center);
-        if (now and opening) {
+        if (opening) |o| if (now) {
             u.box(frame, .{ 0, 0, 0, 0.55 }, 4);
-            u.label(frame, "Opening…", .body, theme.text, .center);
-        }
+            u.label(frame, o.text, .body, theme.text, .center);
+            u.progress(rect(frame.x0 + 8, frame.y1 - 11, frame.width() - 16, 3), o.share, o.phase);
+        };
         if (item.versions > 1) {
             var number: [16]u8 = undefined;
             const text = std.fmt.bufPrint(&number, "v{d}", .{item.version}) catch "";

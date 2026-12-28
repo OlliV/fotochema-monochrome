@@ -337,6 +337,18 @@ pub const Ui = struct {
     pub fn box(u: *Ui, r: Rect, color: Color, radius: f32) void {
         u.push(c.FC_KIND_BOX, r, @splat(0), color, radius, 0);
     }
+    /// How far something has got. If that is not known, a piece goes from end to
+    /// end as `phase` goes from 0 to 1.
+    pub fn progress(u: *Ui, r: Rect, share: ?f32, phase: f32) void {
+        const radius = @min(1.5, r.height() / 2);
+        u.box(r, theme.control, radius);
+        const piece = 0.3;
+        const from = if (share == null) std.math.lerp(-piece, 1, phase) else 0;
+        const to = if (share) |s| s else from + piece;
+        const x0 = r.x0 + r.width() * std.math.clamp(from, 0, 1);
+        const x1 = r.x0 + r.width() * std.math.clamp(to, 0, 1);
+        if (x1 > x0) u.box(.{ .x0 = x0, .y0 = r.y0, .x1 = x1, .y1 = r.y1 }, theme.accent, radius);
+    }
     pub fn border(u: *Ui, r: Rect, color: Color, radius: f32, width: f32) void {
         u.push(c.FC_KIND_BORDER, r, @splat(0), color, radius, width);
     }

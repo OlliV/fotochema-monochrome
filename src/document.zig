@@ -45,6 +45,22 @@ pub const Until = struct {
     }
 };
 
+/// How far a file has got that is being opened, for other threads to read.
+pub const Opening = struct {
+    /// In thousandths. None until the first of the file is there.
+    done: std.atomic.Value(u32) = .init(0),
+
+    /// What reading and decoding take of it. The rest is for repairs, if any.
+    const decoding = 0.7;
+
+    pub fn share(o: *const Opening) ?f32 {
+        const n = o.done.load(.monotonic);
+        if (n == 0) return null;
+        // Repairs go on where decoding ended.
+        return if (n <= 1000) decoding * @as(f32, @floatFromInt(n)) / 1000 else decoding + (1 - decoding) * @as(f32, @floatFromInt(@min(n, 2000) - 1000)) / 1000;
+    }
+};
+
 /// Repairs being added to the edit, which only gets them once all are made.
 pub const Mending = struct {
     wanted: heal.List,
@@ -201,23 +217,28 @@ pub const Document = struct {
     /// the reason is written to `err`. Without `start` no lens is corrected
     /// and no default preset used unless the saved edits say so.
     pub fn open(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8) !*Document {
-        return openAnd(gpa, io, path, first, err, true);
+        return openAnd(gpa, io, path, first, err, true, null);
+    }
+
+    /// As `open`, but tells how far it has got.
+    pub fn openShown(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8, progress: *Opening) !*Document {
+        return openAnd(gpa, io, path, first, err, true, progress);
     }
 
     /// As `open`, but without drawing the edited picture into `pixels` and
     /// `proxy` at the end: for exports and prints, which render it again from
     /// `source` and `edit`.
     pub fn openToRender(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8) !*Document {
-        return openAnd(gpa, io, path, first, err, false);
+        return openAnd(gpa, io, path, first, err, false, null);
     }
 
-    fn openAnd(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8, draw: bool) !*Document {
+    fn openAnd(gpa: std.mem.Allocator, io: std.Io, path: []const u8, first: ?*Start, err: *[256]u8, draw: bool, progress: ?*Opening) !*Document {
         @memset(err, 0);
         const owned = try gpa.dupeSentinel(u8, path, 0);
         errdefer gpa.free(owned);
         var raw: ?*c.FcRaw = null;
         var info: c.FcRawInfo = undefined;
-        if (c.fc_raw_open(owned.ptr, &raw, &info, err, err.len) != 0) return error.Unreadable;
+        if (c.fc_raw_open(owned.ptr, &raw, &info, err, err.len, if (progress) |p| &p.done.raw else null) != 0) return error.Unreadable;
         var source: mono.Source = .init(info, raw);
         errdefer source.deinit();
 
@@ -269,7 +290,11 @@ pub const Document = struct {
         }
         if (d.versions.items.len == 0) try d.restore(.{});
         d.markSaved(has_edits);
-        if (draw) d.renderSource();
+        if (progress) |p| {
+            while (!d.renderSome(d.edit.rendered(), .in(io, 30))) {
+                p.done.store(1000 + @as(u32, @intFromFloat(1000 * d.repairedShare(d.edit.heal))), .monotonic);
+            }
+        } else if (draw) d.renderSource();
         return d;
     }
 

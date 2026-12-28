@@ -665,6 +665,27 @@ bool fc_file_info(const char *path, int64_t *modified, uint64_t *size, bool *off
     return true;
 }
 
+static NSProgress *download;
+
+void fc_follow_download(const char *path) {
+    static id subscriber;
+    if (subscriber) [NSProgress removeSubscriber:subscriber];
+    subscriber = nil;
+    download = nil;
+    if (!path) return;
+    NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    subscriber = [NSProgress addSubscriberForFileURL:url withPublishingHandler:^NSProgressUnpublishingHandler(NSProgress *p) {
+        download = p;
+        return ^{
+            if (download == p) download = nil;
+        };
+    }];
+}
+
+float fc_download_share(void) {
+    return download && !download.indeterminate ? (float)download.fractionCompleted : -1;
+}
+
 void fc_display_name(const char *name, char *out, size_t size) {
     @autoreleasepool {
         NSString *s = [NSFileManager.defaultManager stringWithFileSystemRepresentation:name length:strlen(name)];
