@@ -33,6 +33,8 @@ Not supported for now:
 
 RAW files of those kinds are listed in the browser, but say why when you open them.
 
+A file that was cut short, such as by a copy or download that didn't finish, often still opens. The app then says that it is incomplete, and what there is of the picture can be edited and exported. The missing part shows as if no light had come through the film, and *Auto* takes no notice of it. Now and then too little is left for a file to open at all. If you can, copy it again from where it came from.
+
 Most formats are read, from Hasselblad's `.3fr` and Phase One's `.iiq` to Canon, Nikon, Sony, Pentax, Leica and DNG. A brand-new camera may need a newer version of the app before its files open.
 
 Other things that help:

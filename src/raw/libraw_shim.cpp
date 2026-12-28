@@ -29,10 +29,19 @@ public:
     // Thousandths. It is quick, unless the file is on a slow disk.
     static const uint32_t for_reading = 200;
 
-    Whole(void *data, size_t n, uint32_t *done_) : LibRaw_buffer_datastream(data, n), bytes(n ? n : 1), done(done_) {}
+    Whole(void *data, size_t n, uint32_t *done_) : LibRaw_buffer_datastream(data, n), bytes(n ? n : 1), done(done_),
+          layers(n >= 12 && !memcmp(static_cast<char *>(data) + 4, "ftypcrx ", 8)) {}
     int read(void *to, size_t size, size_t count) override {
-        const int got = LibRaw_buffer_datastream::read(to, size, count);
-        if (unpacking) tell_progress();
+        const size_t want = size * count;
+        const size_t left = size_t(tell()) < bytes ? bytes - size_t(tell()) : 0;
+        int got = LibRaw_buffer_datastream::read(to, size, count);
+        if (!unpacking) return got;
+        if (want > left && pretending()) {
+            memset(static_cast<char *>(to) + left, 0, want - left);
+            made_up += want - left;
+            got = int(count);
+        }
+        tell_progress();
         return got;
     }
     int seek(INT64 by, int from) override {
@@ -40,7 +49,25 @@ public:
         if (unpacking) tell_progress(); // before that it goes all over the file
         return rc;
     }
+    int get_char() override {
+        const int got = LibRaw_buffer_datastream::get_char();
+        if (!unpacking || got >= 0 || !pretending()) return got;
+        made_up++;
+        return 0;
+    }
+    int eof() override { return unpacking && pretending() ? 0 : LibRaw_buffer_datastream::eof(); }
     bool unpacking = false;
+    // Bytes the decoder wanted after the end of the file. It gets zeros, as many
+    // decoders would otherwise give up and drop what they have made.
+    size_t made_up = 0;
+
+private:
+    // Canon's CR3 has the picture in layers, of which some alone show nothing.
+    const bool layers;
+    // Not for ever, in case a decoder waits for the end.
+    bool pretending() const { return !layers && made_up < size_t(1) << 29; }
+
+public:
 };
 
 struct Free {
@@ -117,7 +144,34 @@ static bool fold(FcRaw *raw, FcRawInfo *info) {
 // LibRaw reports corrupt/truncated streams through this callback and then
 // happily carries on, so without it a half-copied file opens as a black frame.
 static void on_data_error(void *ctx, const char *, INT64) {
-    static_cast<FcRaw *>(ctx)->damaged = true;
+    FcRaw *raw = static_cast<FcRaw *>(ctx);
+    // Zeros make no sense to some decoders.
+    if (raw->file && raw->file->made_up) return;
+    raw->damaged = true;
+}
+
+// Makes the rows black that a decoder made up at the end, and returns how many.
+// They would spoil what is measured from the scan, while black is taken for the
+// film's holder. Without data they come out as copies of the row of the same
+// colours above, which real ones never are because of noise.
+static uint32_t black_out(FcRawInfo *info) {
+    uint16_t *data = const_cast<uint16_t *>(info->data);
+    const size_t w = info->width, stride = info->stride;
+    uint32_t from = info->height;
+    while (from > 2) {
+        const uint16_t *row = data + (from - 1) * stride, *above = row - 2 * stride;
+        size_t same = 0;
+        for (size_t x = 0; x < w; x++) same += row[x] == above[x];
+        if (same * 10 < w * 9) break;
+        from--;
+    }
+    if (from == info->height) return 0;
+    // The first two have nothing like them above, and the one before may have
+    // been cut anywhere.
+    from = from > 4 ? from - 4 : 0;
+    for (uint32_t y = from; y < info->height; y++)
+        for (size_t x = 0; x < w; x++) data[y * stride + x] = uint16_t(info->black[(y & 1) * 2 + (x & 1)]);
+    return info->height - from;
 }
 
 // Whether a film scanner made it rather than a camera. They name themselves
@@ -226,6 +280,12 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->scanner = scanned(lib);
     info->polarity = info->scanner ? polarity(lib, path) : FC_POLARITY_UNKNOWN;
     if (rgb && !fold(raw, info)) return fail(raw, err, n, "Out of memory");
+    if (raw->file->made_up) {
+        const uint32_t rows = black_out(info);
+        if (rows == info->height) return fail(raw, err, n, "The file is damaged or incomplete");
+        // Some read a little too far in files that lack nothing.
+        info->incomplete = rows > 0 || raw->file->made_up > 1u << 16;
+    }
 
     const float g = c.cam_mul[1] > 0 ? c.cam_mul[1] : 1.0f;
     for (int i = 0; i < 3; i++) info->as_shot[i] = !mono && c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;

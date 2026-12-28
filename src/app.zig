@@ -587,7 +587,7 @@ pub const App = struct {
         c.fc_follow_download(null);
         if (a.load_result) |doc| {
             a.notice[0] = 0;
-            if (doc.foreign_sidecar) a.notify("The saved edits could not be read, so this starts fresh. The old file will be kept as .bak", .{});
+            if (doc.foreign_sidecar) a.notify("The saved edits could not be read, so this starts fresh. The old file will be kept as .bak", .{}) else if (doc.source.info.incomplete) a.notify("This file is incomplete: part of the picture is missing. The rest can be edited as usual", .{});
             a.finishMend();
             a.save();
             a.storeThumb();
@@ -3442,7 +3442,10 @@ pub const App = struct {
         }) catch "";
         const meta_x = 128 + u.textWidth(.strong, name) + 18;
         const end = a.size.x - inspector_w;
-        if (meta_x + u.textWidth(.body, meta) < end - 438) u.text(.body, meta_x, 24, meta, theme.dim);
+        // It stays, unlike the notice on opening.
+        if (i.incomplete) {
+            u.text(.body, meta_x, 24, "Incomplete file", theme.accent);
+        } else if (meta_x + u.textWidth(.body, meta) < end - 438) u.text(.body, meta_x, 24, meta, theme.dim);
 
         const zoom = std.fmt.bufPrint(buf[0..32], "{d:.0}%", .{a.zoom * 100}) catch "";
         u.label(rect(end - 296, 8, 54, 24), zoom, .body, theme.dim, .right);
