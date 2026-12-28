@@ -54,7 +54,7 @@ On sliders, drag anywhere on the row, hold <kbd>Shift</kbd> for fine control, an
 
 ### File browser
 
-The panel on the left shows one folder: its subfolders, then its RAW files in number order. It follows whatever file you open, notices files being added, and returns to the last folder at the next launch. Thumbnails come from the preview inside the RAW, inverted and cropped, so their tones are approximate until you have opened the file. A red dot by a name means there are saved edits. Files that are only in the cloud are marked and not downloaded until you open them.
+The panel on the left shows one folder: its subfolders, then its RAW files in number order. It follows whatever file you open, and *Open…* (<kbd>Cmd</kbd>+<kbd>O</kbd>) also takes a folder, without choosing a file in it. It notices files being added, and returns to the last folder at the next launch. Thumbnails come from the preview inside the RAW, inverted and cropped, so their tones are approximate until you have opened the file. A red dot by a name means there are saved edits. Files that are only in the cloud are marked and not downloaded until you open them.
 
 ### Right-click menus
 
@@ -451,7 +451,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>Z</kbd>, <kbd>F</kbd> | Toggle 1:1, fit |
 | <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Open the neighbouring picture in the browser |
 | <kbd>Cmd</kbd>+<kbd>B</kbd> | Show or hide the file browser |
-| <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Choose a folder to browse |
+| <kbd>Cmd</kbd>+<kbd>O</kbd> | Open a file or folder |
 | <kbd>Cmd</kbd>+<kbd>F</kbd> | Only the picture, in full screen (<kbd>Esc</kbd> to return) |
 | <kbd>Cmd</kbd>+<kbd>C</kbd>, <kbd>Cmd</kbd>+<kbd>V</kbd> | Copy settings, paste them |
 | <kbd>Cmd</kbd>+<kbd>'</kbd> | New version from the one in use, for all selected in the grid |

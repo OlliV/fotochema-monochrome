@@ -606,6 +606,7 @@ void fc_show_open_dialog(void) {
     // Leave the current event handler before running the panel.
     dispatch_async(dispatch_get_main_queue(), ^{
         NSOpenPanel *panel = raw_panel();
+        panel.canChooseDirectories = YES; // to browse it
         [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
             fc_app_open(panel.URL.fileSystemRepresentation);
@@ -1938,7 +1939,6 @@ static void buildMenus(void) {
 
     NSMenu *file = addMenu(bar, @"File");
     [file addItemWithTitle:@"Open…" action:@selector(open:) keyEquivalent:@"o"];
-    addCommand(file, @"Browse Folder…", FC_CMD_FOLDER, @"o", cmd | shift);
     addCommand(file, @"Export…", FC_CMD_EXPORT, @"e", cmd);
     addCommand(file, @"Save Print as PDF…", FC_CMD_SAVE_PDF, @"", 0);
     addCommand(file, @"Print…", FC_CMD_PRINT, @"p", cmd);

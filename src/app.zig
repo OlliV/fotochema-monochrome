@@ -504,9 +504,14 @@ pub const App = struct {
 
     // ---- loading ---------------------------------------------------------
 
-    /// Open a file from outside the app.
+    /// Open a file from outside the app, or browse a folder.
     pub fn openNew(a: *App, path: []const u8) void {
         if (a.info != null) return c.fc_attend_fields();
+        if (std.Io.Dir.cwd().openDir(a.io, path, .{})) |opened| {
+            var dir = opened;
+            dir.close(a.io);
+            return a.browse(path);
+        } else |_| {}
         if (a.page == .grid) a.setPage(.edit);
         a.open(path);
     }
@@ -988,7 +993,7 @@ pub const App = struct {
             },
             // Once without a folder to ask for one, then with the answer.
             c.FC_CMD_LENS_FOLDER => if (value.len > 0) a.setLensFolder(value) else a.chooseLensFolder(),
-            c.FC_CMD_FOLDER => if (value.len > 0) a.browser.go(value, "") else a.chooseFolder(),
+            c.FC_CMD_FOLDER => if (value.len > 0) a.browse(value) else a.chooseFolder(),
             c.FC_CMD_FLAT_FILE => if (value.len > 0) a.measureFlat(value) else a.chooseFlat(),
             c.FC_CMD_PAPER => a.usePaper(value),
             c.FC_CMD_SHEET_PAPER => {
@@ -2423,6 +2428,12 @@ pub const App = struct {
         const path = b.pathOf(i, &buf) orelse return;
         if (a.load_path orelse if (a.doc) |d| d.path else null) |now| if (std.mem.eql(u8, now, path) and a.next_path == null) return;
         a.open(path);
+    }
+
+    /// Go to a folder, where it can be seen. The open picture stays open.
+    fn browse(a: *App, folder: []const u8) void {
+        a.browser.go(folder, "");
+        if (!a.browser.shown and !a.inGrid()) a.toggleBrowser();
     }
 
     fn chooseFolder(a: *App) void {
