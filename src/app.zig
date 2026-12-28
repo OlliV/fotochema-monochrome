@@ -143,6 +143,19 @@ const Dust = struct {
     scan: document.Rendered,
 };
 
+/// Their repair, which goes on between redraws.
+const Mend = struct {
+    job: document.Mending,
+    spots: std.ArrayList(heal.Spot),
+    /// Holds the strokes.
+    found: Dust,
+    film: bool,
+};
+
+/// How many milliseconds of repairs to make before drawing the progress. More
+/// would look stuck, and drawing takes time from the repairs.
+const repair_slice = 100;
+
 /// A search for them that goes on in the background, in a copy of the scan.
 const Finding = struct {
     thread: std.Thread,
@@ -275,6 +288,12 @@ pub const App = struct {
     finding: ?*Finding = null,
     /// What was found and is not repaired yet.
     dust: ?Dust = null,
+    mend: ?Mend = null,
+    /// Whether long repairs let the app go on and show progress. Script runs need the
+    /// picture to be finished after each step.
+    gradual: bool = false,
+    /// How much of the repairs is made, while they are being made again.
+    remade: ?f32 = null,
     dust_sense: f32 = dust_usual,
     drying_sense: f32 = dust_usual,
     spill_sense: f32 = dust_usual,
@@ -507,6 +526,7 @@ pub const App = struct {
         if (a.load_result) |doc| {
             a.notice[0] = 0;
             if (doc.foreign_sidecar) a.notify("The saved edits could not be read, so this starts fresh. The old file will be kept as .bak", .{});
+            a.finishMend();
             a.save();
             a.storeThumb();
             if (a.doc) |old| old.close();
@@ -1405,6 +1425,7 @@ pub const App = struct {
 
     /// Close the open scan without saving it.
     fn dropDocument(a: *App) void {
+        a.finishMend();
         const d = a.doc orelse return;
         a.doc = null;
         a.showAll();
@@ -2063,6 +2084,7 @@ pub const App = struct {
 
     /// The process is about to end.
     pub fn quit(a: *App) void {
+        a.finishMend();
         a.save();
         a.storeThumb();
         a.finishExport();
@@ -2086,6 +2108,7 @@ pub const App = struct {
         a.freePaths(a.pending.paths);
         a.freePaths(a.to_export);
         a.recent.deinit();
+        a.finishMend();
         a.forgetDust();
         if (a.measuring) |j| j.destroy();
         for (a.papers.items) |p| a.gpa.free(p);
@@ -2126,6 +2149,8 @@ pub const App = struct {
             .cmd = e.mods & c.FC_MOD_CMD != 0,
             .alt = e.mods & c.FC_MOD_ALT != 0,
         };
+        // What is done next may depend on the repairs.
+        if (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_KEY) a.finishMend();
         const p: Vec = .{ .x = e.x, .y = e.y };
         if (u.down) in.delta = .{ .x = p.x - u.mouse.x, .y = p.y - u.mouse.y };
         u.mouse = p;
@@ -2507,6 +2532,7 @@ pub const App = struct {
         if (a.waitsForInfo(cmd)) return c.fc_attend_fields();
         if (cmd == c.FC_CMD_KEYS) return a.toggleKeys();
         a.show_keys = false;
+        a.finishMend();
         switch (cmd) { // what needs no open document
             c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
             c.FC_CMD_FOLDER => return a.chooseFolder(),
@@ -2713,7 +2739,8 @@ pub const App = struct {
         a.size = .{ .x = w, .y = h };
         a.scale = scale;
         a.ui.ensureFonts(scale);
-        a.refresh();
+        a.refreshSome(if (a.gradual) .in(a.io, repair_slice) else null);
+        if (a.mend != null or a.remade != null) c.fc_request_redraw_in(0);
         a.pointer_zone = null;
         if (a.browser.shown and !a.ui.down) a.updateThumb();
         a.layout(.{});
@@ -2841,12 +2868,20 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.mend != null or a.remade != null or a.print.busy();
     }
 
     /// Bring everything derived from the edit up to date.
     fn refresh(a: *App) void {
+        a.refreshSome(null);
+    }
+
+    /// The same, but if there are many repairs to make, the picture stays as it was
+    /// until a later call has made the last of them.
+    fn refreshSome(a: *App, until: ?document.Until) void {
+        a.remade = null;
         const d = a.doc orelse return;
+        a.stepMend(until);
         if (a.seen_edit) |seen| {
             // Using a hidden tool brings it back, or nothing would happen.
             for (Section.tools) |s| if (settings.differs(s, &seen, &d.edit)) {
@@ -2874,8 +2909,14 @@ pub const App = struct {
         const rendered = light.rendered();
         if (a.dragsMottle(d, rendered)) |stops| {
             a.ahead = stops;
-        } else if (a.shown_source == null or !std.meta.eql(a.shown_source.?, rendered) or !std.meta.eql(d.rendered, rendered)) {
-            d.renderAs(rendered);
+        } else if (a.mend != null) {
+            // The pixels are ahead of the edit.
+        } else if (a.shown_source == null or !std.meta.eql(a.shown_source.?, rendered) or !std.meta.eql(d.rendered, rendered)) render: {
+            // There has to be a picture to show meanwhile.
+            if (!d.renderSome(rendered, if (a.shown_source == null) null else until)) {
+                a.remade = d.repairedShare(rendered.heal);
+                break :render;
+            }
             const part = d.takeChanged();
             const whole = part.width() == d.source.info.width and part.height() == d.source.info.height;
             if (a.shown_source == null or whole) {
@@ -3409,8 +3450,9 @@ pub const App = struct {
         const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
         const searched: ?f32 = if (a.finding) |f| f.progress.share() else null;
         if (searched != null) c.fc_request_redraw_in(0.1);
+        const repaired: ?f32 = if (a.mend) |m| m.job.share() else a.remade;
         const finished: ?[2]usize = if (a.batch) |b| .{ b.at.load(.acquire), b.paths.len } else if (a.pasting) |p| .{ p.at, p.paths.len } else null;
-        if (if (finished) |f| @as(f32, @floatFromInt(@min(f[0], f[1]))) / @as(f32, @floatFromInt(@max(1, f[1]))) else searched) |part| {
+        if (if (finished) |f| @as(f32, @floatFromInt(@min(f[0], f[1]))) / @as(f32, @floatFromInt(@max(1, f[1]))) else repaired orelse searched) |part| {
             u.box(rect(left, bar.y0, bar.width(), 2), theme.control, 0);
             if (part > 0) u.box(rect(left, bar.y0, bar.width() * part, 2), theme.accent, 0);
         }
@@ -3425,7 +3467,8 @@ pub const App = struct {
         const d = a.doc orelse return;
         if (a.page == .loupe) a.versionButtons(rect(stars_x - 226, bar.y0 + 3, 210, 20));
         const room = (if (a.page == .loupe) stars_x - 226 else stars_x) - left - 24;
-        const message: ?[]const u8 = exporting orelse if (a.loader != null) "Opening…" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null;
+        var repairs: [32]u8 = undefined;
+        const message: ?[]const u8 = exporting orelse if (a.loader != null) "Opening…" else if (repaired) |part| std.fmt.bufPrint(&repairs, "Repairing… {d:.0}%", .{100 * part}) catch "" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null;
         if (message) |text| {
             var short: [1200]u8 = undefined;
             u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, u.shortened(&short, .body, text, room), .body, theme.dim, .left);
@@ -4092,13 +4135,40 @@ pub const App = struct {
         const f = a.foundDust() orelse return;
         const d = a.doc.?;
         var spots: std.ArrayList(heal.Spot) = .empty;
-        defer spots.deinit(a.gpa);
-        for (f.specks, f.left) |s, left| if (!left and a.showsDust(s)) spots.appendSlice(a.gpa, s.spots) catch return a.notify("Not enough memory", .{});
-        const made = d.addHeals(spots.items) catch return a.notify("Not enough memory", .{});
-        a.forgetDust();
+        for (f.specks, f.left) |s, left| if (!left and a.showsDust(s)) spots.appendSlice(a.gpa, s.spots) catch {
+            spots.deinit(a.gpa);
+            return a.notify("Not enough memory", .{});
+        };
+        const job = d.startMending(spots.items) catch {
+            spots.deinit(a.gpa);
+            return a.notify("Not enough memory", .{});
+        };
+        a.mend = .{ .job = job, .spots = spots, .found = a.dust.?, .film = a.healing == .film };
+        a.dust = null;
         a.selectHeal(null);
+        if (!a.gradual) a.finishMend();
+    }
+
+    fn finishMend(a: *App) void {
+        a.stepMend(null);
+    }
+
+    fn stepMend(a: *App, until: ?document.Until) void {
+        const m = if (a.mend) |*m| m else return;
+        const d = a.doc.?;
+        const done = d.mendSome(&m.job, until) catch null;
+        if (done == false) return;
+        defer {
+            d.dropMending(&m.job);
+            m.spots.deinit(a.gpa);
+            m.found.arena.deinit();
+            a.mend = null;
+        }
+        if (done == null) return a.notify("Not enough memory", .{});
+        d.finishMending(&m.job) catch return a.notify("Not enough memory", .{});
         // What was taken away with another mark is no loss.
-        if (made < spots.items.len and a.healing == .film) a.notify("No film nearby to repair {d} of them with", .{spots.items.len - made});
+        if (m.job.made < m.spots.items.len and m.film) a.notify("No film nearby to repair {d} of them with", .{m.spots.items.len - m.job.made});
+        a.commit();
     }
 
     /// The mark at a position in the scan. Of several, the smallest, as the others can be

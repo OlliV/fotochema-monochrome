@@ -27,6 +27,38 @@ const Paper = @import("proof.zig").Paper;
 /// What the pixels depend on.
 pub const Rendered = struct { source: mono.Settings, flat: flat.Use, optics: lens.Optics, mottle: mottle.Use, heal: heal.List };
 
+/// Stands for the repairs in `rendered` while they are not all made. Never the same
+/// as those of an edit.
+const unfinished: heal.List = &.{.{ .radius = 0, .points = .{ .xy = &.{} } }};
+
+/// When to stop for now, and let the app go on.
+pub const Until = struct {
+    io: std.Io,
+    /// Milliseconds on the clock that only runs while awake.
+    at: i64,
+
+    pub fn in(io: std.Io, milliseconds: i64) Until {
+        return .{ .io = io, .at = std.Io.Timestamp.now(io, .awake).toMilliseconds() + milliseconds };
+    }
+    fn passed(u: Until) bool {
+        return std.Io.Timestamp.now(u.io, .awake).toMilliseconds() >= u.at;
+    }
+};
+
+/// Repairs being added to the edit, which only gets them once all are made.
+pub const Mending = struct {
+    wanted: heal.List,
+    /// The repairs of the edit, and those made so far.
+    list: std.ArrayList(heal.Spot) = .empty,
+    had: usize,
+    at: usize = 0,
+    made: usize = 0,
+
+    pub fn share(m: Mending) f32 {
+        return @as(f32, @floatFromInt(m.at)) / @as(f32, @floatFromInt(@max(1, m.wanted.len)));
+    }
+};
+
 /// Everything the user can change. Plain data, so undo is a list of copies. Only
 /// the brush strokes and repairs are elsewhere, where they stay as long as the document.
 const Toning = @import("tools/toning.zig").Toning;
@@ -296,7 +328,13 @@ pub const Document = struct {
 
     /// Render with other settings than the edit's, to look at.
     pub fn renderAs(d: *Document, want: Rendered) void {
-        if (std.meta.eql(d.rendered, want) and d.drawn) return;
+        _ = d.renderSome(want, null);
+    }
+
+    /// The same, but stops between two repairs when the time is up. Returns whether
+    /// all is done; until then, `proxy` and `takeChanged` are of no use.
+    pub fn renderSome(d: *Document, want: Rendered, until: ?Until) bool {
+        if (std.meta.eql(d.rendered, want) and d.drawn) return true;
         const again = !d.drawn or !std.meta.eql(d.rendered.source, want.source) or !std.meta.eql(d.rendered.flat, want.flat) or !std.meta.eql(d.rendered.optics, want.optics);
         if (again or !std.meta.eql(d.rendered.mottle, want.mottle)) {
             d.dropPatches(0);
@@ -309,10 +347,20 @@ pub const Document = struct {
             d.evenOut(want.mottle) catch {};
             d.changed = .{ .x1 = d.source.info.width, .y1 = d.source.info.height };
         }
-        d.repair(want.heal);
+        const all = d.repairSome(want.heal, until);
         d.rendered = want;
         d.drawn = true;
+        if (!all) {
+            d.rendered.heal = unfinished;
+            return false;
+        }
         d.proxy.update(d.pixels, d.source.info.width, d.changed.y0, d.changed.y1);
+        return true;
+    }
+
+    /// How much of `list` is made, while `renderSome` is not done.
+    pub fn repairedShare(d: *const Document, list: heal.List) f32 {
+        return @min(1, @as(f32, @floatFromInt(d.patches.items.len)) / @as(f32, @floatFromInt(@max(1, list.len))));
     }
 
     /// Take away mottle from `pixels`, which hold no repairs. What was found is
@@ -395,11 +443,16 @@ pub const Document = struct {
 
     /// Take back repairs up to where the lists differ, and go on from there.
     fn repair(d: *Document, list: heal.List) void {
+        _ = d.repairSome(list, null);
+    }
+
+    /// Makes at least one. Returns false if there are more to make.
+    fn repairSome(d: *Document, list: heal.List, until: ?Until) bool {
         var keep: usize = 0;
         while (keep < @min(list.len, d.patches.items.len) and std.meta.eql(list[keep], d.patches.items[keep].spot)) keep += 1;
         d.dropPatches(keep);
         for (list[keep..]) |spot| {
-            d.patches.ensureUnusedCapacity(d.gpa, 1) catch return;
+            d.patches.ensureUnusedCapacity(d.gpa, 1) catch return true;
             if (d.undone.getLastOrNull()) |next| if (std.meta.eql(next.spot, spot)) {
                 next.swap(d.pixels, d.source.info.width);
                 d.patches.appendAssumeCapacity(next);
@@ -409,10 +462,12 @@ pub const Document = struct {
             };
             // The others were made on top of another one.
             d.forgetUndone();
-            const patch = heal.apply(d.gpa, d.pixels, d.source.info.width, spot) catch return;
+            const patch = heal.apply(d.gpa, d.pixels, d.source.info.width, spot) catch return true;
             d.patches.appendAssumeCapacity(patch);
             d.changed = d.changed.join(patch.area);
+            if (until) |u| if (d.patches.items.len < list.len and u.passed()) return false;
         }
+        return true;
     }
 
     fn dropPatches(d: *Document, keep: usize) void {
@@ -494,22 +549,53 @@ pub const Document = struct {
     /// Make several repairs, whose sources are still to be found. Returns how
     /// many could be made: there has to be film for them, or something to take away.
     pub fn addHeals(d: *Document, wanted: heal.List) !usize {
+        var m = try d.startMending(wanted);
+        defer d.dropMending(&m);
+        _ = try d.mendSome(&m, null);
+        try d.finishMending(&m);
+        return m.made;
+    }
+
+    /// Do what `addHeals` does a little at a time: call `mendSome` until it returns
+    /// true, then `finishMending`. `wanted` has to stay, and the repairs of the edit have
+    /// to stay as they are. In any case, `dropMending` comes last.
+    pub fn startMending(d: *Document, wanted: heal.List) !Mending {
+        var m: Mending = .{ .wanted = wanted, .had = d.edit.heal.len };
+        try m.list.appendSlice(d.gpa, d.edit.heal);
+        return m;
+    }
+
+    pub fn dropMending(d: *Document, m: *Mending) void {
+        m.list.deinit(d.gpa);
+    }
+
+    pub fn finishMending(d: *Document, m: *const Mending) !void {
+        if (m.list.items.len > m.had) d.edit.heal = try d.arena.allocator().dupe(heal.Spot, m.list.items);
+    }
+
+    pub fn mendSome(d: *Document, m: *Mending, until: ?Until) !bool {
         const arena = d.arena.allocator();
-        d.renderSource();
+        // Others may have looked at the picture with something hidden meanwhile.
+        var now = d.rendered;
+        now.heal = d.edit.heal;
+        if (m.at == 0 or !std.meta.eql(now, d.edit.rendered())) d.renderSource();
         // Undo what was done to the pixels only.
         errdefer d.repair(d.edit.heal);
-        var list: std.ArrayList(heal.Spot) = .empty;
-        defer list.deinit(d.gpa);
-        try list.appendSlice(d.gpa, d.edit.heal);
-        var made: usize = 0;
-        next: for (wanted) |w| {
+        const list = &m.list;
+        d.repair(list.items);
+        // If nothing could be repaired, all is as it was.
+        const whole = m.at == 0;
+        d.rendered.heal = unfinished;
+        next: for (m.wanted[m.at..]) |w| {
+            if (until) |u| if (m.at > 0 and u.passed()) return false;
+            m.at += 1;
             if (w.kind != .film) {
                 var spot = w;
                 spot.points.xy = try arena.dupe([2]i32, w.points.xy);
                 try list.append(d.gpa, spot);
                 d.repair(list.items);
                 if (d.patches.items.len < list.items.len) return error.OutOfMemory;
-                if (d.patches.getLast().found) made += 1 else {
+                if (d.patches.getLast().found) m.made += 1 else {
                     _ = list.pop();
                     d.repair(list.items);
                 }
@@ -526,10 +612,10 @@ pub const Document = struct {
                 if (n == rest.len) break;
                 rest = rest[n - 1 ..];
             }
-            made += 1;
+            m.made += 1;
         }
-        d.edit.heal = try arena.dupe(heal.Spot, list.items);
-        return made;
+        if (whole and list.items.len == m.had) d.rendered.heal = d.edit.heal;
+        return true;
     }
 
     pub fn removeHeal(d: *Document, index: usize) !void {

@@ -121,6 +121,8 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 
 ## What a change costs
 
+Repairs that take longer than a tenth of a second are made between redraws, with their progress at the bottom of the window: `Document.renderSome` when they are made again, `mendSome` when what was found is repaired. Until the last one is made, the screen keeps the picture from before.
+
 | Change | Done again on the CPU | Sent to the GPU |
 |---|---|---|
 | Zoom, pan | Nothing | A few numbers |

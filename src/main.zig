@@ -119,6 +119,7 @@ pub fn main(init: std.process.Init) !void {
     app.loadRecent();
     live = .init(&app, init.io);
     waits = false;
+    app.gradual = true;
     usePreferences();
     app.loadFlats();
     app.loadPapers();
@@ -296,6 +297,8 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         if (arg.len > 0) app.panels = .parse(arg) else std.debug.print("{s}\n", .{app.panels.format(&buf)});
     } else if (std.mem.eql(u8, verb, "wait")) { // wait:milliseconds, such as for a tooltip
         try io.sleep(.fromMilliseconds(@intFromFloat(n[0])), .awake);
+    } else if (std.mem.eql(u8, verb, "gradual")) { // gradual:1 makes long repairs between redraws, as in a window
+        app.gradual = n[0] != 0;
     } else if (std.mem.eql(u8, verb, "tips")) { // tips:1 prints controls in the side panel without a tooltip
         app.ui.check_tips = n[0] != 0;
     } else if (std.mem.eql(u8, verb, "save")) {
