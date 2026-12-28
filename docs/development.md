@@ -62,6 +62,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/roll/development.zig` | Judging how a roll was exposed and developed, from the density of its deep shadows and its range, and the report in words |
 | `src/print/sheet.zig`, `src/print/print.zig` | Contact sheets and single prints: where pictures go on the pages, and the Print page, which renders them on a worker thread and writes the PDF (`fc_write_pdf` in `src/platform/macos.m`) |
 | `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
+| `src/cameras.zig` | Camera makers and their models, to suggest |
 | `src/edits/presets.zig`, `src/edits/start.zig` | Saved presets, and what pictures without edits start with |
 | `src/keys.zig` | Every key, for tooltips, the status bar and the overview |
 | `src/tips.zig` | What the tooltips in the side panel say |

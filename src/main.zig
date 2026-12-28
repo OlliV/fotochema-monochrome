@@ -468,6 +468,7 @@ test {
     _ = @import("preferences.zig");
     _ = @import("edits/presets.zig");
     _ = @import("metadata.zig");
+    _ = @import("cameras.zig");
     _ = @import("tools/lens/original.zig");
     _ = @import("tools/lens/bend.zig");
     _ = @import("recent.zig");

@@ -32,6 +32,7 @@ const perspective = @import("tools/frame/perspective.zig");
 const settings = @import("settings.zig");
 const Format = @import("tools/lens/original.zig").Format;
 const metadata = @import("metadata.zig");
+const cameras = @import("cameras.zig");
 const Metadata = metadata.Metadata;
 const Recent = @import("recent.zig").Recent;
 const flat = @import("tools/flat/flat.zig");
@@ -1957,6 +1958,7 @@ pub const App = struct {
             .{ .title = "Copy from Taking lens", .help = about_lens.ptr, .command = c.FC_CMD_INFO_LENS, .enabled = lens != null },
         };
         c.fc_show_fields(title.ptr, &list, list.len, &buttons, buttons.len);
+        a.suggest(arena, .camera) catch {}; // they depend on the maker
     }
 
     /// The profile chosen for the lens that exposed the film, if it is still there
@@ -1993,13 +1995,24 @@ pub const App = struct {
             };
         }
         const known: []const [:0]const u8 = switch (f) {
-            .camera_make => &metadata.camera_makers,
+            .camera_make => &cameras.makers,
             .lens_make => &metadata.lens_makers,
             .film => &metadata.films,
             .status => &metadata.statuses,
             else => &.{},
         };
         for (known) |s| if (!(try seen.getOrPut(arena, s)).found_existing) try list.append(arena, s.ptr);
+        if (f == .camera) {
+            const info: metadata.Metadata = a.info orelse if (a.doc) |d| d.edit.info else .{};
+            const maker = info.camera_make.slice();
+            // Models alone say little without their maker.
+            if (maker.len > 0) {
+                for (cameras.of(maker)) |s| if (!(try seen.getOrPut(arena, s)).found_existing) try list.append(arena, (try arena.dupeSentinel(u8, s, 0)).ptr);
+            } else for (cameras.models) |m| for (m[1]) |s| {
+                const name = try cameras.fullName(arena, m[0], s);
+                if (!(try seen.getOrPut(arena, name)).found_existing) try list.append(arena, name.ptr);
+            };
+        }
         if (f == .lens) if (a.library) |l| {
             var names: std.ArrayList([]const u8) = .empty;
             for (l.items) |*item| {
