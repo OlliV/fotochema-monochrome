@@ -1,6 +1,7 @@
 // A small window with fields to fill in. What they mean is up to the app.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "map.h"
 #import "platform.h"
 #import "text_keys.h"
 
@@ -58,7 +59,17 @@ static FieldsWindow *window;
         NSControl *control = [self controlFor:&fields[i]];
         control.tag = i;
         control.accessibilityLabel = @(fields[i].label);
-        [control.widthAnchor constraintEqualToConstant:kControlWidth].active = YES;
+        NSView *shown = control;
+        if (fields[i].kind == FC_FIELD_PLACE) {
+            NSButton *map = [NSButton buttonWithTitle:@"Map…" target:self action:@selector(openMap:)];
+            map.toolTip = @"Pick the place on a map from Apple, which needs an internet connection";
+            map.tag = i;
+            [map setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+            NSStackView *both = [NSStackView stackViewWithViews:@[ control, map ]];
+            both.spacing = 6;
+            shown = both;
+        }
+        [shown.widthAnchor constraintEqualToConstant:kControlWidth].active = YES;
         [_controls addObject:control];
         [_values addObject:@""];
         [_all addObject:@[]];
@@ -66,7 +77,7 @@ static FieldsWindow *window;
         if (fields[i].kind == FC_FIELD_SUGGEST) ((NSComboBox *)control).dataSource = self; // asks for its rows at once
         NSTextField *label = [NSTextField labelWithString:@(fields[i].label)];
         label.textColor = NSColor.secondaryLabelColor;
-        NSGridRow *row = [grid addRowWithViews:@[ label, control ]];
+        NSGridRow *row = [grid addRowWithViews:@[ label, shown ]];
         if (fields[i].kind == FC_FIELD_PARAGRAPH) row.rowAlignment = NSGridRowAlignmentFirstBaseline;
         else row.yPlacement = NSGridCellPlacementCenter;
     }
@@ -189,6 +200,11 @@ static FieldsWindow *window;
     fc_app_command((int)sender.tag);
     fc_request_redraw();
 }
+- (void)openMap:(NSButton *)sender {
+    const NSInteger i = sender.tag;
+    [self endTyping];
+    pickPlace(self, _values[i], ^(NSString *place) { [self commit:i text:place]; });
+}
 - (void)ok:(id)sender {
     [self endTyping];
     if (_refused.count > 0) {
@@ -207,6 +223,7 @@ static FieldsWindow *window;
 }
 - (void)dismiss {
     _open = NO; // from here on nothing is told to the app
+    if (self.attachedSheet) [self endSheet:self.attachedSheet returnCode:NSModalResponseCancel];
     [self makeFirstResponder:nil];
     [self orderOut:nil];
 }

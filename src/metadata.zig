@@ -151,7 +151,7 @@ pub const Field = enum {
         hint: [:0]const u8 = "",
         /// Starts a group of fields.
         group: ?[:0]const u8 = null,
-        kind: enum(c_int) { line = c.FC_FIELD_LINE, paragraph = c.FC_FIELD_PARAGRAPH, suggest = c.FC_FIELD_SUGGEST, choice = c.FC_FIELD_CHOICE } = .line,
+        kind: enum(c_int) { line = c.FC_FIELD_LINE, paragraph = c.FC_FIELD_PARAGRAPH, suggest = c.FC_FIELD_SUGGEST, choice = c.FC_FIELD_CHOICE, place = c.FC_FIELD_PLACE } = .line,
     };
 
     pub fn info(f: Field) Info {
@@ -166,7 +166,7 @@ pub const Field = enum {
             .shutter => .{ .label = "Shutter speed", .hint = "1/125 s" },
             .aperture => .{ .label = "Aperture", .hint = "f/8" },
             .date => .{ .label = "Date taken", .hint = "1998-10-12 14:05, or only 1998-10" },
-            .location => .{ .label = "Location", .hint = "60.169900, 24.938400" },
+            .location => .{ .label = "Location", .hint = "60.169900, 24.938400", .kind = .place },
             .title => .{ .label = "Title", .group = "Description" },
             .caption => .{ .label = "Caption", .kind = .paragraph },
             .creator => .{ .label = "Creator", .group = "Copyright", .kind = .suggest },

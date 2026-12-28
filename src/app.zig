@@ -1971,7 +1971,7 @@ pub const App = struct {
     }
 
     fn suggest(a: *App, arena: std.mem.Allocator, f: metadata.Field) !void {
-        if (f.info().kind == .line or f.info().kind == .paragraph) return;
+        if (f.info().kind != .suggest and f.info().kind != .choice) return;
         const list = try a.suggestions(arena, f);
         c.fc_suggest(@backingInt(f), list.ptr, list.len);
     }

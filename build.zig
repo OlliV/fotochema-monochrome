@@ -43,10 +43,10 @@ pub fn build(b: *std.Build) void {
     root.linkLibrary(libraw);
     root.linkLibrary(libjxl.build(b, target));
     root.addCSourceFiles(.{
-        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/settings.m", "src/platform/assistant.m" },
+        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/map.m", "src/platform/settings.m", "src/platform/assistant.m" },
         .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" },
     });
-    for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers" }) |name| {
+    for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers", "MapKit", "CoreLocation" }) |name| {
         root.linkFramework(name, .{});
     }
 
