@@ -79,7 +79,7 @@ flowchart TB
 
 The histogram and waveform go through the same tone, with masks, detail and vignette, but on the small copy. The test strip only shifts the light before *Tone, with masks* in each of its bands, on the screen; the scopes, exports and thumbnails never see it. The interface is laid out on the CPU as a list of simple shapes.
 
-*Find* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs. For spills that takes many seconds, so it goes on in a thread of its own, on a copy of the light; repairs made meanwhile don't matter to it, but any other change to the light stops it.
+*Find* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs. It goes on in a thread of its own, on a copy of the light, as for spills it takes many seconds; repairs made meanwhile don't matter to it, but any other change to the light stops it.
 
 Opening a file happens on a worker thread. While editing, the CPU steps run on the main thread, with the large ones split over all cores.
 

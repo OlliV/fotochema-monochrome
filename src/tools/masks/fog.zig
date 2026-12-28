@@ -18,6 +18,7 @@ const geo = @import("../frame/geometry.zig");
 const mono = @import("../../mono.zig");
 const tone = @import("../../tone.zig");
 const simd = @import("../../simd.zig");
+const Progress = @import("../../progress.zig").Progress;
 const Rect = geo.Rect;
 const Vec = geo.Vec;
 
@@ -205,7 +206,7 @@ const least_fog = 1.5;
 const Profiles = [4][deep + 1]f32;
 
 /// At most three. `view` says which part of the scan the picture is.
-pub fn find(gpa: std.mem.Allocator, proxy: *const mono.Proxy, view: geo.View, base: f32, range: f32) ![]const Fault {
+pub fn find(gpa: std.mem.Allocator, proxy: *const mono.Proxy, view: geo.View, base: f32, range: f32, progress: *Progress) ![]const Fault {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -244,7 +245,7 @@ pub fn find(gpa: std.mem.Allocator, proxy: *const mono.Proxy, view: geo.View, ba
         s.d[y * s.w + x] = if (n > 0) std.math.clamp(sum / n, -0.3, 3) else 0;
     };
     try s.dropBorders(range);
-    const r = try s.find() orelse return &.{};
+    const r = try s.find(progress) orelse return &.{};
 
     // The maps are upright in the scan, whichever way the picture is turned.
     var box: Rect = .{ .x0 = std.math.inf(f32), .y0 = std.math.inf(f32), .x1 = -std.math.inf(f32), .y1 = -std.math.inf(f32) };
@@ -326,17 +327,19 @@ const Scene = struct {
         return (s.h - 1) / step + 2;
     }
 
-    fn find(s: *Scene) !?Result {
+    fn find(s: *Scene, progress: *Progress) !?Result {
         const n = s.nx() * s.ny();
         var state: State = .{ .fog = try s.gpa.alloc(f32, n), .most = try s.ceiling() };
         @memset(state.fog, 0);
         // First with everything allowed, to see where fog is likely; then the
         // bands, with only that fog out of the way; then what is left of both.
-        try s.solve(&state);
+        try progress.stage(333, rounds);
+        try s.solve(&state, progress);
         const where = try s.leaks(&state);
         state.where = where;
         confine(&state);
-        try s.solve(&state);
+        try progress.stage(667, rounds);
+        try s.solve(&state, progress);
         for (&state.sides, 0..) |*side, i| {
             var low: f32 = 0;
             var high: f32 = 0;
@@ -347,7 +350,8 @@ const Scene = struct {
             side.* = high - low > least_band and try s.agreement(&state, i) >= agreeing - @as(usize, @intFromBool(high - low > clear_band));
         }
         if (std.mem.eql(bool, &state.sides, &@as([4]bool, @splat(false))) and std.mem.findScalar(bool, where, true) == null) return null;
-        try s.solve(&state);
+        try progress.stage(1000, rounds);
+        try s.solve(&state, progress);
         confine(&state);
         return .{ .fog = state.fog, .bands = state.bands };
     }
@@ -504,7 +508,9 @@ const Scene = struct {
     /// Find what leaves the fewest gradients. The absolute sum of those is what
     /// counts, so that the contours of the picture don't: least squares, with
     /// weights from the round before.
-    fn solve(s: *Scene, state: *State) !void {
+    const rounds = 14;
+
+    fn solve(s: *Scene, state: *State, progress: *Progress) !void {
         const cols = s.nx();
         const rows = s.ny();
         const n = cols * rows;
@@ -517,7 +523,8 @@ const Scene = struct {
         const d = try s.gpa.alloc(f32, w * h);
         const over = try s.gpa.alloc(bool, n);
         @memset(over, false);
-        for (0..14) |round| {
+        for (0..rounds) |round| {
+            if (!progress.next()) return error.Stopped;
             for (0..h) |y| for (0..w) |x| {
                 const i = y * w + x;
                 e[i] = s.exposed(state, x, y);
@@ -769,7 +776,8 @@ test "a plain picture has no fog or bands" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var s = try testScene(arena.allocator());
-    try expect(try s.find() == null);
+    var progress: Progress = .{};
+    try expect(try s.find(&progress) == null);
 }
 
 test "a leak and a band are found where they are" {
@@ -788,7 +796,12 @@ test "a leak and a band are found where they are" {
         if (depth < 0.1) d.* -= 0.09 * (1 - depth / 0.1);
         worst = @max(worst, @abs(d.* - plain[y * s.w + x]));
     };
-    const r = (try s.find()).?;
+    var progress: Progress = .{};
+    const r = (try s.find(&progress)).?;
+    try expect(progress.share() > 0.9);
+    // And it gives up when told to.
+    progress.stop();
+    try std.testing.expectError(error.Stopped, s.find(&progress));
     try expect(worst > 0.25);
     try expect(s.surface(r.fog, 1, 62) > 2.5);
     try expect(s.surface(r.fog, 75, 15) < 0.2);

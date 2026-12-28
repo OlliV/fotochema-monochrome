@@ -14,6 +14,7 @@ const heal = @import("heal.zig");
 const median = heal.median;
 const masks = @import("../masks/masks.zig");
 const parallel = @import("../../parallel.zig");
+const Progress = @import("../../progress.zig").Progress;
 
 const Speck = dust.Speck;
 
@@ -44,7 +45,7 @@ const line_scale = 1.7;
 const spot_scale = 2.9;
 
 /// Look for marks in a scan, best first. What is returned lives in `arena`.
-pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize) ![]Speck {
+pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize, progress: *Progress) ![]Speck {
     const h = pixels.len / w;
     var work_state: std.heap.ArenaAllocator = .init(gpa);
     defer work_state.deinit();
@@ -56,8 +57,8 @@ pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f1
     const fine = try Plane.init(work, w / cell, h / cell);
     parallel.rows(fine.h, Shrink{ .pixels = pixels, .w = w, .cell = cell, .out = fine }, Shrink.run);
     var out: std.ArrayList(Speck) = .empty;
-    try lines(gpa, work, arena, pixels, w, fine, cell, &out);
-    try spots(gpa, work, arena, pixels, w, fine, cell, &out);
+    try lines(gpa, work, arena, pixels, w, fine, cell, &out, progress);
+    try spots(gpa, work, arena, pixels, w, fine, cell, &out, progress);
     std.mem.sortUnstable(Speck, out.items, {}, struct {
         fn before(_: void, a: Speck, b: Speck) bool {
             return a.score > b.score;
@@ -246,7 +247,11 @@ const Flatten = struct {
     }
 };
 
-fn lines(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize, fine: Plane, cell: usize, out: *std.ArrayList(Speck)) !void {
+const after_ridges = 200;
+const after_lines = 350;
+const after_blobs = 500;
+
+fn lines(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize, fine: Plane, cell: usize, out: *std.ArrayList(Speck), progress: *Progress) !void {
     const half = try Plane.init(work, fine.w / 2, fine.h / 2);
     for (0..half.h) |y| for (0..half.w) |x| {
         const i = 2 * y * fine.w + 2 * x;
@@ -262,6 +267,8 @@ fn lines(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocat
         .usual = try .init(work, half.w / tile + 1, half.h / tile + 1),
     };
     @memset(r.turn, 0);
+    // About as much of the time as each takes, in thousandths.
+    try progress.stage(after_ridges, 1);
     parallel.rows(half.h, r, Ridges.run);
     parallel.rows(r.usual.h, Usual{ .in = r.best, .out = r.usual }, Usual.run);
     const grain = try Plane.init(work, r.usual.w, r.usual.h);
@@ -272,7 +279,10 @@ fn lines(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocat
     };
 
     const size: f32 = @floatFromInt(2 * cell);
-    for (try chains(work, &r)) |path| {
+    const paths = try chains(work, &r);
+    try progress.stage(after_lines, paths.len);
+    for (paths) |path| {
+        if (!progress.next()) return error.Stopped;
         if (path.len < 6) continue;
         var clear: f32 = 0;
         for (path) |p| clear += r.best.data[p[1] * half.w + p[0]];
@@ -435,7 +445,7 @@ const Blobs = struct {
     }
 };
 
-fn spots(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize, fine: Plane, cell: usize, out: *std.ArrayList(Speck)) !void {
+fn spots(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize, fine: Plane, cell: usize, out: *std.ArrayList(Speck), progress: *Progress) !void {
     const sums = try work.alloc(f64, (fine.w + 1) * (fine.h + 1));
     @memset(sums, 0);
     for (0..fine.h) |y| {
@@ -451,7 +461,9 @@ fn spots(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocat
     const usual = try Plane.init(work, fine.w / tile + 1, fine.h / tile + 1);
     const grain = try Plane.init(work, usual.w, usual.h);
     parallel.rows(grain.h, Grain{ .in = fine, .out = grain }, Grain.run);
+    try progress.stage(after_blobs, sides.len);
     for (sides, spot_grain) |side, even| {
+        if (!progress.next()) return error.Stopped;
         parallel.rows(fine.h, Blobs{ .sums = sums, .in = fine, .side = side, .out = plane }, Blobs.run);
         parallel.rows(usual.h, Usual{ .in = plane, .out = usual }, Usual.run);
         for (1..fine.h - 1) |y| for (1..fine.w - 1) |x| {
@@ -481,7 +493,9 @@ fn spots(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocat
         .radius = size * @max(6, 2.6 * (float(p.side) + 0.5) * 1.13),
         .score = p.score,
     };
-    parallel.rows(list.len, Trying{ .gpa = gpa, .pixels = pixels, .w = w, .list = list }, Trying.run);
+    try progress.stage(1000, list.len);
+    parallel.rows(list.len, Trying{ .gpa = gpa, .pixels = pixels, .w = w, .list = list, .progress = progress }, Trying.run);
+    if (progress.stopped.load(.monotonic)) return error.Stopped;
     next: for (list) |*t| {
         const judged = t.judged orelse continue;
         if (judged.depth >= 0 or judged.depth < -deepest_spot) continue;
@@ -522,10 +536,13 @@ const Trying = struct {
     pixels: []const f16,
     w: usize,
     list: []Try,
+    progress: *Progress,
 
     fn run(c: Trying, from: usize, to: usize) void {
         // Without memory for it, it counts as nothing found.
-        for (c.list[from..to]) |*t| t.judged = drying.judge(c.gpa, c.pixels, c.w, t.spot()) catch null;
+        for (c.list[from..to]) |*t| if (c.progress.next()) {
+            t.judged = drying.judge(c.gpa, c.pixels, c.w, t.spot()) catch null;
+        };
     }
 };
 
@@ -568,6 +585,7 @@ const TestFilm = struct {
 };
 
 test "lines and spots fainter than the grain are found, but not foliage" {
+    var progress: Progress = .{};
     const gpa = std.testing.allocator;
     const pixels = try TestFilm.make(gpa, true);
     defer gpa.free(pixels);
@@ -584,7 +602,7 @@ test "lines and spots fainter than the grain are found, but not foliage" {
     var length: f32 = 0;
     var seen: [at.len]bool = @splat(false);
     var leaves: usize = 0;
-    for (try find(gpa, arena.allocator(), pixels, TestFilm.w)) |s| {
+    for (try find(gpa, arena.allocator(), pixels, TestFilm.w, &progress)) |s| {
         // What is shown to begin with.
         if (s.score < 2.05) continue;
         const spot = s.spots[0];
@@ -612,12 +630,13 @@ test "lines and spots fainter than the grain are found, but not foliage" {
 }
 
 test "nothing is found in clean film" {
+    var progress: Progress = .{};
     const gpa = std.testing.allocator;
     const pixels = try TestFilm.make(gpa, false);
     defer gpa.free(pixels);
     TestFilm.finish(pixels);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    for (try find(gpa, arena.allocator(), pixels, TestFilm.w)) |s| try std.testing.expect(s.score < 2.05);
-    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels[0..10_000], 100)).len);
+    for (try find(gpa, arena.allocator(), pixels, TestFilm.w, &progress)) |s| try std.testing.expect(s.score < 2.05);
+    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels[0..10_000], 100, &progress)).len);
 }

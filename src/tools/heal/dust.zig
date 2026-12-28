@@ -12,6 +12,7 @@ const std = @import("std");
 const heal = @import("heal.zig");
 const masks = @import("../masks/masks.zig");
 const parallel = @import("../../parallel.zig");
+const Progress = @import("../../progress.zig").Progress;
 const Vec = @import("../frame/geometry.zig").Vec;
 
 pub const Speck = struct {
@@ -83,7 +84,7 @@ pub const Along = enum { either, rows, columns };
 /// Long scratches are only looked for `along` the film, as nothing in the
 /// camera or the tank makes them across it, while the picture has many lines
 /// that way too: rails, the lights along a bridge.
-pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize, along: Along) ![]Speck {
+pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f16, w: usize, along: Along, progress: *Progress) ![]Speck {
     const h = pixels.len / w;
     if (w < 64 or h < 64) return &.{};
     var work_state: std.heap.ArenaAllocator = .init(gpa);
@@ -91,7 +92,9 @@ pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f1
     const work = work_state.allocator();
 
     var level: [levels]Level = undefined;
+    try progress.stage(120, levels);
     for (&level, 0..) |*l, i| {
+        if (!progress.next()) return error.Stopped;
         l.scale = @floatFromInt(@as(usize, 1) << @intCast(i));
         const from_w = if (i == 0) w else level[i - 1].values.w;
         const from_h = if (i == 0) h else level[i - 1].values.h;
@@ -107,15 +110,19 @@ pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f1
 
     const seen = try work.alloc(u8, level[0].values.data.len);
     var out: std.ArrayList(Speck) = .empty;
-    for ([_]f32{ 1, -1 }) |sign| {
+    // About as much of the time as each takes, in thousandths.
+    for ([_]f32{ 1, -1 }, [_]u32{ 200, 640 }, [_]u32{ 560, 1000 }) |sign, scratched, grown| {
         @memset(seen, 0);
+        try progress.stage(scratched, 1);
         // First, as they would come in many parts otherwise.
         try scratches.find(work, arena, &level, sign, along, seen, &out);
         var peaks: std.ArrayList(Peak) = .empty;
         for (&level, 0..) |*l, i| try findPeaks(work, l, @intCast(i), sign, &peaks);
         std.mem.sortUnstable(Peak, peaks.items, {}, Peak.before);
         var g: Grower = .{ .work = work, .level = &level, .sign = sign, .seen = seen };
+        try progress.stage(grown, peaks.items.len);
         for (peaks.items) |p| {
+            if (!progress.next()) return error.Stopped;
             if (try g.grow(arena, p)) |s| try out.append(arena, s);
         }
     }
@@ -1055,6 +1062,7 @@ const scratches = struct {
 // ---------------------------------------------------------------- tests
 
 test "finds specks and a hair, not grain, edges or a crowd" {
+    var progress: Progress = .{};
     const gpa = std.testing.allocator;
     const w = 900;
     const h = 700;
@@ -1086,7 +1094,7 @@ test "finds specks and a hair, not grain, edges or a crowd" {
     };
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const found = try find(gpa, arena.allocator(), pixels, w, .either);
+    const found = try find(gpa, arena.allocator(), pixels, w, .either, &progress);
     try std.testing.expect(found.len >= 4 and found.len < 12);
     const marks = [_]Vec{ .{ .x = 200, .y = 150 }, .{ .x = 450, .y = 300 }, .{ .x = 300, .y = 420 }, .{ .x = 200, .y = 560 + 25 * @sin(5.0) } };
     var hits: usize = 0;
@@ -1110,6 +1118,7 @@ test "finds specks and a hair, not grain, edges or a crowd" {
 }
 
 test "finds long scratches too faint to see up close, not edges" {
+    var progress: Progress = undefined;
     const gpa = std.testing.allocator;
     const w = 1600;
     const h = 1500;
@@ -1129,7 +1138,8 @@ test "finds long scratches too faint to see up close, not edges" {
         };
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
-        const found = try find(gpa, arena.allocator(), pixels, w, .either);
+        progress = .{};
+        const found = try find(gpa, arena.allocator(), pixels, w, .either, &progress);
         var long: usize = 0;
         for (found) |f| for (f.spots) |s| {
             if (s.points.xy.len < 5) continue;
@@ -1144,7 +1154,8 @@ test "finds long scratches too faint to see up close, not edges" {
         // Not across the film.
         var across_arena: std.heap.ArenaAllocator = .init(gpa);
         defer across_arena.deinit();
-        const across = try find(gpa, across_arena.allocator(), pixels, w, if (upright) .rows else .columns);
+        progress = .{};
+        const across = try find(gpa, across_arena.allocator(), pixels, w, if (upright) .rows else .columns, &progress);
         for (across) |f| for (f.spots) |s| try std.testing.expect(s.points.xy.len < 5);
     }
 }
@@ -1153,12 +1164,13 @@ fn scratchAt(u: f32) f32 {
 }
 
 test "a clean or tiny scan has nothing" {
+    var progress: Progress = .{};
     const gpa = std.testing.allocator;
     const pixels = try gpa.alloc(f16, 300 * 200);
     defer gpa.free(pixels);
     @memset(pixels, 0.2);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels, 300, .either)).len);
-    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels[0..200], 20, .either)).len);
+    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels, 300, .either, &progress)).len);
+    try std.testing.expectEqual(0, (try find(gpa, arena.allocator(), pixels[0..200], 20, .either, &progress)).len);
 }

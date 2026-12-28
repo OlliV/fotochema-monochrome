@@ -172,7 +172,7 @@ Up to sixteen, each with its own exposure, paper grade, fog, contrast, lift, gam
 
 ### Fog and bands at the edges
 
-*Find fog and bands*, under *Masks*, looks for two faults that come in from the edges of a negative and adds a mask for each it finds, already set up:
+*Find fog and bands*, under *Masks*, looks for two faults that come in from the edges of a negative and adds a mask for each it finds, already set up. You can go on editing meanwhile, or press <kbd>Esc</kbd> to stop it:
 
 - *Light leak*: light that got into the camera or holder and fogged the film. Shadows suffer most, highlights hardly, and the mask’s *Fog* takes it away in the same proportion.
 - *Dense edges* and *Thin edges*: bands that uneven development or fixing left along an edge. They differ by the same density in all tones, so *Exposure* evens them out.

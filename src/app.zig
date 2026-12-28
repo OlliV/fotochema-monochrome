@@ -27,6 +27,7 @@ const dust = @import("tools/heal/dust.zig");
 const residue = @import("tools/heal/residue.zig");
 const stains = @import("tools/heal/stains.zig");
 const fog = @import("tools/masks/fog.zig");
+const Progress = @import("progress.zig").Progress;
 const perspective = @import("tools/frame/perspective.zig");
 const settings = @import("settings.zig");
 const Format = @import("tools/lens/original.zig").Format;
@@ -158,17 +159,45 @@ const repair_slice = 100;
 
 /// A search for them that goes on in the background, in a copy of the scan.
 const Finding = struct {
-    thread: std.Thread,
+    /// Null if it was waited for.
+    thread: ?std.Thread = null,
+    kind: heal.Spot.Kind,
+    along: dust.Along,
     pixels: []f16,
     w: usize,
     arena: std.heap.ArenaAllocator,
     scan: document.Rendered,
-    progress: stains.Progress = .{},
+    progress: Progress = .{},
     specks: ?[]dust.Speck = null,
     done: std.atomic.Value(bool) = .init(false),
 
     fn run(f: *Finding, gpa: std.mem.Allocator) void {
-        f.specks = stains.find(gpa, f.arena.allocator(), f.pixels, f.w, &f.progress) catch null;
+        const arena = f.arena.allocator();
+        f.specks = switch (f.kind) {
+            .drying => residue.find(gpa, arena, f.pixels, f.w, &f.progress),
+            .spill, .edge => stains.find(gpa, arena, f.pixels, f.w, &f.progress),
+            else => dust.find(gpa, arena, f.pixels, f.w, f.along, &f.progress),
+        } catch null;
+        f.done.store(true, .release);
+        c.fc_wake();
+    }
+};
+
+/// A search for fog and bands in the background, in a copy of the small picture.
+const FogSearch = struct {
+    thread: ?std.Thread = null,
+    proxy: mono.Proxy,
+    of: Of,
+    /// Null without enough memory.
+    faults: ?[]const fog.Fault = null,
+    progress: Progress = .{},
+    done: std.atomic.Value(bool) = .init(false),
+
+    /// What the result depends on, but for repairs.
+    const Of = struct { scan: document.Rendered, view: geo.View, base: f32, range: f32 };
+
+    fn run(f: *FogSearch, gpa: std.mem.Allocator) void {
+        f.faults = fog.find(gpa, &f.proxy, f.of.view, f.of.base, f.of.range, &f.progress) catch null;
         f.done.store(true, .release);
         c.fc_wake();
     }
@@ -286,6 +315,7 @@ pub const App = struct {
     heal_tried: [32][2]i32 = undefined,
     heal_tries: usize = 0,
     finding: ?*Finding = null,
+    fogging: ?*FogSearch = null,
     /// What was found and is not repaired yet.
     dust: ?Dust = null,
     mend: ?Mend = null,
@@ -546,6 +576,7 @@ pub const App = struct {
         if (a.exporting) |e| if (e.done.load(.acquire)) a.finishExport();
         if (a.measuring) |j| if (j.done.load(.acquire)) a.finishFlat(j);
         if (a.finding) |f| if (f.done.load(.acquire)) a.finishFinding(f);
+        a.pollFog();
         a.pollPrint();
         // An export reads from the open document, so let it finish first.
         if (a.exporting != null or a.asked != null) return;
@@ -2140,6 +2171,7 @@ pub const App = struct {
         a.freePaths(a.to_export);
         a.recent.deinit();
         a.finishMend();
+        a.stopFog();
         a.forgetDust();
         if (a.measuring) |j| j.destroy();
         for (a.papers.items) |p| a.gpa.free(p);
@@ -2217,6 +2249,7 @@ pub const App = struct {
         if (in.pressed and a.exporting == null) a.notice[0] = 0;
         a.layout(in);
         if (!u.down) a.commit();
+        a.pollFog();
     }
 
     /// A completed change: remember it for undo, and save it shortly.
@@ -2323,6 +2356,8 @@ pub const App = struct {
                     if (k == c.FC_KEY_ESCAPE) a.forgetDust();
                 } else if (a.tool == .heal and a.foundDust() != null) {
                     if (k == c.FC_KEY_ENTER) a.repairDust() else a.forgetDust();
+                } else if (a.fogging != null and k == c.FC_KEY_ESCAPE) {
+                    a.stopFog();
                 } else if (a.held_section != null) a.held_section = null else if (a.solo) a.setSolo(false) else a.setTool(.view);
             },
             else => {},
@@ -2899,7 +2934,7 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.mend != null or a.remade != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.mend != null or a.remade != null or a.print.busy();
     }
 
     /// Bring everything derived from the edit up to date.
@@ -2925,6 +2960,10 @@ pub const App = struct {
         if (a.finding) |f| if (!sameScan(d.edit.rendered(), f.scan)) {
             a.forgetDust();
             a.notify("The search stopped, as the scan was changed", .{});
+        };
+        if (a.fogging) |f| if (!sameFog(fogOf(d), f.of)) {
+            a.stopFog();
+            a.notify("The search stopped, as the picture was changed", .{});
         };
         const look = a.shown(d);
         a.ahead = 0;
@@ -3481,7 +3520,7 @@ pub const App = struct {
         u.box(rect(left, bar.y0, bar.width(), 1), theme.line, 0);
         var progress: [1200]u8 = undefined;
         const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
-        const searched: ?f32 = if (a.finding) |f| f.progress.share() else null;
+        const searched: ?f32 = if (a.finding) |f| f.progress.share() else if (a.fogging) |f| f.progress.share() else null;
         if (searched != null) c.fc_request_redraw_in(0.1);
         const repaired: ?f32 = if (a.mend) |m| m.job.share() else a.remade;
         const finished: ?[2]usize = if (a.batch) |b| .{ b.at.load(.acquire), b.paths.len } else if (a.pasting) |p| .{ p.at, p.paths.len } else null;
@@ -3500,8 +3539,8 @@ pub const App = struct {
         const d = a.doc orelse return;
         if (a.page == .loupe) a.versionButtons(rect(stars_x - 226, bar.y0 + 3, 210, 20));
         const room = (if (a.page == .loupe) stars_x - 226 else stars_x) - left - 24;
-        var repairs: [32]u8 = undefined;
-        const message: ?[]const u8 = exporting orelse if (opening) |o| o.text else if (repaired) |part| std.fmt.bufPrint(&repairs, "Repairing… {d:.0}%", .{100 * part}) catch "" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null;
+        var repairs: [64]u8 = undefined;
+        const message: ?[]const u8 = exporting orelse if (opening) |o| o.text else if (repaired) |part| std.fmt.bufPrint(&repairs, "Repairing… {d:.0}%", .{100 * part}) catch "" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else if (a.fogging) |f| std.fmt.bufPrint(&repairs, "Looking for fog and bands… {d:.0}%", .{100 * f.progress.share()}) catch "" else null;
         if (message) |text| {
             var short: [1200]u8 = undefined;
             u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, u.shortened(&short, .body, text, room), .body, theme.dim, .left);
@@ -3562,7 +3601,11 @@ pub const App = struct {
             .strip => "Click a step to use its exposure · drag across the picture from dark to light to lay the strip · " ++ finish,
             .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish else "Drag the ends of a line to adjust · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish,
             .heal => if (a.finding != null)
-                "Looking for spills · go on editing meanwhile · `Esc` stop"
+                switch (a.healing) {
+                    .drying => "Looking for drying marks · go on editing meanwhile · `Esc` stop",
+                    .spill, .edge => "Looking for spills · go on editing meanwhile · `Esc` stop",
+                    else => "Looking for dust · go on editing meanwhile · `Esc` stop",
+                }
             else if (a.dust != null)
                 cap(.repair_dust) ++ " repair what is outlined in red · click one to leave it alone · `Esc` forget them"
             else if (a.heal_side != null)
@@ -4051,7 +4094,7 @@ pub const App = struct {
 
     /// Waits for the search to end, which it soon does once stopped.
     fn dropFinding(a: *App, f: *Finding) void {
-        f.thread.join();
+        if (f.thread) |t| t.join();
         f.arena.deinit();
         a.gpa.free(f.pixels);
         a.gpa.destroy(f);
@@ -4080,7 +4123,7 @@ pub const App = struct {
                 for (then) |o| if (o.points.xy.ptr == r.points.xy.ptr) continue :made;
                 var under: usize = 0;
                 for (q.points.xy) |p| under += @intFromBool(r.distance(masks.vec(p), false) <= r.radius);
-                if (2 * under > q.points.xy.len and !stains.shows(a.gpa, d.pixels, d.source.info.width, q)) continue :next;
+                if (2 * under > q.points.xy.len and (!q.kind.isSpill() or !stains.shows(a.gpa, d.pixels, d.source.info.width, q))) continue :next;
             }
             specks[kept] = s;
             kept += 1;
@@ -4088,13 +4131,19 @@ pub const App = struct {
         return specks[0..kept];
     }
 
-    /// Spills take many seconds to find.
     fn findBehind(a: *App, d: *const Document) !void {
         const f = try a.gpa.create(Finding);
         errdefer a.gpa.destroy(f);
         const pixels = try a.gpa.dupe(f16, d.pixels);
         errdefer a.gpa.free(pixels);
-        f.* = .{ .thread = undefined, .pixels = pixels, .w = d.source.info.width, .arena = .init(a.gpa), .scan = d.edit.rendered() };
+        const w = d.source.info.width;
+        f.* = .{ .kind = a.healing, .along = filmAlong(w, pixels.len / w), .pixels = pixels, .w = w, .arena = .init(a.gpa), .scan = d.edit.rendered() };
+        // Scripts only have to wait for spills, which take many seconds.
+        if (!a.gradual and !a.healing.isSpill()) {
+            f.run(a.gpa);
+            a.finding = f;
+            return a.finishFinding(f);
+        }
         f.thread = try std.Thread.spawn(.{}, Finding.run, .{ f, a.gpa });
         a.finding = f;
     }
@@ -4112,22 +4161,7 @@ pub const App = struct {
         a.forgetDust();
         a.selectHeal(null);
         d.renderSource();
-        if (a.healing.isSpill()) return a.findBehind(d) catch a.notify("The search could not start", .{});
-        var arena: std.heap.ArenaAllocator = .init(a.gpa);
-        a.dust = found: {
-            const w = d.source.info.width;
-            const specks = (switch (a.healing) {
-                .drying => residue.find(a.gpa, arena.allocator(), d.pixels, w),
-                else => dust.find(a.gpa, arena.allocator(), d.pixels, w, filmAlong(w, d.pixels.len / w)),
-            }) catch break :found null;
-            const left = arena.allocator().alloc(bool, specks.len) catch break :found null;
-            @memset(left, false);
-            break :found .{ .arena = arena, .specks = specks, .left = left, .scan = d.edit.rendered() };
-        };
-        if (a.dust == null) {
-            arena.deinit();
-            a.notify("Not enough memory", .{});
-        }
+        a.findBehind(d) catch a.notify("The search could not start", .{});
     }
 
     /// Which way the film runs in the scan, as set in the Settings window.
@@ -4480,7 +4514,11 @@ pub const App = struct {
         const searching = on and a.finding != null;
         const finding = on and a.foundDust() != null;
         if (a.canFind()) a.findingRows(col, finding, found);
-        const text = if (searching) std.fmt.bufPrint(&buf, "Looking for spills… {d:.0}%", .{100 * a.finding.?.progress.share()}) catch "" else if (finding) (if (found == 0) "Nothing found" else "Click a red outline to leave it alone") else if (count == 0) switch (a.healing) {
+        const text = if (searching) std.fmt.bufPrint(&buf, "Looking for {s}… {d:.0}%", .{ switch (a.healing) {
+            .drying => "drying marks",
+            .spill, .edge => "spills",
+            else => "dust",
+        }, 100 * a.finding.?.progress.share() }) catch "" else if (finding) (if (found == 0) "Nothing found" else "Click a red outline to leave it alone") else if (count == 0) switch (a.healing) {
             .film => "Click specks, paint along hairs and scratches",
             .drying => "Click spots, paint along lines",
             .spill => "Paint over spills, with some film around them",
@@ -4585,6 +4623,7 @@ pub const App = struct {
         a.renaming = null;
         a.selectHeal(null);
         a.forgetDust();
+        a.stopFog();
         a.heal_drag = .none;
         a.placing = null;
         a.mask_handle = .none;
@@ -4624,8 +4663,51 @@ pub const App = struct {
         const t = d.edit.tone;
         if (!t.invert) return a.notify("Fog and bands can only be found in negatives", .{});
         d.renderSource();
-        const faults = fog.find(a.gpa, &d.proxy, d.edit.view(), t.base, t.range) catch return a.notify("Not enough memory", .{});
-        defer a.gpa.free(faults);
+        a.stopFog();
+        a.fogBehind(d) catch a.notify("The search could not start", .{});
+    }
+
+    fn fogOf(d: *const Document) FogSearch.Of {
+        return .{ .scan = d.edit.rendered(), .view = d.edit.view(), .base = d.edit.tone.base, .range = d.edit.tone.range };
+    }
+
+    fn sameFog(p: FogSearch.Of, q: FogSearch.Of) bool {
+        var other = p;
+        other.scan.heal = q.scan.heal;
+        return std.meta.eql(other, q);
+    }
+
+    fn fogBehind(a: *App, d: *const Document) !void {
+        const f = try a.gpa.create(FogSearch);
+        errdefer a.gpa.destroy(f);
+        var proxy = d.proxy;
+        proxy.data = try a.gpa.dupe(f32, d.proxy.data);
+        errdefer a.gpa.free(proxy.data);
+        f.* = .{ .proxy = proxy, .of = fogOf(d) };
+        if (a.gradual) f.thread = try std.Thread.spawn(.{}, FogSearch.run, .{ f, a.gpa }) else f.run(a.gpa);
+        a.fogging = f;
+        a.pollFog();
+    }
+
+    fn stopFog(a: *App) void {
+        const f = a.fogging orelse return;
+        f.progress.stop();
+        if (f.thread) |t| t.join();
+        if (f.faults) |list| a.gpa.free(list);
+        f.proxy.deinit(a.gpa);
+        a.gpa.destroy(f);
+        a.fogging = null;
+    }
+
+    /// Takes what was found, once the mouse is let go: a stroke may be going on in one
+    /// of the masks.
+    fn pollFog(a: *App) void {
+        const search = a.fogging orelse return;
+        if (!search.done.load(.acquire) or a.gradual and a.ui.down) return;
+        defer a.stopFog();
+        const d = a.doc orelse return;
+        if (!sameFog(fogOf(d), search.of)) return;
+        const faults = search.faults orelse return a.notify("Not enough memory", .{});
         if (faults.len == 0) return a.notify("No fog or bands stand out at the edges", .{});
         var list = d.edit.masks;
         var i = list.len;
@@ -4643,10 +4725,12 @@ pub const App = struct {
             .shape = .{ .found = f.where },
             .grade = if (f.kind == .leak) .{ .fog = f.amount } else .{ .exposure = -f.amount / tone.stop },
         });
-        a.setTool(.view);
+        // Their places in the list may have changed.
+        if (a.tool == .mask or !a.gradual) a.setTool(.view);
         a.mask = null;
         d.edit.masks = list;
         a.reveal(.masks);
+        a.commit();
     }
 
     fn selectMask(a: *App, i: usize) void {
@@ -4990,7 +5074,9 @@ pub const App = struct {
         col.y += 6;
         const more = Column.split(col.row(24), 0.33);
         if (u.button(more[0], "+ Tones", .{ .on = a.tool == .pick_tone, .enabled = room })) a.newTones();
-        if (u.button(more[1], "Find fog and bands", .{ .enabled = d.edit.tone.invert })) a.findFog();
+        if (u.button(more[1], if (a.fogging != null) "Stop search" else "Find fog and bands", .{ .enabled = d.edit.tone.invert, .on = a.fogging != null })) {
+            if (a.fogging != null) a.stopFog() else a.findFog();
+        }
         col.y += 6;
         var remove = false;
         const top = col.y;
