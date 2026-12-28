@@ -397,14 +397,14 @@ const Slope = struct {
 };
 
 /// Where a pixel is, seen from the stroke.
-const Place = struct {
+pub const Place = struct {
     /// Along it, in columns, and across it, in rows. Not a number if it is out of reach.
     x: f32 = std.math.nan(f32),
     y: f32 = 0,
 };
 
 /// The middle of the stroke, without the jitter of the hand, and a little longer.
-const Path = struct {
+pub const Path = struct {
     points: []const Vec,
     /// Pixels per column, and per row.
     along: f32,
@@ -414,7 +414,7 @@ const Path = struct {
     columns: usize,
     rows: usize,
 
-    fn init(arena: std.mem.Allocator, xy: []const [2]i32, radius: f32, w: usize, h: usize) !?Path {
+    pub fn init(arena: std.mem.Allocator, xy: []const [2]i32, radius: f32, w: usize, h: usize) !?Path {
         // Nothing far outside the picture matters, however far it is.
         const far = 4 * radius + 100;
         const raw = try arena.alloc(Vec, xy.len);
@@ -499,12 +499,12 @@ const Path = struct {
 };
 
 /// Finds for every pixel the nearest place on the path.
-const Placing = struct {
+pub const Placing = struct {
     path: *const Path,
     area: heal.Area,
     out: []Place,
 
-    fn run(t: Placing, y0: usize, y1: usize) void {
+    pub fn run(t: Placing, y0: usize, y1: usize) void {
         const w = t.area.width();
         @memset(t.out[y0 * w .. y1 * w], .{});
         const p = t.path;
@@ -554,14 +554,14 @@ const Line = struct {
 };
 
 /// The film along the stroke, laid out straight, in stops.
-const Strip = struct {
+pub const Strip = struct {
     w: usize,
     h: usize,
     along: f32,
     mean: []f32,
     count: []f32,
 
-    fn init(arena: std.mem.Allocator, pixels: []const f16, w: usize, area: heal.Area, places: []const Place, path: *const Path) !Strip {
+    pub fn init(arena: std.mem.Allocator, pixels: []const f16, w: usize, area: heal.Area, places: []const Place, path: *const Path) !Strip {
         const s: Strip = .{
             .w = path.columns,
             .h = path.rows,
@@ -586,7 +586,8 @@ const Strip = struct {
     }
 
     /// Mean of a column between two rows. Null if nothing is known there.
-    fn part(s: *const Strip, sums: []const [2]f64, x: usize, from: f32, to: f32) ?f32 {
+    /// `sums` are those of `running`.
+    pub fn part(s: *const Strip, sums: []const [2]f64, x: usize, from: f32, to: f32) ?f32 {
         const last: f32 = @floatFromInt(s.h);
         const a: usize = @intFromFloat(std.math.clamp(@round(from), 0, last));
         const b: usize = @intFromFloat(std.math.clamp(@round(to), 0, last));
@@ -597,14 +598,20 @@ const Strip = struct {
         return @floatCast((hi[0] - lo[0]) / (hi[1] - lo[1]));
     }
 
-    /// Follow the line from one end to the other.
-    fn trace(s: *const Strip, arena: std.mem.Allocator) !?Line {
+    /// Sums of each column down to every row, with how many pixels they are of.
+    pub fn running(s: *const Strip, arena: std.mem.Allocator) ![][2]f64 {
         const sums = try arena.alloc([2]f64, (s.h + 1) * s.w);
         @memset(sums[0..s.w], .{ 0, 0 });
         for (0..s.h) |y| for (0..s.w) |x| {
             const i = y * s.w + x;
             sums[i + s.w] = .{ sums[i][0] + @as(f64, s.mean[i]) * s.count[i], sums[i][1] + s.count[i] };
         };
+        return sums;
+    }
+
+    /// Follow the line from one end to the other.
+    fn trace(s: *const Strip, arena: std.mem.Allocator) !?Line {
+        const sums = try s.running(arena);
         const stands = try arena.alloc(f32, s.w * s.h);
         const best = try arena.alloc(f32, s.w * s.h);
         const from = try arena.alloc(i8, s.w * s.h);
@@ -869,7 +876,7 @@ fn mean(v: []const f32) f32 {
     return sum / @as(f32, @floatFromInt(v.len));
 }
 
-fn smooth(arena: std.mem.Allocator, v: []f32, spread: f32) !void {
+pub fn smooth(arena: std.mem.Allocator, v: []f32, spread: f32) !void {
     const in = try arena.dupe(f32, v);
     const reach: usize = @intFromFloat(@ceil(2.5 * spread));
     for (v, 0..) |*o, i| {

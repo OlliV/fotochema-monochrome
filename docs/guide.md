@@ -7,7 +7,7 @@ Fotochema Monochrome turns black-and-white negatives scanned with a camera into 
 - [From scan to positive](#from-scan-to-positive): RAW to monochrome, inverting, flat fields and lens profiles.
 - [Framing](#framing): turning, straightening, cropping and perspective.
 - [Grading](#grading): test strips, paper grades, curves, masks, vignette and toning.
-- [Dust and scratches](#dust-and-scratches): healing, drying marks, round patches, and mottle.
+- [Dust and scratches](#dust-and-scratches): healing, drying marks, spills, patches, and mottle.
 - [Working on many pictures](#working-on-many-pictures): saved edits, copy and paste, rolls, presets and versions.
 - [Proofing for paper](#proofing-for-paper): how a picture will look in print.
 - [Metadata and export](#metadata-and-export): what is written into files, file names, formats and settings.
@@ -230,6 +230,21 @@ What was missed can be painted: along the line, or with a click on a spot. The a
 
 *Find* found 14 of these marks by itself, and the last 8 were painted by hand. The two close-ups have about four times the contrast, as the marks hardly show without it. The wires that cross them are still there. So are a few short, bright scratches, which are for *Dust*.
 
+### Spills
+
+Developer, water or fixer that splashed on the film before its time leaves drops, runs and smears that are lighter or darker than the rest, with the picture still visible inside. Choose *Spills* under *Heal* (or press <kbd>L</kbd> until it is chosen), then *Whole*, and paint over them. The app finds the outlines by itself, measures how much lighter or darker the film is inside, and evens that out. Clouds, grain and whatever else is under a spill stay as they are.
+
+- *Many small ones:* use a large brush and paint over all of them at once, such as a whole sky. Anything that isn't changed by the same density all around is taken for part of the picture and left alone.
+- *A single one,* above all a large one or one that crosses the edge of a cloud: make the brush somewhat wider than the spill, and paint along its middle from end to end. All of it has to be inside the brush, with some clean film around it.
+
+Do the large ones first, then paint over the rest. What remains after that can be painted once more, one at a time. Some large drops have a thin, bright rim, which stays as a faint line: that is one for [Drying marks](#drying-marks). One stroke evens out either lighter or darker spills, whichever there are more of. If nothing stands out, nothing is changed and the status bar says so. A small, sharp-edged dark or light spot of the picture itself, such as a bird or a distant window, can look just like a drop, so keep the brush to the sky and other even areas. Click the outline of a stroke to select it, and *Remove* it if it isn't right.
+
+A wave of developer that stopped for a moment can leave something too large to paint over: a line or an arc across the picture, with the film a little lighter on one side. Choose *Edge* and paint along it, from end to end, or on past the edge of the picture if it goes on there. The app looks for the edge under the brush and takes away the step. What is left of the difference fades out so slowly on both sides that it can't be seen. You needn't follow the edge exactly, but keep it inside the brush, and use a wider brush for a soft edge than for a sharp one. Around a sharp corner, paint one side after the other.
+
+Paint over the drops first, as they get in the way of an edge. The outline of a cloud or a roof is an edge too, so only paint along those that don't belong to the picture. Where a cloud ends right along the edge, the two can't be told apart exactly, and a faint trace may stay. A higher contrast for a moment makes edges easier to see.
+
+*Find* (<kbd>A</kbd>) looks for both kinds by itself, whichever of *Whole* and *Edge* is chosen, and outlines them in red. Go through them as with dust and press <kbd>Enter</kbd> to repair the rest in one undoable step. It takes about ten seconds, and you can go on meanwhile: look around, change tones, or paint over spills yourself; what is gone by then isn't outlined. Where outlines lie over each other, a click goes to the smallest. The line at the bottom shows how far it has got. <kbd>Esc</kbd> or *Stop* ends it, and so does choosing another tool, or changing something that alters the scan itself, such as a lens correction or *Mottle*. There may be hundreds of small drops. Only drops that came out darker than their surroundings in the picture are looked for, as lighter ones can't be told from small clouds. Very faint drops are only outlined near clearer ones, as thin cloud looks the same; paint over any that are on their own. Large splashes are found even where they cross a cloud. If one isn't outlined as a whole, press <kbd>Esc</kbd>, paint over it yourself and search again, as what is left of a splash that was repaired in part is hard to repair. Runs down the film are followed from end to end. Short or partly hidden edges may be missed; paint along those afterwards with *Edge*. A faint run that is missed is best painted over with a narrow brush, along all of it, before you repair the rest, as hardly any of it can be told apart afterwards. It is made for skies and other even areas; the outline of a cloud can look the same as an edge, so click those to leave them alone, or lower *Sensitivity*.
+
 ### Patches
 
 A whole area may have come out lighter or darker, for example where the window in the back of a roll film camera was, with the picture still visible inside. Copying other film over it would destroy what is there, such as the stripes of a crossing. Choose *Patches* under *Heal* (or press <kbd>L</kbd> until it is chosen), and then its shape. For *Round*, drag from the middle of the disc to its edge. The middle may be outside the picture if the disc is cut off. The circle needn't be exact: the app looks for the edge near it, which may be slightly oval, and shows what it found. It then measures how much lighter or darker the film is inside, following the lines of the picture across the edge, and evens that out. Smudges and lines right along the edge are evened out too, by following the lines of the picture across it. Picture and grain stay as they are.
@@ -309,7 +324,7 @@ A picture can have several numbered versions, each a complete edit of its own wi
 | *Perspective* | ✓ |
 | *Grade*, *Point curve*, *Toning*, *Presence*, *Detail*, *Vignette* | |
 | *Film defects*: mottle | ✓ |
-| *Heal*: repairs of dust, drying marks and patches | ✓ |
+| *Heal*: repairs of dust, drying marks, spills and patches | ✓ |
 | *Masks*, also those found for fog and bands | |
 | Metadata | ✓ |
 
@@ -410,8 +425,8 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>C</kbd> | Crop (<kbd>Enter</kbd> when done) |
 | <kbd>H</kbd> | Heal dust and scratches (<kbd>Enter</kbd> when done) |
 | <kbd>N</kbd>, <kbd>Delete</kbd> (repair selected) | Copy from other film, remove the repair |
-| <kbd>A</kbd> (healing) | Find dust or drying marks (<kbd>Enter</kbd> to repair them, <kbd>Esc</kbd> to drop them) |
-| <kbd>L</kbd> (healing) | Switch between dust, drying marks and patches |
+| <kbd>A</kbd> (healing) | Find dust, drying marks or spills (<kbd>Enter</kbd> to repair them, <kbd>Esc</kbd> to drop them) |
+| <kbd>L</kbd> (healing) | Switch between dust, drying marks, spills and patches |
 | <kbd>O</kbd> (healing) | Show or hide the outlines of repairs |
 | <kbd>M</kbd>, <kbd>Shift</kbd>+<kbd>M</kbd>, <kbd>K</kbd> | New gradient, radial or brush mask |
 | <kbd>O</kbd> | Show the selected mask in red |

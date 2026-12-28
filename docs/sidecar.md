@@ -66,6 +66,7 @@ Some are not written the way the struct looks:
 
 - Points of strokes and repairs are one string of whole source pixels: `"5,-6 700,8"`.
 - A repair with the `kind` `patch` has no use for `from` either. Its `points` are the middle and then the outline, evenly by angle from the direction of x, and its `radius` is how soft the edge is, in pixels. A repair with the `kind` `rectangle` is the same with straight sides: its `points` are 16 for each side in turn, evenly along it and starting with a corner, and there is no middle. Apps from before there were patches or rectangles refuse files with one.
+- Repairs with the `kind` `spill` or `edge` are strokes like those of `drying`, over a spill or along its edge, and `from` stays `[0, 0]` as well. Apps from before there were spills or edges refuse files with one.
 - The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.
 - A repair with the `kind` `drying` has no use for `from`, which stays `[0, 0]`. Apps from before there were kinds copy the film onto itself then, which changes nothing.
 - The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial`, `brush` or `found`. The last holds what the search for fog and bands saw, as `box`, the part of the scan it covers, and `map`.

@@ -66,12 +66,12 @@ pub fn find(gpa: std.mem.Allocator, arena: std.mem.Allocator, pixels: []const f1
     return out.items[0..@min(most, out.items.len)];
 }
 
-const Plane = struct {
+pub const Plane = struct {
     w: usize,
     h: usize,
     data: []f32,
 
-    fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Plane {
+    pub fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Plane {
         const p: Plane = .{ .w = w, .h = h, .data = try gpa.alloc(f32, w * h) };
         @memset(p.data, 0);
         return p;
@@ -79,13 +79,13 @@ const Plane = struct {
 };
 
 /// Light in stops, averaged over cells.
-const Shrink = struct {
+pub const Shrink = struct {
     pixels: []const f16,
     w: usize,
     cell: usize,
     out: Plane,
 
-    fn run(c: Shrink, from: usize, to: usize) void {
+    pub fn run(c: Shrink, from: usize, to: usize) void {
         const n: f32 = @floatFromInt(c.cell * c.cell);
         for (from..to) |y| for (c.out.data[y * c.out.w ..][0..c.out.w], 0..) |*o, x| {
             var sum: f32 = 0;
@@ -127,23 +127,23 @@ const Grain = struct {
 
 /// Cells of a line's own plane, twice as large as the finest.
 const long = 25;
-const turns = 24;
+pub const turns = 24;
 /// Rows across it: the line itself, and the film on both sides.
 const core = [_]f32{ -1, 0, 1 };
 const flank = [_]f32{ 3, 4, 5 };
-const tile = 48;
+pub const tile = 48;
 /// A line begins where it is this clear, and goes on while it is that clear.
 const start_at = 4.0;
 const go_on = 2.2;
 /// Cells from one place on a line to the next.
 const stride = 5;
 
-fn direction(turn: usize) [2]f32 {
+pub fn direction(turn: usize) [2]f32 {
     const a = std.math.pi * @as(f32, @floatFromInt(turn)) / turns;
     return .{ @cos(a), @sin(a) };
 }
 
-const Ridges = struct {
+pub const Ridges = struct {
     in: Plane,
     /// How much denser than both sides, for the direction where that is most.
     best: Plane,
@@ -192,11 +192,11 @@ const Ridges = struct {
 };
 
 /// The usual size of what is not 0, per tile.
-const Usual = struct {
+pub const Usual = struct {
     in: Plane,
     out: Plane,
 
-    fn run(c: Usual, from: usize, to: usize) void {
+    pub fn run(c: Usual, from: usize, to: usize) void {
         var some: [2 * tile * 2 * tile / 4]f32 = undefined;
         for (from..to) |ty| for (0..c.out.w) |tx| {
             // From twice the size, so that tiles overlap.
@@ -216,7 +216,7 @@ const Usual = struct {
             c.out.data[ty * c.out.w + tx] = if (n < 32) std.math.inf(f32) else @max(1e-4, median(some[0..n]));
         };
     }
-    fn at(p: Plane, x: usize, y: usize) f32 {
+    pub fn at(p: Plane, x: usize, y: usize) f32 {
         return p.data[@min(p.h - 1, y / tile) * p.w + @min(p.w - 1, x / tile)];
     }
 };
@@ -271,6 +271,32 @@ fn lines(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocat
         r.best.data[y * half.w + x] /= Usual.at(r.usual, x, y);
     };
 
+    const size: f32 = @floatFromInt(2 * cell);
+    for (try chains(work, &r)) |path| {
+        if (path.len < 6) continue;
+        var clear: f32 = 0;
+        for (path) |p| clear += r.best.data[p[1] * half.w + p[0]];
+        clear /= float(path.len);
+        const xy = try work.alloc([2]i32, path.len);
+        for (xy, path) |*o, p| o.* = .{ @intFromFloat((float(p[0]) + 0.5) * size), @intFromFloat((float(p[1]) + 0.5) * size) };
+        // A longer one is less likely to be chance.
+        const middle = path[path.len / 2];
+        const score = clear * std.math.pow(f32, float(path.len) / 10, 0.25) / line_scale *
+            trust(Usual.at(r.usual, middle[0], middle[1]) / Usual.at(grain, middle[0], middle[1]), line_grain);
+        if (score < dust.least_score) continue;
+        const spot: heal.Spot = .{ .kind = .drying, .radius = 5.5 * size, .points = .{ .xy = xy } };
+        const judged = try drying.judge(gpa, pixels, w, spot) orelse continue;
+        if (judged.depth >= 0 or judged.depth < -deepest_line) continue;
+        const final = score * alone(judged.rough);
+        if (final >= dust.least_score) try add(arena, out, spot, final, judged.depth);
+    }
+}
+
+/// Join the places that stand out into lines, from the clearest on.
+pub fn chains(work: std.mem.Allocator, r: *const Ridges) ![]const []const [2]usize {
+    const w = r.best.w;
+    const h = r.best.h;
+    var out: std.ArrayList([]const [2]usize) = .empty;
     var seeds: std.ArrayList(u32) = .empty;
     for (r.best.data, 0..) |v, i| if (v >= start_at) try seeds.append(work, @intCast(i));
     std.mem.sortUnstable(u32, seeds.items, r.best.data, struct {
@@ -280,13 +306,12 @@ fn lines(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocat
     }.before);
     const seen = try work.alloc(bool, r.best.data.len);
     @memset(seen, false);
-    const size: f32 = @floatFromInt(2 * cell);
     var path: std.ArrayList([2]usize) = .empty;
     for (seeds.items) |seed| {
         if (seen[seed]) continue;
         path.clearRetainingCapacity();
         for ([_]f32{ -1, 1 }) |way| {
-            var at: [2]usize = .{ seed % half.w, seed / half.w };
+            var at: [2]usize = .{ seed % w, seed / w };
             var d = direction(r.turn[seed]);
             d = .{ way * d[0], way * d[1] };
             if (way > 0) {
@@ -294,11 +319,11 @@ fn lines(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocat
                 try path.append(work, at);
             }
             while (path.items.len < 2000) {
-                const next = follow(&r, seen, at, d) orelse break;
+                const next = follow(r, seen, at, d) orelse break;
                 const step: [2]f32 = .{ float(next[0]) - float(at[0]), float(next[1]) - float(at[1]) };
                 at = next;
                 // The way the filter lies there, whichever end is ahead.
-                const e = direction(r.turn[at[1] * half.w + at[0]]);
+                const e = direction(r.turn[at[1] * w + at[0]]);
                 const s: f32 = if (e[0] * step[0] + e[1] * step[1] < 0) -1 else 1;
                 d = .{ s * e[0], s * e[1] };
                 try path.append(work, at);
@@ -311,26 +336,12 @@ fn lines(gpa: std.mem.Allocator, work: std.mem.Allocator, arena: std.mem.Allocat
                 const t = float(k) / stride;
                 const x: usize = @intFromFloat(@round(std.math.lerp(float(a[0]), float(b[0]), t)));
                 const y: usize = @intFromFloat(@round(std.math.lerp(float(a[1]), float(b[1]), t)));
-                for (y -| 5..@min(half.h, y + 6)) |j| @memset(seen[j * half.w + (x -| 5) .. j * half.w + @min(half.w, x + 6)], true);
+                for (y -| 5..@min(h, y + 6)) |j| @memset(seen[j * w + (x -| 5) .. j * w + @min(w, x + 6)], true);
             }
         }
-        if (path.items.len < 6) continue;
-        var clear: f32 = 0;
-        for (path.items) |p| clear += r.best.data[p[1] * half.w + p[0]];
-        clear /= float(path.items.len);
-        const xy = try work.alloc([2]i32, path.items.len);
-        for (xy, path.items) |*o, p| o.* = .{ @intFromFloat((float(p[0]) + 0.5) * size), @intFromFloat((float(p[1]) + 0.5) * size) };
-        // A longer one is less likely to be chance.
-        const middle = path.items[path.items.len / 2];
-        const score = clear * std.math.pow(f32, float(path.items.len) / 10, 0.25) / line_scale *
-            trust(Usual.at(r.usual, middle[0], middle[1]) / Usual.at(grain, middle[0], middle[1]), line_grain);
-        if (score < dust.least_score) continue;
-        const spot: heal.Spot = .{ .kind = .drying, .radius = 5.5 * size, .points = .{ .xy = xy } };
-        const judged = try drying.judge(gpa, pixels, w, spot) orelse continue;
-        if (judged.depth >= 0 or judged.depth < -deepest_line) continue;
-        const final = score * alone(judged.rough);
-        if (final >= dust.least_score) try add(arena, out, spot, final, judged.depth);
+        try out.append(work, try work.dupe([2]usize, path.items));
     }
+    return out.items;
 }
 
 fn follow(r: *const Ridges, seen: []const bool, at: [2]usize, d: [2]f32) ?[2]usize {

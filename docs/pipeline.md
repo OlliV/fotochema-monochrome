@@ -79,7 +79,7 @@ flowchart TB
 
 The histogram and waveform go through the same tone, with masks, detail and vignette, but on the small copy. The test strip only shifts the light before *Tone, with masks* in each of its bands, on the screen; the scopes, exports and thumbnails never see it. The interface is laid out on the CPU as a list of simple shapes.
 
-*Find* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs.
+*Find* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs. For spills that takes many seconds, so it goes on in a thread of its own, on a copy of the light; repairs made meanwhile don't matter to it, but any other change to the light stops it.
 
 Opening a file happens on a worker thread. While editing, the CPU steps run on the main thread, with the large ones split over all cores.
 
@@ -148,8 +148,8 @@ Thumbnails are made on the CPU too: from the 1/8 copy, or to begin with from the
 | Decode | `src/raw/libraw_shim.cpp` |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
 | Evening out mottle | `find` and `apply` in `src/tools/mottle.zig`, called by `Document.evenOut` and by `render` in `src/export/export.zig` |
-| Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks and `src/tools/heal/patch.zig` for patches |
-| Finding dust or drying marks | `find` in `src/tools/heal/dust.zig` or `src/tools/heal/residue.zig`, `Document.addHeals` to repair it |
+| Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks, `src/tools/heal/spill.zig` and `src/tools/heal/edge.zig` for spills and `src/tools/heal/patch.zig` for patches |
+| Finding dust, drying marks or spills | `find` in `src/tools/heal/dust.zig`, `src/tools/heal/residue.zig` or `src/tools/heal/stains.zig`, `Document.addHeals` to repair it |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
 | Detail layers | `Layers` in `src/tools/detail.zig` |

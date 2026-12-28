@@ -3,18 +3,21 @@
 //! Works on the scan's light values, before tone. What is copied keeps its own
 //! grain; only its density is shifted, smoothly, to meet what surrounds the
 //! repair. Repairs are made one after the other, so a later one may copy from
-//! an earlier one. Drying marks and patches are repaired in other ways, in
-//! `drying.zig` and `patch.zig`.
+//! an earlier one. Drying marks, spills, edges and patches are repaired in
+//! other ways, in `drying.zig`, `spill.zig`, `edge.zig` and `patch.zig`.
 const std = @import("std");
 const drying = @import("drying.zig");
 const masks = @import("../masks/masks.zig");
 const patching = @import("patch.zig");
+const spill = @import("spill.zig");
+const edging = @import("edge.zig");
 const Vec = @import("../frame/geometry.zig").Vec;
 
 pub const Spot = struct {
     /// Copy film from elsewhere, or only take away what drying left along a line,
     /// see `drying.zig`, or what changed all of a disc or a rectangle, see
-    /// `patch.zig`. Only the first needs a `from`.
+    /// `patch.zig`, or areas of any shape under the brush, see `spill.zig`,
+    /// or the edge of something larger, see `edge.zig`. Only the first needs a `from`.
     kind: Kind = .film,
     /// Of the brush. For a patch, how soft its edge is.
     radius: f32 = 20,
@@ -30,7 +33,13 @@ pub const Spot = struct {
         drying,
         patch,
         rectangle,
+        spill,
+        edge,
 
+        /// What a chemical did, painted over or along its edge.
+        pub fn isSpill(k: Kind) bool {
+            return k == .spill or k == .edge;
+        }
         /// Evens out all that is inside an outline.
         pub fn isPatch(k: Kind) bool {
             return k == .patch or k == .rectangle;
@@ -200,7 +209,11 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
     const scan: Scan = .{ .pixels = pixels, .w = w, .h = h };
     const radius = s.size();
     const reach = radius + ringWidth(radius);
-    const area: Area = .around(s, if (s.kind.isPatch()) patching.reachBeyond(s) else radius, w, h);
+    const area: Area = .around(s, switch (s.kind) {
+        .patch, .rectangle => patching.reachBeyond(s),
+        .edge => edging.reachBeyond(s),
+        else => radius,
+    }, w, h);
     const n = area.width();
     const before = try gpa.alloc(f16, n * area.height());
     errdefer gpa.free(before);
@@ -209,6 +222,8 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
     switch (s.kind) {
         .film => {},
         .drying => return .{ .spot = s, .area = area, .before = before, .found = try drying.apply(gpa, pixels, w, s, area, before) },
+        .spill => return .{ .spot = s, .area = area, .before = before, .found = try spill.apply(gpa, pixels, w, s, area, before) },
+        .edge => return .{ .spot = s, .area = area, .before = before, .found = try edging.apply(gpa, pixels, w, s, area) },
         .patch, .rectangle => return .{ .spot = s, .area = area, .before = before, .found = try patching.apply(gpa, pixels, w, s, area, before) },
     }
 
@@ -302,7 +317,7 @@ pub fn median(v: []f32) f32 {
 }
 
 /// Bilinear, with the edges repeated.
-fn between(v: []const f32, w: usize, h: usize, x: f32, y: f32) f32 {
+pub fn between(v: []const f32, w: usize, h: usize, x: f32, y: f32) f32 {
     const px = std.math.clamp(x, 0, @as(f32, @floatFromInt(w - 1)));
     const py = std.math.clamp(y, 0, @as(f32, @floatFromInt(h - 1)));
     const ix: usize = @intFromFloat(px);
@@ -319,7 +334,7 @@ fn between(v: []const f32, w: usize, h: usize, x: f32, y: f32) f32 {
 }
 
 /// Where little or nothing is known, take it from ever coarser averages.
-fn fill(gpa: std.mem.Allocator, data: []f32, weight: []f32, w: usize, h: usize) !void {
+pub fn fill(gpa: std.mem.Allocator, data: []f32, weight: []f32, w: usize, h: usize) !void {
     if (w == 1 and h == 1) return;
     const cw = (w + 1) / 2;
     const ch = (h + 1) / 2;

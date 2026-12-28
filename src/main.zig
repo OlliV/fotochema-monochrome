@@ -428,6 +428,9 @@ test {
     _ = @import("tools/heal/heal.zig");
     _ = @import("tools/heal/drying.zig");
     _ = @import("tools/heal/patch.zig");
+    _ = @import("tools/heal/edge.zig");
+    _ = @import("tools/heal/spill.zig");
+    _ = @import("tools/heal/stains.zig");
     _ = @import("tools/mottle.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");

@@ -426,6 +426,16 @@ pub const Document = struct {
         return try d.addHeals(&.{.{ .kind = .drying, .radius = radius, .points = .{ .xy = points } }}) == 1;
     }
 
+    /// Take away what was spilled under a stroke. Returns false if nothing stands out.
+    pub fn addSpill(d: *Document, radius: f32, points: []const [2]i32) !bool {
+        return try d.addHeals(&.{.{ .kind = .spill, .radius = radius, .points = .{ .xy = points } }}) == 1;
+    }
+
+    /// Take away the edge under a stroke. Returns false if there is none.
+    pub fn addEdge(d: *Document, radius: f32, points: []const [2]i32) !bool {
+        return try d.addHeals(&.{.{ .kind = .edge, .radius = radius, .points = .{ .xy = points } }}) == 1;
+    }
+
     /// Take away a round patch near a circle, from its middle and radius. Returns
     /// what was found there.
     pub fn addPatch(d: *Document, middle: geo.Vec, radius: f32) !std.meta.Tag(patching.Found) {
@@ -458,7 +468,7 @@ pub const Document = struct {
     }
 
     /// Make several repairs, whose sources are still to be found. Returns how
-    /// many could be made: there has to be film for them, or a line to take away.
+    /// many could be made: there has to be film for them, or something to take away.
     pub fn addHeals(d: *Document, wanted: heal.List) !usize {
         const arena = d.arena.allocator();
         d.renderSource();
@@ -469,7 +479,7 @@ pub const Document = struct {
         try list.appendSlice(d.gpa, d.edit.heal);
         var made: usize = 0;
         next: for (wanted) |w| {
-            if (w.kind == .drying) {
+            if (w.kind != .film) {
                 var spot = w;
                 spot.points.xy = try arena.dupe([2]i32, w.points.xy);
                 try list.append(d.gpa, spot);
