@@ -310,16 +310,18 @@ pub const apertures = [_][:0]const u8{
 
 /// Black and white films to suggest.
 pub const films = [_][:0]const u8{
-    "ADOX CHS 100 II",              "ADOX CMS 20 II",             "ADOX HR-50",               "Agfa APX 100",             "Agfa APX 400",
-    "Bergger Pancro 400",           "CineStill BwXX",             "Ferrania P30",             "Fomapan 100 Classic",      "Fomapan 200 Creative",
-    "Fomapan 400 Action",           "Fujifilm FP-100B",           "Fujifilm FP-3000B",        "Fujifilm Neopan 400",      "Fujifilm Neopan Acros 100",
-    "Fujifilm Neopan Acros 100 II", "Ilford Delta 100",           "Ilford Delta 400",         "Ilford Delta 3200",        "Ilford FP4 Plus 125",
-    "Ilford HP5 Plus 400",          "Ilford Ortho Plus 80",       "Ilford Pan F Plus 50",     "Ilford SFX 200",           "Ilford XP2 Super 400",
-    "JCH StreetPan 400",            "Kentmere Pan 100",           "Kentmere Pan 200",         "Kentmere Pan 400",         "Kodak Double-X 5222",
-    "Kodak Plus-X 125",             "Kodak T-Max 100",            "Kodak T-Max 400",          "Kodak T-Max P3200",        "Kodak Tri-X 320",
-    "Kodak Tri-X 400",              "Lomography Berlin Kino 400", "Lomography Earl Grey 100", "Lomography Lady Grey 400", "Polaroid B&W 600",
-    "Rollei Infrared 400",          "Rollei Ortho 25 plus",       "Rollei Retro 80S",         "Rollei Retro 400S",        "Rollei RPX 25",
-    "Rollei RPX 100",               "Rollei RPX 400",             "Rollei Superpan 200",
+    "ADOX CHS 100 II",          "ADOX CMS 20 II",            "ADOX HR-50",                   "Agfa APX 100",               "Agfa APX 400",
+    "Bergger Pancro 400",       "CineStill BwXX",            "Ferrania P30",                 "Film Washi A 12",            "Film Washi D 500",
+    "Film Washi E 3",           "Film Washi F 100",          "Film Washi I 80",              "Film Washi K 100",           "Film Washi R 100",
+    "Film Washi S 50",          "Film Washi V 100",          "Film Washi W 25",              "Film Washi Y 100",           "Film Washi Z 400",
+    "Fomapan 100 Classic",      "Fomapan 200 Creative",      "Fomapan 400 Action",           "Fujifilm FP-100B",           "Fujifilm FP-3000B",
+    "Fujifilm Neopan 400",      "Fujifilm Neopan Acros 100", "Fujifilm Neopan Acros 100 II", "Ilford Delta 100",           "Ilford Delta 400",
+    "Ilford Delta 3200",        "Ilford FP4 Plus 125",       "Ilford HP5 Plus 400",          "Ilford Ortho Plus 80",       "Ilford Pan F Plus 50",
+    "Ilford SFX 200",           "Ilford XP2 Super 400",      "JCH StreetPan 400",            "Kentmere Pan 100",           "Kentmere Pan 200",
+    "Kentmere Pan 400",         "Kodak Double-X 5222",       "Kodak Plus-X 125",             "Kodak T-Max 100",            "Kodak T-Max 400",
+    "Kodak T-Max P3200",        "Kodak Tri-X 320",           "Kodak Tri-X 400",              "Lomography Berlin Kino 400", "Lomography Earl Grey 100",
+    "Lomography Lady Grey 400", "Polaroid B&W 600",          "Rollei Infrared 400",          "Rollei Ortho 25 plus",       "Rollei Retro 80S",
+    "Rollei Retro 400S",        "Rollei RPX 25",             "Rollei RPX 100",               "Rollei RPX 400",             "Rollei Superpan 200",
 };
 
 /// Exact, as 1/125 is in no decimal fraction people would recognise.
