@@ -12,6 +12,7 @@ const version = 1;
 
 const built_in = [_]struct { [:0]const u8, Options }{
     .{ "TIFF, full size", .{ .format = .tiff } },
+    .{ "JPEG, full size", .{ .format = .jpeg } },
     .{ "JPEG for screens, 2048 px", .{ .format = .jpeg, .quality = 85, .resize = .long_edge, .size = 2048, .sharpen = .screen } },
     .{ "JPEG XL, lossless", .{ .format = .jxl, .lossless = true } },
 };
@@ -148,6 +149,7 @@ test "export presets are saved, replaced and read again" {
     try std.testing.expectEqual(2, q.list.items.len);
     try std.testing.expectEqual(web, q.get("WEB/small").?);
     try std.testing.expectEqual(web, Options.fromC(web.toC()));
+    try std.testing.expectEqual(.off, q.get("JPEG, full size").?.resize);
     try std.testing.expectEqual(2048, q.get("JPEG for screens, 2048 px").?.size);
     try std.testing.expectEqualStrings("{name}", q.get("A").?.pattern.slice());
     try std.testing.expectEqual(null, q.get("B"));
