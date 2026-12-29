@@ -142,7 +142,7 @@ Rectangles go through the same steps, with the film laid out along each side (`S
 
 ## Adding a setting
 
-Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls; what it does to the picture goes in `src/tools/`. See also what has to stay in sync, below.
+Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the reset button, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls; what it does to the picture goes in `src/tools/`. See also what has to stay in sync, below.
 
 ## What has to stay in sync
 

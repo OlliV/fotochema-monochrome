@@ -32,6 +32,24 @@ pub fn about(s: Section) []const u8 {
 
 pub const eye = "Click to see the picture without this, or hold for a moment. Exports still use it.";
 
+/// The button next to the eye.
+pub fn reset(s: Section) Tip {
+    return .{
+        .name = "Reset",
+        .text = switch (s) {
+            .film => "Goes back to the film base and range measured when the picture was first opened.",
+            .frame => "Back to the whole scan, not straightened. It stays the right way up.",
+            .perspective => "Removes the perspective correction.",
+            .grade => "Sets everything in Grade back. Film base, range and point curve stay.",
+            .curve => "Removes all points.",
+            .heal => "Removes all repairs.",
+            .masks => "Removes all masks.",
+            else => "Sets everything in this section back.",
+        },
+        .keys = if (s == .grade) cap(.reset_grade) else "",
+    };
+}
+
 /// Above the sections.
 pub const top = [_]Tip{
     .{ .name = "Histogram", .text = "How much of the picture has each tone, black on the left and white on the right. A red dot in a corner means that more than 0.1% is pure black or white.", .keys = cap(.clipping) ++ " show where   " ++ cap(.zones) ++ " show the zones" },
@@ -141,7 +159,6 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Crop", .text = "Drag the edges or corners to crop.", .keys = cap(.crop) },
             .{ .name = "Done", .text = done, .keys = cap(.done) },
             .{ .name = "Crop to film", .text = "Straightens the picture by the film holder, finds the film in it and trims it to the nearest usual shape." },
-            .{ .name = "Reset", .text = "Back to the whole scan, not straightened." },
             .{ .name = "Free", .text = "Crop to any shape." },
             .{ .name = "1:1", .text = "Crop to a square." },
             .{ .name = "4:5", .text = ratio },
@@ -159,14 +176,12 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Full", .text = "Makes both upright and level lines parallel." },
             .{ .name = "Guided", .text = "Draw along two to four lines that ought to be upright or level.", .keys = cap(.guide_remove) ++ " remove the last" },
             .{ .name = "Done", .text = done, .keys = cap(.done) },
-            .{ .name = "Reset", .text = "Removes the perspective correction." },
             .{ .name = "Vertical tilt", .text = "As if the camera had been pointed further up or down. For uprights that lean together or apart." },
             .{ .name = "Horizontal", .text = "As if the camera had been pointed further left or right. For level lines that converge to one side." },
             .{ .name = "Rotate", .text = "Turns the picture together with the correction." },
             .{ .name = "Aspect", .text = "Makes the picture wider or narrower, if proportions look wrong after a strong correction." },
         },
         .grade => &.{
-            .{ .name = "Reset", .text = "Sets everything in Grade back. Film base, range and point curve stay.", .keys = cap(.reset_grade) },
             .{ .name = "Test strip", .text = "Shows the picture in bands a step of exposure apart, as a test strip under an enlarger. Click a band to use its exposure. Only for looking: nothing is saved until you click.", .keys = cap(.strip) },
             .{ .name = "5 steps", .text = "Number of bands in the test strip." },
             .{ .name = "7 steps", .text = "Number of bands in the test strip." },
@@ -194,7 +209,6 @@ pub fn of(s: Section) []const Tip {
         },
         .curve => &.{
             .{ .name = "Graph", .text = "Click to add a point and drag it. Double-click it, or drag it out, to remove it. The scale is in zones from black (0) to white (X), with middle grey at V." },
-            .{ .name = "Reset", .text = "Removes all points." },
         },
         .toning => &.{
             .{ .name = "Selenium", .text = "Cool plum shadows and almost neutral highlights. Click again to remove it." },
@@ -317,6 +331,8 @@ test "tips are short, can be drawn and are found by one name" {
             for (of(s)[0..i]) |other| try std.testing.expect(!std.mem.eql(u8, t.name, other.name));
         }
         if (s != .info) try check(about(s));
+        try check(reset(s).text);
+        try drawable(reset(s).keys);
     }
     for (top) |t| {
         try check(t.text);

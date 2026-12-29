@@ -317,6 +317,15 @@ pub const Document = struct {
         filmFromFile(&d.start, d.source.info.polarity);
     }
 
+    /// The edit with one tool set back.
+    pub fn withReset(d: *const Document, s: settings.Section) Edit {
+        var e = d.edit;
+        settings.reset(&e, &d.initial, s);
+        // What the scanner was told about the film is not the user's doing.
+        if (s == .film) filmFromFile(&e, d.source.info.polarity);
+        return e;
+    }
+
     /// The default preset may have changed. Returns whether the picture did.
     pub fn restart(d: *Document, first: *Start) bool {
         if (d.start_info.version == first.version) return false;

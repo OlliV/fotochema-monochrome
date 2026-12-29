@@ -32,11 +32,6 @@ pub const Params = struct {
     printing: Printing = .{},
     /// Drawn through points, on top of it all.
     curve: Curve = .{},
-
-    /// Keeps the measured film values and the curve, clears the sliders.
-    pub fn resetGrade(p: *Params) void {
-        p.* = .{ .invert = p.invert, .base = p.base, .range = p.range, .curve = p.curve };
-    }
 };
 
 /// Variable-contrast paper, printed through one filter or split between the

@@ -2714,7 +2714,7 @@ pub const App = struct {
             c.FC_CMD_ROTATE_CW => g.rotateClockwise(),
             c.FC_CMD_ROTATE_CCW => g.rotateCounterClockwise(),
             c.FC_CMD_AUTO => d.autoLevels() catch {},
-            c.FC_CMD_RESET_GRADE => d.edit.tone.resetGrade(),
+            c.FC_CMD_RESET_GRADE => a.resetTool(.grade),
             c.FC_CMD_EXPORT => a.showExport(),
             c.FC_CMD_INFO => return a.openInfo(),
             c.FC_CMD_INFO_RAW => if (a.info) |*info| {
@@ -5801,12 +5801,9 @@ pub const App = struct {
         var handle = r;
         const eye = rect(r.x1 - 24, r.y0 + 7, 24, 22);
         a.eyeButton(eye, .{ .section = s }, theme.panel);
-        handle.x1 = eye.x0 - 4;
-        if (s == .grade and is_open) {
-            const reset = rect(handle.x1 - 54, r.y0 + 7, 54, 22);
-            if (u.button(reset, "Reset", .{})) d.edit.tone.resetGrade();
-            handle.x1 = reset.x0 - 6;
-        }
+        const reset = rect(eye.x0 - 24, eye.y0, 24, 22);
+        if (a.resetButton(reset, s, d)) a.resetTool(s);
+        handle.x1 = reset.x0 - 4;
         u.tell(handle, tips.about(s), "");
         u.note(.{ .kind = .section, .name = s.title(), .at = handle, .on = is_open });
         const who = ui_mod.id("section") +% @as(u64, @backingInt(s));
@@ -5841,7 +5838,45 @@ pub const App = struct {
         label.x0 += 16;
         u.label(label, s.title(), .strong, if (a.hidden.contains(s)) theme.faint else name_color, .left);
         // A collapsed section still says that it changes the picture.
-        if (!is_open and settings.differs(s, &d.edit, &d.initial)) u.box(rect(eye.x0 - 12, y - 3, 6, 6), theme.accent, 3);
+        if (!is_open and settings.differs(s, &d.edit, &d.initial)) u.box(rect(reset.x0 - 12, y - 3, 6, 6), theme.accent, 3);
+    }
+
+    /// Faint while there is nothing to set back.
+    fn resetButton(a: *App, r: Rect, s: Section, d: *const Document) bool {
+        const u = &a.ui;
+        const enabled = settings.differs(s, &d.edit, &d.withReset(s));
+        const tip = tips.reset(s);
+        u.tell(r, tip.text, tip.keys);
+        u.note(.{ .kind = .button, .name = tip.name, .at = r, .enabled = enabled });
+        const who = ui_mod.id("reset") +% @as(u64, @backingInt(s));
+        const over = enabled and u.hot(r, who);
+        // Taken even if there is nothing to do, so as not to press what is behind.
+        _ = u.grab(r, who);
+        u.label(r, "↺", .strong, if (!enabled) theme.line else if (over) theme.text else theme.dim, .center);
+        return over and u.active == who and u.in.released;
+    }
+
+    /// Set a tool back to how it was before anything was done with it.
+    fn resetTool(a: *App, s: Section) void {
+        const d = a.doc orelse return;
+        switch (s) {
+            // Levels that were measured in this light are measured again.
+            .flat => return a.useFlat(d.initial.flat),
+            .perspective => {
+                a.guide_count = 0;
+                return a.setTilt(.{});
+            },
+            .source => if (a.tool == .pick_wb) a.setTool(.view),
+            .curve => a.curve_point = null,
+            .heal => a.selectHeal(null),
+            .masks => {
+                if (a.tool == .mask or a.tool == .pick_tone) a.setTool(.view);
+                a.mask = null;
+                a.renaming = null;
+            },
+            else => {},
+        }
+        d.edit = d.withReset(s);
     }
 
     /// Click to leave a tool or mask out of the picture, or hold to do so for a moment.
@@ -6231,16 +6266,11 @@ pub const App = struct {
         if (u.button(b[2], "↺ 90°", .{})) g.rotateCounterClockwise();
         if (u.button(b[3], "↻ 90°", .{})) g.rotateClockwise();
         col.y += 6;
-        const e = Column.cells(col.row(24), 3);
+        const e = Column.cells(col.row(24), 2);
         if (u.button(e[0], if (a.tool == .crop) "Done" else "Crop", .{ .on = a.tool == .crop })) a.command(c.FC_CMD_CROP);
         if (u.button(e[1], "Crop to film", .{})) {
             d.cropToFilm() catch {};
             a.aspect_of = null; // select its ratio, even if nothing moved
-        }
-        if (u.button(e[2], "Reset", .{ .enabled = g.isCropped() })) {
-            g.angle = 0;
-            g.crop = g.full();
-            g.punch = 1;
         }
         if (a.tool == .crop) {
             a.followAspect();
@@ -6263,16 +6293,10 @@ pub const App = struct {
 
     fn perspectiveSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
-        const was = d.edit.geometry.perspective;
         const modes = [_]struct { []const u8, perspective.Mode }{ .{ "Auto", .auto }, .{ "Level", .level }, .{ "Vertical", .vertical }, .{ "Full", .full } };
         for (Column.cells(col.row(24), modes.len), modes) |r, m| if (u.button(r, m[0], .{})) a.autoTilt(m[1]);
         col.y += 6;
-        const b = Column.cells(col.row(24), 2);
-        if (u.button(b[0], if (a.tool == .guide) "Done" else "Guided", .{ .on = a.tool == .guide })) a.setTool(if (a.tool == .guide) .view else .guide);
-        if (u.button(b[1], "Reset", .{ .enabled = !std.meta.eql(was, geo.Perspective{}) })) {
-            a.guide_count = 0;
-            a.setTilt(.{});
-        }
+        if (u.button(col.row(24), if (a.tool == .guide) "Done" else "Guided", .{ .on = a.tool == .guide })) a.setTool(if (a.tool == .guide) .view else .guide);
         col.y += 4;
         const top = col.y;
         const degrees: Ui.Slider = .{ .min = -geo.Perspective.most, .max = geo.Perspective.most, .default = 0, .decimals = 1, .signed = true, .unit = "°" };
@@ -6482,7 +6506,6 @@ pub const App = struct {
         }
         col.y += 6;
         const row = col.row(24);
-        if (u.button(rect(row.x1 - 54, row.y0, 54, 24), "Reset", .{ .enabled = k.len > 0 })) k.* = .{};
         var buf: [64]u8 = undefined;
         const text = if (u.hovering(r) and here[0] >= 0 and here[0] <= 1)
             std.fmt.bufPrint(&buf, "Zone {s} becomes {s}", .{ curve.zoneName(here[0]), curve.zoneName(k.eval(here[0])) }) catch ""

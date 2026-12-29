@@ -345,6 +345,16 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
     }
 }
 
+/// Set a tool back to `initial`, the untouched starting point of the same
+/// picture. Unlike `leaveOut`, nothing that was chosen in it is kept.
+pub fn reset(e: *Edit, initial: *const Edit, s: Section) void {
+    switch (s) {
+        // The crop depends on them. Which way up the film lay is no matter of taste.
+        .frame, .perspective => leaveOut(e, initial, s),
+        else => keep(e, initial, s.parts()),
+    }
+}
+
 /// Give `e` some parts of `from`, which may be the edit of another picture.
 /// Parts that are `unfit` stay as they are. Strokes and repairs are copied into
 /// `arena`. A lens profile still has to be
@@ -459,6 +469,24 @@ fn changed(initial: Edit) Edit {
         else => "100",
     }));
     return e;
+}
+
+test "each tool is reset on its own" {
+    const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
+    const e = changed(initial);
+    for (Section.tools) |s| {
+        var after = e;
+        reset(&after, &initial, s);
+        for (Section.tools) |other| try std.testing.expectEqual(s == other, differs(other, &e, &after));
+        if (s == .frame) {
+            try std.testing.expect(!after.geometry.isCropped() and after.geometry.punch == 1);
+            try std.testing.expectEqual(e.geometry.mirror, after.geometry.mirror);
+        } else try std.testing.expect(!differs(s, &after, &initial));
+        // Nothing is left to do.
+        var again = after;
+        reset(&again, &initial, s);
+        try std.testing.expect(!differs(s, &again, &after));
+    }
 }
 
 test "each part is copied on its own" {
