@@ -416,6 +416,8 @@ pub const Geometry = struct {
     /// this is for going back.
     punch: f32 = 1,
 
+    /// Either way, in degrees.
+    pub const most_angle = 45;
     pub const most_punch = 4;
     /// Of either side of a crop.
     pub const least_crop = 64;
@@ -652,6 +654,14 @@ pub const Geometry = struct {
         g.crop = .lerp(from, reference, g.furthest(from, reference));
     }
 
+    /// The angle at which a line drawn in the frame becomes level or upright,
+    /// whichever is nearer.
+    pub fn angleAlong(g: Geometry, from: Vec, to: Vec) f32 {
+        const slope = std.math.radiansToDegrees(std.math.atan2(to.y - from.y, to.x - from.x));
+        const off = slope - 90 * @round(slope / 90);
+        return std.math.clamp(g.angle - off, -most_angle, most_angle);
+    }
+
     /// Punch in to `amount`, or back out, keeping the shape and the middle.
     /// Where a crop that grows would stick out of the image it moves inwards,
     /// and gets smaller only if it fits nowhere. `from` is the frame at the
@@ -835,6 +845,33 @@ test "straightening keeps the crop inside and is reversible" {
     try std.testing.expectApproxEqRel(ref.width() / ref.height(), g.crop.width() / g.crop.height(), 1e-3);
     g.straighten(0, ref);
     try std.testing.expectEqual(ref, g.crop);
+}
+
+test "a line drawn in the picture becomes level or upright" {
+    const eql = std.testing.expectApproxEqAbs;
+    var start: Geometry = .init(800, 600, 1);
+    start.flipHorizontal();
+    for ([_]Perspective{ .{}, .{ .vertical = 5, .rotate = 1 } }) |p| for ([_]f32{ 0, 4, -11 }) |angle| {
+        start.perspective = p;
+        start.straighten(angle, start.full());
+        for ([_]f32{ -176, -100, -87, -20, -3, 0, 8, 30, 85, 95, 172 }) |way| {
+            const r = std.math.degreesToRadians(way);
+            const from: Vec = .{ .x = 20, .y = -30 };
+            const to: Vec = .{ .x = from.x + 90 * @cos(r), .y = from.y + 90 * @sin(r) };
+            var g = start;
+            g.straighten(start.angleAlong(from, to), start.crop);
+            const a = g.toFrame(start.toSource(from));
+            const b = g.toFrame(start.toSource(to));
+            const upright = @abs(@sin(r)) > @abs(@cos(r));
+            try eql(0, if (upright) b.x - a.x else b.y - a.y, 0.05);
+            // The nearer of the two, so never turned over.
+            try std.testing.expect(@abs(g.angle - start.angle) <= 45);
+            try std.testing.expect(g.cropFits(g.crop));
+        }
+    };
+    // No further than the slider goes.
+    start.angle = 40;
+    try eql(45, start.angleAlong(.{ .x = 0, .y = 0 }, .{ .x = 100, .y = -30 }), 1e-4);
 }
 
 test "turning around the crop keeps its middle and its corners" {

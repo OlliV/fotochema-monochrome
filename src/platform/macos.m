@@ -523,6 +523,11 @@ static uint32_t modifiers(NSEvent *e) {
 }
 - (void)keyDown:(NSEvent *)e { if (!e.isARepeat) [self sendKey:e type:FC_EVENT_KEY]; }
 - (void)keyUp:(NSEvent *)e { [self sendKey:e type:FC_EVENT_KEY_UP]; }
+// The pointer may show what a held key would do, before it moves.
+- (void)flagsChanged:(NSEvent *)e {
+    NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    [self send:FC_EVENT_MOVE event:e fill:^(FcEvent *o) { o->x = p.x; o->y = p.y; }];
+}
 - (void)cursorUpdate:(NSEvent *)e { [_cursor set]; }
 
 // ---- drag and drop

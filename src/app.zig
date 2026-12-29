@@ -405,6 +405,14 @@ pub const App = struct {
     punch_from: geo.Geometry = .{},
     drag_mouse: Vec = .{ .x = 0, .y = 0 },
     drag_angle: f32 = 0,
+    /// The next drag with the crop tool draws a line to straighten by.
+    leveling: bool = false,
+    /// Cmd does the same for as long as it is held.
+    cmd_held: bool = false,
+    /// Where that line begins, in the frame.
+    level_from: ?Vec = null,
+    /// It was given up with the button still down.
+    drag_cancelled: bool = false,
 
     loader: ?std.Thread = null,
     loaded: std.atomic.Value(bool) = .init(false),
@@ -2236,6 +2244,7 @@ pub const App = struct {
             .cmd = e.mods & c.FC_MOD_CMD != 0,
             .alt = e.mods & c.FC_MOD_ALT != 0,
         };
+        a.cmd_held = in.cmd;
         // What is done next may depend on the repairs.
         if (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_KEY) a.finishMend();
         const p: Vec = .{ .x = e.x, .y = e.y };
@@ -2382,6 +2391,10 @@ pub const App = struct {
                     if (k == c.FC_KEY_ENTER) a.repairDust() else a.forgetDust();
                 } else if (a.fogging != null and k == c.FC_KEY_ESCAPE) {
                     a.stopFog();
+                } else if (a.level_from != null or a.leveling) {
+                    a.level_from = null;
+                    a.leveling = false;
+                    a.drag_cancelled = true;
                 } else if (a.held_section != null) a.held_section = null else if (a.solo) a.setSolo(false) else a.setTool(.view);
             },
             else => {},
@@ -2742,6 +2755,8 @@ pub const App = struct {
         a.stopPainting();
         a.placing = null;
         a.mask_handle = .none;
+        a.leveling = false;
+        a.level_from = null;
         switch (tool) {
             .view => {},
             .crop => a.hide(.frame, false),
@@ -3656,7 +3671,10 @@ pub const App = struct {
                 "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side"
             else
                 cap(.overview) ++ " all keys · " ++ cap(.split) ++ " before and after · double-click for 1:1 · scroll to pan · pinch to zoom",
-            .crop => "Drag a handle to resize · drag outside to rotate · " ++ finish,
+            .crop => if (a.leveling or a.level_from != null)
+                "Draw along something that should be level or upright · `Esc` cancel"
+            else
+                "Drag a handle to resize · outside to rotate · " ++ cap(.straighten) ++ " drag a line to straighten · " ++ finish,
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
             .pick_white => "Click the densest highlight",
             .pick_wb => "Click something that should be neutral",
@@ -3781,7 +3799,13 @@ pub const App = struct {
         a.followAspect();
         const s = a.rectToScreen(g.crop);
 
-        if (u.hot(a.viewer(), who)) {
+        if (u.active != who) a.level_from = null; // let go while panning
+        // A drag stays what it was when it began.
+        const drawing = if (u.active == who) a.level_from != null else a.leveling or a.cmd_held;
+        if (drawing) {
+            if (u.hot(a.viewer(), who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
+            if (u.grab(a.viewer(), who)) a.level_from = a.toFrame(u.mouse) else if (u.active == who and u.in.released) a.levelLine();
+        } else if (u.hot(a.viewer(), who)) {
             const h = if (u.active == who) a.drag_handle else hitHandle(s, u.mouse);
             const bits: u4 = @bitCast(h);
             u.cursor = if (h.left and h.top or h.right and h.bottom) c.FC_CURSOR_NWSE //
@@ -3790,12 +3814,13 @@ pub const App = struct {
             else if (bits != 0) c.FC_CURSOR_NS //
             else if (s.contains(if (u.active == who) a.drag_mouse else u.mouse)) c.FC_CURSOR_HAND else c.FC_CURSOR_ROTATE;
         }
-        if (u.grab(a.viewer(), who)) {
+        if (drawing) {} else if (u.grab(a.viewer(), who)) {
             a.drag_handle = hitHandle(s, u.mouse);
             a.drag_rect = g.crop;
             a.drag_mouse = u.mouse;
             a.drag_angle = g.angle;
-        } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) a.dragCrop();
+            a.drag_cancelled = false;
+        } else if (u.active == who and !a.drag_cancelled and (u.in.delta.x != 0 or u.in.delta.y != 0)) a.dragCrop();
 
         // Redraw from the updated rectangle.
         const r = a.rectToScreen(g.crop);
@@ -3820,6 +3845,26 @@ pub const App = struct {
         const tag = rect(r.x0 + 10, r.y0 + 10, u.textWidth(.body, size) + 14, 20);
         u.box(tag, .{ 0, 0, 0, 0.65 }, 4);
         u.label(tag, size, .body, theme.text, .center);
+
+        if (a.level_from) |from| {
+            const p = a.toScreen(from);
+            outline(u, p, u.mouse, 1, pale);
+            for ([_]Vec{ p, u.mouse }) |e| drawPin(u, e, false);
+        }
+    }
+
+    /// Straighten by the line that was drawn up to the pointer.
+    fn levelLine(a: *App) void {
+        const from = a.level_from orelse return;
+        a.level_from = null;
+        // A click draws nothing.
+        if (masks.length(masks.sub(a.toScreen(from), a.ui.mouse)) < 20) return;
+        a.leveling = false;
+        const g = &a.doc.?.edit.geometry;
+        const middle = g.toSource(a.center);
+        g.straighten(g.angleAlong(from, a.toFrame(a.ui.mouse)), g.crop);
+        a.center = g.toFrame(middle);
+        a.aspect_of = g.crop; // turning doesn't change its shape
     }
 
     fn hitHandle(r: Rect, p: Vec) Handle {
@@ -3852,7 +3897,7 @@ pub const App = struct {
             var turn = std.math.radiansToDegrees(to - from);
             if (turn > 180) turn -= 360;
             if (turn < -180) turn += 360;
-            g.straighten(std.math.clamp(a.drag_angle + turn, -45, 45), start);
+            g.straighten(std.math.clamp(a.drag_angle + turn, -geo.Geometry.most_angle, geo.Geometry.most_angle), start);
             return;
         }
 
@@ -6280,11 +6325,17 @@ pub const App = struct {
                 if (u.button(r, aspect.name, .{ .on = a.aspect == i })) a.chooseAspect(i);
             }
         }
+        col.y += 6;
+        if (u.button(col.row(24), "Straighten by line", .{ .on = a.leveling })) {
+            const on = !a.leveling;
+            if (a.tool != .crop) a.setTool(.crop);
+            a.leveling = on;
+        }
         col.y += 4;
         const row = col.row(24);
         if (u.in.pressed and u.hovering(row)) a.drag_rect = g.crop;
         var angle = g.angle;
-        if (u.slider(row, "Straighten", &angle, .{ .min = -45, .max = 45, .default = 0, .signed = true, .unit = "°" })) g.straighten(angle, a.drag_rect);
+        if (u.slider(row, "Straighten", &angle, .{ .min = -geo.Geometry.most_angle, .max = geo.Geometry.most_angle, .default = 0, .signed = true, .unit = "°" })) g.straighten(angle, a.drag_rect);
         const closer = col.row(24);
         if (u.in.pressed and u.hovering(closer)) a.punch_from = g.*;
         var punch = g.punch;

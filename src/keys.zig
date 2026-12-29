@@ -53,6 +53,7 @@ pub const Key = enum {
     reset_grade,
     strip,
     crop,
+    straighten,
     flip_h,
     flip_v,
     turn_left,
@@ -139,6 +140,7 @@ fn info(k: Key) Info {
         .strip => .{ .caps = "T", .what = "Test strip: vertical, horizontal, off" },
 
         .crop => .{ .caps = "C", .what = "Crop" },
+        .straighten => .{ .caps = "⌘", .what = "Hold to straighten by a line (crop)" },
         .flip_h => .{ .caps = "⇧⌘H", .what = "Flip left and right" },
         .flip_v => .{ .caps = "⇧⌘V", .what = "Flip top and bottom" },
         .turn_left => .{ .caps = "⌘[", .what = "Turn left" },
@@ -216,7 +218,7 @@ fn keysOf(g: Group) []const Key {
         .grid => &.{ .move, .extend, .select_all, .select_none, .look, .trash_here },
         .loupe => &.{ .back, .trash_loupe },
         .film => &.{ .invert, .pick_base, .pick_highlight, .auto, .reset_grade, .strip },
-        .frame => &.{ .crop, .flip_h, .flip_v, .turn_left, .turn_right, .guide_remove, .done },
+        .frame => &.{ .crop, .straighten, .flip_h, .flip_v, .turn_left, .turn_right, .guide_remove, .done },
         .heal => &.{ .heal, .smaller, .larger, .outlines, .other_film, .heal_remove, .drying, .find_dust, .repair_dust },
         .masks => &.{ .gradient, .radial, .brush, .level, .mask_smaller, .mask_larger, .erase, .red, .mask_remove, .mask_done },
     };

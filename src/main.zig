@@ -197,7 +197,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const colon = std.mem.findScalar(u8, step_text, ':') orelse return error.BadStep;
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
-    var n: [4]f32 = @splat(0);
+    var n: [5]f32 = @splat(0);
     if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
@@ -412,13 +412,14 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         send(.{ .type = c.FC_EVENT_UP, .x = n[0], .y = n[1], .mods = mods });
     } else if (std.mem.eql(u8, verb, "context")) { // context:x,y clicks with the right button and prints the menu
         send(.{ .type = c.FC_EVENT_MENU, .x = n[0], .y = n[1] });
-    } else if (std.mem.eql(u8, verb, "drag") or std.mem.eql(u8, verb, "hold")) { // hold keeps the button down
-        send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = 1 });
+    } else if (std.mem.eql(u8, verb, "drag") or std.mem.eql(u8, verb, "hold")) { // drag:x0,y0,x1,y1[,modifiers]; hold keeps the button down
+        const mods: u32 = @intFromFloat(n[4]);
+        send(.{ .type = c.FC_EVENT_DOWN, .x = n[0], .y = n[1], .clicks = 1, .mods = mods });
         for (1..9) |i| {
             const t = @as(f32, @floatFromInt(i)) / 8;
-            send(.{ .type = c.FC_EVENT_MOVE, .x = std.math.lerp(n[0], n[2], t), .y = std.math.lerp(n[1], n[3], t) });
+            send(.{ .type = c.FC_EVENT_MOVE, .x = std.math.lerp(n[0], n[2], t), .y = std.math.lerp(n[1], n[3], t), .mods = mods });
         }
-        if (verb[0] == 'd') send(.{ .type = c.FC_EVENT_UP, .x = n[2], .y = n[3] });
+        if (verb[0] == 'd') send(.{ .type = c.FC_EVENT_UP, .x = n[2], .y = n[3], .mods = mods });
     } else if (std.mem.eql(u8, verb, "release")) { // release:ms lets go of a held button after that long
         try io.sleep(.fromMilliseconds(@intFromFloat(n[0])), .awake);
         send(.{ .type = c.FC_EVENT_UP, .x = app.ui.mouse.x, .y = app.ui.mouse.y });

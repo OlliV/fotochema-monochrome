@@ -106,7 +106,7 @@ A copied negative went through a lens twice, so there are two corrections, undon
 
 ### Frame
 
-Turning, straightening and cropping can be changed at any time without losing quality. *Crop to film* straightens the picture by the edges of the film holder, which may be out of focus, then finds the film inside it, leaving out the faint shadow of a holder that the scan cuts off, and trims it to the nearest of the listed ratios, or leaves the shape alone if none is close. The angle stays as it was if fewer than two edges of the holder can be seen. Like in an enlarger, this levels the carrier, not the horizon; *Straighten* does the rest. *Punch in* crops closer around the middle without changing the shape, and going back to 1× brings back the crop as it was. To punch in on another spot, turn on *Crop* and drag inside the frame.
+Turning, straightening and cropping can be changed at any time without losing quality. *Crop to film* straightens the picture by the edges of the film holder, which may be out of focus, then finds the film inside it, leaving out the faint shadow of a holder that the scan cuts off, and trims it to the nearest of the listed ratios, or leaves the shape alone if none is close. The angle stays as it was if fewer than two edges of the holder can be seen. Like in an enlarger, this levels the carrier, not the horizon; *Straighten* does the rest. With *Straighten by line* you draw along something that should be level or upright instead, such as a horizon or a wall, and the picture turns when you let go. While cropping, holding <kbd>Cmd</kbd> and dragging does the same. *Punch in* crops closer around the middle without changing the shape, and going back to 1× brings back the crop as it was. To punch in on another spot, turn on *Crop* and drag inside the frame.
 
 ### Perspective
 
@@ -463,6 +463,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>Cmd</kbd>+<kbd>A</kbd>, <kbd>Shift</kbd> or <kbd>Cmd</kbd> click, <kbd>Shift</kbd> arrows (grid) | Select several |
 | <kbd>Delete</kbd> (grid, loupe), <kbd>Cmd</kbd>+<kbd>Delete</kbd> | Move to Trash |
 | <kbd>C</kbd> | Crop (<kbd>Enter</kbd> when done) |
+| <kbd>Cmd</kbd> drag (cropping) | Straighten by a line that should be level or upright |
 | <kbd>H</kbd> | Heal dust and scratches (<kbd>Enter</kbd> when done) |
 | <kbd>N</kbd>, <kbd>Delete</kbd> (repair selected) | Copy from other film, remove the repair |
 | <kbd>A</kbd> (healing) | Find dust, drying marks or spills (<kbd>Enter</kbd> to repair them, <kbd>Esc</kbd> to drop them) |

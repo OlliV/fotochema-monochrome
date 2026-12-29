@@ -166,6 +166,7 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "3:4", .text = ratio },
             .{ .name = "5:7", .text = ratio },
             .{ .name = "2:3", .text = ratio },
+            .{ .name = "Straighten by line", .text = "Draw along a horizon, a wall or anything else that should be level or upright, and the picture turns to make it so.", .keys = cap(.straighten) ++ " hold while cropping" },
             .{ .name = "Straighten", .text = "Turns the picture a little, for a horizon that isn’t level. The crop gets smaller to leave no empty corners." },
             .{ .name = "Punch in", .text = "Crops closer around the middle and keeps the shape. Go back to 1× for the crop as it was. To choose another spot, use Crop and drag inside the frame." },
         },
