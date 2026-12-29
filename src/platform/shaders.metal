@@ -3,14 +3,14 @@ using namespace metal;
 
 // ---- picture ----------------------------------------------------------------
 
-constant int max_masks = 16; // FC_MASKS; checked by shaders.zig, as are the structs
+constant int max_masks = 16, max_bands = 9; // FC_MASKS and FC_BANDS; checked by shaders.zig, as are the structs
 
 struct ImageView {
     float4 view, to_source_x, to_source_y, to_source_w, crop, background, lens_center, lens_k, film_center, film_k, film_r;
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
-    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof, marks, strip_line, strip, mottle, hdr, hdr_smooth;
+    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof, marks, strip_line, strip, strip_hdr[max_bands], mottle, hdr, hdr_smooth;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -96,14 +96,13 @@ static float vignette(constant ImageView &v, float x, float2 p) {
     return gain <= 1 ? x * gain : x * gain / (1 + x * (gain - 1));
 }
 
-// Must match Strip.band and strip.shift in strip.zig.
-static float strip_shift(constant ImageView &v, float2 p) {
+// Which band of the test strip a point is in. Must match Strip.band in strip.zig.
+static float strip_band(constant ImageView &v, float2 p) {
     float n = v.strip.x;
     if (n < 0.5) return 0;
     float2 size = v.crop.zw - v.crop.xy;
     float2 from = v.crop.xy + v.strip_line.xy * size, along = (v.strip_line.zw - v.strip_line.xy) * size;
-    float i = clamp(floor(dot(p - from, along) / max(dot(along, along), 1e-6f) * n), 0.0f, n - 1);
-    return (i - (n - 1) * 0.5) * v.strip.y;
+    return clamp(floor(dot(p - from, along) / max(dot(along, along), 1e-6f) * n), 0.0f, n - 1);
 }
 
 // Must match toning.Table.
@@ -131,14 +130,14 @@ static float3 times(float3 value, float stops) {
 // Brightens highlights by the stops that the scene was brighter, above white
 // too. `t` is the finished tone: what was made darker by a mask or the vignette
 // is left alone.
-static float3 brightened(constant ImageView &v, float light, float t, float3 value) {
+static float3 brightened(float4 hdr, float light, float t, float3 value) {
     const float knee = 0.25;
-    float stops = (light - v.hdr.x) / v.hdr.y;
+    float stops = (light - hdr.x) / hdr.y;
     stops = stops < -knee ? 0 : stops < knee ? (stops + knee) * (stops + knee) / (4 * knee) : stops;
     // Easing into the limit over its last fifth.
-    float limit = v.hdr.z, soft = 0.2 * limit;
+    float limit = hdr.z, soft = 0.2 * limit;
     if (stops > limit - soft) stops = limit - soft * exp((limit - soft - stops) / soft);
-    stops *= ramp(t, v.hdr.w - 0.15, v.hdr.w);
+    stops *= ramp(t, hdr.w - 0.15, hdr.w);
     return times(value, stops);
 }
 
@@ -199,15 +198,22 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         for (int m = 0; m < int(v.mask_count); m++) fog += v.mix_b[m + 1].y * masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
         light = unfogged(light, fog, v.detail_tone.x);
     }
-    light += strip_shift(v, in.point);
+    // A band has more or less light, as strip.shift in strip.zig, or tables of its own.
+    float band = strip_band(v, in.point);
+    float4 hdr = v.hdr;
+    if (v.strip.x > 0.5) light += (band - (v.strip.x - 1) * 0.5) * v.strip.y;
+    if (v.strip.z > 0.5) {
+        lut += int(band) * int(v.strip.z) * lut_size;
+        hdr = v.strip_hdr[int(band)];
+    }
     float g = edited ? vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
     float3 value = edited ? toned(proof && right ? print : tint, g) : float3(g);
     // Less and less up to the middle tones, which stay.
     if (edited && v.hdr_smooth.y > 0) value = times(value, -v.hdr_smooth.y * (1 - ramp(g, 0, 0.5)));
-    if (edited && v.hdr.z > 0) {
+    if (edited && hdr.z > 0) {
         // By the film without its grain, but with what else was done to the light.
         if (v.hdr_smooth.x > 0) light += v.hdr_smooth.x * (guide.sample(smooth, uv * v.hdr_smooth.zw, level(0)).r - grainy);
-        value = brightened(v, light, g, value);
+        value = brightened(hdr, light, g, value);
     }
     if (v.marks.x > 0.5) value = marked(v, g, value);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);

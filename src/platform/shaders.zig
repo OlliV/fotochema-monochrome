@@ -1,5 +1,5 @@
 //! The shaders, and tests that what they share with Zig and C still agrees:
-//! the structs passed to them, the number of masks, the range and size of the
+//! the structs passed to them, the number of masks and bands, the range and size of the
 //! tone table, the kinds of interface primitive and the textures of the
 //! layers. The shader is compiled when the app starts, so nothing else would
 //! notice; the picture would just be wrong.
@@ -11,6 +11,7 @@ pub const source = @embedFile("shaders.metal");
 
 const c = @import("c");
 const masks = @import("../tools/masks/masks.zig");
+const strip = @import("../strip.zig");
 const tone = @import("../tone.zig");
 
 const Field = struct { name: []const u8, offset: usize, size: usize };
@@ -108,6 +109,8 @@ test "the structs passed to the shaders have the same layout on both sides" {
 test "the shaders agree on the numbers they share" {
     try std.testing.expectEqual(masks.max, c.FC_MASKS);
     try std.testing.expectEqual(@as(f64, masks.max), try constant("max_masks"));
+    try std.testing.expectEqual(strip.max, c.FC_BANDS);
+    try std.testing.expectEqual(@as(f64, strip.max), try constant("max_bands"));
     try std.testing.expectEqual(@as(f64, tone.Lut.size), try constant("lut_size"));
     try std.testing.expectEqual(@as(f64, tone.Lut.min_log2), try constant("lut_min"));
     try std.testing.expectEqual(@as(f64, tone.Lut.max_log2), try constant("lut_max"));

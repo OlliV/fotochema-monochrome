@@ -1,21 +1,41 @@
 //! A test strip, as made under an enlarger: the picture in bands, each a step
-//! of exposure from the last. Only for looking; nothing of it is saved.
+//! of exposure or a grade of paper from the last. Only for looking; nothing of
+//! it is saved.
 //!
 //! A step of exposure moves every tone along the same curve, so a band only
-//! needs the light shifted before the tone table, and masks stay right.
+//! needs the light shifted before the tone table, and masks stay right. A
+//! grade changes the curve itself, so those bands have tone tables of their own.
 const std = @import("std");
 const geo = @import("tools/frame/geometry.zig");
 const tone = @import("tone.zig");
 
+/// The most bands there can be. FC_BANDS in platform.h.
+pub const max = 9;
+
+/// The grades of the bands, from soft to hard.
+pub const Grades = struct {
+    list: [max]f32 = @splat(0),
+    len: usize = 0,
+
+    pub fn slice(g: *const Grades) []const f32 {
+        return g.list[0..g.len];
+    }
+};
+
 pub const Strip = struct {
-    /// The darkest step, as a share of the crop.
+    /// What differs between the bands.
+    tests: Tests = .exposure,
+    /// The darkest step, or the softest grade, as a share of the crop.
     from: geo.Vec = .{ .x = 0, .y = 0.92 },
-    /// And the lightest; the bands cross the line between them.
+    /// And the lightest, or the hardest; the bands cross the line between them.
     to: geo.Vec = .{ .x = 1, .y = 0.92 },
     steps: u8 = 7,
     /// Stops between the steps.
     step: f32 = 0.5,
+    /// Grades between the steps.
+    grade_step: f32 = 1,
 
+    pub const Tests = enum { exposure, grade };
     pub const counts = [_]u8{ 5, 7, 9 };
 
     /// Which way the bands run: upright, side by side as under an enlarger,
@@ -45,6 +65,38 @@ pub const Strip = struct {
         return if (@abs(e[1].x - e[0].x) >= @abs(e[1].y - e[0].y)) .vertical else .horizontal;
     }
     pub const sizes = [_]f32{ 1.0 / 3.0, 0.5, 1 };
+    pub const grade_sizes = [_]f32{ 0.5, 1 };
+
+    // Paper has nothing between 00, which is -1, and 0.
+    const whole_grades = [_]f32{ -1, 0, 1, 2, 3, 4, 5 };
+    const half_grades = [_]f32{ -1, 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5 };
+
+    fn allGrades(s: Strip) []const f32 {
+        return if (s.grade_step < 1) &half_grades else &whole_grades;
+    }
+
+    /// How many bands there are: no more than there are grades.
+    pub fn count(s: Strip) usize {
+        return switch (s.tests) {
+            .exposure => s.steps,
+            .grade => @min(s.steps, s.allGrades().len),
+        };
+    }
+
+    /// The grades of the bands: those around `now`, or up to the softest or
+    /// the hardest if it is near there.
+    pub fn grades(s: Strip, now: f32) Grades {
+        const all = s.allGrades();
+        const n = @min(s.steps, all.len);
+        var near: usize = 0;
+        for (all, 0..) |g, i| if (@abs(g - now) < @abs(all[near] - now)) {
+            near = i;
+        };
+        const first = @min(near -| n / 2, all.len - n);
+        var out: Grades = .{ .len = n };
+        @memcpy(out.list[0..n], all[first..][0..n]);
+        return out;
+    }
 
     /// Stops that band `i` adds to the exposure.
     pub fn offset(s: Strip, i: usize) f32 {
@@ -56,19 +108,19 @@ pub const Strip = struct {
         return .{ at(crop, s.from), at(crop, s.to) };
     }
 
-    /// Which band a point is in. Must match `strip_shift` in shaders.metal.
+    /// Which band a point is in. Must match `strip_band` in shaders.metal.
     pub fn band(s: Strip, crop: geo.Rect, p: geo.Vec) usize {
         const e = s.ends(crop);
         const d: geo.Vec = .{ .x = e[1].x - e[0].x, .y = e[1].y - e[0].y };
         const along = ((p.x - e[0].x) * d.x + (p.y - e[0].y) * d.y) / @max(1e-6, d.x * d.x + d.y * d.y);
-        const n: f32 = @floatFromInt(s.steps);
+        const n: f32 = @floatFromInt(s.count());
         return @intFromFloat(std.math.clamp(@floor(along * n), 0, n - 1));
     }
 
     /// Where band `i` crosses the line, for its label.
     pub fn middle(s: Strip, crop: geo.Rect, i: usize) geo.Vec {
         const e = s.ends(crop);
-        return geo.Vec.lerp(e[0], e[1], (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(s.steps)));
+        return geo.Vec.lerp(e[0], e[1], (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(s.count())));
     }
 
     /// The share of the crop that a point is at.
@@ -131,4 +183,23 @@ test "bands upright or level" {
     const tall: geo.Rect = .{ .x0 = 0, .y0 = 0, .x1 = 100, .y1 = 1000 };
     const steep: Strip = .{ .from = .{ .x = 0, .y = 0 }, .to = .{ .x = 0.5, .y = 0.2 } };
     try std.testing.expectEqual(Strip.Turn.horizontal, steep.turned(tall));
+}
+
+test "grades around the one there is, as far as paper goes" {
+    var s: Strip = .{ .tests = .grade, .steps = 5 };
+    try std.testing.expectEqualSlices(f32, &.{ 0, 1, 2, 3, 4 }, s.grades(2).slice());
+    try std.testing.expectEqualSlices(f32, &.{ -1, 0, 1, 2, 3 }, s.grades(-1).slice());
+    try std.testing.expectEqualSlices(f32, &.{ 1, 2, 3, 4, 5 }, s.grades(5).slice());
+    s.grade_step = 0.5;
+    try std.testing.expectEqualSlices(f32, &.{ 2.5, 3, 3.5, 4, 4.5 }, s.grades(3.5).slice());
+    try std.testing.expectEqualSlices(f32, &.{ -1, 0, 0.5, 1, 1.5 }, s.grades(0).slice());
+    // There are only seven whole grades, and the bands fill the strip.
+    s.grade_step = 1;
+    s.steps = 9;
+    try std.testing.expectEqual(7, s.count());
+    try std.testing.expectEqualSlices(f32, &.{ -1, 0, 1, 2, 3, 4, 5 }, s.grades(3.5).slice());
+    const crop: geo.Rect = .{ .x0 = 0, .y0 = 0, .x1 = 700, .y1 = 400 };
+    try std.testing.expectEqual(6, s.band(crop, .{ .x = 650, .y = 10 }));
+    try std.testing.expectApproxEqAbs(650, s.middle(crop, 6).x, 1e-3);
+    for (Strip.counts) |n| try std.testing.expect(n <= max);
 }

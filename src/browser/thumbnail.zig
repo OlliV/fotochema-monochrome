@@ -70,7 +70,7 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const
             }
         };
         const middle: geo.Vec = .{ .x = std.math.lerp(crop.x0, crop.x1, at(x, out.w)), .y = std.math.lerp(crop.y0, crop.y1, at(y, out.h)) };
-        const v = if (hits > 0) curves.finished(raster, layers, sum / hits, place, 0, &edges, middle) else 0;
+        const v = if (hits > 0) curves.finished(raster, layers, sum / hits, place, .{}, &edges, middle) else 0;
         out.pixels[y * out.w + x] = @intFromFloat(v * 255 + 0.5);
     };
 }

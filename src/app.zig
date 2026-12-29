@@ -40,6 +40,7 @@ const tips = @import("tips.zig");
 const Vignette = @import("tools/vignette.zig").Vignette;
 const strip_mod = @import("strip.zig");
 const Strip = strip_mod.Strip;
+const parallel = @import("parallel.zig");
 const keys = @import("keys.zig");
 const cap = keys.cap;
 const FlatJob = @import("tools/flat/flat_file.zig").Job;
@@ -342,7 +343,11 @@ pub const App = struct {
     /// whether it has moved far enough since to lay the strip anew.
     strip_press: ?Vec = null,
     strip_laying: bool = false,
-    strip_text: [9][16]u8 = undefined,
+    strip_text: [strip_mod.max][16]u8 = undefined,
+    /// Tone tables for each band of a strip of paper grades, as many as
+    /// `curves` has, and the grades that those on the GPU are for, if any.
+    strip_tables: []tone.Lut = &.{},
+    shown_grades: ?strip_mod.Grades = null,
     /// The geometry before its perspective was corrected, and what came of it.
     /// Trying other corrections starts from there as long as nothing else was
     /// changed, or the crop would shrink each time.
@@ -2227,6 +2232,7 @@ pub const App = struct {
         a.gpa.free(a.lens_folder);
         if (a.next_path) |p| a.gpa.free(p);
         a.raster.deinit();
+        a.gpa.free(a.strip_tables);
         a.layers.deinit();
         a.export_presets.deinit();
         a.stroke.deinit(a.gpa);
@@ -2912,8 +2918,12 @@ pub const App = struct {
             .mask_count = @floatFromInt(a.curves.count),
             .split = if (a.splitArea()) |r| std.math.lerp(v.x0, v.x1, a.splitIn(r)) else -1e6,
         };
-        if (a.tool == .strip and !a.compare) {
-            const s = a.strip;
+        const s = a.strip;
+        // By what is on the GPU, as the strip may just have been changed.
+        if (a.shown_grades) |bands| {
+            image.strip_line = .{ s.from.x, s.from.y, s.to.x, s.to.y };
+            image.strip = .{ @floatFromInt(bands.len), 0, @floatFromInt(a.curves.count + 1), 0 };
+        } else if (a.tool == .strip and !a.compare and s.tests == .exposure) {
             image.strip_line = .{ s.from.x, s.from.y, s.to.x, s.to.y };
             image.strip = .{ @floatFromInt(s.steps), strip_mod.shift(s.step, look.tone.invert), 0, 0 };
         }
@@ -2929,22 +2939,25 @@ pub const App = struct {
             var best: f32 = 1;
             const room = c.fc_hdr_room(&best);
             image.hdr = hdr.of(&a.curves.tables[0], look.tone.invert, look.hdr, room);
+            if (a.shown_grades) |bands| for (image.strip_hdr[0..bands.len], 0..) |*x, i| {
+                x.* = hdr.of(&a.strip_tables[i * (a.curves.count + 1)], look.tone.invert, look.hdr, room);
+            };
             const guide = &a.raster.reading.guide;
             if (a.shown_layers[c.FC_LAYER_GUIDE]) image.hdr_smooth = .{ look.hdr.smooth, 0, g.src_w / (@as(f32, @floatFromInt(guide.w)) * guide.factor), g.src_h / (@as(f32, @floatFromInt(guide.h)) * guide.factor) };
             image.hdr_smooth[1] = hdr.dimming(look.hdr, room);
         }
-        const s = a.curves.shape;
+        const shape = a.curves.shape;
         const l = &a.layers;
         if (a.curves.any_local and l.bands.len > 0) {
-            image.detail = .{ s.masking, s.keep_edges, if (s.invert) 1 else 0, 1 };
-            image.detail_tone = .{ s.base, s.range, g.src_w / (@as(f32, @floatFromInt(l.w)) * l.factor), g.src_h / (@as(f32, @floatFromInt(l.h)) * l.factor) };
+            image.detail = .{ shape.masking, shape.keep_edges, if (shape.invert) 1 else 0, 1 };
+            image.detail_tone = .{ shape.base, shape.range, g.src_w / (@as(f32, @floatFromInt(l.w)) * l.factor), g.src_h / (@as(f32, @floatFromInt(l.h)) * l.factor) };
             for (a.curves.mixes[0 .. a.curves.count + 1], 0..) |x, i| {
                 image.mix_a[i] = .{ x.sharpen, x.blur, x.texture, x.clarity };
                 image.mix_b[i] = .{ x.dehaze, 0, 0, 0 };
             }
         }
         if (a.curves.any_fog) {
-            image.detail_tone[0] = s.base;
+            image.detail_tone[0] = shape.base;
             image.mix_b[0][1] = 1;
             for (a.curves.fogs[0..a.curves.count], image.mix_b[1..][0..a.curves.count]) |f, *x| x[1] = f;
         }
@@ -3071,9 +3084,12 @@ pub const App = struct {
         for (local.slice(), params.grades[0..local.len]) |m, *g| g.* = m.grade;
         if (a.shown_tone == null or !std.meta.eql(a.shown_tone.?, params)) {
             a.curves.bake(params.tone, params.detail, params.presence, &local);
-            c.fc_upload_curve(&a.curves.tables[0].data, (local.len + 1) * tone.Lut.size);
             a.shown_tone = params;
+            a.uploadCurves(&params.tone, &local, a.testedGrades(d));
             stale = true;
+        } else {
+            const grades = a.testedGrades(d);
+            if (!std.meta.eql(a.shown_grades, grades)) a.uploadCurves(&params.tone, &local, grades);
         }
         const tint: toning.Toning = if (a.compare or look.toning.isNeutral()) .{} else look.toning;
         if (a.shown_toning == null or !std.meta.eql(a.shown_toning.?, tint)) {
@@ -3100,6 +3116,49 @@ pub const App = struct {
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
     }
+
+    /// The grades of the test strip, if it is one of grades.
+    fn testedGrades(a: *const App, d: *const Document) ?strip_mod.Grades {
+        if (a.tool != .strip or a.compare or a.strip.tests != .grade) return null;
+        return a.strip.grades(d.edit.tone.printing.grade);
+    }
+
+    /// The tone tables for the GPU: those of the picture, or for each band of
+    /// the test strip those on its grade.
+    fn uploadCurves(a: *App, p: *const tone.Params, list: *const masks.List, grades: ?strip_mod.Grades) void {
+        a.shown_grades = null;
+        if (grades) |g| bands: {
+            const each = list.len + 1;
+            if (a.strip_tables.len != g.len * each) {
+                a.gpa.free(a.strip_tables);
+                a.strip_tables = &.{};
+                a.strip_tables = a.gpa.alloc(tone.Lut, g.len * each) catch {
+                    a.notify("Not enough memory for a strip of grades", .{});
+                    break :bands;
+                };
+            }
+            parallel.rows(g.len, Bands{ .tables = a.strip_tables, .each = each, .tone = p, .list = list, .grades = &g }, Bands.bake);
+            c.fc_upload_curve(&a.strip_tables[0].data, a.strip_tables.len * tone.Lut.size);
+            a.shown_grades = g;
+            return;
+        }
+        c.fc_upload_curve(&a.curves.tables[0].data, (list.len + 1) * tone.Lut.size);
+    }
+    const Bands = struct {
+        tables: []tone.Lut,
+        each: usize,
+        tone: *const tone.Params,
+        list: *const masks.List,
+        grades: *const strip_mod.Grades,
+
+        fn bake(b: Bands, from: usize, to: usize) void {
+            for (from..to) |i| {
+                var p = b.tone.*;
+                p.printing = .{ .grade = b.grades.list[i] };
+                masks.Curves.bakeTables(b.tables[i * b.each ..][0..b.each], p, b.list);
+            }
+        }
+    };
 
     fn refreshProof(a: *App, tint: toning.Toning) void {
         var want: proof.Key = .{ .choice = a.proof, .toning = if (tint.isNeutral()) .{} else tint };
@@ -3643,9 +3702,18 @@ pub const App = struct {
         const look = a.shown(d);
         const edges = (if (a.compare) Vignette{} else look.vignette).over(look.geometry.crop);
         // In a band of the test strip, as it shows.
-        const band: ?usize = if (a.tool == .strip and !a.compare) a.strip.band(a.rectToScreen(look.geometry.crop), u.mouse) else null;
-        const shift = if (band) |i| strip_mod.shift(a.strip.offset(i), look.tone.invert) else 0;
-        const value = a.curves.finished(&a.raster, &coarse, t, a.sourceAt(u.mouse), shift, &edges, a.toFrame(u.mouse));
+        var band: masks.Curves.Band = .{};
+        if (a.tool == .strip and !a.compare) {
+            const i = a.strip.band(a.rectToScreen(look.geometry.crop), u.mouse);
+            const each = a.curves.count + 1;
+            switch (a.strip.tests) {
+                .exposure => band.shift = strip_mod.shift(a.strip.offset(i), look.tone.invert),
+                .grade => if (a.shown_grades) |g| if (i < g.len) {
+                    band.tables = a.strip_tables[i * each ..][0..each];
+                },
+            }
+        }
+        const value = a.curves.finished(&a.raster, &coarse, t, a.sourceAt(u.mouse), band, &edges, a.toFrame(u.mouse));
         var in_print: [32]u8 = undefined;
         const print = if (a.printed()) |p| std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{p.lightOf(value) * 100}) catch "" else "";
         if (a.marks == .zones) a.pointer_zone = @round(curve.zone(value));
@@ -3680,7 +3748,10 @@ pub const App = struct {
             .pick_wb => "Click something that should be neutral",
             .mask => a.maskHint(),
             .pick_tone => "Click the tone that the mask should keep to",
-            .strip => "Click a step to use its exposure · drag across the picture from dark to light to lay the strip · " ++ finish,
+            .strip => switch (a.strip.tests) {
+                .exposure => "Click a step to use its exposure · drag across the picture from dark to light to lay the strip · " ++ finish,
+                .grade => "Click a step to use its paper grade · drag across the picture from soft to hard to lay the strip · " ++ finish,
+            },
             .guide => if (a.guide_count < 2) "Draw along two or more lines that should be upright or level" else if (a.guide_count < perspective.most_guides) "Draw up to four lines, or drag their ends · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish else "Drag the ends of a line to adjust · " ++ cap(.guide_remove) ++ " remove the last · " ++ finish,
             .heal => if (a.finding != null)
                 switch (a.healing) {
@@ -4025,7 +4096,7 @@ pub const App = struct {
         }
     }
 
-    /// Drag to lay the test strip, click a band to use its exposure.
+    /// Drag to lay the test strip, click a band to use its exposure or grade.
     fn stripPane(a: *App, v: Rect, who: ui_mod.Id) void {
         const u = &a.ui;
         const d = a.doc.?;
@@ -4044,9 +4115,20 @@ pub const App = struct {
             if (u.in.released) {
                 if (!a.strip_laying and crop.contains(u.mouse)) {
                     const i = s.band(crop, u.mouse);
-                    if (s.offset(i) != 0) {
-                        d.edit.tone.exposure += s.offset(i);
-                        a.notify("Exposure {s} · the strip is around it now", .{a.stripValue((s.steps - 1) / 2)});
+                    switch (s.tests) {
+                        .exposure => if (s.offset(i) != 0) {
+                            d.edit.tone.exposure += s.offset(i);
+                            a.notify("Exposure {s} · the strip is around it now", .{a.stripValue((s.steps - 1) / 2)});
+                        },
+                        .grade => {
+                            const p = &d.edit.tone.printing;
+                            const g = s.grades(p.grade).list[i];
+                            if (p.split or p.grade != g) {
+                                a.notify("Paper grade {s}", .{a.stripValue(i)});
+                                p.split = false;
+                                p.grade = g;
+                            }
+                        },
                     }
                 }
                 a.strip_press = null;
@@ -4056,7 +4138,7 @@ pub const App = struct {
         if (a.compare) return;
         const under: ?usize = if (crop.contains(u.mouse) and !a.strip_laying) s.band(crop, u.mouse) else null;
         if (a.strip_laying) outline(u, a.strip_press.?, u.mouse, 1, pale);
-        for (0..s.steps) |i| {
+        for (0..s.count()) |i| {
             const m = s.middle(crop, i);
             const text = a.stripValue(i);
             const w = u.textWidth(.body, text) + 14;
@@ -4081,8 +4163,9 @@ pub const App = struct {
         } else a.setTool(.view);
     }
 
-    /// The exposure that band `i` of the test strip shows.
+    /// The exposure or the grade that band `i` of the test strip shows.
     fn stripValue(a: *App, i: usize) []const u8 {
+        if (a.strip.tests == .grade) return tone.Printing.name(a.strip.grades(a.doc.?.edit.tone.printing.grade).list[i], &a.strip_text[i]);
         const value = a.doc.?.edit.tone.exposure + a.strip.offset(i);
         const r = @round(value * 100) / 100 + 0.0;
         const sign = if (r < 0) "−" else if (r > 0) "+" else "";
@@ -6372,12 +6455,19 @@ pub const App = struct {
         if (testing) {
             col.y += 6;
             const s = &a.strip;
+            if (u.segmented(col.row(24), &.{ "Exposures", "Grades" }, @backingInt(s.tests))) |i| s.tests = @fromBackingInt(@intCast(i));
+            col.y += 6;
             for (Column.cells(col.row(24), Strip.counts.len), Strip.counts, [_][]const u8{ "5 steps", "7 steps", "9 steps" }) |r, n, name| {
                 if (u.button(r, name, .{ .on = s.steps == n })) s.steps = n;
             }
             col.y += 6;
-            for (Column.cells(col.row(24), Strip.sizes.len), Strip.sizes, [_][]const u8{ "1/3 stop", "1/2 stop", "1 stop" }) |r, size, name| {
-                if (u.button(r, name, .{ .on = s.step == size })) s.step = size;
+            switch (s.tests) {
+                .exposure => for (Column.cells(col.row(24), Strip.sizes.len), Strip.sizes, [_][]const u8{ "1/3 stop", "1/2 stop", "1 stop" }) |r, size, name| {
+                    if (u.button(r, name, .{ .on = s.step == size })) s.step = size;
+                },
+                .grade => for (Column.cells(col.row(24), Strip.grade_sizes.len), Strip.grade_sizes, [_][]const u8{ "1/2 grade", "1 grade" }) |r, size, name| {
+                    if (u.button(r, name, .{ .on = s.grade_step == size })) s.grade_step = size;
+                },
             }
             col.y += 6;
             const turn = s.turned(a.rectToScreen(a.shown(d).geometry.crop));

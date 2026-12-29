@@ -33,7 +33,7 @@ pub const Scopes = struct {
                 .y = std.math.lerp(g.crop.y0, g.crop.y1, (@as(f32, @floatFromInt(row)) + 0.5) / lines),
             };
             const p = m.apply(at);
-            const v = curves.finished(raster, layers, proxy.sample(p.x, p.y) orelse continue, p, 0, &edges, at);
+            const v = curves.finished(raster, layers, proxy.sample(p.x, p.y) orelse continue, p, .{}, &edges, at);
             const level: usize = @intFromFloat(v * 255 + 0.5);
             bins[level] += 1;
             wave[(255 - level) * wave_w + col] += 1;

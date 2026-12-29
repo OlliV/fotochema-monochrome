@@ -18,7 +18,7 @@ typedef struct {
     float kind, radius, width, pad;
 } FcInstance;
 
-enum { FC_MASKS = 16 };
+enum { FC_MASKS = 16, FC_BANDS = 9 };
 
 typedef struct {
     float view[4];        // viewer area in points
@@ -47,8 +47,9 @@ typedef struct {
     float vignette[4];    // where it begins and ends, and its stops
     float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then
     float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones; the zone to show in red, or -1
-    float strip_line[4];  // test strip: its darkest and its lightest end, as shares of the crop
-    float strip[4];       // its number of bands, 0 for none, and the light that each band adds
+    float strip_line[4];  // test strip: its darkest or softest and its lightest or hardest end, as shares of the crop
+    float strip[4];       // its number of bands, 0 for none, the light that each band adds, and how many tone tables each has of its own, 0 if they share those of the picture
+    float strip_hdr[FC_BANDS][4]; // `hdr` for each band, if they have their own tables
     float mottle[4];      // stops to add for each one of mottle, to the picture and to the one before editing; from a position in the picture to one in the mottle
     float hdr[4];         // log2 of the light from which on highlights are brightened, how much more makes a stop, the most stops, 0 for none, and the tone where it starts
     float hdr_smooth[4];  // how far to go by the light without grain, 0 to 1, and how many stops to dim the shadows; from a position in the picture to one in that
@@ -302,9 +303,10 @@ void fc_show_hdr(bool on);
 float fc_hdr_room(float *best);
 
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
-// Tables of the same size one after the other: the picture, then each mask.
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+// Tables of the same size one after the other: the picture, then each mask. For
+// a test strip of paper grades, these for each band.
 void fc_upload_curve(const float *values, size_t count);
 // The same for the picture before editing. Null pixels free the memory.
 bool fc_upload_before(const void *half_floats, uint32_t width, uint32_t height);

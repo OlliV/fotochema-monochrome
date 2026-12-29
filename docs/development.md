@@ -34,7 +34,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/proof.zig` | Soft proofing: papers, and how they change each tone |
 | `src/hdr.zig` | Highlights brighter than white, on the screen and in JPEG files |
 | `src/tools/vignette.zig` | Vignette of the finished picture |
-| `src/strip.zig` | Test strip: which band a point is in, and the light each band adds |
+| `src/strip.zig` | Test strip: which band a point is in, the light each band adds, and the paper grade of each |
 | `src/tools/curve.zig` | Point curve and paper zones |
 | `src/tools/detail.zig` | Sharpening, blur, texture, clarity, dehaze |
 | `src/tools/heal/heal.zig` | Dust and scratch repairs |
@@ -158,7 +158,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 | Tone table: its range and size (checked) | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
 | Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/tools/masks/masks.zig` |
 | Vignette | `vignette` | `Field.apply` in `src/tools/vignette.zig` |
-| Bands of the test strip | `strip_shift` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar through `Curves.evalShifted`, after detail and fog |
+| Bands of the test strip | `strip_band`, and the lines with `v.strip` in `image_fragment` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar through `Curves.evalBand`, after detail and fog. For paper grades each band has its own tables, made in `App.uploadCurves` |
 | Toning | `toned` | `Table` in `src/tools/toning.zig` |
 | HDR | `brightened`, and the lines with `hdr` in `image_fragment` | `rise` and `change` in `src/hdr.zig`, used by `Shine` and `Brighten` in `src/export/export.zig` |
 
@@ -172,6 +172,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 - `FcInstance` and `Instance` (checked), and the `FC_KIND_` numbers and `Kind` in the shader (checked).
 - `[[buffer(n)]]` and `[[texture(n)]]` in the shader and the indices in `src/platform/macos.m`. Only the textures of the layers, `FC_LAYER_`, are checked.
 - How mottle is taken away: `apply` in `src/tools/mottle.zig` and the lines with `v.mottle` in `image_fragment`, which only stand in for it during a drag.
+- The most bands of a test strip: `max` in `src/strip.zig`, `FC_BANDS` in `src/platform/platform.h`, and `max_bands` in the shader (checked).
 - The number of masks: `max` in `src/tools/masks/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked).
 - The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`, including `Place` and `Existing` in `src/export/naming.zig`. Its *Insert* menu is made from `tokens` there.
 

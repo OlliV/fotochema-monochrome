@@ -674,30 +674,43 @@ pub const Curves = struct {
             f.* = if (p.invert) fog.exposure(m.grade.fog) else 0;
             c.any_fog = c.any_fog or f.* != 0;
         }
-        c.tables[0].bake(p);
-        for (list.slice(), 1..) |m, i| {
-            if (m.grade.isNeutral()) c.tables[i] = c.tables[0] else c.tables[i].bake(m.grade.addTo(p));
-        }
+        bakeTables(c.tables[0 .. list.len + 1], p, list);
         c.count = list.len;
     }
+
+    /// The table of the whole picture, then one for each mask.
+    pub fn bakeTables(tables: []tone.Lut, p: tone.Params, list: *const List) void {
+        tables[0].bake(p);
+        for (list.slice(), tables[1..]) |m, *t| {
+            if (m.grade.isNeutral()) t.* = tables[0] else t.bake(m.grade.addTo(p));
+        }
+    }
+
+    /// What a band of the test strip does differently.
+    pub const Band = struct {
+        /// Added to log2 of the light just before the tone tables, after
+        /// detail and fog. That is where more exposure acts, see `strip.shift`.
+        shift: f32 = 0,
+        /// Tables to use for its grade of paper, from `bakeTables`.
+        tables: ?[]const tone.Lut = null,
+    };
 
     /// `at` is the position in source pixels. Where masks overlap, what they
     /// do adds up.
     pub fn eval(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec) f32 {
-        return c.evalShifted(raster, layers, transmittance, at, 0);
+        return c.evalBand(raster, layers, transmittance, at, .{});
     }
 
-    /// The same with log2 of the light moved by `shift` just before the
-    /// tone tables, after detail and fog, as a band of the test strip does.
-    /// That is where more exposure acts, see `strip.shift`.
-    pub fn evalShifted(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec, shift: f32) f32 {
+    /// The same in a band of the test strip.
+    pub fn evalBand(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec, band: Band) f32 {
         var pos = c.graded(raster, layers, transmittance, at);
-        if (shift != 0) pos = tone.Lut.positionOf(tone.Lut.lightAt(pos) + shift);
-        const plain = c.tables[0].at(pos);
+        if (band.shift != 0) pos = tone.Lut.positionOf(tone.Lut.lightAt(pos) + band.shift);
+        const tables = band.tables orelse &c.tables;
+        const plain = tables[0].at(pos);
         const r = raster orelse return plain;
         if (c.count == 0) return plain;
         var v = plain;
-        for (c.tables[1..][0..c.count], 0..) |*t, i| v += r.sample(i, at) * (t.at(pos) - plain);
+        for (tables[1..][0..c.count], 0..) |*t, i| v += r.sample(i, at) * (t.at(pos) - plain);
         return std.math.clamp(v, 0, 1);
     }
 
@@ -728,7 +741,7 @@ pub const Curves = struct {
         for (out[i..], light[i..out.len], x0 + i..) |*o, t, x| o.* = c.eval(raster, layers, t, .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = at_y });
     }
 
-    /// `evalShifted` without a shift, at `x` and `y`, step by step the same.
+    /// `eval` at `x` and `y`, step by step the same.
     pub fn evalLanes(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: simd.F, x: simd.F, y: f32) simd.F {
         // Each mask, where it is, read once rather than for every use.
         var cover: [max]simd.F = undefined;
@@ -762,9 +775,9 @@ pub const Curves = struct {
     /// the pointer and thumbnails all go through this, so that a new step on
     /// the finished tones is added here once. Exports interpolate between the
     /// two, so `src/export/export.zig` has its own, and the shader too.
-    /// `shift` is that of a band of the test strip, see `evalShifted`.
-    pub fn finished(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec, shift: f32, edges: *const Field, place: Vec) f32 {
-        return edges.apply(std.math.clamp(c.evalShifted(raster, layers, transmittance, at, shift), 0, 1), place);
+    /// `band` is that of the test strip, if there is one.
+    pub fn finished(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec, band: Band, edges: *const Field, place: Vec) f32 {
+        return edges.apply(std.math.clamp(c.evalBand(raster, layers, transmittance, at, band), 0, 1), place);
     }
 };
 
@@ -920,8 +933,35 @@ test "shifted light is more exposure, also where fog and dehaze are taken away" 
     const shift = -1.5 * tone.film_gamma;
     for ([_]f32{ -0.7, -1.0, -1.4 }) |d| {
         const t = std.math.pow(f32, 10, d);
-        try testing.expectApproxEqAbs(brighter.eval(&r, &layers, t, p2(40, 30)), c.evalShifted(&r, &layers, t, p2(40, 30), shift), 2e-3);
+        try testing.expectApproxEqAbs(brighter.eval(&r, &layers, t, p2(40, 30)), c.evalBand(&r, &layers, t, p2(40, 30), .{ .shift = shift }), 2e-3);
     }
+}
+
+test "a band with another grade is the picture on that grade, but for masks with their own" {
+    var list: List = .{};
+    _ = list.append(.{ .shape = .{ .linear = .{ .from = p2(0, 0), .to = p2(80, 0) } }, .grade = .{ .exposure = -1 } });
+    _ = list.append(.{ .shape = .{ .linear = .{ .from = p2(0, 0), .to = p2(0, 60) } }, .grade = .{ .printing = .{ .grade = 0 } } });
+    var r: Raster = .init(testing.allocator, 80, 60, 1);
+    defer r.deinit();
+    try r.drawAll(&list);
+    const p: tone.Params = .{ .invert = true, .base = -0.6, .range = 1.4, .printing = .{ .split = true } };
+    var q = p;
+    q.printing = .{ .grade = 4 };
+    const c = try testing.allocator.create(Curves);
+    defer testing.allocator.destroy(c);
+    const harder = try testing.allocator.create(Curves);
+    defer testing.allocator.destroy(harder);
+    c.* = .{};
+    harder.* = .{};
+    c.bake(p, .{}, .{}, &list);
+    harder.bake(q, .{}, .{}, &list);
+    const tables = try testing.allocator.alloc(tone.Lut, list.len + 1);
+    defer testing.allocator.free(tables);
+    Curves.bakeTables(tables, q, &list);
+    for ([_]f32{ -0.7, -1.0, -1.4 }) |d| for ([_]f32{ 5, 40, 75 }) |x| {
+        const t = std.math.pow(f32, 10, d);
+        try testing.expectEqual(harder.eval(&r, null, t, p2(x, 20)), c.evalBand(&r, null, t, p2(x, 20), .{ .tables = tables }));
+    };
 }
 
 test "a found map covers and moves to a scan of another size" {

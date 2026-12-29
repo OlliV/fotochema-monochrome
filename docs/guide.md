@@ -122,7 +122,9 @@ Corrects converging lines, from a camera that was tilted when the film was expos
 
 ### Test strip
 
-*Test strip* in *Grade* (<kbd>T</kbd>) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7 or 9 of them, ⅓, ½ or 1 stop apart, around the exposure you have. *Settings* chooses which it starts with. The bands stand upright side by side, as under an enlarger, or with *Horizontal* lie one above the other, darkest at the top, for pictures whose tones change from top to bottom; <kbd>T</kbd> goes from off to vertical, to horizontal and off again. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails and saved edits are as before. *Copy Preview* includes the bands, without their labels.
+*Test strip* in *Grade* (<kbd>T</kbd>) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7 or 9 of them, ⅓, ½ or 1 stop apart, around the exposure you have. *Settings* chooses which it starts with. With *Grades* the bands are [paper grades](#paper-grades) instead. The bands stand upright side by side, as under an enlarger, or with *Horizontal* lie one above the other, darkest at the top, for pictures whose tones change from top to bottom; <kbd>T</kbd> goes from off to vertical, to horizontal and off again. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails and saved edits are as before. *Copy Preview* includes the bands, without their labels.
+
+*Grades* shows each band on one grade of paper, from soft to hard, with the exposure you have. *1 grade* apart, seven bands show them all, from 00 to 5, and there are never more; *1/2 grade* apart they are the ones around the grade you have. Click a band to use its *Paper grade*. If you had a *Split grade*, that switches to *One grade*. Masks printed on a grade of their own keep it in every band. As under an enlarger, find the exposure first and then the grade, and look at the exposure again if the grade changed much.
 
 ![A plaster head lit from the side, in seven upright bands that get lighter from left to right](images/strip.jpg)
 
@@ -493,6 +495,6 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>P</kbd> | As printed on paper |
 | <kbd>Shift</kbd>+<kbd>P</kbd> | Enable HDR, on or off |
 | <kbd>J</kbd>, <kbd>Shift</kbd>+<kbd>J</kbd> | Mark pure black and white, show the zones |
-| <kbd>T</kbd> | Test strip of exposures: vertical, horizontal, off (click a band to use it) |
+| <kbd>T</kbd> | Test strip of exposures or paper grades: vertical, horizontal, off (click a band to use it) |
 | <kbd>&#92;</kbd> (hold) | Show the untouched scan |
 | <kbd>Space</kbd> (hold) | Pan with any tool |
