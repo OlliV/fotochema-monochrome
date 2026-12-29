@@ -88,7 +88,7 @@ Opening a file happens on a worker thread. While editing, the CPU steps run on t
 
 *Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, with a table each. Exports know nothing of it.
 
-*HDR* comes last and brightens what is denser than the light tones, by the density without grain. It is left out while proofing. Exports and scopes know nothing of it.
+*HDR* comes last and brightens what is denser than the light tones, by the density without grain. It is left out while proofing. Scopes know nothing of it. For JPEG exports, `Shine` in `src/export/export.zig` works out the brightening by density for each place of the scan, and `Brighten` makes a second picture in HDR from the finished one after cropping. Both are resized, and their difference becomes the gain map. JPEG XL files have none of this unless asked for: either the gain map, or the finished picture with it applied (`Map.apply` in `src/export/gain.zig`), so that the file is in HDR itself.
 
 ## Exporting
 

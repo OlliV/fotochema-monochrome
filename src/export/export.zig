@@ -21,6 +21,9 @@ const toning = @import("../tools/toning.zig");
 const naming = @import("naming.zig");
 const Text = @import("../tools/lens/correction.zig").Text;
 const simd = @import("../simd.zig");
+const srgb = @import("../srgb.zig");
+const hdr = @import("../hdr.zig");
+const gain = @import("gain.zig");
 pub const Image = finish.Image;
 
 pub const Format = enum(c_int) {
@@ -52,6 +55,15 @@ pub const Color = enum(c_int) {
     never = c.FC_COLOR_NEVER,
 };
 
+/// How JPEG XL files of pictures with HDR on have it.
+pub const JxlHdr = enum(c_int) {
+    off = c.FC_JXL_HDR_OFF,
+    /// The normal picture, and a gain map that few programs know.
+    map = c.FC_JXL_HDR_MAP,
+    /// In place of the normal picture. Programs without HDR make it darker.
+    only = c.FC_JXL_HDR_ONLY,
+};
+
 pub const Options = struct {
     format: Format,
     quality: f32 = 90, // 1..100, ignored for TIFF
@@ -64,6 +76,9 @@ pub const Options = struct {
     sharpen: finish.Medium = .off,
     strength: finish.Strength = .standard,
     color: Color = .if_toned,
+    /// JPEG only, for pictures that have it on: a gain map next to the picture.
+    hdr: bool = true,
+    jxl_hdr: JxlHdr = .off,
     place: naming.Place = .later,
     /// For `.folder`.
     folder: Text(1024) = .{},
@@ -89,6 +104,8 @@ pub const Options = struct {
             .sharpen = choice(finish.Medium, o.sharpen),
             .strength = choice(finish.Strength, o.strength),
             .color = choice(Color, o.color),
+            .hdr = o.hdr,
+            .jxl_hdr = choice(JxlHdr, o.jxl_hdr),
             .place = choice(naming.Place, o.place),
             .folder = text(1024, &o.folder),
             .in_subfolder = o.in_subfolder,
@@ -125,6 +142,8 @@ pub const Options = struct {
             .sharpen = @backingInt(o.sharpen),
             .strength = @backingInt(o.strength),
             .color = @backingInt(o.color),
+            .hdr = o.hdr,
+            .jxl_hdr = @backingInt(o.jxl_hdr),
             .place = @backingInt(o.place),
             .folder = cString(1024, o.folder),
             .in_subfolder = o.in_subfolder,
@@ -146,6 +165,20 @@ pub const Options = struct {
 /// Render the cropped picture. `source` is only read, so this is safe on a
 /// worker thread while the edit goes on.
 pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !Image {
+    return (try renderBoth(gpa, source, edit, false)).image;
+}
+
+const Both = struct {
+    image: Image,
+    /// The same in HDR, with its light divided by 2 to the power of `limit` to
+    /// fit. If wanted, and the picture has it on.
+    bright: ?Image = null,
+    limit: f32 = 0,
+    /// How many stops shadows get darker at most.
+    dim: f32 = 0,
+};
+
+fn renderBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, want_hdr: bool) !Both {
     // Straight from the system, as malloc holds on to large blocks that are
     // freed, and these are a few hundred megabytes.
     const pages = std.heap.page_allocator;
@@ -156,6 +189,9 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
     const area = try reach(gpa, src_w, src_h, edit);
     // Develop first, reframe second: interpolating finished tones cannot
     // produce the halos that interpolating transmittance does in dense areas.
+    const shine: ?[]f16 = if (want_hdr and edit.hdr.enabled) try pages.alloc(f16, area.w * area.h) else null;
+    defer if (shine) |s| pages.free(s);
+    var how: [4]f32 = hdr.none;
     const toned = blk: {
         defer pages.free(pixels); // not needed for the rest, and large
         const even = try source.flatten(gpa, edit.flat.use());
@@ -168,11 +204,71 @@ pub fn render(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !I
             try mottle.apply(gpa, found, flecks.amount, pixels, pixels, src_w);
         }
         for (edit.heal) |spot| (try heal.apply(gpa, pixels, src_w, spot)).deinit(gpa);
-        break :blk try develop(pages, pixels, src_w, edit, area);
+        break :blk try developBoth(pages, pixels, src_w, edit, area, shine, &how);
     };
     defer pages.free(toned);
-    return reframe(gpa, toned, src_w, src_h, area, edit);
+    const image = try reframe(gpa, toned, src_w, src_h, area, edit);
+    const s = shine orelse return .{ .image = image };
+    errdefer gpa.free(image.data);
+    const bright = try gpa.alloc(u16, image.data.len);
+    const limit = @max(edit.hdr.stops, 0);
+    // The vignette is in the tones by now, so what it made darker is left alone.
+    const job: Brighten = .{ .r = .of(edit, &.{}, src_w, src_h, area, &.{}), .shine = s, .how = how, .dim = hdr.dimming(edit.hdr, std.math.inf(f32)), .limit = limit, .in = image.data, .out = bright };
+    parallel.balanced(image.h, job, Brighten.run);
+    return .{ .image = image, .bright = .{ .w = image.w, .h = image.h, .data = bright }, .limit = limit, .dim = job.dim };
 }
+
+/// Makes the picture in HDR from the finished one, and from how much each
+/// place of the scan is to be brightened.
+const Brighten = struct {
+    r: Reframe,
+    shine: []const f16,
+    how: [4]f32,
+    dim: f32,
+    limit: f32,
+    in: []const u16,
+    out: []u16,
+
+    fn run(j: Brighten, y0: usize, y1: usize) void {
+        for (y0..y1) |y| for (j.in[y * j.r.w ..][0..j.r.w], j.out[y * j.r.w ..][0..j.r.w], 0..) |v, *o, x| {
+            const p = j.r.map.apply(j.r.place(x, y));
+            const risen = if (j.r.exact) j.at(@floor(p.x), @floor(p.y)) else j.between(p.x - 0.5, p.y - 0.5);
+            const t = @as(f32, @floatFromInt(v)) / 65535;
+            const light = srgb.toLight(t) * @exp2(hdr.change(j.how, risen, j.dim, t) - j.limit);
+            o.* = @intFromFloat(srgb.toTone(@min(light, 1)) * 65535 + 0.5);
+        };
+    }
+    fn at(j: Brighten, x: f32, y: f32) f32 {
+        return j.shine[j.r.index(x, y)];
+    }
+    fn between(j: Brighten, x: f32, y: f32) f32 {
+        const x0 = @floor(x);
+        const y0 = @floor(y);
+        return std.math.lerp(std.math.lerp(j.at(x0, y0), j.at(x0 + 1, y0), x - x0), std.math.lerp(j.at(x0, y0 + 1), j.at(x0 + 1, y0 + 1), x - x0), y - y0);
+    }
+};
+
+/// How much each place of the scan is to be brightened, by its light alone.
+const Shine = struct {
+    d: Develop,
+    guide: *const detail.Guide,
+    smooth: f32,
+    how: [4]f32,
+    out: []f16,
+
+    fn run(j: Shine, y0: usize, y1: usize) void {
+        const d = j.d;
+        for (y0..y1) |y| {
+            const row = d.area.y0 + y;
+            for (d.pixels[row * d.src_w + d.area.x0 ..][0..d.area.w], j.out[y * d.area.w ..][0..d.area.w], d.area.x0..) |t, *o, x| {
+                const p: geo.Vec = .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = @as(f32, @floatFromInt(row)) + 0.5 };
+                var light = tone.Lut.lightAt(d.curves.graded(d.raster, d.layers, t, p));
+                if (j.smooth > 0) light += j.smooth * (j.guide.sample(p) - @log2(@max(@as(f32, t), 1e-7)));
+                o.* = @floatCast(hdr.rise(j.how, light));
+            }
+        }
+    }
+};
 
 /// A part of the scan, in source pixels.
 const Area = struct {
@@ -190,6 +286,13 @@ const Area = struct {
 /// logarithmic, so they need 32 bits: 16-bit floats leave only 2048 steps above
 /// middle grey.
 fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit, area: Area) ![]f32 {
+    var how: [4]f32 = undefined;
+    return developBoth(gpa, pixels, src_w, edit, area, null, &how);
+}
+
+/// With `shine`, also how much to brighten each pixel for HDR, before its tone
+/// is taken into account, and in `how` the numbers that go with it.
+fn developBoth(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit, area: Area, shine: ?[]f16, how: *[4]f32) ![]f32 {
     const curves = try gpa.create(masks.Curves);
     defer gpa.destroy(curves);
     curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
@@ -198,10 +301,17 @@ fn develop(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, edit: Edit
     _ = try layers.update(pixels, src_w, edit.layers(), true);
     var raster: masks.Raster = .init(gpa, src_w, pixels.len / src_w, masks.Raster.detail);
     defer raster.deinit();
-    if (edit.masks.readsTones()) raster.reading = .{ .guide = try .of(gpa, pixels, src_w), .tone = edit.tone };
+    const smooth = if (shine != null) edit.hdr.smooth else 0;
+    if (edit.masks.readsTones() or smooth > 0) raster.reading = .{ .guide = try .of(gpa, pixels, src_w), .tone = edit.tone };
     try raster.drawAll(&edit.masks);
     const toned = try gpa.alloc(f32, area.w * area.h);
-    parallel.balanced(area.h, Develop{ .curves = curves, .raster = &raster, .layers = &layers, .pixels = pixels, .toned = toned, .src_w = src_w, .area = area }, Develop.run);
+    const job: Develop = .{ .curves = curves, .raster = &raster, .layers = &layers, .pixels = pixels, .toned = toned, .src_w = src_w, .area = area };
+    parallel.balanced(area.h, job, Develop.run);
+    if (shine) |out| {
+        // No screen limits it here.
+        how.* = hdr.of(&curves.tables[0], edit.tone.invert, edit.hdr, std.math.inf(f32));
+        parallel.balanced(area.h, Shine{ .d = job, .guide = &raster.reading.guide, .smooth = smooth, .how = how.*, .out = out }, Shine.run);
+    }
     return toned;
 }
 
@@ -466,6 +576,13 @@ pub fn colored(gpa: std.mem.Allocator, image: Image, edit: *const Edit, color: C
     return out;
 }
 
+/// Grey as three samples per pixel.
+fn spread(gpa: std.mem.Allocator, image: Image) ![]u16 {
+    const out = try gpa.alloc(u16, image.data.len * 3);
+    for (image.data, 0..) |v, i| out[i * 3 ..][0..3].* = @splat(v);
+    return out;
+}
+
 const Tone = struct {
     table: *const toning.Table,
     grey: Image,
@@ -482,9 +599,26 @@ const Tone = struct {
 
 /// Render, encode and write. Returns the size of the file.
 pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
-    var image = try render(gpa, source, edit);
+    const both = try renderBoth(gpa, source, edit, switch (options.format) {
+        .jpeg => options.hdr,
+        .jxl => options.jxl_hdr != .off,
+        .tiff => false,
+    });
+    var image = both.image;
     defer gpa.free(image.data);
-    try finish.scale(gpa, &image, finish.target(image.w, image.h, options.resize, options.size, options.enlarge));
+    const to = finish.target(image.w, image.h, options.resize, options.size, options.enlarge);
+    var map: ?gain.Map = null;
+    defer if (map) |m| m.deinit(gpa);
+    {
+        // Both are made smaller as light, and only then compared.
+        var bright = both.bright;
+        defer if (bright) |b| gpa.free(b.data);
+        try finish.scale(gpa, &image, to);
+        if (bright) |*b| {
+            try finish.scale(gpa, b, to);
+            map = try .of(gpa, image, b.*, both.limit, both.dim);
+        }
+    }
     try finish.sharpen(gpa, &image, options.sharpen, options.strength);
     var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena_state.deinit();
@@ -500,13 +634,30 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit:
     var len: usize = 0;
     // Last of all, so that everything before it only has grey to deal with.
     const pages = std.heap.page_allocator;
-    const rgb = try colored(pages, image, &edit, options.color);
+    const hdr_only = options.format == .jxl and options.jxl_hdr == .only;
+    // macOS shows no HDR for greyscale files.
+    var rgb = try colored(pages, image, &edit, options.color) orelse if (map != null and !hdr_only) try spread(pages, image) else null;
     defer if (rgb) |x| pages.free(x);
+    var peak: f32 = 0;
+    if (map) |m| if (hdr_only) {
+        const bright = try m.apply(pages, rgb orelse image.data);
+        if (rgb) |x| pages.free(x);
+        rgb = bright;
+        peak = m.peak();
+    };
+    var box: []const u8 = "";
+    if (map) |m| if (options.format == .jxl and !hdr_only) {
+        var map_len: usize = 0;
+        const grey = c.fc_jxl_encode_map(m.image.data.ptr, m.image.w, m.image.h, @min(options.quality, 99), options.lossless, &map_len);
+        if (grey == null) return error.EncodingFailed;
+        defer std.c.free(grey);
+        box = try gain.bundle(arena, grey[0..map_len], m);
+    };
     const samples = rgb orelse image.data;
     const channels: c_int = if (rgb != null) 3 else 1;
     const profile: []const u8 = if (rgb != null) &icc.srgb else &icc.grey_srgb;
     const encoded = switch (options.format) {
-        .jxl => c.fc_jxl_encode(samples.ptr, image.w, image.h, channels, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, exif.ptr, exif.len, xmp.ptr, xmp.len, &len),
+        .jxl => c.fc_jxl_encode(samples.ptr, image.w, image.h, channels, peak, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, exif.ptr, exif.len, xmp.ptr, xmp.len, box.ptr, box.len, &len),
         .tiff, .jpeg => c.fc_encode_image(samples.ptr, image.w, image.h, channels, @backingInt(options.format), options.quality, profile.ptr, profile.len, &len),
     };
     if (encoded == null) return error.EncodingFailed;
@@ -516,6 +667,13 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit:
         .jxl => {}, // has it already
         .tiff => file = try tags.addToTiff(arena, file, &info, size),
         .jpeg => file = try tags.addToJpeg(arena, file, &info, size),
+    };
+    if (map) |m| if (options.format == .jpeg) {
+        var map_len: usize = 0;
+        const grey = c.fc_encode_image(m.image.data.ptr, m.image.w, m.image.h, 1, @backingInt(options.format), options.quality, &icc.grey_srgb, icc.grey_srgb.len, &map_len);
+        if (grey == null) return error.EncodingFailed;
+        defer std.c.free(grey);
+        file = try gain.join(arena, file, grey[0..map_len], m);
     };
     try files.writeAtomic(io, path, file);
     return file.len;

@@ -209,7 +209,7 @@ On paper the colour depends as much on the paper, its developer and the time in 
 
 ### HDR
 
-*Show in HDR* (<kbd>Shift</kbd>+<kbd>P</kbd>) lets skies, lamps and reflections shine brighter than white, on screens that can show it, such as those of a MacBook Pro. It comes after everything else: finish the picture as usual, then turn it on. Everything below the highlights stays as it is unless you dim the shadows, and with it off the picture is the same as before.
+*Enable HDR* (<kbd>Shift</kbd>+<kbd>P</kbd>) lets skies, lamps and reflections shine brighter than white, on screens that can show it, such as those of a MacBook Pro. It comes after everything else: finish the picture as usual, then turn it on. Everything below the highlights stays as it is unless you dim the shadows, and with it off the picture is the same as before.
 
 It goes by how dense the film is, and dense film often holds differences that hardly show once they are printed as white. Highlights that you made darker with a mask or the vignette stay dark.
 
@@ -220,7 +220,7 @@ It goes by how dense the film is, and dense film often holds differences that ha
 
 Below them is how much the screen has room for. It has more when its brightness is turned down. If there is less than you chose, highlights are only shown that bright, but your setting is kept.
 
-HDR is saved with each version, and can be copied and put in presets like the rest. For now it is only on the screen: exports, prints, thumbnails, copied previews, the histogram and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
+HDR is saved with each version, and can be copied and put in presets like the rest. JPEG files get it too, and JPEG XL files if you ask for it, see [Export](#export). TIFF files, prints, thumbnails, copied previews, the histogram and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
 
 ## Dust and scratches
 
@@ -399,7 +399,19 @@ One picture or many, exporting starts with the same window. *Export to* is a fol
 
 ### Export
 
-16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG. *Size* sets the long or short edge, megapixels or percent, and never enlarges unless told to. *Sharpen for* a screen, matte or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the window keeps all of its choices under a name, *Where files go* as well as *Files*; the three presets that come with the app set only *Files*, and the line under the menu says which kind is chosen. After changing a preset's settings, *Update* saves them into it. *Save as Preset…* needs a name no preset has. Presets are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead. At full size, without straightening, perspective or distortion correction, pixels are copied without interpolation.
+16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG. *Size* sets the long or short edge, megapixels or percent, and never enlarges unless told to. *Sharpen for* a screen, matte or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the window keeps all of its choices under a name, *Where files go* as well as *Files*; the three presets that come with the app set only *Files*, and the line under the menu says which kind is chosen. After changing a preset's settings, *Update* saves them into it. *Save as Preset…* needs a name no preset has. Presets are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead.
+
+JPEG files of pictures with [HDR](#hdr) on hold the normal picture and a gain map (ISO 21496-1, also readable as Ultra HDR), which says how much brighter or darker each part of it gets in HDR. Preview and other programs that know gain maps show HDR where the screen can, up to all of *Above white*, whatever your own screen had room for. Everything else shows the normal picture. These files are always RGB, even without toning, and somewhat larger. Turn off *HDR* in the export options for files without the map.
+
+For JPEG XL, *HDR* offers three choices for pictures that have it on:
+
+- *None*: the normal picture.
+- *Gain map*: the normal picture and a gain map by the same standard as in JPEG files. Everything shows the normal picture, but only programs that know the gain maps of JPEG XL show HDR, and macOS isn’t one of them yet.
+- *In HDR only*: the picture in HDR, without the normal one, with the PQ curve and white at 203 nits. Preview shows it in HDR. On screens and in programs without HDR it looks darker than your normal picture, so keep another file for those.
+
+With either of the last two the files are always RGB.
+
+At full size, without straightening, perspective or distortion correction, pixels are copied without interpolation.
 
 ### Settings
 
@@ -478,7 +490,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>Cmd</kbd>+<kbd>,</kbd> | Settings |
 | <kbd>Y</kbd> | Before and after, side by side |
 | <kbd>P</kbd> | As printed on paper |
-| <kbd>Shift</kbd>+<kbd>P</kbd> | Show in HDR, on or off |
+| <kbd>Shift</kbd>+<kbd>P</kbd> | Enable HDR, on or off |
 | <kbd>J</kbd>, <kbd>Shift</kbd>+<kbd>J</kbd> | Mark pure black and white, show the zones |
 | <kbd>T</kbd> | Test strip of exposures: vertical, horizontal, off (click a band to use it) |
 | <kbd>&#92;</kbd> (hold) | Show the untouched scan |

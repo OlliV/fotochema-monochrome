@@ -349,7 +349,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         var path: [1024]u8 = undefined;
         const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
         if (!c.fc_headless_settings(out.ptr, arg[@min(comma + 1, arg.len)..].ptr)) return error.RenderFailed;
-    } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength[,colour]]]]] or export:out.jpg,preset name
+    } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength[,colour[,hdr]]]]]] or export:out.jpg,preset name
         var it = std.mem.splitScalar(u8, arg, ',');
         const path = it.first();
         const format = exporter.Format.fromPath(path) orelse return error.BadStep;
@@ -366,6 +366,10 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
             if (it.next()) |v| o.sharpen = try std.fmt.parseInt(c_int, v, 10);
             if (it.next()) |v| o.strength = try std.fmt.parseInt(c_int, v, 10);
             if (it.next()) |v| o.color = try std.fmt.parseInt(c_int, v, 10);
+            if (it.next()) |v| {
+                o.hdr = !std.mem.eql(u8, v, "0");
+                o.jxl_hdr = try std.fmt.parseInt(c_int, v, 10); // 1 with a gain map, 2 in HDR only
+            }
             app.exportTo(path, .fromC(o));
         }
         while (app.exporting != null) {
@@ -453,6 +457,7 @@ test {
     _ = @import("proof.zig");
     _ = @import("hdr.zig");
     _ = @import("export/icc.zig");
+    _ = @import("export/gain.zig");
     _ = @import("ui.zig");
     _ = @import("by_name.zig");
     _ = @import("mcp/tools.zig");

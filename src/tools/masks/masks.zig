@@ -691,6 +691,18 @@ pub const Curves = struct {
     /// tone tables, after detail and fog, as a band of the test strip does.
     /// That is where more exposure acts, see `strip.shift`.
     pub fn evalShifted(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec, shift: f32) f32 {
+        var pos = c.graded(raster, layers, transmittance, at);
+        if (shift != 0) pos = tone.Lut.positionOf(tone.Lut.lightAt(pos) + shift);
+        const plain = c.tables[0].at(pos);
+        const r = raster orelse return plain;
+        if (c.count == 0) return plain;
+        var v = plain;
+        for (c.tables[1..][0..c.count], 0..) |*t, i| v += r.sample(i, at) * (t.at(pos) - plain);
+        return std.math.clamp(v, 0, 1);
+    }
+
+    /// Where the light is in the tone tables, after detail and fog.
+    pub fn graded(c: *const Curves, raster: ?*const Raster, layers: ?*const local.Layers, transmittance: f32, at: Vec) f32 {
         var pos = tone.Lut.position(transmittance);
         if (c.any_local) if (layers) |l| {
             var m = c.mixes[0];
@@ -702,13 +714,7 @@ pub const Curves = struct {
             for (c.fogs[0..c.count], 0..) |x, i| f += if (x != 0) x * r.sample(i, at) else 0;
             pos = tone.Lut.positionOf(fog.clear(tone.Lut.lightAt(pos), f, c.shape.base));
         };
-        if (shift != 0) pos = tone.Lut.positionOf(tone.Lut.lightAt(pos) + shift);
-        const plain = c.tables[0].at(pos);
-        const r = raster orelse return plain;
-        if (c.count == 0) return plain;
-        var v = plain;
-        for (c.tables[1..][0..c.count], 0..) |*t, i| v += r.sample(i, at) * (t.at(pos) - plain);
-        return std.math.clamp(v, 0, 1);
+        return pos;
     }
 
     /// `eval` of a row of pixels, `light[i]` at `x0 + i` in row `y`, into `out`.

@@ -216,7 +216,7 @@ pub fn addToJpeg(arena: Allocator, file: []const u8, m: *const Metadata, size: S
 }
 
 /// The marker segment at `at`, unless the picture itself begins there.
-fn segment(file: []const u8, at: usize) ?[]const u8 {
+pub fn segment(file: []const u8, at: usize) ?[]const u8 {
     if (at + 4 > file.len or file[at] != 0xff or file[at + 1] == 0xda) return null;
     const len = std.mem.readInt(u16, file[at + 2 ..][0..2], .big);
     return if (len >= 2 and at + 2 + len <= file.len) file[at..][0 .. 2 + @as(usize, len)] else null;

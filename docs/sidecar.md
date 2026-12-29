@@ -56,7 +56,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | `lens` | Scanning lens, with the coefficients from its profile | `src/tools/lens/correction.zig` |
 | `original` | Taking lens, and where the exposed frame is | `src/tools/lens/original.zig` |
 | `vignette`, `toning` | Finishing | `src/tools/vignette.zig`, `src/tools/toning.zig` |
-| `hdr` | Highlights brighter than white, and dimmed shadows. Off if missing; exports ignore it | `src/hdr.zig` |
+| `hdr` | Highlights brighter than white, and dimmed shadows. Off if missing; of the exports, JPEG has it, and JPEG XL if asked for | `src/hdr.zig` |
 | `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/tools/detail.zig` |
 | `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to and a grade, which may have a paper grade of its own | `src/tools/masks/masks.zig` |
 | `mottle` | How much of the mottle is taken away, 0 to 1; what is taken away is worked out anew | `src/tools/mottle.zig` |

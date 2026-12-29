@@ -415,6 +415,20 @@ pub const Guide = struct {
         const y: usize = @intFromFloat(std.math.clamp(p.y / g.factor, 0, @as(f32, @floatFromInt(g.h - 1))));
         return g.data[y * g.w + x];
     }
+
+    /// Between the samples, as the GPU does it.
+    pub fn sample(g: *const Guide, p: Vec) f32 {
+        const x = std.math.clamp(p.x / g.factor - 0.5, 0, @as(f32, @floatFromInt(g.w - 1)));
+        const y = std.math.clamp(p.y / g.factor - 0.5, 0, @as(f32, @floatFromInt(g.h - 1)));
+        const x0: usize = @intFromFloat(x);
+        const y0: usize = @intFromFloat(y);
+        const x1 = @min(x0 + 1, g.w - 1);
+        const y1 = @min(y0 + 1, g.h - 1);
+        const fx = x - @floor(x);
+        const upper = std.math.lerp(g.data[y0 * g.w + x0], g.data[y0 * g.w + x1], fx);
+        const lower = std.math.lerp(g.data[y1 * g.w + x0], g.data[y1 * g.w + x1], fx);
+        return std.math.lerp(upper, lower, y - @floor(y));
+    }
 };
 
 const darkest = 1e-7;

@@ -998,8 +998,8 @@ static NSMutableIndexSet *presetsFixed;
 @interface ExportOptions : NSObject <NSTextFieldDelegate>
 @property(nonatomic) NSView *box;
 @property(nonatomic) NSButton *ok;  // enabled while the options can be used
-@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength, *color, *place, *insert, *existing;
-@property(nonatomic) NSButton *lossless, *enlarge, *chooseFolder, *inSubfolder;
+@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength, *color, *jxlHdr, *place, *insert, *existing;
+@property(nonatomic) NSButton *lossless, *hdr, *enlarge, *chooseFolder, *inSubfolder;
 @property(nonatomic) NSSlider *quality;
 @property(nonatomic) NSTextField *qualityLabel, *size, *unit, *folderLabel, *subfolder, *pattern, *example, *presetNote;
 @property(nonatomic) NSGridRow *folderRow;
@@ -1043,7 +1043,7 @@ static void copyText(char *to, size_t size, NSString *s) {
     self = [super init];
     NSUserDefaults *saved = NSUserDefaults.standardUserDefaults;
     [saved registerDefaults:@{@"exportFormat" : @(FC_FORMAT_TIFF), @"exportQuality" : @90, @"exportLossless" : @NO, @"exportInclude" : @7,
-                              @"exportSize" : @2048, @"exportStrength" : @1, @"exportSubfolder" : @"Exports", @"exportPattern" : @"{name}"}];
+                              @"exportSize" : @2048, @"exportHdr" : @YES, @"exportStrength" : @1, @"exportSubfolder" : @"Exports", @"exportPattern" : @"{name}"}];
     _preset = [NSPopUpButton new];
     _preset.target = self;
     _preset.action = @selector(choosePreset:);
@@ -1098,6 +1098,9 @@ static void copyText(char *to, size_t size, NSString *s) {
 
     _color = [self popup:@[ @"Only if toned", @"Always greyscale" ]]; // in FC_COLOR order
 
+    _hdr = [NSButton checkboxWithTitle:@"For pictures that have it on" target:self action:@selector(changed:)];
+    _jxlHdr = [self popup:@[ @"None", @"Gain map, which macOS doesn’t show", @"In HDR only" ]]; // in FC_JXL_HDR order
+
     NSMutableArray *include = [NSMutableArray new];
     for (NSString *title in @[ @"Camera and caption", @"Location", @"Copyright" ]) [include addObject:[NSButton checkboxWithTitle:title target:self action:@selector(changed:)]];
     _include = include;
@@ -1133,6 +1136,7 @@ static void copyText(char *to, size_t size, NSString *s) {
         @[ name(@"Format:"), row(@[ _format, _lossless ]) ],
         @[ name(@"Quality:"), row(@[ _quality, _qualityLabel ]) ],
         @[ name(@"Colour:"), _color ],
+        @[ name(@"HDR:"), row(@[ _hdr, _jxlHdr ]) ],
         @[ name(@"Size:"), row(@[ _resize, _size, _unit, _enlarge ]) ],
         @[ name(@"Sharpen for:"), row(@[ _sharpen, _strength ]) ],
         @[ name(@"Metadata:"), row(include) ],
@@ -1170,6 +1174,8 @@ static void copyText(char *to, size_t size, NSString *s) {
         .sharpen = (int)[saved integerForKey:@"exportSharpen"],
         .strength = (int)[saved integerForKey:@"exportStrength"],
         .color = (int)[saved integerForKey:@"exportColor"],
+        .hdr = [saved boolForKey:@"exportHdr"],
+        .jxl_hdr = (int)[saved integerForKey:@"exportJxlHdr"],
         .place = (int)[saved integerForKey:@"exportPlace"],
         .in_subfolder = [saved boolForKey:@"exportInSubfolder"],
         .existing = (int)[saved integerForKey:@"exportExisting"],
@@ -1194,6 +1200,8 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     choose(_sharpen, o.sharpen);
     choose(_strength, o.strength);
     choose(_color, o.color);
+    _hdr.state = o.hdr;
+    choose(_jxlHdr, o.jxl_hdr);
     for (NSUInteger i = 0; i < _include.count; i++) _include[i].state = o.include >> i & 1;
     choose(_place, o.place);
     _folder = @(o.folder) ?: @"";
@@ -1218,6 +1226,8 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
         .sharpen = (int)_sharpen.indexOfSelectedItem,
         .strength = (int)_strength.indexOfSelectedItem,
         .color = (int)_color.indexOfSelectedItem,
+        .hdr = _hdr.state == NSControlStateValueOn,
+        .jxl_hdr = (int)_jxlHdr.indexOfSelectedItem,
         .place = (int)_place.indexOfSelectedItem,
         .in_subfolder = _inSubfolder.state == NSControlStateValueOn,
         .existing = (int)_existing.indexOfSelectedItem,
@@ -1286,6 +1296,9 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     _enlarge.hidden = r == FC_RESIZE_OFF || r == FC_RESIZE_PERCENT;
     if (r == FC_RESIZE_PERCENT) _enlarge.state = NSControlStateValueOff;
     _unit.stringValue = r == FC_RESIZE_PERCENT ? @"%" : r == FC_RESIZE_MEGAPIXELS ? @"MP" : @"px";
+    _jxlHdr.hidden = f != FC_FORMAT_JXL;
+    _hdr.hidden = f == FC_FORMAT_JXL;
+    _hdr.enabled = f == FC_FORMAT_JPEG;
     _strength.hidden = _sharpen.indexOfSelectedItem == FC_SHARPEN_OFF;
     _folderRow.hidden = _place.indexOfSelectedItem != FC_PLACE_FOLDER;
     _folderLabel.stringValue = _folder.length ? [_folder stringByAbbreviatingWithTildeInPath] : @"No folder chosen";
@@ -1406,6 +1419,8 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     [saved setInteger:o.sharpen forKey:@"exportSharpen"];
     [saved setInteger:o.strength forKey:@"exportStrength"];
     [saved setInteger:o.color forKey:@"exportColor"];
+    [saved setBool:o.hdr forKey:@"exportHdr"];
+    [saved setInteger:o.jxl_hdr forKey:@"exportJxlHdr"];
     [saved setInteger:o.place forKey:@"exportPlace"];
     [saved setObject:@(o.folder) forKey:@"exportFolder"];
     [saved setBool:o.in_subfolder forKey:@"exportInSubfolder"];
@@ -2054,7 +2069,7 @@ static void buildMenus(void) {
     addCommand(viewMenu, @"Proof for Paper  (key P)", FC_CMD_PROOF, @"", 0);
     addCommand(viewMenu, @"Show Clipping  (key J)", FC_CMD_CLIPPING, @"", 0);
     addCommand(viewMenu, @"Show Zones  (key Shift J)", FC_CMD_ZONES, @"", 0);
-    addCommand(viewMenu, @"Show in HDR  (key Shift P)", FC_CMD_HDR, @"", 0);
+    addCommand(viewMenu, @"Enable HDR  (key Shift P)", FC_CMD_HDR, @"", 0);
     addCommand(viewMenu, @"Picture in Full Screen", FC_CMD_FULLSCREEN, @"f", cmd);
     addCommand(viewMenu, @"File Browser", FC_CMD_BROWSER, @"b", cmd);
     addCommand(viewMenu, @"Reset Panel Layout", FC_CMD_RESET_PANELS, @"", 0);

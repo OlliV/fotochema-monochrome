@@ -6178,7 +6178,7 @@ pub const App = struct {
         const u = &a.ui;
         const s = &d.edit.hdr;
         const usual: hdr.Settings = .{};
-        if (u.checkbox(col.row(20), "Show in HDR", s.enabled)) s.enabled = !s.enabled;
+        if (u.checkbox(col.row(20), "Enable HDR", s.enabled)) s.enabled = !s.enabled;
         if (!s.enabled) return;
         col.y += 4;
         const part: Ui.Slider = .{ .min = 0, .max = 1, .default = usual.smooth, .scale = 100, .decimals = 0, .unit = "%", .salt = 4 };
@@ -6200,7 +6200,7 @@ pub const App = struct {
         else
             std.fmt.bufPrint(&buf, "The screen has room for {d:.1} EV", .{now}) catch "";
         u.label(col.row(20), says, .body, theme.dim, .left);
-        u.label(col.row(20), "Exports don’t have it yet", .body, theme.dim, .left);
+        u.label(col.row(20), "JPEG exports have it too, JPEG XL if asked", .body, theme.dim, .left);
     }
 
     fn filmSection(a: *App, col: *Column, d: *Document) void {

@@ -108,7 +108,7 @@ fn info(k: Key) Info {
         .pan => .{ .caps = "Space", .what = "Hold to pan with any tool" },
         .split => .{ .caps = "Y", .what = "Before and after" },
         .proof => .{ .caps = "P", .what = "As printed on paper" },
-        .hdr => .{ .caps = "⇧P", .what = "Show in HDR" },
+        .hdr => .{ .caps = "⇧P", .what = "Enable HDR" },
         .clipping => .{ .caps = "J", .what = "Mark pure black and white" },
         .zones => .{ .caps = "⇧J", .what = "Show the zones" },
         .scan => .{ .caps = "\\", .what = "Hold to see the untouched scan" },

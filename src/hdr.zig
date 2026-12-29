@@ -1,5 +1,6 @@
 //! Highlights brighter than white, on screens that can: an optional last step
-//! after the finished picture, which stays as it is. Exports don't have it yet.
+//! after the finished picture, which stays as it is. JPEG files get it as a gain
+//! map, see `src/export/gain.zig`.
 //!
 //! Film goes on recording above the density that prints as white. From where
 //! the picture gets light, what is denser is brightened by as many stops as the
@@ -42,6 +43,29 @@ pub fn of(lut: *const tone.Lut, invert: bool, s: Settings, room: f32) [4]f32 {
     return .{ from, if (invert) -tone.stop / tone.log10_2 else 1, limit, s.start };
 }
 
+/// How many stops brighter a highlight gets by its light alone. `v` is from
+/// `of`. Must match `brightened` in shaders.metal, as `change` must.
+pub fn rise(v: [4]f32, light: f32) f32 {
+    if (v[2] <= 0) return 0;
+    const knee = 0.25;
+    var stops = (light - v[0]) / v[1];
+    stops = if (stops < -knee) 0 else if (stops < knee) (stops + knee) * (stops + knee) / (4 * knee) else stops;
+    const soft = 0.2 * v[2];
+    if (stops > v[2] - soft) stops = v[2] - soft * @exp((v[2] - soft - stops) / soft);
+    return stops;
+}
+
+/// How many stops brighter or darker a pixel gets, by its finished tone, what
+/// `rise` says about it, and `dim` from `dimming`.
+pub fn change(v: [4]f32, risen: f32, dim: f32, t: f32) f32 {
+    return risen * ramp(t, v[3] - 0.15, v[3]) - dim * (1 - ramp(t, 0, 0.5));
+}
+
+fn ramp(x: f32, from: f32, to: f32) f32 {
+    const t = std.math.clamp((x - from) / (to - from), 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
 /// log2 of the light that gets the tone `from`, if any does.
 fn start(lut: *const tone.Lut, invert: bool, from: f32) ?f32 {
     // From dark to light in the picture.
@@ -70,6 +94,20 @@ test "it starts where the picture gets light" {
         try std.testing.expectEqual(2, v[2]);
         try std.testing.expectEqual(from, v[3]);
     };
+}
+
+test "brightening is even, and ends at the limit" {
+    const v: [4]f32 = .{ -4, -0.6, 2, 0.85 };
+    var last: f32 = 0;
+    for (0..60) |i| {
+        const r = rise(v, -3.5 - @as(f32, @floatFromInt(i)) * 0.05);
+        try std.testing.expect(r >= last and r - last < 0.1 and r <= 2);
+        last = r;
+    }
+    try std.testing.expect(last > 1.9);
+    try std.testing.expectEqual(last, change(v, last, 1, 0.9));
+    try std.testing.expectEqual(-1, change(v, last, 1, 0));
+    try std.testing.expectEqual(0, change(v, last, 1, 0.6));
 }
 
 test "shadows are only dimmed where there is HDR" {

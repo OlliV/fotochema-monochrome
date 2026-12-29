@@ -170,6 +170,7 @@ enum { FC_INCLUDE_INFO = 1, FC_INCLUDE_LOCATION = 2, FC_INCLUDE_COPYRIGHT = 4 };
 enum { FC_RESIZE_OFF, FC_RESIZE_LONG, FC_RESIZE_SHORT, FC_RESIZE_MEGAPIXELS, FC_RESIZE_PERCENT };
 enum { FC_SHARPEN_OFF, FC_SHARPEN_SCREEN, FC_SHARPEN_MATTE, FC_SHARPEN_GLOSSY };
 enum { FC_COLOR_IF_TONED, FC_COLOR_NEVER };
+enum { FC_JXL_HDR_OFF, FC_JXL_HDR_MAP, FC_JXL_HDR_ONLY };
 enum { FC_PLACE_LATER, FC_PLACE_BESIDE, FC_PLACE_FOLDER };            // where files go
 enum { FC_EXISTING_NUMBER, FC_EXISTING_REPLACE, FC_EXISTING_SKIP, FC_EXISTING_ASK };  // if one is there
 typedef struct {
@@ -182,6 +183,8 @@ typedef struct {
     bool enlarge;
     int sharpen, strength;  // low, standard, high
     int color;
+    bool hdr;        // JPEG only, for pictures that have it on
+    int jxl_hdr;     // JPEG XL, the same
     int place;
     char folder[1024];      // for FC_PLACE_FOLDER
     bool in_subfolder;
