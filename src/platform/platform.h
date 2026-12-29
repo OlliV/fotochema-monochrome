@@ -50,6 +50,8 @@ typedef struct {
     float strip_line[4];  // test strip: its darkest and its lightest end, as shares of the crop
     float strip[4];       // its number of bands, 0 for none, and the light that each band adds
     float mottle[4];      // stops to add for each one of mottle, to the picture and to the one before editing; from a position in the picture to one in the mottle
+    float hdr[4];         // log2 of the light from which on highlights are brightened, how much more makes a stop, the most stops, 0 for none, and the tone where it starts
+    float hdr_smooth[4];  // how far to go by the light without grain, 0 to 1, and how many stops to dim the shadows; from a position in the picture to one in that
 } FcImageView;
 
 typedef struct {
@@ -79,6 +81,9 @@ uint8_t *fc_headless_jpeg(float width, float height, float scale, const float *r
 void fc_headless_ask(void);
 // Something typed into the text field that is open, and Return.
 void fc_type_text(const char *text);
+// Pictures of the window and `fc_headless_picture` come out this many stops darker
+// from now on, which gives room for HDR to be looked at.
+void fc_headless_dim(float stops);
 bool fc_headless_clip(const char *png_path); // the picture that was copied; script runs have a clipboard of their own
 
 void fc_submit(const FcFrame *frame);  // only valid inside fc_app_render
@@ -286,6 +291,13 @@ enum { FC_FORMAT_TIFF, FC_FORMAT_JXL, FC_FORMAT_JPEG };
 uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, int format, float quality,
                          const uint8_t *icc, size_t icc_len, size_t *out_len);
 
+// Lets the window show more than white, on screens that can.
+void fc_show_hdr(bool on);
+// How many times as bright as white what is being drawn can get: just now, as it
+// depends on the brightness of the screen, and at best. 1 if it can't, and for
+// anything but the window.
+float fc_hdr_room(float *best);
+
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 // Tables of the same size one after the other: the picture, then each mask.
 // Send part of the picture again. `pixels` is all of it.
@@ -299,8 +311,9 @@ void fc_upload_toning(const float *values, size_t count);
 // The same to show the picture as in print, toning included.
 void fc_upload_proof(const float *values, size_t count);
 // What local contrast (four 16-bit floats per sample), sharpening and blur
-// (one per pixel) are made of. Null frees the memory.
-enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYERS };
+// (one per pixel) are made of, mottle, and log2 of the light without grain.
+// Null frees the memory.
+enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
 // How much mask `index` covers, all of one size. After a change of size, all
 // have to be uploaded again.
@@ -381,6 +394,7 @@ enum {
     FC_CMD_PAPER_FILE,
     FC_CMD_PAPER_VERSION,
     FC_CMD_CLIPPING, FC_CMD_ZONES,
+    FC_CMD_HDR,         // highlights brighter than white, on or off
     FC_CMD_ROLL,        // measure what is selected as one roll, asking first if need be
     FC_CMD_ROLL_SHARE,  // the value is what the frames share: "both" or "base"
     FC_CMD_DEVELOPMENT, // judge how what is selected was exposed and developed

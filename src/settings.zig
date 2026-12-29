@@ -25,6 +25,7 @@ pub const Section = enum {
     presence,
     detail,
     vignette,
+    hdr,
     /// Those all over the film; `heal` is for single places.
     defects,
     heal,
@@ -52,6 +53,7 @@ pub const Section = enum {
             .presence => "Presence",
             .detail => "Detail",
             .vignette => "Vignette",
+            .hdr => "HDR",
             .defects => "Film defects",
             .heal => "Heal",
             .masks => "Masks",
@@ -105,6 +107,7 @@ pub const Part = enum {
     sharpening,
     blur,
     vignette,
+    hdr,
     mottle,
     heal,
     masks,
@@ -157,6 +160,7 @@ pub const Part = enum {
             .sharpening => .{ .section = .detail, .title = "Sharpening", .fields = &.{ "detail.sharpen", "detail.radius", "detail.masking" } },
             .blur => .{ .section = .detail, .title = "Blur", .fields = &.{ "detail.blur", "detail.blur_radius", "detail.keep_edges" } },
             .vignette => .{ .section = .vignette, .title = "Vignette", .fields = &.{"vignette"} },
+            .hdr => .{ .section = .hdr, .title = "HDR", .fields = &.{"hdr"} },
             .mottle => .{ .section = .defects, .title = "Mottle", .fields = &.{"mottle"} },
             .heal => .{ .section = .heal, .title = "Heal", .fields = &.{"heal"}, .usual = false },
             .masks => .{ .section = .masks, .title = "Masks", .fields = &.{"masks"}, .usual = false },
@@ -318,6 +322,7 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
             e.lens.manual = .{};
         },
         .original => e.original.enabled = false,
+        .hdr => e.hdr.enabled = false,
         .film => {
             e.tone.invert = false;
             e.tone.base = initial.tone.base;
@@ -438,6 +443,7 @@ fn changed(initial: Edit) Edit {
     e.presence = .{ .texture = 0.1, .clarity = 0.2, .dehaze = 0.3 };
     e.detail = .{ .sharpen = 0.5, .blur = 0.1 };
     e.vignette.edges = 0.5;
+    e.hdr.enabled = true;
     e.mottle.amount = 0.5;
     _ = e.masks.append(.{ .invert = true, .strokes = &.{.{ .points = .{ .xy = &.{.{ 30, 40 }} } }} });
     e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};

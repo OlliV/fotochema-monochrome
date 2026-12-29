@@ -23,6 +23,7 @@ const Original = @import("tools/lens/original.zig").Original;
 const Name = masks.Name;
 const Metadata = @import("metadata.zig").Metadata;
 const Paper = @import("proof.zig").Paper;
+const hdr = @import("hdr.zig");
 
 /// What the pixels depend on.
 pub const Rendered = struct { source: mono.Settings, flat: flat.Use, optics: lens.Optics, mottle: mottle.Use, heal: heal.List };
@@ -90,6 +91,8 @@ pub const Edit = struct {
     original: Original = .{},
     vignette: Vignette = .{},
     toning: Toning = .{},
+    /// After all the rest, on the screen only for now.
+    hdr: hdr.Settings = .{},
     presence: detail.Presence = .{},
     detail: detail.Detail = .{},
     masks: masks.List = .{},

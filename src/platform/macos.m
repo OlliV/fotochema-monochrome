@@ -28,6 +28,9 @@ static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer;
 // State of the frame being drawn; set only while fc_app_render runs.
 static id<MTLRenderCommandEncoder> encoder;
 static Screen screen;
+// How many times as bright as white what is drawn can get, now and at best.
+static float room = 1, bestRoom = 1;
+static float dimmed = 0; // stops, for pictures of the window without one
 
 // ---- GPU --------------------------------------------------------------------
 
@@ -135,7 +138,15 @@ static NSData *encoded(id<MTLTexture> target, id<MTLCommandBuffer> commands, CGR
     NSMutableData *rgba = [NSMutableData dataWithLength:w * h * 4];
     const __fp16 *src = half.bytes;
     uint8_t *dst = rgba.mutableBytes;
-    for (size_t i = 0; i < w * h * 4; i++) dst[i] = (uint8_t)(MIN(MAX((float)src[i], 0), 1) * 255 + 0.5f);
+    const float dim = exp2f(-dimmed);
+    for (size_t i = 0; i < w * h * 4; i++) {
+        float v = MAX((float)src[i], 0);
+        if (dimmed && i % 4 != 3) {
+            v = (v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f)) * dim;
+            v = v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1 / 2.4f) - 0.055f;
+        }
+        dst[i] = (uint8_t)(MIN(v, 1) * 255 + 0.5f);
+    }
 
     CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -348,6 +359,8 @@ static EditorView *view;
 @implementation EditorView {
     CAMetalLayer *_metal;
     CADisplayLink *_link;
+    NSTimer *_roomTimer; // while showing HDR
+    CGFloat _drawnRoom;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -392,6 +405,27 @@ static EditorView *view;
 
 - (void)visibilityChanged { self.dirty = YES; }
 
+/// macOS makes room for HDR little by little, and changes it with the
+/// brightness of the screen, without telling.
+- (void)setHdr:(BOOL)on {
+    if (on == (_roomTimer != nil)) return;
+    [_roomTimer invalidate];
+    _roomTimer = nil;
+    if (on) {
+        __weak EditorView *weak = self;
+        _roomTimer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
+            EditorView *v = weak;
+            if (v && fabs(v.window.screen.maximumExtendedDynamicRangeColorComponentValue - v->_drawnRoom) > 0.01) v.dirty = YES;
+        }];
+        [NSRunLoop.mainRunLoop addTimer:_roomTimer forMode:NSRunLoopCommonModes];
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(on ? kCGColorSpaceExtendedSRGB : kCGColorSpaceSRGB);
+    _metal.colorspace = space;
+    CGColorSpaceRelease(space);
+    _metal.wantsExtendedDynamicRangeContent = on;
+    self.dirty = YES;
+}
+
 - (void)setDirty:(BOOL)dirty {
     _dirty = dirty;
     if (dirty) _link.paused = NO;
@@ -427,7 +461,12 @@ static EditorView *view;
         if (!drawable) return;
         _dirty = NO;
         id<MTLCommandBuffer> commands = [queue commandBuffer];
+        NSScreen *on = self.window.screen;
+        _drawnRoom = on.maximumExtendedDynamicRangeColorComponentValue;
+        room = MAX(1, _drawnRoom);
+        bestRoom = MAX(1, on.maximumPotentialExtendedDynamicRangeColorComponentValue);
         drawInto(drawable.texture, commands, self.bounds.size.width, self.bounds.size.height, _metal.contentsScale);
+        room = bestRoom = 1;
         if (synchronous) {
             [commands commit];
             [commands waitUntilScheduled];
@@ -577,6 +616,13 @@ int fc_user_busy(void) {
 // ---- services ---------------------------------------------------------------
 
 void fc_request_redraw(void) { view.dirty = YES; }
+
+void fc_show_hdr(bool on) { [view setHdr:on]; }
+
+float fc_hdr_room(float *best) {
+    *best = bestRoom;
+    return room;
+}
 
 void fc_request_redraw_in(double seconds) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ view.dirty = YES; });
@@ -2008,6 +2054,7 @@ static void buildMenus(void) {
     addCommand(viewMenu, @"Proof for Paper  (key P)", FC_CMD_PROOF, @"", 0);
     addCommand(viewMenu, @"Show Clipping  (key J)", FC_CMD_CLIPPING, @"", 0);
     addCommand(viewMenu, @"Show Zones  (key Shift J)", FC_CMD_ZONES, @"", 0);
+    addCommand(viewMenu, @"Show in HDR  (key Shift P)", FC_CMD_HDR, @"", 0);
     addCommand(viewMenu, @"Picture in Full Screen", FC_CMD_FULLSCREEN, @"f", cmd);
     addCommand(viewMenu, @"File Browser", FC_CMD_BROWSER, @"b", cmd);
     addCommand(viewMenu, @"Reset Panel Layout", FC_CMD_RESET_PANELS, @"", 0);
@@ -2116,6 +2163,11 @@ uint8_t *fc_headless_picture(const FcImageView *image, bool own_before, uint32_t
 }
 
 void fc_headless_ask(void) { asks = true; }
+
+void fc_headless_dim(float stops) {
+    dimmed = MAX(0, stops);
+    room = bestRoom = exp2f(dimmed);
+}
 
 bool fc_headless_clip(const char *path) {
     @autoreleasepool {

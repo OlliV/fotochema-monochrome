@@ -6,7 +6,7 @@ Fotochema Monochrome turns black-and-white negatives scanned with a camera into 
 - [Finding your way](#finding-your-way): the side panel, the file browser, culling, before and after, clipping and zones.
 - [From scan to positive](#from-scan-to-positive): RAW to monochrome, inverting, flat fields and lens profiles.
 - [Framing](#framing): turning, straightening, cropping and perspective.
-- [Grading](#grading): test strips, paper grades, curves, masks, vignette and toning.
+- [Grading](#grading): test strips, paper grades, curves, masks, vignette, toning and HDR.
 - [Dust and scratches](#dust-and-scratches): healing, drying marks, spills, patches, and mottle.
 - [Working on many pictures](#working-on-many-pictures): saved edits, copy and paste, rolls, presets and versions.
 - [Proofing for paper](#proofing-for-paper): how a picture will look in print.
@@ -193,7 +193,7 @@ Burns in or lightens the edges of the finished picture, as under an enlarger. It
 
 ### Toning
 
-Tints the shadows and the highlights of the finished picture separately, with *Balance* setting where they meet. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue* and *Split* are starting points; click one again to remove it. Toning is the very last step and only adds colour: lightness, pure black and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
+Tints the shadows and the highlights of the finished picture separately, with *Balance* setting where they meet. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue* and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds colour: lightness, pure black and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
 
 | Untoned | Selenium | Sepia | Split |
 |---|---|---|---|
@@ -206,6 +206,21 @@ Tints the shadows and the highlights of the finished picture separately, with *B
 *One picture with each of the buttons, and nothing else changed. The last one has no button: it is set by hand, as if toned in sepia first and then in blue, with* Shadows *at 250° and* Highlights *at 76°, both with an* Amount *of 40, and* Balance *at +10.*
 
 On paper the colour depends as much on the paper, its developer and the time in the bath as on the toner. Selenium hardly shows on many neutral papers and turns warm ones purplish brown, and sepia goes from yellow to a cold brown. Go by a print you like, and set the *Amount* and hue to match. Toners change the density a little too, which these don’t: selenium and blue deepen the blacks and sepia lightens the print, so change the *Exposure* or grade if you want that as well.
+
+### HDR
+
+*Show in HDR* (<kbd>Shift</kbd>+<kbd>P</kbd>) lets skies, lamps and reflections shine brighter than white, on screens that can show it, such as those of a MacBook Pro. It comes after everything else: finish the picture as usual, then turn it on. Everything below the highlights stays as it is unless you dim the shadows, and with it off the picture is the same as before.
+
+It goes by how dense the film is, and dense film often holds differences that hardly show once they are printed as white. Highlights that you made darker with a mask or the vignette stay dark.
+
+- *Above white* is how many stops brighter highlights may get.
+- *Start* is the tone from which on they get brighter. Lower takes in more of the picture.
+- *Smooth grain* goes by shapes rather than single grains, so that grain in a bright sky stands out less. Dust still stands out more than in the normal picture.
+- *Dim shadows* makes the deepest shadows up to 2 stops darker, for more contrast with the highlights. It does less in lighter shadows and nothing from the middle tones on. Pure black is as dark as the screen gets already.
+
+Below them is how much the screen has room for. It has more when its brightness is turned down. If there is less than you chose, highlights are only shown that bright, but your setting is kept.
+
+HDR is saved with each version, and can be copied and put in presets like the rest. For now it is only on the screen: exports, prints, thumbnails, copied previews, the histogram and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
 
 ## Dust and scratches
 
@@ -463,6 +478,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>Cmd</kbd>+<kbd>,</kbd> | Settings |
 | <kbd>Y</kbd> | Before and after, side by side |
 | <kbd>P</kbd> | As printed on paper |
+| <kbd>Shift</kbd>+<kbd>P</kbd> | Show in HDR, on or off |
 | <kbd>J</kbd>, <kbd>Shift</kbd>+<kbd>J</kbd> | Mark pure black and white, show the zones |
 | <kbd>T</kbd> | Test strip of exposures: vertical, horizontal, off (click a band to use it) |
 | <kbd>&#92;</kbd> (hold) | Show the untouched scan |

@@ -26,7 +26,7 @@ flowchart TB
 
     subgraph cpu2["CPU, prepared from it"]
         layers["Detail layers<br/>full and 1/4 size"]
-        guide["Tones without grain<br/>1/4 size, only if<br/>a mask goes by them"]
+        guide["Tones without grain<br/>1/4 size, only if<br/>a mask or HDR<br/>goes by them"]
         proxy["Small copy<br/>1/8 size"]
     end
 
@@ -44,7 +44,7 @@ flowchart TB
         fog["Remove fogging"]
         tone["Tone, with masks"]
         edges["Vignette"]
-        toning["Toning,<br/>or as in print;<br/>clipping or zones"]
+        toning["Toning,<br/>or as in print;<br/>clipping or zones;<br/>HDR"]
         ui["Interface on top"]
         place --> sample --> detail --> fog --> tone --> edges --> toning --> ui
     end
@@ -56,6 +56,7 @@ flowchart TB
     heal --> trans
     trans --> cpu2
     guide --> raster
+    guide -- "HDR" --> toning
     edit --> cpu3
     trans -- "upload" --> sample
     view --> place & edges
@@ -86,6 +87,8 @@ Opening a file happens on a worker thread. While editing, the CPU steps run on t
 *Before and after* has a second set: a tone table of its own, and a texture of its own if the light differs. It gets no detail, masks, vignette or toning.
 
 *Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, with a table each. Exports know nothing of it.
+
+*HDR* comes last and brightens what is denser than the light tones, by the density without grain. It is left out while proofing. Exports and scopes know nothing of it.
 
 ## Exporting
 
@@ -131,6 +134,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Toning | Toning table, and proof table while proofing | 256 colours, or twice that |
 | Proofing, its paper | Proof table | 256 colours |
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
+| HDR | Nothing; tones without grain the first time | A few numbers; those tones the first time |
 | Vignette | Tone tables, scopes | A few numbers, and the tables |
 | Grade, point curve, film base and range | Tone tables, scopes | Tables of 4096 values |
 | Mask: its grade | Tone tables, scopes | The same |
@@ -163,6 +167,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Vignette | `Field` in `src/tools/vignette.zig` |
 | Toning | `Table` in `src/tools/toning.zig` |
 | Proofing | `Table` in `src/proof.zig`, `fc_proof` in `src/platform/macos.m` |
+| HDR | `src/hdr.zig`, `brightened` in `src/platform/shaders.metal` |
 | Deciding what to do again | `App.refresh` in `src/app.zig` |
 | GPU | `image_fragment` in `src/platform/shaders.metal`; uploads in `src/platform/macos.m` |
 | Scopes | `Scopes` in `src/analysis.zig` |

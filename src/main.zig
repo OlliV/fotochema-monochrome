@@ -377,6 +377,8 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         size.* = n[0..3].*;
     } else if (std.mem.eql(u8, verb, "shot")) {
         if (!c.fc_headless_render(arg.ptr, size[0], size[1], size[2])) return error.RenderFailed;
+    } else if (std.mem.eql(u8, verb, "dim")) { // dim:2 makes screenshots that many stops darker, with room for HDR
+        c.fc_headless_dim(n[0]);
     } else if (std.mem.eql(u8, verb, "clip")) { // clip:out.png saves the picture that was copied
         if (!c.fc_headless_clip(arg.ptr)) return error.NothingCopied;
     } else if (std.mem.eql(u8, verb, "cmd")) {
@@ -449,6 +451,7 @@ test {
     _ = @import("tools/toning.zig");
     _ = @import("srgb.zig");
     _ = @import("proof.zig");
+    _ = @import("hdr.zig");
     _ = @import("export/icc.zig");
     _ = @import("ui.zig");
     _ = @import("by_name.zig");

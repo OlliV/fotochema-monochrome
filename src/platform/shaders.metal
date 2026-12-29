@@ -10,7 +10,7 @@ struct ImageView {
     float outside, nearest, undistort, overlay;
     float2 mask_scale;
     float mask_count, split;
-    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof, marks, strip_line, strip, mottle;
+    float4 detail, detail_tone, mix_a[max_masks + 1], mix_b[max_masks + 1], vignette_at, vignette, proof, marks, strip_line, strip, mottle, hdr, hdr_smooth;
 };
 struct Screen { float2 size; float scale; float pad; };
 struct ImageOut { float4 position [[position]]; float2 point; };
@@ -123,6 +123,25 @@ static float tone_of_zone(float z) {
     return y <= 0.0031308 ? y * 12.92 : 1.055 * pow(y, 1.0 / 2.4) - 0.055;
 }
 
+static float3 times(float3 value, float stops) {
+    float3 y = select(pow((value + 0.055) / 1.055, 2.4), value / 12.92, value <= 0.04045) * exp2(stops);
+    return select(1.055 * pow(y, 1 / 2.4) - 0.055, y * 12.92, y <= 0.0031308);
+}
+
+// Brightens highlights by the stops that the scene was brighter, above white
+// too. `t` is the finished tone: what was made darker by a mask or the vignette
+// is left alone.
+static float3 brightened(constant ImageView &v, float light, float t, float3 value) {
+    const float knee = 0.25;
+    float stops = (light - v.hdr.x) / v.hdr.y;
+    stops = stops < -knee ? 0 : stops < knee ? (stops + knee) * (stops + knee) / (4 * knee) : stops;
+    // Easing into the limit over its last fifth.
+    float limit = v.hdr.z, soft = 0.2 * limit;
+    if (stops > limit - soft) stops = limit - soft * exp((limit - soft - stops) / soft);
+    stops *= ramp(t, v.hdr.w - 0.15, v.hdr.w);
+    return times(value, stops);
+}
+
 constant float3 marked_red = float3(0.93, 0.2, 0.12);
 
 // Only for looking: what is clipped as in the histogram, or the zones.
@@ -141,7 +160,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
                                texture2d<float> image [[texture(0)]], texture2d<float> before [[texture(2)]],
                                texture2d_array<float> masks [[texture(1)]], texture2d<float> bands [[texture(3)]],
                                texture2d<float> fine [[texture(4)]], texture2d<float> soft [[texture(5)]],
-                               texture2d<float> mottle [[texture(6)]]) {
+                               texture2d<float> mottle [[texture(6)]], texture2d<float> guide [[texture(7)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
     constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
     float3 p = float3(in.point, 1);
@@ -165,7 +184,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     if (!inside && v.outside <= 0) return v.background;
     bool right = in.point.x >= v.split, proof = v.proof.x > 0.5;
     bool edited = right || proof;
-    float light = log2(max(t, 1e-7));
+    float light = log2(max(t, 1e-7)), grainy = light;
     if (edited && v.detail.w > 0.5) {
         float4 a = v.mix_a[0], b = v.mix_b[0];
         for (int m = 0; m < int(v.mask_count); m++) {
@@ -180,8 +199,16 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         for (int m = 0; m < int(v.mask_count); m++) fog += v.mix_b[m + 1].y * masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
         light = unfogged(light, fog, v.detail_tone.x);
     }
-    float g = edited ? vignette(v, tone(lut, light + strip_shift(v, in.point), masks, uv * v.mask_scale, int(v.mask_count)), in.point) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
+    light += strip_shift(v, in.point);
+    float g = edited ? vignette(v, tone(lut, light, masks, uv * v.mask_scale, int(v.mask_count)), in.point) : tone(before_lut, log2(max(t0, 1e-7)), masks, uv, 0);
     float3 value = edited ? toned(proof && right ? print : tint, g) : float3(g);
+    // Less and less up to the middle tones, which stay.
+    if (edited && v.hdr_smooth.y > 0) value = times(value, -v.hdr_smooth.y * (1 - ramp(g, 0, 0.5)));
+    if (edited && v.hdr.z > 0) {
+        // By the film without its grain, but with what else was done to the light.
+        if (v.hdr_smooth.x > 0) light += v.hdr_smooth.x * (guide.sample(smooth, uv * v.hdr_smooth.zw, level(0)).r - grainy);
+        value = brightened(v, light, g, value);
+    }
     if (v.marks.x > 0.5) value = marked(v, g, value);
     if (edited && v.overlay > 0.5) value = mix(value, float3(0.93, 0.2, 0.12), 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);

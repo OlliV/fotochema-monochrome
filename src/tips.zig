@@ -22,6 +22,7 @@ pub fn about(s: Section) []const u8 {
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
+        .hdr => "Lets highlights shine brighter than white on screens that can show it. The rest of the picture stays as it is. Exports don’t have it yet.",
         .defects => "Evens out flaws that are all over the film. For single specks, lines and patches there is Heal.",
         .heal => "Replaces dust and scratches with film from nearby, and takes away drying marks, spills and patches. The scan itself is not touched.",
         .masks => "Up to sixteen parts of the picture, each with a grade of its own on top of the main one.",
@@ -226,6 +227,13 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Midpoint", .text = "How far out half of the effect is reached. 100% is the corners." },
             .{ .name = "Roundness", .text = "From an oval with the proportions of the crop to a circle." },
             .{ .name = "Feather", .text = "How gradually the edges change. 0 gives a hard line." },
+        },
+        .hdr => &.{
+            .{ .name = "Show in HDR", .text = "Brightens highlights, and dims shadows if you like. Goes by how dense the film is, so what printing squeezes into white can be told apart again.", .keys = cap(.hdr) },
+            .{ .name = "Above white", .text = "How many stops brighter than usual highlights may get, as far as the screen has room." },
+            .{ .name = "Start", .text = "The tone of the finished picture from which on it gets brighter. Lower takes in more of the picture." },
+            .{ .name = "Smooth grain", .text = "Goes by shapes rather than single grains, so that grain in the highlights stands out less." },
+            .{ .name = "Dim shadows", .text = "How many stops darker the deepest shadows get. Less in lighter ones, and nothing from the middle tones on." },
         },
         .defects => &.{
             .{ .name = "Mottle", .text = "Evens out small dark flecks all over the picture, as backing paper leaves on old roll film. Only their density is taken away; the picture and its grain stay." },

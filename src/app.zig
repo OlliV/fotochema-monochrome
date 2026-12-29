@@ -51,6 +51,7 @@ const sheet = @import("print/sheet.zig");
 const thumbnail = @import("browser/thumbnail.zig");
 const toning = @import("tools/toning.zig");
 const proof = @import("proof.zig");
+const hdr = @import("hdr.zig");
 const sidecar = @import("sidecar.zig");
 const batch = @import("export/batch.zig");
 const naming = @import("export/naming.zig");
@@ -2332,7 +2333,7 @@ pub const App = struct {
         switch (k) {
             '\\' => a.compare = true,
             'y' => a.command(c.FC_CMD_SPLIT),
-            'p' => a.command(c.FC_CMD_PROOF),
+            'p' => a.command(if (shift) c.FC_CMD_HDR else c.FC_CMD_PROOF),
             'j' => a.command(if (shift) c.FC_CMD_ZONES else c.FC_CMD_CLIPPING),
             c.FC_KEY_SPACE => a.space = true,
             'c', 'r' => a.command(c.FC_CMD_CROP),
@@ -2691,6 +2692,10 @@ pub const App = struct {
                 a.split_at = 0.5;
             },
             c.FC_CMD_PROOF => a.proofing = !a.proofing,
+            c.FC_CMD_HDR => {
+                d.edit.hdr.enabled = !d.edit.hdr.enabled or a.hidden.contains(.hdr);
+                a.hidden.remove(.hdr);
+            },
             c.FC_CMD_CLIPPING => a.marks = if (a.marks == .clipping) .none else .clipping,
             c.FC_CMD_ZONES => a.marks = if (a.marks == .zones) .none else .zones,
             c.FC_CMD_PAPER_VERSION => return a.paperVersion(),
@@ -2837,6 +2842,8 @@ pub const App = struct {
         a.refreshSome(if (a.gradual) .in(a.io, repair_slice) else null);
         if (a.mend != null or a.remade != null) c.fc_request_redraw_in(0);
         a.pointer_zone = null;
+        // Not going by `compare`, which is only held for a moment.
+        c.fc_show_hdr(if (a.doc) |d| !a.inGrid() and a.shown(d).hdr.enabled else false);
         if (a.browser.shown and !a.ui.down) a.updateThumb();
         a.layout(.{});
 
@@ -2901,6 +2908,16 @@ pub const App = struct {
             const own = a.shown_before != null and a.ownBefore(look);
             image.mottle = .{ a.ahead, if (own) 0 else a.ahead, g.src_w / (cell * @as(f32, @floatFromInt(f.w))), g.src_h / (cell * @as(f32, @floatFromInt(f.h))) };
         };
+        // Marks are about the tones themselves, and paper is never brighter
+        // than its white.
+        if (!a.compare and a.marks == .none and a.printed() == null) {
+            var best: f32 = 1;
+            const room = c.fc_hdr_room(&best);
+            image.hdr = hdr.of(&a.curves.tables[0], look.tone.invert, look.hdr, room);
+            const guide = &a.raster.reading.guide;
+            if (a.shown_layers[c.FC_LAYER_GUIDE]) image.hdr_smooth = .{ look.hdr.smooth, 0, g.src_w / (@as(f32, @floatFromInt(guide.w)) * guide.factor), g.src_h / (@as(f32, @floatFromInt(guide.h)) * guide.factor) };
+            image.hdr_smooth[1] = hdr.dimming(look.hdr, room);
+        }
         const s = a.curves.shape;
         const l = &a.layers;
         if (a.curves.any_local and l.bands.len > 0) {
@@ -3050,7 +3067,7 @@ pub const App = struct {
             a.shown_toning = tint;
         }
         if (a.proofing) a.refreshProof(look.toning);
-        if (!a.compare) a.refreshGuide(d, &local);
+        if (!a.compare) a.refreshGuide(d, &local, look.hdr.enabled and look.hdr.smooth > 0);
         for (local.slice(), 0..) |m, i| {
             const live: ?masks.Stroke = if (a.painting and a.mask == i) a.liveStroke() else null;
             if (!(a.raster.draw(i, m, live) catch continue)) continue;
@@ -3080,16 +3097,31 @@ pub const App = struct {
 
     /// What masks limited to some tones read them from. Hiding *Film* does not
     /// move such a mask.
-    fn refreshGuide(a: *App, d: *const Document, list: *const masks.List) void {
+    /// The tones without grain, for masks and, if `shine`, for HDR on the GPU.
+    fn refreshGuide(a: *App, d: *const Document, list: *const masks.List, shine: bool) void {
         const r = &a.raster.reading;
         r.tone = d.edit.tone;
-        if (!list.readsTones()) return r.guide.deinit(a.gpa);
-        // As with the layers, the last one is good enough during a drag.
-        if (r.guide.data.len > 0 and (!a.guide_stale or a.ui.down)) return;
-        r.guide.deinit(a.gpa);
-        r.stamp +%= 1;
-        a.guide_stale = false;
-        r.guide = detail.Guide.of(a.gpa, d.pixels, d.source.info.width) catch return a.notify("Not enough memory to limit masks to some tones", .{});
+        var changed = false;
+        if (!list.readsTones() and !shine) {
+            r.guide.deinit(a.gpa);
+        } else if (r.guide.data.len == 0 or a.guide_stale and !a.ui.down) {
+            // As with the layers, the last one is good enough during a drag.
+            r.guide.deinit(a.gpa);
+            r.stamp +%= 1;
+            a.guide_stale = false;
+            changed = true;
+            r.guide = detail.Guide.of(a.gpa, d.pixels, d.source.info.width) catch blk: {
+                a.notify("Not enough memory to go by tones without grain", .{});
+                break :blk .{};
+            };
+        }
+        const g = &r.guide;
+        const there = shine and g.data.len > 0;
+        if (!there or !changed and a.shown_layers[c.FC_LAYER_GUIDE]) return a.sendLayer(c.FC_LAYER_GUIDE, g.data.ptr, there, false, g.w, g.h);
+        const small = a.gpa.alloc(f16, g.data.len) catch return a.sendLayer(c.FC_LAYER_GUIDE, g.data.ptr, false, false, 0, 0);
+        defer a.gpa.free(small);
+        for (small, g.data) |*o, v| o.* = @floatCast(v);
+        a.sendLayer(c.FC_LAYER_GUIDE, small.ptr, true, true, g.w, g.h);
     }
 
     /// While the amount of mottle to take away is being changed, the GPU does it,
@@ -5692,6 +5724,7 @@ pub const App = struct {
                     .presence => a.presenceSection(&col, d),
                     .detail => a.detailSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
+                    .hdr => a.hdrSection(&col, d),
                     .defects => a.defectsSection(&col, d),
                     .heal => a.healSection(&col, d),
                     .masks => a.masksSection(&col, d),
@@ -6139,6 +6172,35 @@ pub const App = struct {
         var out = slider;
         out.default = default;
         return out;
+    }
+
+    fn hdrSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const s = &d.edit.hdr;
+        const usual: hdr.Settings = .{};
+        if (u.checkbox(col.row(20), "Show in HDR", s.enabled)) s.enabled = !s.enabled;
+        if (!s.enabled) return;
+        col.y += 4;
+        const part: Ui.Slider = .{ .min = 0, .max = 1, .default = usual.smooth, .scale = 100, .decimals = 0, .unit = "%", .salt = 4 };
+        _ = u.slider(col.row(24), "Above white", &s.stops, .{ .min = 0, .max = 3, .default = usual.stops, .decimals = 1, .unit = " EV" });
+        _ = u.slider(col.row(24), "Start", &s.start, .{ .min = 0.5, .max = 0.98, .default = usual.start, .scale = 100, .decimals = 0, .unit = "%" });
+        _ = u.slider(col.row(24), "Smooth grain", &s.smooth, part);
+        _ = u.slider(col.row(24), "Dim shadows", &s.dim, .{ .min = 0, .max = 2, .default = usual.dim, .decimals = 1, .unit = " EV" });
+        var best: f32 = 1;
+        const now = @log2(c.fc_hdr_room(&best));
+        var buf: [96]u8 = undefined;
+        const says: []const u8 = if (a.printed() != null)
+            "Not shown while proofing"
+        else if (a.marks != .none)
+            "Not shown with clipping or zones"
+        else if (best < 1.05)
+            "This screen can’t show HDR"
+        else if (now < @min(s.stops, @log2(best)) - 0.05)
+            std.fmt.bufPrint(&buf, "Room for {d:.1} EV · more on a dimmer screen", .{now}) catch ""
+        else
+            std.fmt.bufPrint(&buf, "The screen has room for {d:.1} EV", .{now}) catch "";
+        u.label(col.row(20), says, .body, theme.dim, .left);
+        u.label(col.row(20), "Exports don’t have it yet", .body, theme.dim, .left);
     }
 
     fn filmSection(a: *App, col: *Column, d: *Document) void {
