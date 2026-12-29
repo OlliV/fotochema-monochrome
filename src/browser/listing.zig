@@ -12,6 +12,8 @@ pub const Item = struct {
     folder: bool,
     stamp: thumbnail.Stamp = .{},
     rating: u8 = 0,
+    /// Marked to be deleted.
+    rejected: bool = false,
     /// It has a sidecar, though perhaps only with a rating.
     sidecar: bool = false,
     /// How many versions it has, and the number of the one in use.
@@ -55,6 +57,7 @@ pub const Listing = struct {
                 const full = try std.fmt.allocPrintSentinel(arena, "{s}/{s}", .{ path, name }, 0);
                 const s = sidecar.summary(gpa, io, full);
                 item.rating = s.rating;
+                item.rejected = s.rejected;
                 item.sidecar = s.exists;
                 item.versions = s.versions;
                 item.version = s.current;

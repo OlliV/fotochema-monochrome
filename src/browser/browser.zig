@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("c");
 const geo = @import("../tools/frame/geometry.zig");
 const ui_mod = @import("../ui.zig");
+const sidecar = @import("../sidecar.zig");
 const thumbnail = @import("thumbnail.zig");
 const toning = @import("../tools/toning.zig");
 const Start = @import("../edits/start.zig").Start;
@@ -367,9 +368,12 @@ pub const Browser = struct {
         return if (any_picked) b.tiles[i].picked else std.mem.eql(u8, b.listing.?.items[i].name, b.selected) and b.isVisible(i);
     }
 
-    /// Note a rating that has been written to disk.
-    pub fn rated(b: *Browser, i: usize, rating: u8) void {
-        b.listing.?.items[i].rating = rating;
+    /// Note a rating or reject flag that has been written to disk.
+    pub fn noteMark(b: *Browser, i: usize, mark: sidecar.Mark) void {
+        switch (mark) {
+            .rating => |n| b.listing.?.items[i].rating = n,
+            .rejected => |yes| b.listing.?.items[i].rejected = yes,
+        }
         b.listing.?.items[i].sidecar = true;
         b.scan_outdated = b.scanner != null;
     }
@@ -877,7 +881,7 @@ pub const Browser = struct {
         const tile = &b.tiles[i];
         const hot = u.hot(r, tileId(item));
         const now = std.mem.eql(u8, item.name, b.selected);
-        u.note(.{ .kind = .picture, .name = item.name, .at = r, .text = if (item.stamp.edits != 0) "edited" else "", .on = if (marks) tile.picked else now });
+        u.note(.{ .kind = .picture, .name = item.name, .at = r, .text = if (item.rejected) "rejected" else if (item.stamp.edits != 0) "edited" else "", .on = if (marks) tile.picked else now });
         const frame = rect(r.x0, r.y0, r.width(), picture_h);
         const marked = marks and tile.picked;
         u.box(if (marked) r else frame, if (marked) theme.line else if (hot) theme.control else theme.well, 4);
@@ -894,6 +898,13 @@ pub const Browser = struct {
             .offline => "In the cloud",
             else => "",
         }, .body, theme.faint, .center);
+        if (item.rejected) {
+            u.box(frame, .{ 0, 0, 0, 0.6 }, 4);
+            const m: geo.Vec = .{ .x = frame.x0 + 14, .y = frame.y0 + 14 };
+            u.box(rect(m.x - 9, m.y - 9, 18, 18), .{ 0, 0, 0, 0.65 }, 4);
+            u.line(.{ .x = m.x - 4, .y = m.y - 4 }, .{ .x = m.x + 4, .y = m.y + 4 }, theme.text, 2);
+            u.line(.{ .x = m.x - 4, .y = m.y + 4 }, .{ .x = m.x + 4, .y = m.y - 4 }, theme.text, 2);
+        }
         if (opening) |o| if (now) {
             u.box(frame, .{ 0, 0, 0, 0.55 }, 4);
             u.label(frame, o.text, .body, theme.text, .center);

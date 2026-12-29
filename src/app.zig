@@ -648,6 +648,7 @@ pub const App = struct {
         if (!std.mem.eql(u8, std.fs.path.dirname(d.path) orelse "", l.path)) return;
         if (l.find(std.fs.path.basename(d.path))) |i| if (!d.foreign_sidecar and a.browser.scanner == null) {
             d.rating = l.items[i].rating;
+            d.rejected = l.items[i].rejected;
         };
     }
 
@@ -1038,6 +1039,7 @@ pub const App = struct {
             c.FC_CMD_DEVELOPMENT,
             c.FC_CMD_BEND,
             c.FC_CMD_EXPORT,
+            c.FC_CMD_REJECT,
             c.FC_CMD_TRASH,
             c.FC_CMD_TRASH_EDITS,
             => return a.commandFor(cmd, value),
@@ -1187,7 +1189,7 @@ pub const App = struct {
                 const cwd = std.Io.Dir.cwd();
                 cwd.rename(file, cwd, path, a.io) catch break :blk false;
                 break :blk true;
-            } else c.fc_trash(file.ptr);
+            } else c.fc_trash(file.ptr, null, 0);
             p.load();
             return if (gone) null else "The preset could not be moved to the Trash.";
         };
@@ -1338,20 +1340,7 @@ pub const App = struct {
     /// Rate what is selected, or just the item whose stars were clicked.
     fn rate(a: *App, only: ?usize, rating: u8) void {
         const b = &a.browser;
-        const any = a.inGrid() and b.picked() > 0 and (only == null or b.tiles[only.?].picked);
-        var found = false;
-        if (b.listing) |l| for (l.items, 0..) |item, i| {
-            if (item.folder) continue;
-            const hit = if (any) b.tiles[i].picked else if (only) |o| i == o else std.mem.eql(u8, item.name, b.selected) and (!a.inGrid() or b.isVisible(i));
-            if (!hit) continue;
-            found = true;
-            var buf: [4096]u8 = undefined;
-            const path = b.pathOf(i, &buf) orelse continue;
-            if (a.rateFile(path, rating)) b.rated(i, rating);
-        };
-        if (!found and !a.inGrid()) if (a.doc) |d| {
-            _ = a.rateFile(d.path, rating);
-        };
+        a.markAll(only, .{ .rating = rating });
         if (a.solo) a.notify("{d} of 5 stars", .{rating});
         // What no longer passes the filter leaves, and the next takes its place.
         const was = b.current();
@@ -1361,22 +1350,66 @@ pub const App = struct {
         if (a.inGrid()) b.setCurrent(next) else a.openItem(next);
     }
 
-    fn rateFile(a: *App, path: []const u8, rating: u8) bool {
+    /// Reject what is selected, or just this item. If all of it is rejected
+    /// already, keep it again. Nothing moves, so that culling can go on.
+    fn reject(a: *App, only: ?usize) void {
+        const b = &a.browser;
+        var found = false;
+        var all = true;
+        if (b.listing) |l| for (l.items, 0..) |item, i| if (a.isMarked(i, only)) {
+            found = true;
+            all = all and item.rejected;
+        };
+        if (!found) all = if (a.doc) |d| d.rejected else return;
+        a.markAll(only, .{ .rejected = !all });
+        if (a.solo) a.notify("{s}", .{if (all) "Kept" else "Rejected"});
+    }
+
+    /// Whether rating or rejecting is for this item: what is selected, or
+    /// `only` if that is something else.
+    fn isMarked(a: *const App, i: usize, only: ?usize) bool {
+        const b = &a.browser;
+        const item = b.listing.?.items[i];
+        if (item.folder) return false;
+        if (a.inGrid() and b.picked() > 0 and (only == null or b.tiles[only.?].picked)) return b.tiles[i].picked;
+        if (only) |o| return i == o;
+        return std.mem.eql(u8, item.name, b.selected) and (!a.inGrid() or b.isVisible(i));
+    }
+
+    fn markAll(a: *App, only: ?usize, what: sidecar.Mark) void {
+        const b = &a.browser;
+        var found = false;
+        if (b.listing) |l| for (0..l.items.len) |i| {
+            if (!a.isMarked(i, only)) continue;
+            found = true;
+            var buf: [4096]u8 = undefined;
+            const path = b.pathOf(i, &buf) orelse continue;
+            if (a.markFile(path, what)) b.noteMark(i, what);
+        };
+        if (!found and !a.inGrid()) if (a.doc) |d| {
+            _ = a.markFile(d.path, what);
+        };
+    }
+
+    fn markFile(a: *App, path: []const u8, what: sidecar.Mark) bool {
         const d: ?*Document = if (a.doc) |d| if (std.mem.eql(u8, d.path, path)) d else null else null;
-        a.setRating(d, path, rating) catch |e| {
-            if (e == error.UnreadableSidecar) a.notify("{s} has a sidecar that can’t be read, so it was not rated", .{std.fs.path.basename(path)}) else a.notify("The rating could not be saved next to the RAW ({s})", .{@errorName(e)});
+        a.setMark(d, path, what) catch |e| {
+            if (e == error.UnreadableSidecar) a.notify("{s} has a sidecar that can’t be read, so it was not changed", .{std.fs.path.basename(path)}) else a.notify("The sidecar could not be saved next to the RAW ({s})", .{@errorName(e)});
             return false;
         };
-        if (d) |doc| doc.rating = rating;
+        if (d) |doc| switch (what) {
+            .rating => |n| doc.rating = n,
+            .rejected => |yes| doc.rejected = yes,
+        };
         return true;
     }
 
-    fn setRating(a: *App, doc: ?*Document, path: []const u8, rating: u8) !void {
+    fn setMark(a: *App, doc: ?*Document, path: []const u8, what: sidecar.Mark) !void {
         if (doc) |d| if (d.foreign_sidecar) {
             try sidecar.setAside(a.gpa, a.io, path);
             d.foreign_sidecar = false;
         };
-        try sidecar.setRating(a.gpa, a.io, path, rating);
+        try sidecar.setMark(a.gpa, a.io, path, what);
     }
 
     /// Whether a command is for this item. `any`: something is selected in the grid.
@@ -1442,8 +1475,52 @@ pub const App = struct {
             "The saved edits and the rating go to the Trash. The RAW stays.", if (whole) "Move to Trash" else "Delete Edits");
     }
 
-    fn trash(a: *App, path: [:0]const u8) bool {
-        if (a.trash_folder.len == 0) return c.fc_trash(path.ptr);
+    /// The rejected pictures that are shown. What the filter hides is left
+    /// alone, as nobody would see it go.
+    fn rejects(a: *App) ![][:0]u8 {
+        var list: std.ArrayList([:0]u8) = .empty;
+        errdefer {
+            for (list.items) |p| a.gpa.free(p);
+            list.deinit(a.gpa);
+        }
+        const b = &a.browser;
+        for (b.visible.items) |i| if (b.listing.?.items[i].rejected) {
+            var buf: [4096]u8 = undefined;
+            const path = b.pathOf(i, &buf) orelse continue;
+            try list.ensureUnusedCapacity(a.gpa, 1);
+            list.appendAssumeCapacity(try a.gpa.dupeSentinel(u8, path, 0));
+        };
+        return list.toOwnedSlice(a.gpa);
+    }
+
+    fn anyRejects(a: *const App) bool {
+        for (a.browser.visible.items) |i| if (a.browser.listing.?.items[i].rejected) return true;
+        return false;
+    }
+
+    fn askTrashRejected(a: *App) void {
+        if (a.loader != null or a.exporting != null or a.batch != null or a.pasting != null) return a.notify("Wait until the files have been read or written", .{});
+        const paths = a.rejects() catch return;
+        if (paths.len == 0) {
+            a.freePaths(paths);
+            return a.notify("No rejected pictures here", .{});
+        }
+        a.freePaths(a.pending.paths);
+        a.pending = .{ .paths = paths, .whole = true };
+        var title: [1200]u8 = undefined;
+        const t = (if (paths.len == 1)
+            std.fmt.bufPrintSentinel(&title, "Move the rejected {s} to the Trash?", .{std.fs.path.basename(paths[0])}, 0)
+        else
+            std.fmt.bufPrintSentinel(&title, "Move {d} rejected pictures to the Trash?", .{paths.len}, 0)) catch return;
+        c.fc_confirm(t.ptr, if (a.browser.filter.active())
+            "The RAWs and their saved edits and ratings all go to the Trash. Rejected pictures hidden by the filter stay."
+        else
+            "The RAWs and their saved edits and ratings all go to the Trash.", "Move to Trash");
+    }
+
+    /// `why` is filled in if it fails.
+    fn trash(a: *App, path: [:0]const u8, why: *[512]u8) bool {
+        if (a.trash_folder.len == 0) return c.fc_trash(path.ptr, why, why.len);
         var buf: [4096]u8 = undefined;
         const to = std.fmt.bufPrint(&buf, "{s}/{s}", .{ a.trash_folder, std.fs.path.basename(path) }) catch return false;
         const cwd = std.Io.Dir.cwd();
@@ -1472,11 +1549,12 @@ pub const App = struct {
         const b = &a.browser;
         const next = if (p.whole) b.survivor(p.paths) else null;
         var failed: usize = 0;
+        var why: [512]u8 = @splat(0);
         var gone = false;
         for (p.paths) |path| {
             const open_doc = if (a.doc) |d| std.mem.eql(u8, d.path, path) else false;
             if (p.whole) {
-                if (!a.trash(path)) {
+                if (!a.trash(path, &why)) {
                     failed += 1;
                     continue;
                 }
@@ -1488,7 +1566,7 @@ pub const App = struct {
             var modified: i64 = 0;
             var size: u64 = 0;
             const exists = c.fc_file_info(side.ptr, &modified, &size, null);
-            if (exists and !a.trash(side)) {
+            if (exists and !a.trash(side, &why)) {
                 failed += 1;
                 continue;
             }
@@ -1498,7 +1576,11 @@ pub const App = struct {
             }
         }
         if (failed > 0) {
-            a.notify("{d} of {d} could not be moved to the Trash", .{ failed, p.paths.len });
+            // Not only in the status bar, where it is easily missed.
+            var title: [100]u8 = undefined;
+            const t = std.fmt.bufPrintSentinel(&title, "{d} of {d} could not be moved to the Trash", .{ failed, p.paths.len }, 0) catch return;
+            a.notify("{s}", .{t});
+            c.fc_inform(t.ptr, if (why[0] != 0) @ptrCast(&why) else "Check that the files are not locked and that you may change the folder.");
         } else if (p.whole) a.notify("Moved {d} {s} to the Trash", .{ p.paths.len, if (p.paths.len == 1) "picture" else "pictures" });
         if (gone) if (next) |i| if (a.inGrid()) b.setCurrent(i) else a.openItem(i);
         b.pickNone();
@@ -1797,7 +1879,8 @@ pub const App = struct {
 
     fn deletePreset(a: *App, name: []const u8) void {
         const i = a.presets.find(name) orelse return;
-        if (!a.trash(a.presets.list.items[i].file)) return a.notify("The preset could not be deleted", .{});
+        var why: [512]u8 = undefined;
+        if (!a.trash(a.presets.list.items[i].file, &why)) return a.notify("The preset could not be deleted", .{});
         a.notify("Deleted the preset {s}", .{name});
         a.presets.drop(i);
     }
@@ -1810,7 +1893,8 @@ pub const App = struct {
 
     fn resetDefault(a: *App) void {
         const clip = a.start.preset orelse return;
-        if (!a.trash(clip.file)) return a.notify("The default could not be reset", .{});
+        var why: [512]u8 = undefined;
+        if (!a.trash(clip.file, &why)) return a.notify("The default could not be reset", .{});
         a.changeDefault(null);
         a.notify("Pictures without saved edits now start with the factory settings", .{});
     }
@@ -2312,6 +2396,7 @@ pub const App = struct {
         }
         switch (k) {
             '0'...'5' => return a.rate(null, @intCast(k - '0')),
+            'x' => return a.reject(null),
             'g' => return a.setPage(.grid),
             'e' => return a.setPage(.loupe),
             'd' => return a.setPage(.edit),
@@ -2526,9 +2611,11 @@ pub const App = struct {
         // The files may not say yet what was just changed.
         const edited = if (live) |d| d.has_edits or d.needsSaving() else false;
         var same = true;
+        var rejected = item.rejected;
         var saved = edited or item.sidecar;
         if (many > 1) for (items, b.tiles) |other, tile| if (tile.picked) {
             same = same and other.rating == item.rating;
+            rejected = rejected and other.rejected;
             saved = saved or other.sidecar;
         };
         const busy = a.batch != null or a.exporting != null or a.pasting != null;
@@ -2546,6 +2633,7 @@ pub const App = struct {
         for ([_][]const u8{ "None", "★", "★★", "★★★", "★★★★", "★★★★★" }, 0..) |stars, n| {
             try m.add(stars, c.FC_CMD_RATE_0 + @as(c_int, @intCast(n)), path, "Rating", same and item.rating == n);
         }
+        try m.add("Rejected", c.FC_CMD_REJECT, path, null, rejected);
         try m.add("Copy Settings…", c.FC_CMD_COPY, path, null, false);
         m.disable(live == null and item.stamp.edits == 0);
         try m.add("Paste Settings", c.FC_CMD_PASTE, path, null, false);
@@ -2581,6 +2669,7 @@ pub const App = struct {
             c.FC_CMD_OPEN => a.open(path),
             c.FC_CMD_SHOW_IN_FINDER, c.FC_CMD_COPY_NAME => a.passOn(cmd, if (folder) i else null) catch a.notify("Not enough memory", .{}),
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5 => a.rate(i, @intCast(cmd - c.FC_CMD_RATE_0)),
+            c.FC_CMD_REJECT => a.reject(i),
             c.FC_CMD_EXPORT => if (a.aim.len > 0) a.showBatch() else a.command(cmd),
             else => a.command(cmd),
         }
@@ -2625,7 +2714,8 @@ pub const App = struct {
             c.FC_CMD_BEND => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
-            c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
+            c.FC_CMD_TRASH_REJECTED => return a.anyRejects(),
+            c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_REJECT, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
             c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => if (a.inGrid()) return a.page == .grid,
             c.FC_CMD_EXPORT => if (a.inGrid()) return a.targetCount() > 0 and a.batch == null and a.exporting == null and a.pasting == null,
             else => {},
@@ -2666,6 +2756,8 @@ pub const App = struct {
             c.FC_CMD_SAVE_PDF => return a.askPdf(),
             c.FC_CMD_SELECT_ALL => return if (a.inGrid()) a.browser.pickAll(),
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5 => return a.rate(null, @intCast(cmd - c.FC_CMD_RATE_0)),
+            c.FC_CMD_REJECT => return a.reject(null),
+            c.FC_CMD_TRASH_REJECTED => return a.askTrashRejected(),
             c.FC_CMD_TRASH => return a.askTrash(true),
             c.FC_CMD_TRASH_EDITS => return a.askTrash(false),
             c.FC_CMD_CONFIRMED => return a.confirmed(),
@@ -3650,6 +3742,11 @@ pub const App = struct {
         return if (a.doc) |d| d.rating else null;
     }
 
+    fn currentRejected(a: *const App) bool {
+        if (a.browser.current()) |i| return a.browser.listing.?.items[i].rejected;
+        return if (a.doc) |d| d.rejected else false;
+    }
+
     fn statusBar(a: *App, opening: ?browser.Browser.Opening) void {
         const u = &a.ui;
         const left = a.viewer().x0;
@@ -3669,10 +3766,12 @@ pub const App = struct {
         if (a.page == .print) return a.printStatus(bar);
         if (a.inGrid()) {
             if (exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null) |text| return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
-            const hint = "`0` – `5` rate · " ++ cap(.look) ++ " look closer · `⇧` or `⌘` click to select several · " ++ cap(.overview) ++ " all keys · pinch to resize";
+            const hint = "`0` – `5` rate · " ++ cap(.reject) ++ " reject · " ++ cap(.look) ++ " look closer · `⇧` or `⌘` click to select several · " ++ cap(.overview) ++ " all keys · pinch to resize";
             return u.rich(left + 12, (bar.y0 + bar.y1) / 2, u.richFit(hint, bar.width() - 24), theme.dim);
         }
-        const stars_x = bar.x1 - 12 - Ui.stars_width(12);
+        const refused = a.currentRejected();
+        if (refused) u.label(.{ .x0 = bar.x1 - 70, .y0 = bar.y0, .x1 = bar.x1 - 12, .y1 = bar.y1 }, "Rejected", .body, theme.accent, .right);
+        const stars_x = bar.x1 - 12 - Ui.stars_width(12) - @as(f32, if (refused) 66 else 0);
         if (a.currentRating()) |now| if (u.stars(stars_x, (bar.y0 + bar.y1) / 2, 12, now, ui_mod.id("rating"), true)) |n| a.rate(null, n);
         const d = a.doc orelse return;
         if (a.page == .loupe) a.versionButtons(rect(stars_x - 226, bar.y0 + 3, 210, 20));

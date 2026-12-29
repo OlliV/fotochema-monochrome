@@ -37,7 +37,8 @@ Anything else is saved as format version 2:
 | `app` | Always the same. Not checked when reading. |
 | `version` | Format version. The only field that has to be there. |
 | `rating` | 0 to 5 stars, for the whole picture. |
-| `edit` | The edit. Missing if the picture has only been rated. |
+| `rejected` | `true` if the picture is marked to be deleted. Missing otherwise. Older apps ignore it, and lose it when they save. |
+| `edit` | The edit. Missing if the picture has only been rated or rejected. |
 | `current` | `number` of the version in use, which has to exist. |
 | `number` | What the user knows the version by: at least 1, and different for each. |
 | `name` | The preset or paper it was started with, or empty. |
@@ -83,7 +84,7 @@ What an edit depends on is stored in it, not looked up again: the lens coefficie
 - One exception: a `flat.light` that can't be decoded counts as none, and the rest of the file is used. A damaged `map` does refuse the file.
 - A refused file is never overwritten. The picture opens with fresh settings, and on the first change the file is renamed to `.fcm.bak`, replacing an earlier one. A picture that isn't open can't be rated until then.
 - A file is written to a temporary one first and then moved into place.
-- Rating a picture from the browser changes `rating` and leaves everything else in the file as it was, including unknown fields and the format version. Any other save writes the whole file anew from what the app knows.
+- Rating a picture from the browser changes `rating`, and rejecting it `rejected`, and leaves everything else in the file as it was, including unknown fields and the format version. Any other save writes the whole file anew from what the app knows.
 
 The last point matters: **if an older app opens a newer file with a format version it knows, it ignores the new settings and loses them at the next save.** A higher format version prevents that, as the older app then refuses the file and keeps it as `.bak`. The price is that it doesn't show the edit at all.
 

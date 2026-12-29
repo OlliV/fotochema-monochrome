@@ -211,6 +211,8 @@ pub const Document = struct {
     has_edits: bool = false,
     /// 0 to 5 stars. Kept in the sidecar, but no part of the edit or its undo.
     rating: u8 = 0,
+    /// Marked to be deleted. Kept like the rating.
+    rejected: bool = false,
     /// A sidecar exists that could not be read.
     foreign_sidecar: bool = false,
     /// Holds the brush strokes of every edit in the history.
@@ -286,6 +288,7 @@ pub const Document = struct {
             .none => {},
             .saved => |loaded| {
                 d.rating = loaded.rating;
+                d.rejected = loaded.rejected;
                 has_edits = loaded.versions.len > 0;
                 try d.restore(loaded);
             },
@@ -331,9 +334,10 @@ pub const Document = struct {
         if (d.start_info.version == first.version) return false;
         d.findStart(first) catch return false;
         if (d.has_edits or d.foreign_sidecar or d.needsSaving()) return false;
-        const rating = d.rating;
+        const rating, const rejected = .{ d.rating, d.rejected };
         d.forgetEdits();
         d.rating = rating;
+        d.rejected = rejected;
         return true;
     }
 
@@ -861,7 +865,7 @@ pub const Document = struct {
     pub fn snapshot(d: *const Document, arena: std.mem.Allocator) !sidecar.Saved {
         const list = try arena.alloc(sidecar.Version, d.versions.items.len);
         for (list, d.versions.items, 0..) |*to, v, i| to.* = .{ .number = v.number, .name = v.name, .paper = v.paper, .edit = if (i == d.current) d.edit else v.edit };
-        return .{ .rating = d.rating, .current = d.version().number, .versions = list };
+        return .{ .rating = d.rating, .rejected = d.rejected, .current = d.version().number, .versions = list };
     }
 
     /// Have the versions in `saved`, or an untouched one if it has none.
@@ -937,6 +941,7 @@ pub const Document = struct {
         d.current = 0;
         d.edit = d.start;
         d.rating = 0;
+        d.rejected = false;
         d.foreign_sidecar = false;
         d.markSaved(false);
     }

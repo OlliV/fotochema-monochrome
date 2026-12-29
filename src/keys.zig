@@ -12,6 +12,7 @@ pub const Key = enum {
     edit,
     rate,
     rate_none,
+    reject,
     neighbour,
     browser,
     open,
@@ -94,6 +95,7 @@ fn info(k: Key) Info {
         .edit => .{ .caps = "D", .what = "Edit" },
         .rate => .{ .caps = "1–5", .what = "Rate" },
         .rate_none => .{ .caps = "0", .what = "Remove the rating" },
+        .reject => .{ .caps = "X", .what = "Reject, or keep again" },
         .neighbour => .{ .caps = "← → ↑ ↓", .what = "Other pictures in the folder" },
         .browser => .{ .caps = "⌘B", .what = "File browser" },
         .open => .{ .caps = "⌘O", .what = "Open a file or folder" },
@@ -212,7 +214,7 @@ fn title(g: Group) []const u8 {
 
 fn keysOf(g: Group) []const Key {
     return switch (g) {
-        .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .open, .browser, .@"export", .print, .trash, .preferences, .overview },
+        .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .reject, .open, .browser, .@"export", .print, .trash, .preferences, .overview },
         .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .hdr, .clipping, .zones, .scan, .solo },
         .settings => &.{ .undo, .copy, .paste, .version, .preset, .metadata, .fine },
         .grid => &.{ .move, .extend, .select_all, .select_none, .look, .trash_here },

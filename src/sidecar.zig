@@ -25,6 +25,8 @@ pub const Version = struct {
 pub const Saved = struct {
     /// 0 to 5 stars, for all versions together.
     rating: u8 = 0,
+    /// Marked to be deleted.
+    rejected: bool = false,
     /// Number of the version being used.
     current: u32 = 1,
     /// Empty if the picture has only been rated.
@@ -38,14 +40,15 @@ pub const Saved = struct {
 };
 
 /// A picture with one version is saved in the first format, which had only that.
-const One = struct { app: []const u8 = app_name, version: u32 = 1, rating: u8, edit: ?Edit };
-const Several = struct { app: []const u8 = app_name, version: u32 = 2, rating: u8, current: u32, versions: []const Version };
+const One = struct { app: []const u8 = app_name, version: u32 = 1, rating: u8, rejected: ?bool, edit: ?Edit };
+const Several = struct { app: []const u8 = app_name, version: u32 = 2, rating: u8, rejected: ?bool, current: u32, versions: []const Version };
 const app_name = "Fotochema Monochrome";
 
 /// Either format.
 const Contents = struct {
     version: u32,
     rating: u8 = 0,
+    rejected: bool = false,
     edit: ?Edit = null,
     current: u32 = 1,
     versions: []const Version = &.{},
@@ -89,6 +92,7 @@ pub const Summary = struct {
     /// There is a sidecar, readable or not.
     exists: bool = false,
     rating: u8 = 0,
+    rejected: bool = false,
     /// Changes whenever the edit being used does; 0 if there is none.
     edits: u64 = 0,
     /// The same for all versions, and which of them is used.
@@ -105,9 +109,9 @@ pub fn summary(parent: std.mem.Allocator, io: std.Io, raw_path: []const u8) Summ
     const path = pathFor(gpa, raw_path) catch return .{};
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_size)) catch |e| return .{ .exists = e != error.FileNotFound };
     const saved = parse(gpa, bytes) orelse return .{ .exists = true };
-    const edit = saved.edit() orelse return .{ .exists = true, .rating = saved.rating };
+    const edit = saved.edit() orelse return .{ .exists = true, .rating = saved.rating, .rejected = saved.rejected };
     // Not a hash of the file: that also changes with the rating.
-    var out: Summary = .{ .exists = true, .rating = saved.rating, .versions = saved.versions.len, .current = saved.current };
+    var out: Summary = .{ .exists = true, .rating = saved.rating, .rejected = saved.rejected, .versions = saved.versions.len, .current = saved.current };
     out.edits = hash(gpa, edit.*) catch return out;
     out.all = hash(gpa, .{ saved.current, saved.versions }) catch 0;
     return out;
@@ -117,39 +121,52 @@ fn hash(gpa: std.mem.Allocator, v: anytype) !u64 {
     return std.hash.Wyhash.hash(0, try std.json.Stringify.valueAlloc(gpa, v, .{})) | 1;
 }
 
-/// Change only the rating. Whatever else is in the file stays.
-pub fn setRating(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, rating: u8) !void {
+/// What is noted about a picture besides its edits.
+pub const Mark = union(enum) { rating: u8, rejected: bool };
+
+/// Change only this. Whatever else is in the file stays.
+pub fn setMark(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, mark: Mark) !void {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const path = try pathFor(arena, raw_path);
     const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_size)) catch |e| switch (e) {
         error.FileNotFound => {
-            if (rating == 0) return;
-            return write(gpa, io, path, .{ .rating = rating });
+            switch (mark) {
+                .rating => |n| if (n > 0) try write(gpa, io, path, .{ .rating = n }),
+                .rejected => |yes| if (yes) try write(gpa, io, path, .{ .rejected = true }),
+            }
+            return;
         },
         else => return e,
     };
     if (parse(arena, bytes) == null) return error.UnreadableSidecar;
     var root = try std.json.parseFromSliceLeaky(std.json.Value, arena, bytes, .{});
-    try root.object.put(arena, "rating", .{ .integer = rating });
+    switch (mark) {
+        .rating => |n| try root.object.put(arena, "rating", .{ .integer = n }),
+        .rejected => |yes| if (yes) try root.object.put(arena, "rejected", .{ .bool = true }) else {
+            _ = root.object.orderedRemove("rejected");
+        },
+    }
     try files.writeAtomic(io, path, try std.json.Stringify.valueAlloc(arena, root, .{ .whitespace = .indent_2 }));
 }
 
-/// Change only the versions, or take them all away. The rating stays.
+/// Change only the versions, or take them all away. The rating and the reject flag stay.
 pub fn setVersions(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8, new: Saved) !void {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const path = try pathFor(arena, raw_path);
     var saved = new;
-    saved.rating = if (std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_size))) |bytes|
-        (parse(arena, bytes) orelse return error.UnreadableSidecar).rating
+    const old: Saved = if (std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(max_size))) |bytes|
+        parse(arena, bytes) orelse return error.UnreadableSidecar
     else |e| switch (e) {
-        error.FileNotFound => if (new.versions.len == 0) return else 0,
+        error.FileNotFound => if (new.versions.len == 0) return else .{},
         else => return e,
     };
-    if (saved.versions.len == 0 and saved.rating == 0) return std.Io.Dir.cwd().deleteFile(io, path);
+    saved.rating = old.rating;
+    saved.rejected = old.rejected;
+    if (saved.versions.len == 0 and saved.rating == 0 and !saved.rejected) return std.Io.Dir.cwd().deleteFile(io, path);
     try write(gpa, io, path, saved);
 }
 
@@ -192,8 +209,8 @@ fn parse(arena: std.mem.Allocator, bytes: []const u8) ?Saved {
     }
     if (v.rating > 5) return null;
     const out: Saved = switch (v.version) {
-        0, 1 => .{ .rating = v.rating, .versions = if (v.edit) |e| arena.dupe(Version, &.{.{ .edit = e }}) catch return null else &.{} },
-        2 => .{ .rating = v.rating, .current = v.current, .versions = v.versions },
+        0, 1 => .{ .rating = v.rating, .rejected = v.rejected, .versions = if (v.edit) |e| arena.dupe(Version, &.{.{ .edit = e }}) catch return null else &.{} },
+        2 => .{ .rating = v.rating, .rejected = v.rejected, .current = v.current, .versions = v.versions },
         else => return null,
     };
     for (out.versions, 0..) |*a, i| {
@@ -257,9 +274,11 @@ pub fn setAside(gpa: std.mem.Allocator, io: std.Io, raw_path: []const u8) !void 
 fn serialize(gpa: std.mem.Allocator, saved: Saved) ![]u8 {
     const options: std.json.Stringify.Options = .{ .whitespace = .indent_2, .emit_null_optional_fields = false };
     const v = saved.versions;
-    if (v.len == 0) return std.json.Stringify.valueAlloc(gpa, One{ .rating = saved.rating, .edit = null }, options);
-    if (v.len == 1 and v[0].number == 1 and v[0].name.slice().len == 0 and v[0].paper == null) return std.json.Stringify.valueAlloc(gpa, One{ .rating = saved.rating, .edit = v[0].edit }, options);
-    return std.json.Stringify.valueAlloc(gpa, Several{ .rating = saved.rating, .current = saved.current, .versions = v }, options);
+    // Left out unless it is set, as in files from before there was one.
+    const rejected: ?bool = if (saved.rejected) true else null;
+    if (v.len == 0) return std.json.Stringify.valueAlloc(gpa, One{ .rating = saved.rating, .rejected = rejected, .edit = null }, options);
+    if (v.len == 1 and v[0].number == 1 and v[0].name.slice().len == 0 and v[0].paper == null) return std.json.Stringify.valueAlloc(gpa, One{ .rating = saved.rating, .rejected = rejected, .edit = v[0].edit }, options);
+    return std.json.Stringify.valueAlloc(gpa, Several{ .rating = saved.rating, .rejected = rejected, .current = saved.current, .versions = v }, options);
 }
 
 // ---------------------------------------------------------------- tests
@@ -369,15 +388,15 @@ test "rating leaves the edits alone, and edits are not needed" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const raw = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/a.3FR", .{tmp.sub_path});
-    try setRating(gpa, io, raw, 0);
+    try setMark(gpa, io, raw, .{ .rating = 0 });
     try std.testing.expect(!summary(gpa, io, raw).exists);
-    try setRating(gpa, io, raw, 3);
+    try setMark(gpa, io, raw, .{ .rating = 3 });
     try std.testing.expectEqual(Summary{ .exists = true, .rating = 3 }, summary(gpa, io, raw));
     try std.testing.expectEqual(null, (try load(gpa, io, raw, 1, 1)).saved.edit());
 
     try save(gpa, io, raw, only(3, comptime example()));
     const before = summary(gpa, io, raw);
-    try setRating(gpa, io, raw, 5);
+    try setMark(gpa, io, raw, .{ .rating = 5 });
     const after = summary(gpa, io, raw);
     try std.testing.expectEqual(5, after.rating);
     try std.testing.expectEqual(before.edits, after.edits);
@@ -387,14 +406,49 @@ test "rating leaves the edits alone, and edits are not needed" {
     try std.testing.expectEqual(Summary{ .exists = true, .rating = 5 }, summary(gpa, io, raw));
     try setVersions(gpa, io, raw, only(0, comptime example()));
     try std.testing.expectEqual(after, summary(gpa, io, raw));
-    try setRating(gpa, io, raw, 0);
+    try setMark(gpa, io, raw, .{ .rating = 0 });
     try setVersions(gpa, io, raw, .{}); // nothing is left to keep
     try std.testing.expect(!summary(gpa, io, raw).exists);
     try setVersions(gpa, io, raw, .{});
 
     try tmp.dir.writeFile(io, .{ .sub_path = "a.3FR.fcm", .data = "{" });
-    try std.testing.expectError(error.UnreadableSidecar, setRating(gpa, io, raw, 1));
+    try std.testing.expectError(error.UnreadableSidecar, setMark(gpa, io, raw, .{ .rating = 1 }));
     try std.testing.expectError(error.UnreadableSidecar, setVersions(gpa, io, raw, only(0, comptime example())));
+}
+
+test "rejecting leaves the rest alone and goes away without a trace" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const raw = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/a.3FR", .{tmp.sub_path});
+    // Nothing to keep, nothing written.
+    try setMark(gpa, io, raw, .{ .rejected = false });
+    try std.testing.expect(!summary(gpa, io, raw).exists);
+    try setMark(gpa, io, raw, .{ .rejected = true });
+    try std.testing.expectEqual(Summary{ .exists = true, .rejected = true }, summary(gpa, io, raw));
+
+    // It outlives rating, and changing the versions from elsewhere.
+    try setMark(gpa, io, raw, .{ .rating = 2 });
+    try setVersions(gpa, io, raw, only(0, comptime example()));
+    const s = summary(gpa, io, raw);
+    try std.testing.expect(s.rejected and s.rating == 2 and s.versions == 1);
+    try setMark(gpa, io, raw, .{ .rating = 0 });
+    try setVersions(gpa, io, raw, .{});
+    try std.testing.expect(summary(gpa, io, raw).rejected);
+
+    try save(gpa, io, raw, only(4, comptime example()));
+    const path = try pathFor(gpa, raw);
+    const before = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_size));
+    try std.testing.expect(std.mem.find(u8, before, "rejected") == null);
+    try setMark(gpa, io, raw, .{ .rejected = true });
+    try std.testing.expect(peek(gpa, io, raw).?.rejected);
+    try setMark(gpa, io, raw, .{ .rejected = false });
+    const after = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_size));
+    try std.testing.expect(std.mem.find(u8, after, "rejected") == null);
+    try std.testing.expectEqualDeep(only(4, comptime example()), peek(gpa, io, raw).?);
 }
 
 test "several versions survive saving and loading" {
@@ -422,7 +476,7 @@ test "several versions survive saving and loading" {
     try save(arena, io, raw, saved);
     const a = summary(arena, io, raw);
     try std.testing.expect(a.versions == 2 and a.current == 4);
-    try setRating(arena, io, raw, 5);
+    try setMark(arena, io, raw, .{ .rating = 5 });
     try std.testing.expectEqual(a.all, summary(arena, io, raw).all);
     try setVersions(arena, io, raw, .{ .current = 1, .versions = saved.versions });
     const b = summary(arena, io, raw);

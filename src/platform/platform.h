@@ -275,7 +275,9 @@ void fc_inform(const char *title, const char *message);
 // Asks to choose between two answers; leads to fc_app_menu(command, value)
 // with the value of the one chosen. Without a window, the first is chosen.
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value);
-bool fc_trash(const char *path);
+// Moves a file to the Trash. If that fails, `why` (may be null) says so in
+// words, and the file is still there.
+bool fc_trash(const char *path, char *why, size_t size);
 // Selects files in the Finder. Without a window neither this nor fc_copy_text
 // does anything but print what it was given.
 void fc_show_in_finder(const char *const *paths, size_t count);
@@ -379,6 +381,8 @@ enum {
     FC_CMD_FULLSCREEN, FC_CMD_GRID, FC_CMD_LOUPE, FC_CMD_EDIT, FC_CMD_SELECT_ALL,
     FC_CMD_RATE_0, FC_CMD_RATE_1, FC_CMD_RATE_2, FC_CMD_RATE_3, FC_CMD_RATE_4, FC_CMD_RATE_5,
     FC_CMD_TRASH, FC_CMD_TRASH_EDITS,
+    FC_CMD_REJECT,     // or keep again, if all of them are rejected
+    FC_CMD_TRASH_REJECTED,
     FC_CMD_CONFIRMED,  // the answer to fc_confirm
     FC_CMD_MASK_LINEAR, FC_CMD_MASK_RADIAL, FC_CMD_MASK_BRUSH, FC_CMD_MASK_OVERLAY,
     FC_CMD_HEAL, FC_CMD_COPY, FC_CMD_PASTE,

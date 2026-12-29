@@ -1549,10 +1549,37 @@ void fc_inform(const char *title, const char *message) {
     });
 }
 
-bool fc_trash(const char *path) {
+// Some folders in the cloud have a Trash of their own that doesn't work. From
+// there a file is first moved to this disk, and then to the Trash of the Mac.
+static BOOL trashFromHere(NSURL *url, NSError **error) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *folder = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:error]) return NO;
+    NSURL *here = [folder URLByAppendingPathComponent:url.lastPathComponent isDirectory:NO];
+    BOOL moved = [files moveItemAtURL:url toURL:here error:error];
+    BOOL done = moved && [files trashItemAtURL:here resultingItemURL:nil error:error];
+    // Never leave the only copy where nobody would look for it.
+    if (moved && !done && ![files moveItemAtURL:here toURL:url error:nil]) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:@{
+            NSLocalizedDescriptionKey: [NSString stringWithFormat:@"It could not be moved to the Trash or put back, and is now at %@.", here.path] }];
+        return NO;
+    }
+    rmdir(folder.fileSystemRepresentation); // only if it is empty
+    return done;
+}
+
+bool fc_trash(const char *path, char *why, size_t size) {
     @autoreleasepool {
+        NSFileManager *files = NSFileManager.defaultManager;
         NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
-        return [NSFileManager.defaultManager trashItemAtURL:url resultingItemURL:nil error:nil];
+        NSError *error = nil;
+        if ([files trashItemAtURL:url resultingItemURL:nil error:&error] && ![files fileExistsAtPath:url.path]) return true;
+        if (error) NSLog(@"Not moved to the Trash directly: %@", error);
+        error = nil;
+        if (trashFromHere(url, &error)) return true;
+        if (error) NSLog(@"Not moved to the Trash: %@", error);
+        if (why && size > 0) strlcpy(why, error.localizedDescription.UTF8String ?: "", size);
+        return false;
     }
 }
 
@@ -2016,6 +2043,9 @@ static void buildMenus(void) {
         NSString *stars = i ? [@"" stringByPaddingToLength:i withString:@"★" startingAtIndex:0] : @"None";
         addCommand(rate, [stars stringByAppendingFormat:@"  (key %d)", i], FC_CMD_RATE_0 + i, @"", 0);
     }
+    [file addItem:NSMenuItem.separatorItem];
+    addCommand(file, @"Reject or Keep  (key X)", FC_CMD_REJECT, @"", 0);
+    addCommand(file, @"Delete Rejected Pictures…", FC_CMD_TRASH_REJECTED, @"", 0);
     [file addItem:NSMenuItem.separatorItem];
     addCommand(file, @"Delete Saved Edits…", FC_CMD_TRASH_EDITS, @"", 0);
     addCommand(file, @"Move to Trash…", FC_CMD_TRASH, [NSString stringWithFormat:@"%C", (unichar)NSBackspaceCharacter], cmd);

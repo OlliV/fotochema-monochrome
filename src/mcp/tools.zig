@@ -419,6 +419,7 @@ pub const Call = struct {
         for (b.visible.items) |i| {
             const item = l.items[i];
             try out.print(a, "{s}: {d} stars", .{ item.name, item.rating });
+            if (item.rejected) try out.appendSlice(a, ", rejected");
             if (item.stamp.edits != 0) try out.appendSlice(a, ", edited");
             if (item.versions > 1) try out.print(a, ", version {d} of {d}", .{ item.version, item.versions });
             if (b.tiles[i].picked) try out.appendSlice(a, ", selected");

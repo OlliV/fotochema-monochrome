@@ -58,11 +58,13 @@ The panel on the left shows one folder: its subfolders, then its RAW files in nu
 
 ### Right-click menus
 
-Right-click a picture in the panel or the grid to show it in the Finder, copy its file name, rate it, copy or paste settings, export it, or delete it or its edits. In the panel this works without opening the picture. In the grid, right-clicking one of several selected pictures applies to all of them. Folders can be shown in the Finder too.
+Right-click a picture in the panel or the grid to show it in the Finder, copy its file name, rate or reject it, copy or paste settings, export it, or delete it or its edits. In the panel this works without opening the picture. In the grid, right-clicking one of several selected pictures applies to all of them. Folders can be shown in the Finder too.
 
 ### Culling
 
-*Grid* shows the whole folder, *Loupe* one picture at a time. The grid starts with the previews inside the RAWs and soon replaces them with the pictures as edited. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating.
+*Grid* shows the whole folder, *Loupe* one picture at a time. The grid starts with the previews inside the RAWs and soon replaces them with the pictures as edited. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always asks first and goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating. For pictures in a cloud folder that may be the Trash of that service.
+
+<kbd>X</kbd> rejects a picture, or all that are selected, and pressing it again keeps them. Rejected pictures are darkened and crossed but stay where they are, so you can go through a whole roll without anything moving. When you are done, *File › Delete Rejected Pictures…* moves all of them to the Trash at once, after asking. Those hidden by the rating filter are left alone. The mark is kept in the sidecar, apart from the rating.
 
 ![The grid: five scans of a roll in a row of thumbnails, one of them selected, with the folder on the left](images/grid.jpg)
 
@@ -461,6 +463,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>?</kbd> | All keys, starting with those for the tool in use |
 | <kbd>G</kbd>, <kbd>E</kbd>, <kbd>D</kbd> | Grid, loupe, edit |
 | <kbd>0</kbd> to <kbd>5</kbd> | Rate |
+| <kbd>X</kbd> | Reject, or keep again |
 | <kbd>Space</kbd> (grid) | Look closer; <kbd>Esc</kbd> goes back |
 | <kbd>Cmd</kbd>+<kbd>A</kbd>, <kbd>Shift</kbd> or <kbd>Cmd</kbd> click, <kbd>Shift</kbd> arrows (grid) | Select several |
 | <kbd>Delete</kbd> (grid, loupe), <kbd>Cmd</kbd>+<kbd>Delete</kbd> | Move to Trash |
