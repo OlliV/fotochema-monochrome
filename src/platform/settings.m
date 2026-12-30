@@ -23,7 +23,12 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSButton *monitor;
 @property(nonatomic) NSPopUpButton *monitorDevice, *monitorSize, *monitorRate, *monitorSignal, *monitorRange, *monitorGamma, *monitorPeak;
 @property(nonatomic) NSTextField *monitorState, *monitorRangeNote;
+@property(nonatomic) NSButton *colorPanel;
+@property(nonatomic) NSSlider *colorPanelLight;
+@property(nonatomic) NSTextField *colorPanelState, *colorPanelPercent;
 @end
+
+static NSNotificationName const ColorPanelChanged = @"FCColorPanelChanged";
 
 static SettingsController *settings;
 
@@ -200,7 +205,26 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     fc_monitor_look();
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:FCMonitorChanged object:nil];
 
-    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ monitoring, @"display" ], @[ assistant, @"sparkles" ] ]) {
+    _colorPanel = [NSButton checkboxWithTitle:@"Use the panel" target:self action:@selector(turnColorPanel:)];
+    _colorPanelState = note(@"");
+    const FcColorPanel light = fc_app_color_panel();
+    _colorPanelLight = [NSSlider sliderWithValue:light.light minValue:light.least maxValue:light.most target:self action:@selector(dimColorPanel:)];
+    _colorPanelLight.accessibilityLabel = @"Key lights";
+    [_colorPanelLight.widthAnchor constraintEqualToConstant:220].active = YES;
+    _colorPanelPercent = [NSTextField labelWithString:@""];
+    _colorPanelPercent.font = [NSFont monospacedDigitSystemFontOfSize:NSFont.systemFontSize weight:NSFontWeightRegular];
+    [_colorPanelPercent.widthAnchor constraintEqualToConstant:44].active = YES;
+    NSViewController *panels = page(@"Panels", grid(@[
+        @[ heading(@"DaVinci Resolve Micro Color Panel") ],
+        @[ empty, _colorPanel ],
+        @[ empty, _colorPanelState ],
+        @[ empty, note(@"Connect it with a USB cable, or press the Bluetooth button on its back and pick Micro Color Panel in the Bluetooth settings of macOS. It is found by itself either way.") ],
+        @[ name(@"Key lights:"), [NSStackView stackViewWithViews:@[ _colorPanelLight, _colorPanelPercent ]] ],
+    ]));
+    fc_app_color_panel_look();
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshColorPanel) name:ColorPanelChanged object:nil];
+
+    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ monitoring, @"display" ], @[ panels, @"dial.medium" ], @[ assistant, @"sparkles" ] ]) {
         NSTabViewItem *item = [NSTabViewItem tabViewItemWithViewController:p[0]];
         item.image = [NSImage imageWithSystemSymbolName:p[1] accessibilityDescription:item.label];
         [self addTabViewItem:item];
@@ -284,9 +308,37 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     [self refresh];
 }
 
+// It can be switched on before it is connected.
+- (void)refreshColorPanel {
+    const FcColorPanel p = fc_app_color_panel();
+    _colorPanel.state = p.on;
+    _colorPanelState.stringValue = @(p.state) ?: @"";
+    _colorPanelLight.enabled = p.on;
+    _colorPanelLight.integerValue = p.light;
+    _colorPanelPercent.stringValue = [NSString stringWithFormat:@"%d%%", p.light];
+    _colorPanelPercent.textColor = p.on ? NSColor.labelColor : NSColor.disabledControlTextColor;
+}
+
+- (void)turnColorPanel:(NSButton *)sender {
+    fc_set_setting("colorPanel", sender.state == NSControlStateValueOn ? "1" : "0");
+    fc_app_color_panel_use();
+    [self refreshColorPanel];
+}
+
+// In steps of 5, and followed by the panel during the drag.
+- (void)dimColorPanel:(NSSlider *)sender {
+    const int percent = (int)lround(sender.doubleValue / 5) * 5;
+    if (percent != fc_app_color_panel().light) {
+        fc_set_setting("colorPanelLight", [NSString stringWithFormat:@"%d", percent].UTF8String);
+        fc_app_color_panel_use();
+    }
+    [self refreshColorPanel];
+}
+
 // The folder can also be changed from the lens tool.
 - (void)refresh {
     [self refreshMonitor];
+    [self refreshColorPanel];
     char path[4096];
     fc_get_lens_folder(path, sizeof path);
     NSString *folder = [NSFileManager.defaultManager stringWithFileSystemRepresentation:path length:strlen(path)];
@@ -392,6 +444,10 @@ static SettingsController *make(void) {
     return settings;
 }
 
+void fc_color_panel_changed(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:ColorPanelChanged object:nil]; });
+}
+
 void fc_show_settings(void) { [make().window makeKeyAndOrderFront:nil]; }
 
 bool fc_headless_settings(const char *path, const char *tab) {
@@ -408,6 +464,7 @@ bool fc_headless_settings(const char *path, const char *tab) {
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
             [s refresh];
         }
+        if ([s.tabViewItems[at].label isEqualToString:@"Panels"]) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
         NSView *content = s.tabViewItems[at].viewController.view;
         [content setFrameSize:content.fittingSize];
         [content layoutSubtreeIfNeeded];

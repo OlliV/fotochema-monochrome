@@ -2,6 +2,7 @@
 //! The window keeps them with `fc_set_setting` (src/platform/settings.m).
 const std = @import("std");
 const c = @import("c");
+const color_panel = @import("color_panel.zig");
 const Strip = @import("strip.zig").Strip;
 
 /// What frames measured as one roll share: setting `roll`. `ask` leaves it to
@@ -32,6 +33,28 @@ pub fn letsAssistants() bool {
     var buf: [8]u8 = @splat(0);
     c.fc_get_setting("assistant", &buf, buf.len);
     return buf[0] == '1';
+}
+
+/// The DaVinci Resolve Micro Color Panel: settings `colorPanel`, and
+/// `colorPanelLight` for how bright its keys are, in percent.
+pub fn colorPanel() color_panel.Choice {
+    var on: [8]u8 = @splat(0);
+    c.fc_get_setting("colorPanel", &on, on.len);
+    var light: [8]u8 = @splat(0);
+    c.fc_get_setting("colorPanelLight", &light, light.len);
+    return .{ .on = on[0] == '1', .light = parseLight(std.mem.sliceTo(&light, 0)) };
+}
+
+fn parseLight(text: []const u8) u8 {
+    const percent = std.fmt.parseInt(u32, text, 10) catch return color_panel.usual_light;
+    return @intCast(std.math.clamp(percent, color_panel.min_light, color_panel.max_light));
+}
+
+test parseLight {
+    try std.testing.expectEqual(60, parseLight(""));
+    try std.testing.expectEqual(35, parseLight("35"));
+    try std.testing.expectEqual(5, parseLight("0"));
+    try std.testing.expectEqual(100, parseLight("300"));
 }
 
 /// Which way film lies in the holder: setting `film`. Scratches from the

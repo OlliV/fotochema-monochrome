@@ -53,9 +53,8 @@ pub fn build(b: *std.Build) void {
         root.addSystemIncludePath(include);
         root.addCSourceFile(.{ .file = b.path("src/platform/decklink.mm"), .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=c++17" } });
         root.addCSourceFile(.{ .file = include.path(b, "DeckLinkAPIDispatch.cpp"), .flags = &.{ "-std=c++17", "-w" } });
-        root.linkFramework("CoreFoundation", .{});
     } else root.addCSourceFile(.{ .file = b.path("src/platform/decklink_none.m"), .flags = objc_flags });
-    for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers", "MapKit", "CoreLocation" }) |name| {
+    for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers", "MapKit", "CoreLocation", "CoreFoundation", "IOKit" }) |name| {
         root.linkFramework(name, .{});
     }
 

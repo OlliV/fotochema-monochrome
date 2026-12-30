@@ -1,0 +1,105 @@
+# The Micro Color Panel
+
+What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. So far the app uses only the reports for the lights, the session and the battery; the controls aren't connected to anything yet.
+
+## Connection
+
+The panel is a HID device, over USB and over Bluetooth LE alike, with the same reports. macOS brings the driver, so IOKit's `IOHIDManager` finds it by its vendor `0x1edb` and product `0xda0f`.
+
+| | USB | Bluetooth LE |
+|---|---|---|
+| `Transport` | `USB` | `Bluetooth Low Energy` |
+| `Product` | DaVinci Resolve Micro Color Panel | Micro Color Panel |
+| Time between reports of a moving wheel | 8 ms | about 30 ms, in bursts at 15, 30 and 45 ms |
+| Time between reports of a turning knob | 17–23 ms | about 27 ms |
+
+What goes by the speed of a control therefore has to use the time between reports, not count them. It isn't known whether both connections can be used at the same time. The app takes USB if both are there.
+
+To pair it, press the Bluetooth button on the back, and choose *Micro Color Panel* in the Bluetooth settings of macOS.
+
+A program can open the panel for itself alone, as hidapi does; opening it then fails with `kIOReturnExclusiveAccess`. The app opens it shared, so as not to take it away from another program.
+
+## Reports
+
+The first byte is always the number of the report. Numbers of several bytes are little-endian. The length includes the first byte.
+
+| Report | Kind | Length | Contents |
+|---|---|---:|---|
+| `01` | Feature | 8 | Four bytes of identity, then the firmware version: `01 15 5b 3b fd 02 02 00` is 2.2.0 |
+| `02` | Input | 9 | Buttons, a bit each |
+| `02` | Output | 9 | Lights of single keys, with the same bits. Reported by others; accepted here, but not looked at |
+| `03` | Feature | 3 | White light of all keys, `03 p p`, p in percent. Can't be read back |
+| `04` | Output | 7 | Red and green lights, a bit each |
+| `05` | Input | 37 | Trackballs and rings |
+| `06` | Input | 65 | Knobs |
+| `07` | Feature | 6 | Unknown, and changes. Leave it alone |
+| `08` | Feature, input | 3 | Battery: `08 s p`, s is 1 while charging, p in percent. Also sent unasked at times |
+| `09` | Feature | 33 | Serial number, ASCII |
+| `0a` | Feature | 2 | Session: `0a 01` while a program uses the panel, `0a 00` otherwise |
+
+## Lights
+
+The keys are dark until a program lights them: first `0a 01`, then `03 p p`. Any whole percentage from 0 to 100 will do; above 100 it starts again from dark, according to others. Resolve repeats both about every 30 seconds, and the app every 20.
+
+There is no command to reset the panel. To leave it as it was found, the app sends `04` with all bits off, `03 00 00` and `0a 00`.
+
+Ten keys also have a light of a fixed colour, which shows whatever the white light is. The bits of report `04`:
+
+| Bit | Key | Colour | Bit | Key | Colour |
+|---:|---|---|---:|---|---|
+| 0 | BYPASS | red | 5 | SHIFT DOWN | green |
+| 1 | USER | green | 6 | PLAY STILL | green |
+| 2 | OFFSET | green | 7 | WIPE STILL | green |
+| 3 | DISABLE | red | 8 | H/LITE | green |
+| 4 | SHIFT UP | green | 10 | CURSOR | green |
+
+All ten are `04 ff 05 00 00 00 00`. No other key can be coloured, and none can change its colour.
+
+## Buttons
+
+Report `02` holds the state of all buttons after each change, bit 0 being the lowest of the first byte after the number. `02 00 20 00 00 00 00 00 00` is OFFSET, bit 13. Several can be held at once. Bits 52 to 63 are unused.
+
+| Bit | Button | Bit | Button | Bit | Button | Bit | Button |
+|---:|---|---:|---|---:|---|---:|---|
+| 0 | Y LIFT knob | 13 | OFFSET | 26 | PLAY STILL | 39 | PREV STILL |
+| 1 | Y GAMMA knob | 14 | COPY | 27 | WIPE STILL | 40 | NEXT STILL |
+| 2 | Y GAIN knob | 15 | PASTE | 28 | GRAB STILL | 41 | PREV KEYFRAME |
+| 3 | CONTRAST knob | 16 | UNDO | 29 | H/LITE | 42 | NEXT KEYFRAME |
+| 4 | PIVOT knob | 17 | REDO | 30 | VIEWER | 43 | PREV NODE |
+| 5 | MID DETAIL knob | 18 | DELETE | 31 | CURSOR | 44 | NEXT NODE |
+| 6 | COLOR BOOST knob | 19 | RESET | 32 | SELECT | 45 | PREV FRAME |
+| 7 | SHADOWS knob | 20 | BYPASS | 33 | RESET LIFT | 46 | NEXT FRAME |
+| 8 | HIGHLIGHTS knob | 21 | DISABLE | 34 | RESET GAMMA | 47 | PREV CLIP |
+| 9 | SATURATION knob | 22 | USER | 35 | RESET GAIN | 48 | NEXT CLIP |
+| 10 | HUE knob | 23 | LOOP | 36 | ADD NODE | 49 | Play backward |
+| 11 | LUM MIX knob | 24 | SHIFT UP | 37 | ADD WINDOW | 50 | Play forward |
+| 12 | AUTO COLOR | 25 | SHIFT DOWN | 38 | ADD KEYFRAME | 51 | Stop |
+
+Some descriptions by others number the buttons from 8.
+
+## Knobs
+
+Report `06` is sixteen signed 32-bit numbers: how far each knob was turned since the last report, not where it is. The first twelve are the knobs from left to right, in the order of buttons 0 to 11, which are the same knobs pressed. The last four are always 0. Every value seen was a multiple of 360, up to about 284,000 at once. Clockwise is positive.
+
+## Trackballs and rings
+
+Report `05` is nine signed 32-bit numbers, also distances since the last report: x, y and ring of the left trackball, then of the middle and the right one. Every value seen was a multiple of 4096. The balls gave up to about 827,000 at once, the rings up to about 28,000. Which way x and y are positive wasn't checked.
+
+Some descriptions by others skip a byte and read 24 bits, which is wrong: the first number starts right after the number of the report. A step of the left ring is `05`, eight bytes of 0, then `00 10 00 00`.
+
+## In Resolve
+
+What Resolve uses the controls for, from Blackmagic's guide, as people who have the panel are used to it:
+
+- The balls set the colour balance of lift, gamma and gain, and the rings their level. The three RESET keys above reset both; with SHIFT UP only the colour, with SHIFT DOWN only the level.
+- Pressing a knob resets what it changes.
+- OFFSET, lit green, turns the rings into temperature, tint and exposure.
+- BYPASS shows the picture without any grade, and DISABLE without the current node. Both are lit red meanwhile.
+- WIPE STILL is held while the right ring moves the wipe. With CURSOR on, the right ball moves a pointer over the picture.
+- Fast turns count for more than slow ones of the same length. That is up to the program, not the panel.
+
+## Sources
+
+- [Quick Start Guide](https://documents.blackmagicdesign.com/uk/InstallationGuides/DaVinciMicroColorPanelQSG.pdf) by Blackmagic Design, April 2024
+- [xymm/davinci-resolve-micro-color-panel-protocol](https://github.com/xymm/davinci-resolve-micro-color-panel-protocol), where the bits of the coloured lights come from
+- [ra100/micro-color-panel-controller](https://github.com/ra100/micro-color-panel-controller) and [donutinit/esp-color-panel](https://github.com/donutinit/esp-color-panel)

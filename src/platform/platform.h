@@ -465,3 +465,16 @@ void fc_app_fields_done(bool ok);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export
 void fc_app_preferences_changed(void);  // something in the Settings window
+
+// The DaVinci Resolve Micro Color Panel (src/color_panel.zig), for the Settings
+// window.
+typedef struct {
+    bool on;            // switched on in the settings, connected or not
+    int light;          // of the keys, in percent
+    int least, most;    // that can be chosen
+    char state[256];    // in words
+} FcColorPanel;
+FcColorPanel fc_app_color_panel(void);
+void fc_app_color_panel_look(void);     // from now on, tell of panels that come and go
+void fc_app_color_panel_use(void);      // the settings changed, or a panel may be free again
+void fc_color_panel_changed(void);      // from any thread: what fc_app_color_panel says is different

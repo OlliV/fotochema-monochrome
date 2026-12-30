@@ -80,10 +80,11 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/keys.zig` | Every key, for tooltips, the status bar and the overview |
 | `src/tips.zig` | What the tooltips in the side panel say |
 | `src/panels.zig` | Order and state of the side panel sections |
+| `src/color_panel.zig` | The DaVinci Resolve Micro Color Panel: finding it, its lights and its battery; see [color-panel.md](color-panel.md) |
 | `src/bypass.zig` | Hiding tools and masks with the eye |
 | `src/parallel.zig`, `src/simd.zig`, `src/files.zig`, `src/natural.zig`, `src/srgb.zig` | Splitting work over the cores, working on several pixels at once, safe writing of files, sorting by number, the sRGB curve |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, its map in `map.m` (MapKit, the only thing in the app that uses the network), the Settings window in `settings.m`, setting up assistants in `assistant.m`, the video monitor in `monitoring.m` and `decklink.mm` (`decklink_none.m` without the SDK); `shaders.zig` checks what the shader shares with C and Zig |
-| `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()`, `filmRuns()` and `stripStart()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
+| `src/preferences.zig` | Choices from the Settings window that the Zig side reads, such as `rollChoice()`, `filmRuns()`, `stripStart()` and `colorPanel()`; `fc_app_preferences_changed` tells `src/main.zig` when one changes |
 | `assets/`, `tools/` | Icon, Info.plist, and the scripts that draw the icon and assemble the app |
 | `docs/guide.md`, `docs/images/` | The user guide, and its pictures; also the app's help, see below |
 | `tools/help.zig`, `assets/help.css`, `assets/Help-Info.plist` | Turning the guide into the help book |
@@ -119,6 +120,8 @@ The standards behind it, all in `src/export/gain.zig` but for the box:
 The colours are those of sRGB (BT.709) throughout, as toning stays within them. HLG and wider colours aren't used.
 
 **Video output.** `src/platform/monitoring.m` holds what is chosen under *Settings › Monitoring* against what the device can do and starts or stops it; `src/platform/decklink.mm` is all that knows the DeckLink SDK. After each redraw of the window, `sendVideo` in `src/platform/macos.m` draws the whole picture again at the size of the video, with the uniforms of `App.videoPicture`, unless nothing in it changed. A compute shader (`video_yuv`, `video_rgb`) then turns the sRGB values into what the monitor expects and packs them as v210 or r210: the chosen gamma in Rec. 709, or PQ in Rec. 2020 with white at 203 nits. One frame is on its way at a time; showing one waits for the device, so that happens on a queue of its own. For HDR, `fc_hdr_room` gives the room of the monitor, its peak brightness over 203 nits, rather than that of the screen. The device is only used in a window, never in script runs. The step `video:` below writes a frame to a file instead.
+
+**Colour panel.** `src/color_panel.zig` looks for panels once *Settings › Panels* has been opened or the panel is turned on there, and talks to one on a thread of its own, since an answer over Bluetooth can take a while. The main thread leaves what it wants in one atomic and reads the state from another. Every 20 seconds the lights are set again, and a panel that another program had is tried again. `fc_app_quit` waits up to a second for the lights to go out. Script runs may look for a panel, for `settingsshot`, but never use it.
 
 **Masks for some tones.** Where a mask applies is drawn on the CPU as one map, `Raster` in `src/tools/masks/masks.zig`, and its limit to some tones is worked into that. So the shader, scopes, thumbnails and exports need to know nothing about it. The tones are read from a copy of the scan at 1/4 size, smoothed except along contours (`Guide` in `src/tools/detail.zig`). Going by single pixels would grade each grain on its own and change the contrast of the grain. They are counted before grading, from the film base and range alone.
 

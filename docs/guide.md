@@ -419,7 +419,7 @@ At full size, without straightening, perspective or distortion correction, pixel
 
 ### Settings
 
-*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), and *Assistant* about [working with an assistant](#working-with-an-assistant).
+*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), *Panels* about [a colour panel](#a-colour-panel), and *Assistant* about [working with an assistant](#working-with-an-assistant).
 
 ### A video monitor
 
@@ -433,6 +433,14 @@ The monitor shows the whole cropped picture on black, however far you have zoome
 - *Monitor gamma*, for the standard range, and *Peak brightness*, for HDR: set these to what the monitor is set to, or the tones come out too light or too dark.
 
 Only one program can use the device at a time. If another has it, such as DaVinci Resolve, the page says so; quit that program and come back. To give the device to another program, turn the monitor off or quit this app. If the device is unplugged, the picture returns once it is connected again.
+
+### A colour panel
+
+The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. So far it only lights its keys; the knobs, trackballs and buttons don't do anything yet.
+
+Connect the panel with a USB cable, or press the Bluetooth button on its back and pick *Micro Color Panel* in the Bluetooth settings of macOS. Then turn on *Use the panel* in *Settings › Panels*. The app finds the panel by itself, whichever way it is connected and also if that happens later, and the page says how it is connected and how full its battery is. If it is connected both ways, USB is used.
+
+*Key lights* sets how bright the white lights of the keys are, from 5% to 100%. They go out when the panel is turned off in *Settings* or when you quit the app.
 
 ### Working with an assistant
 

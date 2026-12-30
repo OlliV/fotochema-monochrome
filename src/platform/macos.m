@@ -2079,6 +2079,7 @@ void fc_set_fullscreen(bool on) {
 - (void)applicationDidBecomeActive:(NSNotification *)n {
     fc_app_folder_changed();
     fc_monitor_use(); // another program may have let go of it
+    fc_app_color_panel_use(); // likewise
 }
 // Not while there may be something typed in the other window.
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {

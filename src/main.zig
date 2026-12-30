@@ -4,6 +4,7 @@ const c = @import("c");
 const App = @import("app.zig").App;
 const settings = @import("settings.zig");
 const preferences = @import("preferences.zig");
+const color_panel = @import("color_panel.zig");
 const exporter = @import("export/export.zig");
 const by_name = @import("by_name.zig");
 const headless = @import("mcp/headless.zig");
@@ -89,11 +90,24 @@ export fn fc_app_save() void {
     app.save();
 }
 export fn fc_app_quit() void {
+    color_panel.end(app.io);
     if (live) |*l| l.deinit();
     app.quit();
 }
 export fn fc_app_preferences_changed() void {
     usePreferences();
+}
+export fn fc_app_color_panel_look() void {
+    color_panel.look();
+}
+export fn fc_app_color_panel_use() void {
+    if (live != null) color_panel.set(preferences.colorPanel()); // script runs leave it alone
+}
+export fn fc_app_color_panel() c.FcColorPanel {
+    const choice = preferences.colorPanel();
+    var out: c.FcColorPanel = .{ .on = choice.on, .light = choice.light, .least = color_panel.min_light, .most = color_panel.max_light };
+    out.state[color_panel.state().describe(choice.on, out.state[0 .. out.state.len - 1]).len] = 0;
+    return out;
 }
 
 /// What the Settings window chose for the Zig side to start with.
@@ -127,6 +141,7 @@ pub fn main(init: std.process.Init) !void {
     waits = false;
     app.gradual = true;
     usePreferences();
+    fc_app_color_panel_use();
     app.loadFlats();
     app.loadPapers();
     app.print.load();
@@ -493,6 +508,7 @@ test {
     _ = @import("print/sheet.zig");
     _ = @import("print/print.zig");
     _ = @import("preferences.zig");
+    _ = @import("color_panel.zig");
     _ = @import("edits/presets.zig");
     _ = @import("metadata.zig");
     _ = @import("cameras.zig");
