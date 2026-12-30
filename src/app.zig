@@ -481,8 +481,22 @@ pub const App = struct {
     aim: []const u8 = "",
     /// Where scripts put what would go to the Trash.
     trash_folder: []const u8 = "",
-    /// Only the picture, in full screen.
+    /// Only the picture, in full screen, over the rest of the program.
     solo: bool = false,
+    /// The picture also has a screen of its own, beside the program.
+    second: bool = false,
+    /// How the picture lies in the window that is not being dealt with now:
+    /// the one on the other screen, or the program's own if `bare`.
+    other: Surface = .{},
+    /// Dealing with the window on the other screen, which has only the picture.
+    bare: bool = false,
+    /// Which window the pointer was last in. `ui.mouse` and `pointer` are in its points.
+    mouse_bare: bool = false,
+    /// The window on the other screen has the keyboard.
+    keys_bare: bool = false,
+    /// Drawing the window that the pointer isn't in. It is shown at the same
+    /// spot of the picture there, but can't do anything.
+    passive: bool = false,
     /// The open document's own thumbnail, and whether it must be drawn again.
     thumb: thumbnail.Thumb = undefined,
     thumb_stale: bool = true,
@@ -650,7 +664,7 @@ pub const App = struct {
             a.shown_before = null;
             a.shown_view = null;
             a.tool = .view;
-            a.fit = true;
+            a.fitBoth();
             c.fc_set_title(std.fs.path.basename(doc.path).ptr, doc.path.ptr);
         }
         if (a.load_path) |p| a.gpa.free(p);
@@ -2205,7 +2219,7 @@ pub const App = struct {
         a.setTool(.view);
         a.mask = null;
         a.renaming = null;
-        if (!std.meta.eql(before, a.doc.?.edit.geometry)) a.fit = true;
+        if (!std.meta.eql(before, a.doc.?.edit.geometry)) a.fitBoth();
     }
 
     pub fn changeAll(a: *App, what: Change, name: []const u8, pasted: bool) void {
@@ -2350,6 +2364,8 @@ pub const App = struct {
     // ---- input -------------------------------------------------------------
 
     pub fn event(a: *App, e: c.FcEvent) void {
+        const was = a.enter(e.second);
+        defer a.leave(was);
         const u = &a.ui;
         if (a.info != null and (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_MENU or e.type == c.FC_EVENT_KEY)) return c.fc_attend_fields();
         var in: ui_mod.Input = .{
@@ -3243,7 +3259,7 @@ pub const App = struct {
                     a.level_from = null;
                     a.leveling = false;
                     a.drag_cancelled = true;
-                } else if (a.held_section != null) a.held_section = null else if (a.solo) a.setSolo(false) else a.setTool(.view);
+                } else if (a.held_section != null) a.held_section = null else if (a.solo or a.bare and a.tool == .view) a.setSolo(false) else a.setTool(.view);
             },
             else => {},
         }
@@ -3271,7 +3287,7 @@ pub const App = struct {
         a.bypassed = false;
         a.pointer = null;
         a.page = page;
-        a.fit = true;
+        a.fitBoth();
         c.fc_set_setting("page", switch (page) {
             .grid => "grid",
             .print => "print",
@@ -3557,7 +3573,7 @@ pub const App = struct {
                 a.selectHeal(null);
             },
             c.FC_CMD_COPY_PICTURE => a.copyPicture(d),
-            c.FC_CMD_FULLSCREEN => a.setSolo(!a.solo),
+            c.FC_CMD_FULLSCREEN => a.setSolo(!a.solo and !a.second),
             c.FC_CMD_FIT => a.fit = true,
             c.FC_CMD_SPLIT => {
                 a.split = !a.split;
@@ -3611,7 +3627,7 @@ pub const App = struct {
         if (a.solo and tool != .view) a.setSolo(false);
         if (a.page == .loupe and tool != .view) a.setPage(.edit);
         // The crop tool shows the whole scan, so refit when entering or leaving.
-        if ((a.tool == .crop) != (tool == .crop)) a.fit = true;
+        if ((a.tool == .crop) != (tool == .crop)) a.fitBoth();
         a.stopPainting();
         a.placing = null;
         a.mask_handle = .none;
@@ -3643,18 +3659,100 @@ pub const App = struct {
         a.tool = tool;
     }
 
+    /// Only the picture, over the whole screen: the one the program is on, or
+    /// another that the user chose for it.
     fn setSolo(a: *App, on: bool) void {
-        if (on == a.solo) return;
-        if (on) a.setTool(.view);
-        a.solo = on;
-        a.fit = true;
-        c.fc_set_fullscreen(on);
+        if (on == (a.solo or a.second)) return;
+        if (!on) {
+            a.leftFullscreen();
+            _ = c.fc_set_fullscreen(false);
+        } else if (c.fc_set_fullscreen(true)) {
+            a.second = true;
+            a.other = .{};
+        } else {
+            a.setTool(.view);
+            a.solo = true;
+            a.fit = true;
+        }
     }
 
-    /// The window left full screen some other way.
+    /// Full screen ended, here or some other way.
     pub fn leftFullscreen(a: *App) void {
         if (a.solo) a.fit = true;
         a.solo = false;
+        if (!a.second) return;
+        if (a.mouse_bare) {
+            a.ui.mouse = .{ .x = -1, .y = -1 };
+            a.pointer = null;
+            a.mouse_bare = false;
+        }
+        a.swapSurface(false);
+        a.second = false;
+        a.keys_bare = false;
+    }
+
+    // ---- two windows with the picture ------------------------------------------
+
+    const Surface = struct {
+        size: Vec = .{ .x = 0, .y = 0 },
+        scale: f32 = 1,
+        zoom: f32 = 1,
+        center: Vec = .{ .x = 0, .y = 0 },
+        fit: bool = true,
+        /// The frame that `center` is in.
+        geometry: ?geo.Geometry = null,
+    };
+
+    const Entered = struct { bare: bool };
+
+    /// Deal with the window on the other screen, or with the program's own.
+    /// Undone by `leave`.
+    pub fn enter(a: *App, bare: bool) Entered {
+        const was: Entered = .{ .bare = a.bare };
+        const to = bare and a.second;
+        const moves = a.mouse_bare != to;
+        const ends = [2]?Vec{ a.ui.mouse, a.pointer };
+        var spots: [2]?Vec = @splat(null);
+        if (moves) {
+            a.swapSurface(a.mouse_bare);
+            if (a.doc != null and !a.inGrid()) for (ends, &spots) |end, *spot| if (end) |p| {
+                if (a.viewer().contains(p)) spot.* = a.toFrame(p);
+            };
+        }
+        a.swapSurface(to);
+        if (moves) {
+            a.updateFit();
+            a.ui.mouse = if (spots[0]) |p| a.toScreen(p) else .{ .x = -1, .y = -1 };
+            if (a.pointer != null) a.pointer = if (spots[1]) |p| a.toScreen(p) else a.viewer().center();
+            a.mouse_bare = to;
+        }
+        return was;
+    }
+
+    pub fn leave(a: *App, was: Entered) void {
+        a.swapSurface(was.bare and a.second);
+    }
+
+    fn swapSurface(a: *App, bare: bool) void {
+        if (a.bare == bare) return;
+        const now: ?geo.Geometry = if (a.doc) |d| a.shown(d).geometry else null;
+        const o = a.other;
+        a.other = .{ .size = a.size, .scale = a.scale, .zoom = a.zoom, .center = a.center, .fit = a.fit, .geometry = now };
+        a.size = o.size;
+        a.scale = o.scale;
+        a.zoom = o.zoom;
+        a.fit = o.fit;
+        a.center = o.center;
+        // Straightening turned the frame, so find the same spot again.
+        if (now) |g| if (o.geometry) |old| if (!std.meta.eql(g, old)) {
+            a.center = g.toFrame(old.toSource(o.center));
+        };
+        a.bare = bare;
+    }
+
+    fn fitBoth(a: *App) void {
+        a.fit = true;
+        a.other.fit = true;
     }
 
     fn setInvert(a: *App, invert: bool) void {
@@ -3669,7 +3767,7 @@ pub const App = struct {
     }
 
     fn viewer(a: *const App) Rect {
-        if (a.solo) return .{ .x0 = 0, .y0 = 0, .x1 = a.size.x, .y1 = a.size.y };
+        if (a.solo or a.bare) return .{ .x0 = 0, .y0 = 0, .x1 = a.size.x, .y1 = a.size.y };
         return .{ .x0 = if (a.browser.shown) browser.width else 0, .y0 = toolbar_h, .x1 = a.right(), .y1 = a.size.y - status_h };
     }
 
@@ -3678,7 +3776,7 @@ pub const App = struct {
         if (!a.fit) return;
         const g = a.shown(d).geometry;
         const target = if (a.tool == .crop) g.bounds() else g.crop;
-        const v = inset(a.viewer(), if (a.solo) 0 else if (a.tool == .crop) 36 else 20);
+        const v = inset(a.viewer(), if (a.tool == .crop) 36 else if (a.solo or a.bare) 0 else 20);
         a.zoom = @max(1e-4, @min(v.width() / target.width(), v.height() / target.height()) * a.scale);
         a.center = target.center();
     }
@@ -3710,10 +3808,27 @@ pub const App = struct {
 
     // ---- drawing -----------------------------------------------------------------
 
-    pub fn render(a: *App, w: f32, h: f32, scale: f32) void {
+    /// `second` for the window on the other screen, which has only the picture.
+    pub fn render(a: *App, second: bool, w: f32, h: f32, scale: f32) void {
+        const u = &a.ui;
+        const kept = .{ u.mouse, a.pointer, a.mouse_bare, u.active };
+        const was = a.enter(second);
+        a.passive = a.mouse_bare != kept[2];
+        // What is held belongs to the other window.
+        if (a.passive and u.down) u.active = 1;
+        u.quiet = a.passive;
+        defer {
+            if (a.passive) {
+                u.mouse, a.pointer, a.mouse_bare, u.active = kept;
+            }
+            a.passive = false;
+            u.quiet = false;
+            a.leave(was);
+        }
         a.size = .{ .x = w, .y = h };
         a.scale = scale;
-        a.ui.ensureFonts(scale);
+        // Both screens have the letters of the program's.
+        if (!a.bare) a.ui.ensureFonts(scale);
         a.followPanelTurn();
         a.ui.lit = a.panelLit();
         a.refreshSome(if (a.gradual) .in(a.io, repair_slice) else null);
@@ -3721,7 +3836,7 @@ pub const App = struct {
         a.pointer_zone = null;
         // Not going by `compare`, which is only held for a moment.
         c.fc_show_hdr(if (a.doc) |d| !a.inGrid() and a.shown(d).hdr.enabled else false);
-        if (a.browser.shown and !a.ui.down) a.updateThumb();
+        if (a.browser.shown and !a.ui.down and !a.bare) a.updateThumb();
         a.layout(.{});
 
         var frame = std.mem.zeroes(c.FcFrame);
@@ -3760,7 +3875,7 @@ pub const App = struct {
             .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
             .proof = .{ if (a.printed() != null) 1 else 0, 0, 0, 0 },
             .marks = .{ @floatFromInt(@backingInt(a.marks)), a.pointer_zone orelse -1, 0, 0 },
-            .background = if (a.printed()) |p| .{ p.paper[0], p.paper[1], p.paper[2], 1 } else if (a.solo) .{ 0, 0, 0, 1 } else theme.viewer,
+            .background = if (a.printed()) |p| .{ p.paper[0], p.paper[1], p.paper[2], 1 } else if (a.solo or a.bare) .{ 0, 0, 0, 1 } else theme.viewer,
             .outside = if (a.tool == .crop) 0.3 else 0,
             .nearest = if (a.scale / k >= 2) 1 else 0,
             .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
@@ -4281,6 +4396,7 @@ pub const App = struct {
 
     fn layout(a: *App, in: ui_mod.Input) void {
         const u = &a.ui;
+        if (a.bare) return a.bareLayout(in);
         a.renaming_shown = false;
         // Scrolled or switched away: keep what was typed so far.
         defer if (!a.renaming_shown) c.fc_end_text();
@@ -4348,6 +4464,25 @@ pub const App = struct {
             .folder_menu => |at| a.showFolderMenu(at),
             .menu => |i| a.showItemMenu(i, mouse),
         };
+    }
+
+    /// The window on the other screen. The controls and messages are beside it.
+    fn bareLayout(a: *App, in: ui_mod.Input) void {
+        const u = &a.ui;
+        const mouse = u.mouse;
+        const covered = a.form != null or a.show_keys;
+        if (covered) u.mouse = .{ .x = -1, .y = -1 };
+        defer u.mouse = mouse;
+        // Scripts ask for the controls of the program's window.
+        const record = u.record;
+        u.record = null;
+        defer u.record = record;
+        u.begin(if (covered) .{} else in);
+        if (a.doc != null and !a.inGrid()) {
+            a.updateFit();
+            a.viewerPane();
+        }
+        u.end();
     }
 
     fn keysPane(a: *App, in: ui_mod.Input) void {
@@ -4770,7 +4905,7 @@ pub const App = struct {
         a.followAspect();
         const s = a.rectToScreen(g.crop);
 
-        if (u.active != who) a.level_from = null; // let go while panning
+        if (u.active != who and !a.passive) a.level_from = null; // let go while panning
         // A drag stays what it was when it began.
         const drawing = if (u.active == who) a.level_from != null else a.leveling or a.cmd_held;
         if (drawing) {

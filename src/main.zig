@@ -14,6 +14,8 @@ const Live = @import("mcp/live.zig").Live;
 const shaders = @import("platform/shaders.zig").source;
 
 var app: App = undefined;
+/// Steps of a script are for the window on the other screen.
+var script_second = false;
 /// Only in the app with a window.
 var live: ?Live = null;
 
@@ -30,8 +32,8 @@ export fn fc_app_text(text: ?[*:0]const u8, entered: bool) void {
 export fn fc_app_event(e: *const c.FcEvent) void {
     app.event(e.*);
 }
-export fn fc_app_render(w: f32, h: f32, scale: f32) void {
-    app.render(w, h, scale);
+export fn fc_app_render(second: bool, w: f32, h: f32, scale: f32) void {
+    app.render(second or script_second, w, h, scale);
     color_panel.show(app.panelLights());
 }
 export fn fc_app_video(w: u32, h: u32, image: *c.FcImageView, own_before: *bool) bool {
@@ -44,7 +46,12 @@ export fn fc_app_open(path: [*:0]const u8) void {
     app.openNew(std.mem.span(path));
 }
 export fn fc_app_command(cmd: c_int) void {
+    const was = app.enter(app.keys_bare);
+    defer app.leave(was);
     app.command(cmd);
+}
+export fn fc_app_second_has_keys(has: bool) void {
+    app.keys_bare = has and app.second;
 }
 export fn fc_app_command_enabled(cmd: c_int) bool {
     return app.commandEnabled(cmd);
@@ -52,6 +59,8 @@ export fn fc_app_command_enabled(cmd: c_int) bool {
 /// What was done on the color panel since. It counts only while the window can
 /// take it, so that nothing changes behind a dialog or another program.
 fn followColorPanel() void {
+    const was = app.enter(app.keys_bare);
+    defer app.leave(was);
     while (color_panel.next()) |e| app.panelEvent(e, c.fc_window_listens());
 }
 export fn fc_app_wake() void {
@@ -226,7 +235,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
     var n: [5]f32 = @splat(0);
-    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
+    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
     }
@@ -405,6 +414,9 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
             app.poll();
         }
         std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
+    } else if (std.mem.eql(u8, verb, "window")) { // window:second sends the mouse and keys to the window on the other screen from here on, and takes shots of it; window:main goes back. setting:pictureScreen=any and cmd:fullscreen open it
+        script_second = std.mem.eql(u8, arg, "second");
+        app.keys_bare = script_second and app.second;
     } else if (std.mem.eql(u8, verb, "size")) {
         size.* = n[0..3].*;
     } else if (std.mem.eql(u8, verb, "shot")) {
@@ -503,7 +515,9 @@ fn panelStep(io: std.Io, size: [3]f32, arg: []const u8) !void {
 }
 
 fn send(e: c.FcEvent) void {
-    app.event(e);
+    var to = e;
+    to.second = script_second;
+    app.event(to);
 }
 
 test {

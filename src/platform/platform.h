@@ -109,8 +109,9 @@ void fc_request_redraw(void);          // main thread
 void fc_request_redraw_in(double seconds);
 void fc_wake(void);                    // any thread; leads to fc_app_wake
 void fc_show_open_dialog(void);
-// Turning it off returns the window to how it was before.
-void fc_set_fullscreen(bool on);
+// Shows the picture over a whole screen, in a window of its own, or closes that.
+// True if it is on another screen than the program, which goes on beside it.
+bool fc_set_fullscreen(bool on);
 // Asks for a folder; leads to fc_app_menu(command, path). `start` may be "".
 void fc_choose_folder(int command, const char *message, const char *start);
 // The same for a RAW file.
@@ -385,6 +386,7 @@ typedef struct {
     int clicks;
     uint32_t key;     // lower-case character
     uint32_t mods;
+    bool second;      // in the window on another screen
 } FcEvent;
 
 enum {
@@ -437,7 +439,10 @@ void fc_end_text(void);
 
 void fc_app_text(const char *text, bool entered);
 void fc_app_event(const FcEvent *event);
-void fc_app_render(float width, float height, float scale);
+// `second` for the window with the picture on another screen, in case there is one.
+void fc_app_render(bool second, float width, float height, float scale);
+// Whether that window has the keyboard, so that commands are about it.
+void fc_app_second_has_keys(bool has);
 // How to draw the picture in the middle of a frame of video that big. False if
 // none is open. Right after fc_app_render; `fc_hdr_room` is that of the monitor.
 bool fc_app_video(uint32_t width, uint32_t height, FcImageView *image, bool *own_before);

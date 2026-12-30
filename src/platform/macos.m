@@ -88,7 +88,7 @@ static bool gpuInit(const char *shaders) {
     return imagePipeline && uiPipeline;
 }
 
-static void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, float w, float h, float scale) {
+static void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, bool second, float w, float h, float scale) {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = target;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -96,7 +96,7 @@ static void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, float
     pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
     encoder = [commands renderCommandEncoderWithDescriptor:pass];
     screen = (Screen){{w, h}, scale, 0};
-    fc_app_render(w, h, scale);
+    fc_app_render(second, w, h, scale);
     [encoder endEncoding];
     encoder = nil;
 }
@@ -462,7 +462,14 @@ void fc_load_fonts(float scale, const uint32_t *codepoints, size_t count, FcGlyp
 @property(nonatomic) NSCursor *cursor;
 @end
 
-static EditorView *view;
+static EditorView *view;        // the program
+static EditorView *pictureView; // only the picture, over a whole screen, while that is wanted
+static bool pictureCovers;      // it is on the program's screen, and all there is to see
+
+/// Where dialogs belong.
+static NSWindow *front(void) { return pictureCovers ? pictureView.window : view.window; }
+/// One of the two has the keyboard, and no dialog or other window.
+static bool haveKeys(void) { return view.window.keyWindow || pictureView.window.keyWindow; }
 
 @implementation EditorView {
     CAMetalLayer *_metal;
@@ -478,7 +485,7 @@ static EditorView *view;
     self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
     [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
-        options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect | NSTrackingCursorUpdate
+        options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect | NSTrackingCursorUpdate
         owner:self userInfo:nil]];
     return self;
 }
@@ -537,10 +544,11 @@ static EditorView *view;
 - (void)setDirty:(BOOL)dirty {
     _dirty = dirty;
     if (dirty) _link.paused = NO;
+    if (dirty && self == view) pictureView.dirty = YES; // they show the same
 }
 
 - (void)tick {
-    if (_dirty) [self drawNow:NO];
+    if (_dirty && !(self == view && pictureCovers)) [self drawNow:NO];
     else _link.paused = YES; // nothing to do: let the CPU and GPU sleep
 }
 
@@ -573,7 +581,7 @@ static EditorView *view;
         _drawnRoom = on.maximumExtendedDynamicRangeColorComponentValue;
         room = MAX(1, _drawnRoom);
         bestRoom = MAX(1, on.maximumPotentialExtendedDynamicRangeColorComponentValue);
-        drawInto(drawable.texture, commands, self.bounds.size.width, self.bounds.size.height, _metal.contentsScale);
+        drawInto(drawable.texture, commands, self == pictureView && !pictureCovers, self.bounds.size.width, self.bounds.size.height, _metal.contentsScale);
         room = bestRoom = 1;
         if (synchronous) {
             [commands commit];
@@ -583,11 +591,13 @@ static EditorView *view;
             [commands presentDrawable:drawable];
             [commands commit];
         }
-        sendVideo();
+        if (self == view || pictureCovers) sendVideo();
     }
 }
 
 // ---- input
+
+static __weak EditorView *eventView; // where the last one was
 
 static uint32_t modifiers(NSEvent *e) {
     NSEventModifierFlags m = e.modifierFlags;
@@ -597,13 +607,14 @@ static uint32_t modifiers(NSEvent *e) {
 
 - (void)send:(int)type event:(NSEvent *)e fill:(void (^)(FcEvent *))fill {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
-    FcEvent out = {.type = type, .x = p.x, .y = p.y, .mods = modifiers(e)};
+    FcEvent out = {.type = type, .x = p.x, .y = p.y, .mods = modifiers(e), .second = self == pictureView && !pictureCovers};
     if (fill) fill(&out);
+    eventView = self;
     fc_app_event(&out);
-    self.dirty = YES;
+    view.dirty = YES;
 }
 
-- (void)mouseMoved:(NSEvent *)e { [self send:FC_EVENT_MOVE event:e fill:nil]; }
+- (void)mouseMoved:(NSEvent *)e { if (haveKeys()) [self send:FC_EVENT_MOVE event:e fill:nil]; }
 - (void)mouseDragged:(NSEvent *)e { [self send:FC_EVENT_MOVE event:e fill:nil]; }
 - (void)mouseExited:(NSEvent *)e { [self send:FC_EVENT_LEAVE event:e fill:nil]; }
 - (void)rightMouseDown:(NSEvent *)e {
@@ -637,7 +648,7 @@ static uint32_t modifiers(NSEvent *e) {
     NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
     [self send:FC_EVENT_MOVE event:e fill:^(FcEvent *o) { o->x = p.x; o->y = p.y; }];
 }
-- (void)cursorUpdate:(NSEvent *)e { [_cursor set]; }
+- (void)cursorUpdate:(NSEvent *)e { if (haveKeys()) [view.cursor set]; }
 
 // ---- drag and drop
 
@@ -721,7 +732,7 @@ void fc_type_text(const char *text) {
 
 int fc_user_busy(void) {
     if (!view) return FC_USER_FREE;
-    if (view.window.attachedSheet || NSApp.modalWindow) return FC_USER_ASKED;
+    if (view.window.attachedSheet || pictureView.window.attachedSheet || NSApp.modalWindow) return FC_USER_ASKED;
     if (NSApp.active && NSEvent.pressedMouseButtons) return FC_USER_DRAGS;
     if (textField) return FC_USER_TYPES;
     return fc_fields_open() ? FC_USER_FILLS_IN : FC_USER_FREE;
@@ -730,14 +741,17 @@ int fc_user_busy(void) {
 bool fc_window_listens(void) {
     if (!view) return true;
     // A menu that is open has the run loop to itself.
-    return NSApp.active && view.window.keyWindow && fc_user_busy() == FC_USER_FREE && ![NSRunLoop.mainRunLoop.currentMode isEqualToString:NSEventTrackingRunLoopMode];
+    return NSApp.active && haveKeys() && fc_user_busy() == FC_USER_FREE && ![NSRunLoop.mainRunLoop.currentMode isEqualToString:NSEventTrackingRunLoopMode];
 }
 
 // ---- services ---------------------------------------------------------------
 
 void fc_request_redraw(void) { view.dirty = YES; }
 
-void fc_show_hdr(bool on) { [view setHdr:on]; }
+void fc_show_hdr(bool on) {
+    [view setHdr:on];
+    [pictureView setHdr:on];
+}
 
 float fc_hdr_room(float *best) {
     *best = bestRoom;
@@ -773,7 +787,7 @@ void fc_show_open_dialog(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSOpenPanel *panel = raw_panel();
         panel.canChooseDirectories = YES; // to browse it
-        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [panel beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
             fc_app_open(panel.URL.fileSystemRepresentation);
             view.dirty = YES;
@@ -951,7 +965,7 @@ void fc_choose_paper(int command, const char *message) {
         }
         panel.allowedContentTypes = types;
         panel.message = text;
-        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [panel beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
             fc_app_menu(command, panel.URL.fileSystemRepresentation);
             view.dirty = YES;
@@ -1005,7 +1019,7 @@ void fc_choose_raw(int command, const char *message, const char *start) {
         NSOpenPanel *panel = raw_panel();
         panel.message = text;
         if (from.length) panel.directoryURL = [NSURL fileURLWithPath:from isDirectory:YES];
-        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [panel beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
             fc_app_menu(command, panel.URL.fileSystemRepresentation);
             view.dirty = YES;
@@ -1023,7 +1037,7 @@ void fc_choose_folder(int command, const char *message, const char *start) {
         panel.message = text;
         panel.prompt = @"Use Folder";
         if (from.length) panel.directoryURL = [NSURL fileURLWithPath:from isDirectory:YES];
-        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [panel beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
             fc_app_menu(command, panel.URL.fileSystemRepresentation);
             view.dirty = YES;
@@ -1102,8 +1116,8 @@ void fc_popup_menu(const FcMenuItem *items, size_t count, float x, float y) {
     }
     // Leave the current event handler before the menu takes over.
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSPoint p = NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y);
-        [menu popUpMenuPositioningItem:nil atLocation:p inView:view];
+        EditorView *in = eventView.window.visible ? eventView : view;
+        [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, y) inView:in];
     });
 }
 
@@ -1616,7 +1630,7 @@ void fc_choose(const char *title, const char *message, int command, const char *
         [alert addButtonWithTitle:one];
         [alert addButtonWithTitle:other];
         [alert addButtonWithTitle:@"Cancel"];
-        [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [alert beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r == NSAlertFirstButtonReturn) fc_app_menu(command, one_value.UTF8String);
             else if (r == NSAlertSecondButtonReturn) fc_app_menu(command, other_value.UTF8String);
             view.dirty = YES;
@@ -1637,7 +1651,7 @@ void fc_confirm(const char *title, const char *message, const char *action) {
         alert.informativeText = why;
         [alert addButtonWithTitle:yes].hasDestructiveAction = YES;
         [alert addButtonWithTitle:@"Cancel"];
-        [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [alert beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r != NSAlertFirstButtonReturn) return;
             fc_app_command(FC_CMD_CONFIRMED);
             view.dirty = YES;
@@ -1657,7 +1671,7 @@ void fc_inform(const char *title, const char *message) {
         alert.messageText = what;
         alert.informativeText = why;
         [alert addButtonWithTitle:@"OK"];
-        [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [alert beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             (void)r;
             view.dirty = YES;
         }];
@@ -1740,7 +1754,7 @@ static void exportToChosenFolder(NSString *directory, FcExportOptions o) {
     panel.directoryURL = last ?: [NSURL fileURLWithPath:directory isDirectory:YES];
     panel.message = @"Choose a folder for the exported files.";
     panel.prompt = @"Export";
-    [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+    [panel beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
         if (r != NSModalResponseOK) return;
         last = panel.URL;
         fc_app_export(panel.URL.fileSystemRepresentation, &o);
@@ -1782,7 +1796,7 @@ void fc_show_export_dialog(const char *directory, const char *message) {
         [options update:nil];
         [content layoutSubtreeIfNeeded];
         [sheet setContentSize:content.fittingSize];
-        [view.window beginSheet:sheet completionHandler:^(NSModalResponse r) {
+        [front() beginSheet:sheet completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return; // `options` stays alive through this block
             [options remember];
             const FcExportOptions o = options.options;
@@ -1817,7 +1831,7 @@ void fc_ask_existing(const char *path, bool batch, bool more) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSAlert *alert = existingAlert(file, batch, more);
         [NSApp requestUserAttention:NSInformationalRequest]; // the export waits
-        [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [alert beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             const int answer = r == NSAlertFirstButtonReturn ? FC_EXISTING_NUMBER : r == NSAlertSecondButtonReturn ? FC_EXISTING_REPLACE
                 : r == NSAlertThirdButtonReturn && batch ? FC_EXISTING_SKIP : -1;
             fc_app_existing(answer, more && alert.suppressionButton.state == NSControlStateValueOn);
@@ -1984,7 +1998,7 @@ void fc_print_pdf(const char *path, const char *title, float width, float height
         operation.jobTitle = name;
         operation.showsPrintPanel = YES;
         operation.showsProgressPanel = YES;
-        [operation runOperationModalForWindow:view.window delegate:nil didRunSelector:NULL contextInfo:NULL];
+        [operation runOperationModalForWindow:front() delegate:nil didRunSelector:NULL contextInfo:NULL];
     });
 }
 
@@ -1997,7 +2011,7 @@ void fc_choose_save(int command, const char *message, const char *name, const ch
         panel.nameFieldStringValue = file;
         panel.allowedContentTypes = @[ UTTypePDF ];
         if (from.length) panel.directoryURL = [NSURL fileURLWithPath:from isDirectory:YES];
-        [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse r) {
+        [panel beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
             fc_app_menu(command, panel.URL.fileSystemRepresentation);
             view.dirty = YES;
@@ -2048,56 +2062,142 @@ void fc_set_cursor(int cursor) {
 
 // ---- application ------------------------------------------------------------
 
-// ---- full screen. The window can't be asked to change while it is animating, so
-// what is wanted is kept and applied when the animation ends.
+// ---- full screen: a window of its own for the picture, so that the program's
+// stays as it is. It may be on another screen, beside the program.
 
-static bool wantsFull;    // how the window should end up
-static bool wasFull;      // the user had made it full screen before the picture was
-static bool pictureFull;  // it is for the picture alone
-static bool changingFull; // it is on its way
-static bool askedFull;    // by the app, and not with the green button
-static int triesFull;
-
-static void applyFullscreen(void);
-
-static void applyFullscreenIn(double seconds) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ applyFullscreen(); });
+/// The screen chosen for it by name, or nil for the one the program is on.
+static NSScreen *chosenScreen(void) {
+    NSString *name = [NSUserDefaults.standardUserDefaults stringForKey:@"pictureScreen"];
+    if (name.length) for (NSScreen *s in NSScreen.screens) if ([s.localizedName isEqualToString:name]) return s;
+    return nil;
 }
 
-// The system ignores a request that comes right after the last change, without
-// a word. So look later whether it was heard, and ask again.
-static void applyFullscreen(void) {
-    if (!view || changingFull) return;
-    askedFull = false;
-    if (wantsFull == ((view.window.styleMask & NSWindowStyleMaskFullScreen) != 0)) {
-        triesFull = 0;
-        return;
+@interface PictureWindow : NSWindow
+@end
+
+@implementation PictureWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
+- (void)performClose:(id)sender { fc_app_command(FC_CMD_FULLSCREEN); }
+- (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action == @selector(performClose:) || [super validateMenuItem:item]; }
+- (void)becomeKeyWindow { [super becomeKeyWindow]; fc_app_second_has_keys(true); }
+- (void)resignKeyWindow { [super resignKeyWindow]; fc_app_second_has_keys(false); }
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)s { return frame; }
+@end
+
+/// Nothing of the system is to be seen on that screen while the program is in
+/// front, but other programs are never kept from it.
+static void yieldPicture(void) {
+    const bool shown = pictureView && NSApp.active;
+    // The menu bar still comes when the pointer goes to the top.
+    if (!(NSApp.currentSystemPresentationOptions & NSApplicationPresentationFullScreen))
+        NSApp.presentationOptions = shown && pictureCovers ? NSApplicationPresentationAutoHideDock | NSApplicationPresentationAutoHideMenuBar : NSApplicationPresentationDefault;
+    // Beside the program its menu bar has to stay, so be above that of the other screen.
+    pictureView.window.level = shown && !pictureCovers ? NSMainMenuWindowLevel + 1 : NSNormalWindowLevel;
+}
+
+static void placePicture(NSScreen *on) {
+    NSRect frame = on.frame;
+    frame.size.height -= on.safeAreaInsets.top; // beside the camera nothing can be seen
+    [pictureView.window setFrame:frame display:YES];
+}
+
+static void closePicture(void) {
+    if (!pictureView) return;
+    NSWindow *window = pictureView.window;
+    EditorView *closed = pictureView;
+    dispatch_async(dispatch_get_main_queue(), ^{ (void)closed.dirty; }); // it may be what is handling the key
+    const bool hadKeys = window.keyWindow || pictureCovers;
+    pictureView = nil;
+    pictureCovers = false;
+    yieldPicture();
+    [window orderOut:nil];
+    window.contentView = nil; // which ends its display link
+    if (hadKeys && NSApp.active) [view.window makeKeyAndOrderFront:nil];
+    view.dirty = YES;
+}
+
+bool fc_set_fullscreen(bool on) {
+    if (!view) { // script runs
+        char name[8];
+        fc_get_setting("pictureScreen", name, sizeof name);
+        return on && name[0];
     }
-    if (++triesFull > 8) return;
-    askedFull = true;
-    [view.window toggleFullScreen:nil];
-    applyFullscreenIn(0.5);
-}
-
-void fc_set_fullscreen(bool on) {
-    if (!view) return;
-    if (on) {
-        // By what was wanted, as the window may still be on its way there.
-        if (!pictureFull) wasFull = wantsFull;
+    closePicture();
+    if (!on) return false;
+    NSScreen *home = view.window.screen ?: NSScreen.mainScreen;
+    NSScreen *screen = chosenScreen() ?: home;
+    PictureWindow *window = [[PictureWindow alloc] initWithContentRect:screen.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.excludedFromWindowsMenu = YES;
+    window.animationBehavior = NSWindowAnimationBehaviorNone;
+    window.backgroundColor = NSColor.blackColor;
+    // Also where the user made the program itself full screen.
+    window.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+    window.title = view.window.title;
+    EditorView *v = [[EditorView alloc] initWithFrame:NSMakeRect(0, 0, screen.frame.size.width, screen.frame.size.height)];
+    pictureCovers = [screen isEqual:home];
+    pictureView = v;
+    window.contentView = v;
+    [window makeFirstResponder:v];
+    placePicture(screen);
+    yieldPicture();
+    if (pictureCovers) {
         [NSCursor setHiddenUntilMouseMoves:YES];
-    }
-    pictureFull = on;
-    wantsFull = on || wasFull;
-    triesFull = 0;
-    // If it was just asked for the opposite, that has to come first.
-    if (!askedFull) applyFullscreen();
+        [window makeKeyAndOrderFront:nil];
+    } else [window orderFront:nil]; // the tools are in the other
+    view.dirty = YES;
+    return !pictureCovers;
 }
 
-@interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation>
 @end
 
 @implementation AppDelegate
-- (void)command:(NSMenuItem *)item { fc_app_command((int)item.tag); view.dirty = YES; }
+/// The screens the picture can have, by the names the system gives them.
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    [menu removeAllItems];
+    NSScreen *chosen = chosenScreen();
+    NSString *name = [NSUserDefaults.standardUserDefaults stringForKey:@"pictureScreen"];
+    NSMenuItem *same = [menu addItemWithTitle:@"Same Screen as the Program" action:@selector(pictureScreen:) keyEquivalent:@""];
+    same.representedObject = @"";
+    same.state = !name.length;
+    [menu addItem:NSMenuItem.separatorItem];
+    for (NSScreen *s in NSScreen.screens) {
+        NSMenuItem *item = [menu addItemWithTitle:s.localizedName action:@selector(pictureScreen:) keyEquivalent:@""];
+        item.representedObject = s.localizedName;
+        item.state = [s isEqual:chosen];
+    }
+    if (name.length && !chosen) [menu addItemWithTitle:[name stringByAppendingString:@" (not connected)"] action:nil keyEquivalent:@""].state = NSControlStateValueOn;
+}
+- (void)pictureScreen:(NSMenuItem *)item {
+    if (pictureView) fc_app_command(FC_CMD_FULLSCREEN);
+    [NSUserDefaults.standardUserDefaults setObject:item.representedObject forKey:@"pictureScreen"];
+    fc_app_command(FC_CMD_FULLSCREEN);
+}
+/// One was connected, disconnected or changed.
+- (void)applicationDidChangeScreenParameters:(NSNotification *)n {
+    if (!pictureView) return;
+    NSScreen *home = view.window.screen ?: NSScreen.mainScreen;
+    NSScreen *on = pictureCovers ? home : chosenScreen();
+    if (on && [on isEqual:home] == pictureCovers) return placePicture(on);
+    closePicture();
+    fc_app_left_fullscreen();
+}
+/// The program's window lies behind the picture, and can't have the keyboard there.
+- (void)windowDidBecomeKey:(NSNotification *)n {
+    if (n.object == view.window && pictureCovers) dispatch_async(dispatch_get_main_queue(), ^{
+        if (pictureCovers && view.window.keyWindow) [pictureView.window makeKeyAndOrderFront:nil];
+    });
+}
+- (void)windowWillClose:(NSNotification *)n {
+    if (n.object != view.window) return;
+    closePicture();
+    fc_app_left_fullscreen();
+}
+- (void)applicationDidResignActive:(NSNotification *)n { yieldPicture(); }
+- (void)command:(NSMenuItem *)item {
+ fc_app_command((int)item.tag); view.dirty = YES; }
 - (void)menuChoice:(NSMenuItem *)item {
     NSData *value = item.representedObject;
     fc_app_menu((int)item.tag, value.bytes);
@@ -2108,6 +2208,7 @@ void fc_set_fullscreen(bool on) {
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action != @selector(command:) || fc_app_command_enabled((int)item.tag); }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (void)applicationDidBecomeActive:(NSNotification *)n {
+    yieldPicture();
     fc_app_folder_changed();
     fc_monitor_use(); // another program may have let go of it
     fc_app_color_panel_use(); // likewise
@@ -2122,36 +2223,6 @@ void fc_set_fullscreen(bool on) {
     if (!fc_fields_open()) return YES;
     fc_attend_fields();
     return NO;
-}
-- (void)windowWillEnterFullScreen:(NSNotification *)n {
-    changingFull = true;
-    if (!askedFull) wantsFull = true;
-}
-- (void)windowWillExitFullScreen:(NSNotification *)n {
-    changingFull = true;
-    if (askedFull) return;
-    wantsFull = wasFull = pictureFull = false;
-    fc_app_left_fullscreen();
-    view.dirty = YES;
-}
-- (void)windowDidEnterFullScreen:(NSNotification *)n { [self changedFullscreen]; }
-- (void)windowDidExitFullScreen:(NSNotification *)n { [self changedFullscreen]; }
-- (void)changedFullscreen {
-    changingFull = askedFull = false;
-    applyFullscreenIn(0.1);
-}
-// Mostly it can a moment later.
-- (void)windowDidFailToEnterFullScreen:(NSWindow *)w {
-    changingFull = false;
-    if (askedFull && triesFull < 4) return applyFullscreenIn(0.4);
-    askedFull = wantsFull = wasFull = pictureFull = false;
-    fc_app_left_fullscreen();
-    view.dirty = YES;
-}
-// It may well do so right after saying this.
-- (void)windowDidFailToExitFullScreen:(NSWindow *)w {
-    changingFull = askedFull = false;
-    applyFullscreenIn(0.5);
 }
 - (void)applicationWillTerminate:(NSNotification *)n {
     fc_end_text(); // keeps what was typed
@@ -2270,6 +2341,7 @@ static void buildMenus(void) {
     addCommand(viewMenu, @"Show Zones  (key Shift J)", FC_CMD_ZONES, @"", 0);
     addCommand(viewMenu, @"Enable HDR  (key Shift P)", FC_CMD_HDR, @"", 0);
     addCommand(viewMenu, @"Picture in Full Screen", FC_CMD_FULLSCREEN, @"f", cmd);
+    addMenu(viewMenu, @"Full Screen Picture On").delegate = (AppDelegate *)NSApp.delegate;
     addCommand(viewMenu, @"File Browser", FC_CMD_BROWSER, @"b", cmd);
     addCommand(viewMenu, @"Reset Panel Layout", FC_CMD_RESET_PANELS, @"", 0);
 
@@ -2340,7 +2412,7 @@ bool fc_headless_render(const char *path, float w, float h, float scale) {
     @autoreleasepool {
         id<MTLTexture> target = newTexture(kFormat, w * scale, h * scale, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
         id<MTLCommandBuffer> commands = [queue commandBuffer];
-        drawInto(target, commands, w, h, scale);
+        drawInto(target, commands, false, w, h, scale);
         if (!path) { // only for what drawing brings up to date
             [commands commit];
             [commands waitUntilCompleted]; // textures may be written to next
@@ -2365,7 +2437,7 @@ uint8_t *fc_headless_jpeg(float w, float h, float scale, const float *region, fl
         *size = 0;
         if (!target) return NULL;
         id<MTLCommandBuffer> commands = [queue commandBuffer];
-        drawInto(target, commands, w, h, scale);
+        drawInto(target, commands, false, w, h, scale);
         const CGRect part = CGRectMake(region[0] * scale, region[1] * scale, (region[2] - region[0]) * scale, (region[3] - region[1]) * scale);
         return handOver(encoded(target, commands, CGRectIntegral(part), quality), size);
     }

@@ -114,6 +114,8 @@ pub const Ui = struct {
     /// Sliders that look held, as the color panel is changing them.
     lit: [4]Id = @splat(0),
     cursor: c_int = c.FC_CURSOR_ARROW,
+    /// The pointer is in another window, so leave how it looks alone.
+    quiet: bool = false,
 
     /// For the controls drawn next. Without any they get no tooltips.
     tips: []const Tip = &.{},
@@ -202,7 +204,7 @@ pub const Ui = struct {
     pub fn end(u: *Ui) void {
         if (!u.down) u.active = 0;
         u.in = .{};
-        c.fc_set_cursor(u.cursor);
+        if (!u.quiet) c.fc_set_cursor(u.cursor);
     }
 
     // ---- input helpers

@@ -74,6 +74,12 @@ Right-click a picture in the panel or the grid to show it in the Finder, copy it
 
 ![A statue in an arched niche, divided down the middle: the scan before editing on the left, the edited picture on the right](images/compare.jpg)
 
+### Full screen
+
+<kbd>Cmd</kbd>+<kbd>F</kbd> shows only the picture over the whole screen, and <kbd>Cmd</kbd>+<kbd>F</kbd> or <kbd>Esc</kbd> closes it. The window of the program stays as it was behind it, and other programs come in front as usual.
+
+If you have several screens, *View › Full Screen Picture On* chooses which one the picture goes on. On another screen than the program it stays beside it: the controls are in the one window, and the picture alone in the other. Every tool works in both, so you can paint a mask on a pen display and set its grade on the main screen. Each window has its own zoom, and the pointer is shown at the same spot in both. The choice is kept, and while that screen is not connected the picture goes on the one with the program.
+
 ### Clipping and zones
 
 *View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails and saved edits are not affected.
@@ -501,7 +507,7 @@ Hold *Shift Down* to frame the picture:
 | *Wipe Still* | While held, shows *Compare*, and the right ring moves the line. *Compare* stays on if you moved it | | |
 | *Offset*, *Cursor*, *Select* | See above | | |
 | *H/Lite* | Marks pure black and white, or shows the mask in red, lit green meanwhile | Shows the zones | |
-| *Viewer* | Only the picture, in full screen | Shows or hides the pictures on the left | To the grid and back |
+| *Viewer* | Only the picture, in [full screen](#full-screen) | Shows or hides the pictures on the left | To the grid and back |
 | *Previous*, *Next Clip* | Picture before, after | [Version](#versions) before, after | First, last picture |
 | *Previous*, *Next Frame* | Picture before, after | | First, last picture |
 | *Add Keyframe* | New version from the one in use | | |
@@ -580,7 +586,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Open the neighbouring picture in the browser |
 | <kbd>Cmd</kbd>+<kbd>B</kbd> | Show or hide the file browser |
 | <kbd>Cmd</kbd>+<kbd>O</kbd> | Open a file or folder |
-| <kbd>Cmd</kbd>+<kbd>F</kbd> | Only the picture, in full screen (<kbd>Esc</kbd> to return) |
+| <kbd>Cmd</kbd>+<kbd>F</kbd> | Only the picture, in [full screen](#full-screen) (<kbd>Esc</kbd> to return) |
 | <kbd>Cmd</kbd>+<kbd>C</kbd>, <kbd>Cmd</kbd>+<kbd>V</kbd> | Copy settings, paste them |
 | <kbd>Cmd</kbd>+<kbd>'</kbd> | New version from the one in use, for all selected in the grid |
 | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | Save a preset |

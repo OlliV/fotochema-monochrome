@@ -259,6 +259,7 @@ pub const Live = struct {
     fn act(l: *Live, w: *Work) !bool {
         const app = l.app;
         const mouse = app.ui.mouse;
+        const second = app.mouse_bare;
         const scroll = app.inspector_scroll;
         const grid_scroll = app.browser.grid.scroll;
         const disturbs = w.disturbs();
@@ -266,7 +267,7 @@ pub const Live = struct {
         c.fc_assistant_acts(true);
         defer {
             c.fc_assistant_acts(false);
-            if (disturbs) app.event(.{ .type = if (mouse.x < 0) c.FC_EVENT_LEAVE else c.FC_EVENT_MOVE, .x = mouse.x, .y = mouse.y });
+            if (disturbs) app.event(.{ .type = if (mouse.x < 0) c.FC_EVENT_LEAVE else c.FC_EVENT_MOVE, .x = mouse.x, .y = mouse.y, .second = second });
             for (std.enums.values(Section)) |s| if (by_name.opened.contains(s)) app.panels.collapsed.insert(s);
             app.inspector_scroll = scroll;
             app.browser.grid.scroll = grid_scroll;
