@@ -598,6 +598,7 @@ static bool haveKeys(void) { return view.window.keyWindow || pictureView.window.
 // ---- input
 
 static __weak EditorView *eventView; // where the last one was
+static bool penErases; // the end of the pen that came near last is its eraser
 
 static uint32_t modifiers(NSEvent *e) {
     NSEventModifierFlags m = e.modifierFlags;
@@ -605,9 +606,24 @@ static uint32_t modifiers(NSEvent *e) {
            (m & NSEventModifierFlagOption ? FC_MOD_ALT : 0);
 }
 
+/// What the pen is doing, for events that come from one.
+static void addPen(NSEvent *e, FcEvent *out) {
+    const NSEventType t = e.type;
+    if (t != NSEventTypeLeftMouseDown && t != NSEventTypeLeftMouseUp && t != NSEventTypeLeftMouseDragged && t != NSEventTypeMouseMoved) return;
+    if (e.subtype != NSEventSubtypeTabletPoint) return;
+    // Without the right driver a pen may never tell its pressure, and has to
+    // work as a mouse then.
+    static bool tells;
+    if (e.pressure > 0) tells = true;
+    out->pen = tells;
+    out->eraser = penErases;
+    out->pressure = e.pressure;
+}
+
 - (void)send:(int)type event:(NSEvent *)e fill:(void (^)(FcEvent *))fill {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
     FcEvent out = {.type = type, .x = p.x, .y = p.y, .mods = modifiers(e), .second = self == pictureView && !pictureCovers};
+    addPen(e, &out);
     if (fill) fill(&out);
     eventView = self;
     fc_app_event(&out);
@@ -2391,6 +2407,11 @@ void fc_run(const char *shaders) {
         window.frameAutosaveName = @"editor";
         [window makeKeyAndOrderFront:nil];
         [window makeFirstResponder:view];
+        // Which end of a pen it is gets told only when it comes near, to any window.
+        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskTabletProximity | NSEventMaskMouseMoved | NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *e) {
+            if (e.type == NSEventTypeTabletProximity || e.subtype == NSEventSubtypeTabletProximity) penErases = e.enteringProximity && e.pointingDeviceType == NSPointingDeviceTypeEraser;
+            return e;
+        }];
         [NSApp activate];
         // A file given on the command line may have finished loading before the
         // view existed to be told about it.

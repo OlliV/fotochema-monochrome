@@ -121,6 +121,24 @@ pub const Points = struct {
     }
 };
 
+/// How hard a pen was pressed at each point, 0 to 255. Saved as two hexadecimal
+/// digits each.
+pub const Pressure = struct {
+    levels: []const u8 = &.{},
+
+    pub fn jsonStringify(p: *const Pressure, writer: anytype) !void {
+        try writer.beginWriteRaw();
+        try writer.writer.print("\"{x}\"", .{p.levels});
+        writer.endWriteRaw();
+    }
+
+    pub fn jsonParse(arena: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Pressure {
+        const text = try std.json.innerParse([]const u8, arena, source, options);
+        const levels = try arena.alloc(u8, text.len / 2);
+        return .{ .levels = std.fmt.hexToBytes(levels, text) catch return error.InvalidCharacter };
+    }
+};
+
 /// From places in one scan to those in a scan of another size.
 pub const Fit = struct {
     k: f32,
@@ -151,6 +169,15 @@ pub const Stroke = struct {
     feather: f32 = 0.5,
     opacity: f32 = 1,
     points: Points = .{},
+    /// What `opacity` is multiplied by along the way. Empty if it was painted
+    /// with a mouse.
+    pressure: Pressure = .{},
+
+    /// One for each point, if there are any.
+    fn levels(s: *const Stroke) ?[]const u8 {
+        const l = s.pressure.levels;
+        return if (l.len > 0 and l.len == s.points.xy.len) l else null;
+    }
 };
 
 pub const Shape = union(enum) {
@@ -346,6 +373,7 @@ pub const List = struct {
             for (strokes) |*s| {
                 s.radius *= f.k;
                 s.points = try f.points(arena, s.points);
+                s.pressure.levels = try arena.dupe(u8, s.pressure.levels);
             }
             m.strokes = strokes;
         }
@@ -389,6 +417,8 @@ pub const Raster = struct {
         add: []f16 = &.{},
         painted: []const Stroke = &.{},
         /// Distance to one stroke, squared, and how many of its points count.
+        /// With pressure it is what the stroke leaves uncovered. Either way 1 is
+        /// out of its reach, and the least one counts.
         stroke: []f32 = &.{},
         drawn: usize = 0,
     };
@@ -493,6 +523,8 @@ pub const Raster = struct {
             const r = p.r;
             const radius = r.reach(p.s);
             const xy = p.s.points.xy;
+            const levels = p.s.levels();
+            const fade: f32 = Tip.of(r, p.s).feather;
             for (p.done..xy.len) |i| {
                 const b = vec(xy[i]);
                 const a = if (i > 0) vec(xy[i - 1]) else b;
@@ -507,6 +539,9 @@ pub const Raster = struct {
                 const ramp: V = std.simd.iota(f32, n);
                 const len2 = @max(1e-3, dot(d, d));
                 const unit = 1 / (radius * radius);
+                const to: f32 = if (levels) |l| @as(f32, @floatFromInt(l[i])) / 255 else 1;
+                // Pressed harder on the spot, that counts at once.
+                const from: f32 = if (levels) |l| (if (dot(d, d) < 1) to else @as(f32, @floatFromInt(l[i - 1])) / 255) else 1;
                 // Distances are only compared here, as every place is passed
                 // many times; how much that covers is worked out once.
                 for (top..bottom) |y| {
@@ -519,7 +554,13 @@ pub const Raster = struct {
                         const t = @min(@max(along, @as(V, @splat(0))), @as(V, @splat(1)));
                         const ox = qx - t * @as(V, @splat(d.x));
                         const oy = qy - t * @as(V, @splat(d.y));
-                        const off: [n]f32 = (ox * ox + oy * oy) * @as(V, @splat(unit));
+                        const off2 = (ox * ox + oy * oy) * @as(V, @splat(unit));
+                        const off: [n]f32 = if (levels == null) off2 else blk: {
+                            const one: V = @splat(1);
+                            const s = @min(@max((@sqrt(off2) - @as(V, @splat(1 - fade))) / @as(V, @splat(fade)), @as(V, @splat(0))), one);
+                            const level = @as(V, @splat(from)) + t * @as(V, @splat(to - from));
+                            break :blk one - level * (one - s * s * (@as(V, @splat(3)) - @as(V, @splat(2)) * s));
+                        };
                         const line = p.out[y * r.w + x ..][0..@min(n, r.w - x)];
                         if (line.len == n) {
                             line[0..n].* = @min(@as(V, line[0..n].*), @as(V, off));
@@ -537,13 +578,15 @@ pub const Raster = struct {
     const Tip = struct {
         feather: f32,
         opacity: f32,
+        pressed: bool,
 
         fn of(r: *const Raster, s: Stroke) Tip {
             // Even a hard edge is as wide as a sample, so as not to be jagged.
-            return .{ .feather = std.math.clamp(@max(s.feather, r.factor / r.reach(s)), 0, 1), .opacity = s.opacity };
+            return .{ .feather = std.math.clamp(@max(s.feather, r.factor / r.reach(s)), 0, 1), .opacity = s.opacity, .pressed = s.levels() != null };
         }
         inline fn cover(t: Tip, off2: f32) f32 {
             if (off2 >= 1) return 0;
+            if (t.pressed) return t.opacity * (1 - off2);
             return t.opacity * (1 - smooth((@sqrt(off2) - (1 - t.feather)) / t.feather));
         }
     };
@@ -860,6 +903,36 @@ test "strokes add and erase, and painting live gives the same" {
     m.strokes = &.{line};
     _ = try a.draw(0, m, null); // back to one, as undo does
     for (a.layers[0].cover, b.layers[0].cover) |x, y| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(x)), @as(f32, @floatFromInt(y)), 40); // 16-bit floats
+}
+
+test "pressure sets how much a stroke covers" {
+    const pen: Stroke = .{ .radius = 40, .feather = 0.2, .opacity = 0.8, .points = .{ .xy = &.{ .{ 100, 100 }, .{ 300, 100 }, .{ 500, 100 }, .{ 501, 100 }, .{ 501, 100 } } }, .pressure = .{ .levels = &.{ 0, 255, 51, 51, 153 } } };
+    var a: Raster = .init(testing.allocator, 800, 200, 4);
+    defer a.deinit();
+    _ = try a.draw(0, .{ .strokes = &.{pen} }, null);
+    try testing.expectApproxEqAbs(0.8, a.sample(0, p2(300, 100)), 0.02);
+    try testing.expectApproxEqAbs(0.4, a.sample(0, p2(200, 130)), 0.06);
+    try testing.expectApproxEqAbs(0.48, a.sample(0, p2(520, 100)), 0.01); // harder on the spot
+    try testing.expectApproxEqAbs(0, a.sample(0, p2(300, 150)), 1e-3);
+
+    var b: Raster = .init(testing.allocator, 800, 200, 4);
+    defer b.deinit();
+    for (1..pen.points.xy.len + 1) |n| {
+        var part = pen;
+        part.points.xy = pen.points.xy[0..n];
+        part.pressure.levels = pen.pressure.levels[0..n];
+        try testing.expect(try b.draw(0, .{}, part));
+    }
+    for (a.layers[0].cover, b.layers[0].cover) |x, y| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(x)), @as(f32, @floatFromInt(y)), 40);
+
+    // Pressed fully it is the same as a mouse.
+    var full = pen;
+    full.pressure.levels = &@as([5]u8, @splat(255));
+    var plain = pen;
+    plain.pressure = .{};
+    _ = try a.draw(0, .{ .strokes = &.{full} }, null);
+    _ = try b.draw(0, .{ .strokes = &.{plain} }, null);
+    for (a.layers[0].cover, b.layers[0].cover) |x, y| try testing.expectApproxEqAbs(@as(f32, @floatFromInt(x)), @as(f32, @floatFromInt(y)), 40);
 }
 
 test "masks grade from the scan and add up" {

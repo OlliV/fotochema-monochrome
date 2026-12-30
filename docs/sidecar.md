@@ -67,6 +67,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 Some are not written the way the struct looks:
 
 - Points of strokes and repairs are one string of whole source pixels: `"5,-6 700,8"`.
+- The `pressure` of a stroke is a string of two hexadecimal digits for each of its points, which `opacity` is multiplied by, `ff` for all of it. Empty if it was not painted with a pen. Apps from before there was pressure paint the whole stroke at its `opacity`.
 - A repair with the `kind` `patch` has no use for `from` either. Its `points` are the middle and then the outline, evenly by angle from the direction of x, and its `radius` is how soft the edge is, in pixels. A repair with the `kind` `rectangle` is the same with straight sides: its `points` are 16 for each side in turn, evenly along it and starting with a corner, and there is no middle. Apps from before there were patches or rectangles refuse files with one.
 - Repairs with the `kind` `spill` or `edge` are strokes like those of `drying`, over a spill or along its edge, and `from` stays `[0, 0]` as well. Apps from before there were spills or edges refuse files with one.
 - The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.

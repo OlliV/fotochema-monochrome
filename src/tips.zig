@@ -298,7 +298,7 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Feather", .text = "How gradually the effect ends towards the edge of the oval." },
             .{ .name = "Brush size", .text = "Width of the brush, in pixels of the scan.", .keys = sizes },
             .{ .name = "Soft edge", .text = "How gradually a stroke ends at its sides." },
-            .{ .name = "Opacity", .text = "Strength of a stroke." },
+            .{ .name = "Opacity", .text = "Strength of a stroke. With a pen, the most that pressing adds." },
             .{ .name = "Invert", .text = "Swaps what is inside and outside the mask." },
             .{ .name = "Limit to tones", .text = "Keeps the mask to tones between the two below, so that burning in a sky stops at the skyline. It goes by shapes, not by single grains." },
             .{ .name = "Pick tone", .text = "Click the picture to keep the mask to tones like the one there." },

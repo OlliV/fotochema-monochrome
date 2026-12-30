@@ -387,6 +387,9 @@ typedef struct {
     uint32_t key;     // lower-case character
     uint32_t mods;
     bool second;      // in the window on another screen
+    bool pen;         // of a tablet, which tells the pressure
+    bool eraser;      // its other end, or a button set to that
+    float pressure;   // 0 to 1
 } FcEvent;
 
 enum {

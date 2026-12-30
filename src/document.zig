@@ -802,6 +802,7 @@ pub const Document = struct {
         @memcpy(all[0..m.strokes.len], m.strokes);
         all[m.strokes.len] = stroke;
         all[m.strokes.len].points.xy = try arena.dupe([2]i32, stroke.points.xy);
+        all[m.strokes.len].pressure.levels = try arena.dupe(u8, stroke.pressure.levels);
         m.strokes = all;
     }
 

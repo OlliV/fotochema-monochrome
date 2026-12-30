@@ -359,8 +359,12 @@ pub const App = struct {
     show_grid: bool = false,
     /// Points of the stroke being painted, while it is.
     stroke: std.ArrayList([2]i32) = .empty,
+    /// How hard the pen was pressed at each of them, or none with a mouse.
+    stroke_levels: std.ArrayList(u8) = .empty,
     painting: bool = false,
     stroke_erases: bool = false,
+    /// The pen that the last event came from, if it was one.
+    pen: ?struct { level: u8, eraser: bool } = null,
     compare: bool = false,
     /// Show before and after side by side,
     split: bool = false,
@@ -2357,6 +2361,7 @@ pub const App = struct {
         a.layers.deinit();
         a.export_presets.deinit();
         a.stroke.deinit(a.gpa);
+        a.stroke_levels.deinit(a.gpa);
         if (a.doc) |d| d.close();
         a.ui.deinit();
     }
@@ -2374,6 +2379,8 @@ pub const App = struct {
             .alt = e.mods & c.FC_MOD_ALT != 0,
         };
         a.cmd_held = in.cmd;
+        // Full effect short of the hardest press, which nobody keeps up.
+        a.pen = if (e.pen) .{ .level = @intFromFloat(@round(std.math.clamp(e.pressure / 0.8, 0, 1) * 255)), .eraser = e.eraser } else null;
         // What is done next may depend on the repairs.
         if (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_KEY) {
             a.endPanelTurn();
@@ -5538,6 +5545,7 @@ pub const App = struct {
             } else {
                 a.heal_drag = .paint;
                 a.stroke.clearRetainingCapacity();
+                a.stroke_levels.clearRetainingCapacity();
                 a.strokeTo(u.mouse, a.healRadius() * 0.25);
             }
         } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) switch (a.heal_drag) {
@@ -6045,7 +6053,7 @@ pub const App = struct {
     }
 
     fn liveStroke(a: *const App) masks.Stroke {
-        return .{ .erase = a.stroke_erases, .radius = a.brush.radius(), .feather = a.brush.feather, .opacity = a.brush.opacity, .points = .{ .xy = a.stroke.items } };
+        return .{ .erase = a.stroke_erases, .radius = a.brush.radius(), .feather = a.brush.feather, .opacity = a.brush.opacity, .points = .{ .xy = a.stroke.items }, .pressure = .{ .levels = a.stroke_levels.items } };
     }
 
     /// Give up the stroke being painted.
@@ -6090,11 +6098,14 @@ pub const App = struct {
                 a.painting = true;
                 a.hidden_masks.unset(i); // or the stroke could not be seen
                 // On an inverted mask, adding is done by erasing what it leaves out.
-                a.stroke_erases = ((a.mask_mode == .erase) != u.in.alt) != list.items[i].invert;
+                const eraser = if (a.pen) |p| p.eraser else false;
+                a.stroke_erases = (eraser or (a.mask_mode == .erase) != u.in.alt) != list.items[i].invert;
                 a.stroke.clearRetainingCapacity();
+                a.stroke_levels.clearRetainingCapacity();
+                if (a.pen) |p| a.stroke_levels.append(a.gpa, p.level) catch {};
                 a.paintTo(u.mouse);
             };
-        } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) {
+        } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0 or a.painting and a.pen != null and !u.in.released)) {
             if (a.painting) a.paintTo(u.mouse) //
             else if (a.mask_created or a.mask_handle != .none) a.dragMask() //
             else a.pan(u.in.delta);
@@ -6136,10 +6147,18 @@ pub const App = struct {
         const p = a.sourceAt(at);
         const limit = 1e6; // far outside, but safe to convert
         const q: [2]i32 = .{ @intFromFloat(@round(std.math.clamp(p.x, -limit, limit))), @intFromFloat(@round(std.math.clamp(p.y, -limit, limit))) };
+        // With a pen there is a level for each point; the first is there already.
+        const levels = &a.stroke_levels;
+        const pressed = levels.getLastOrNull();
+        const level = if (a.pen) |pen| pen.level else pressed orelse 0;
         if (a.stroke.getLastOrNull()) |last| {
-            if (masks.length(masks.sub(masks.vec(q), masks.vec(last))) < @max(2, spacing)) return;
+            const harder = if (pressed) |before| level >= before +| 8 else false;
+            if (!harder and masks.length(masks.sub(masks.vec(q), masks.vec(last))) < @max(2, spacing)) return;
+            if (pressed != null) levels.append(a.gpa, level) catch return;
         }
-        a.stroke.append(a.gpa, q) catch {};
+        a.stroke.append(a.gpa, q) catch {
+            if (levels.items.len > a.stroke.items.len) levels.shrinkRetainingCapacity(a.stroke.items.len);
+        };
     }
 
     /// Follow the mouse with the part of the shape that is held.
