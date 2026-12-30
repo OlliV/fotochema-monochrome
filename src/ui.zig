@@ -32,7 +32,7 @@ pub const theme = struct {
 
 pub const Font = enum(u8) { body = c.FC_FONT_BODY, strong = c.FC_FONT_STRONG, title = c.FC_FONT_TITLE };
 
-const symbols = [_]u32{ '−', '→', '…', '–', '↺', '↻', '▾', '∞', '’', '←', '↑', '↓', '⌘', '⇧', '⌥' };
+const symbols = [_]u32{ '−', '→', '…', '–', '↺', '↻', '▾', '◀', '▶', '∞', '’', '←', '↑', '↓', '⌘', '⇧', '⌥' };
 /// Basic Latin, then the accented letters of Latin-1 and Latin Extended-A for
 /// file names, then symbols.
 const codepoints = blk: {

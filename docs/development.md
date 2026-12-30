@@ -77,7 +77,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/metadata.zig`, `src/recent.zig` | Camera, film, location and copyright, and what was typed before |
 | `src/cameras.zig` | Camera makers and their models, to suggest |
 | `src/edits/presets.zig`, `src/edits/start.zig` | Saved presets, and what pictures without edits start with |
-| `src/keys.zig` | Every key, for tooltips, the status bar and the overview |
+| `src/keys.zig` | Every key, for tooltips, the status bar and the overview, and what the overview says about the color panel |
 | `src/tips.zig` | What the tooltips in the side panel say |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/color_panel.zig` | The DaVinci Resolve Micro Color Panel: finding it, its lights, and what is turned and pressed; see [color-panel.md](color-panel.md) |
@@ -197,7 +197,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 - The number of masks: `max` in `src/tools/masks/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked).
 - The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`, including `Place` and `Existing` in `src/export/naming.zig`. Its *Insert* menu is made from `tokens` there.
 
-**Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. Menu titles that name a key (“key H”) and the table in [the guide](guide.md#keys) are written by hand.
+**Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. What a key or knob of the color panel does is in `App.panelPress` and `src/dials.zig`; the overview in `src/keys.zig` and the tables in [the guide](guide.md#a-colour-panel) are written by hand. The tests only notice a key missing from the overview. Menu titles that name a key (“key H”) and the table in [the guide](guide.md#keys) are written by hand.
 
 **Files people already have.** Old pictures must look the same as before.
 

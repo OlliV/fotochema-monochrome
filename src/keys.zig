@@ -3,6 +3,7 @@
 const std = @import("std");
 const ui = @import("ui.zig");
 const geo = @import("tools/frame/geometry.zig");
+const color_panel = @import("color_panel.zig");
 const Ui = ui.Ui;
 const theme = ui.theme;
 
@@ -230,78 +231,257 @@ const row_h = 21;
 const head_h = 26;
 const gap = 14;
 const column_w = 330;
-const caps_w = 102;
 const pad = 24;
 const title_h = 58;
 
-fn height(g: Group) f32 {
-    return head_h + gap + row_h * @as(f32, @floatFromInt(keysOf(g).len));
-}
+/// A key and what it does, as `Ui.rich` draws it.
+const Row = [2][]const u8;
+const Section = struct {
+    title: []const u8,
+    rows: []const Row,
+
+    fn height(s: Section) f32 {
+        return head_h + gap + row_h * @as(f32, @floatFromInt(s.rows.len));
+    }
+};
+
+const keyboard = blk: {
+    @setEvalBranchQuota(20_000);
+    var out: std.EnumArray(Group, Section) = .initUndefined();
+    for (std.enums.values(Group)) |g| {
+        var rows: [keysOf(g).len]Row = undefined;
+        for (&rows, keysOf(g)) |*r, k| r.* = .{ all_caps.get(k), info(k).what };
+        const done = rows;
+        out.set(g, .{ .title = title(g), .rows = &done });
+    }
+    break :blk out;
+};
+
+/// The DaVinci Resolve Micro Color Panel. What its keys do is in
+/// `App.panelPress`, and its knobs, rings and trackballs in src/dials.zig.
+const panel = [_]Section{
+    .{ .title = "Knobs · press to reset", .rows = &.{
+        .{ "`Y Lift` `Gamma` `Gain`", "Lift, gamma, gain" },
+        .{ "`Contrast`", "Contrast" },
+        .{ "`Pivot`", "Pivot" },
+        .{ "`Mid Detail`", "Clarity" },
+        .{ "`Color Boost`", "Balance of the toning" },
+        .{ "`Shadows`", "Shadows" },
+        .{ "`Highlights`", "Highlights" },
+        .{ "`Saturation`", "Strength of the toning" },
+        .{ "`Hue`", "Hue of the toning" },
+        .{ "`Lum Mix`", "Exposure" },
+    } },
+    .{ .title = "Rings and trackballs", .rows = &.{
+        .{ "Rings", "Lift, gamma, gain" },
+        .{ "Left ball", "Tone the shadows" },
+        .{ "Middle ball", "Tone both, or the midtones" },
+        .{ "Right ball", "Tone the highlights" },
+        .{ "`Reset` above a ring", "Reset the ring and its ball" },
+        .{ "`Offset`", "Rings: film base, range, exposure" },
+        .{ "`Cursor`", "Right ball moves a pointer" },
+        .{ "`Select`", "Click with it, or hold to drag" },
+    } },
+    .{ .title = "Settings", .rows = &.{
+        .{ "`Undo` `Redo`", "Undo, redo" },
+        .{ "`Auto Color`", "Measure film base and range" },
+        .{ "`Copy` `Paste`", "Copy, paste settings" },
+        .{ "`Reset`", "Reset the grade" },
+        .{ "`Add Keyfrm`", "New version" },
+        .{ "`Prev` `Next` Keyfrm", "Version before, after" },
+    } },
+    .{ .title = "View", .rows = &.{
+        .{ "`Bypass`", "Before editing" },
+        .{ "`Disable`", "Hide the grade, or the mask" },
+        .{ "`Play Still`", "Before and after" },
+        .{ "`Wipe Still`", "Hold; right ring moves the line" },
+        .{ "`Grab Still`", "Copy the preview" },
+        .{ "`User`", "As printed on paper" },
+        .{ "`Loop`", "Test strip" },
+        .{ "`H/Lite`", "Mark black and white, or the mask" },
+        .{ "`Viewer`", "Only the picture, full screen" },
+    } },
+    .{ .title = "Pictures", .rows = &.{
+        .{ "`Prev` `Next` Clip, Frame", "Picture before, after" },
+        .{ "`◀` `▶` `Stop`", "Star less, more, none" },
+    } },
+    .{ .title = "Masks", .rows = &.{
+        .{ "`Prev` `Next` Node", "Whole picture, or a mask" },
+        .{ "`Add Node`", "New mask by tones" },
+        .{ "`Add Window`", "New radial" },
+        .{ "`Delete`", "Remove the mask" },
+    } },
+    .{ .title = "With Shift Up held", .rows = &.{
+        .{ "`Contrast`", "Paper grade" },
+        .{ "`Mid Detail`", "Texture" },
+        .{ "`Shadows` `Highlights`", "Toe, shoulder" },
+        .{ "`Reset` above a ring", "Reset only the toning" },
+        .{ "`Reset`", "Reset the tool used last" },
+        .{ "`Paste`", "Presets" },
+        .{ "`Loop`", "Show masks in red" },
+        .{ "`H/Lite`", "Show the zones" },
+        .{ "`Viewer`", "File browser" },
+        .{ "`Prev` `Next` Clip", "Version before, after" },
+        .{ "`Add Node`", "New brush mask" },
+        .{ "`Add Window`", "New gradient" },
+        .{ "Right ball", "Move the mask" },
+        .{ "Middle ball", "Width and height" },
+        .{ "Rings", "Feather, turn, size" },
+    } },
+    .{ .title = "With Shift Down held", .rows = &.{
+        .{ "`Mid Detail`", "Sharpening" },
+        .{ "`Reset` above a ring", "Reset only the ring" },
+        .{ "`Reset`", "All but film, frame and repairs" },
+        .{ "`Delete`", "Delete the version" },
+        .{ "`Viewer` `Play Still`", "To the grid and back" },
+        .{ "`Prev` `Next` Clip, Frame", "First, last picture" },
+        .{ "`Prev` `Next` Node", "Whole picture, last mask" },
+        .{ "Middle ring", "Straighten" },
+        .{ "Right ring", "Punch in" },
+        .{ "Right ball", "Move the picture in its frame" },
+        .{ "Middle ball", "Perspective" },
+    } },
+};
 
 /// How many columns it takes if none is higher than `most`.
-fn columnsFor(order: []const Group, most: f32) usize {
+fn columnsFor(sections: []const Section, most: f32) usize {
     var n: usize = 1;
     var y: f32 = 0;
-    for (order) |g| {
-        if (y > 0 and y + height(g) > most) {
+    for (sections) |s| {
+        if (y > 0 and y + s.height() > most) {
             n += 1;
             y = 0;
         }
-        y += height(g);
+        y += s.height();
     }
     return n;
 }
 
-/// The overview, over everything else. `scroll` is kept within bounds.
-pub fn overview(u: *Ui, size: geo.Vec, current: ?Group, scroll: *f32) void {
-    var order: [std.enums.values(Group).len]Group = undefined;
-    var n: usize = 0;
-    if (current) |g| {
-        order[0] = g;
-        n = 1;
+pub const Overview = struct {
+    pub const Page = enum { keyboard, panel };
+
+    /// The one shown last, which it opens with again.
+    page: Page = .keyboard,
+    /// Whether there is a color panel to tell about.
+    panel: bool = false,
+    scroll: f32 = 0,
+    /// Where to choose the page, if it can be.
+    tabs: geo.Rect = .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 },
+
+    pub fn show(o: *Overview, page: Page) void {
+        if (page == o.page) return;
+        o.page = page;
+        o.scroll = 0;
     }
-    for (std.enums.values(Group)) |g| if (g != current) {
-        order[n] = g;
-        n += 1;
+
+    /// Whether a click there chose a page.
+    pub fn click(o: *Overview, at: geo.Vec) bool {
+        if (!o.panel or !o.tabs.contains(at)) return false;
+        o.show(if (at.x < (o.tabs.x0 + o.tabs.x1) / 2) .keyboard else .panel);
+        return true;
+    }
+
+    /// Over everything else.
+    pub fn draw(o: *Overview, u: *Ui, size: geo.Vec, current: ?Group) void {
+        const page: Page = if (o.panel) o.page else .keyboard;
+        var order: [std.enums.values(Group).len]Section = undefined;
+        var n: usize = 0;
+        if (current) |g| {
+            order[0] = keyboard.get(g);
+            n = 1;
+        }
+        for (std.enums.values(Group)) |g| if (g != current) {
+            order[n] = keyboard.get(g);
+            n += 1;
+        };
+        const sections: []const Section = if (page == .panel) &panel else &order;
+        const caps_w: f32 = if (page == .panel) 146 else 102;
+        const columns: usize = @intFromFloat(std.math.clamp(@floor((size.x - 40 - 2 * pad) / column_w), 1, 3));
+        var tall: f32 = 0;
+        for (sections) |s| tall = @max(tall, s.height());
+        while (columnsFor(sections, tall) > columns) tall += row_h;
+
+        u.box(ui.rect(0, 0, size.x, size.y), .{ 0, 0, 0, 0.5 }, 0);
+        const w = @as(f32, @floatFromInt(columns)) * column_w + 2 * pad;
+        const h = @min(title_h + tall + pad - gap, size.y - 32);
+        const card = ui.rect(@round((size.x - w) / 2), @round((size.y - h) / 2), w, h);
+        u.box(card, theme.panel, 8);
+        u.border(card, theme.line, 8, 1);
+        const line = ui.rect(card.x0 + pad, card.y0 + 16, w - 2 * pad, 26);
+        if (o.panel) {
+            o.tabs = ui.rect(line.x0, line.y0, 220, line.height());
+            // The click itself is taken before anything is drawn.
+            _ = u.segmented(o.tabs, &.{ "Keyboard", "Color panel" }, @backingInt(page));
+        } else u.label(line, "Keyboard shortcuts", .title, theme.text, .left);
+        const close = "`Esc` or click to close";
+        const close_w = u.richWidth(close);
+        if (line.x1 - close_w > line.x0 + 230) u.rich(line.x1 - close_w, (line.y0 + line.y1) / 2, close, theme.dim);
+
+        const body: geo.Rect = .{ .x0 = card.x0, .y0 = card.y0 + title_h, .x1 = card.x1, .y1 = card.y1 - 8 };
+        o.scroll = std.math.clamp(o.scroll - u.in.scroll.y, 0, @max(0, title_h + tall + pad - gap - h));
+        const outside = u.clip;
+        u.clip = body;
+        defer u.clip = outside;
+        var x = card.x0 + pad;
+        const top = body.y0 - o.scroll;
+        var y = top;
+        for (sections, 0..) |s, i| {
+            if (y > top and y - top + s.height() > tall) {
+                x += column_w;
+                y = top;
+            }
+            const first = page == .keyboard and current != null and i == 0;
+            u.label(ui.rect(x, y, column_w, head_h - 6), s.title, .strong, if (first) theme.accent else theme.text, .left);
+            y += head_h;
+            for (s.rows) |row| {
+                u.rich(x, y + row_h / 2, row[0], theme.text);
+                u.label(ui.rect(x + caps_w, y, column_w - caps_w, row_h), row[1], .body, theme.dim, .left);
+                y += row_h;
+            }
+            y += gap;
+        }
+    }
+};
+
+test "the overview of the color panel can be drawn and leaves no key out" {
+    var all: std.ArrayList(u8) = .empty;
+    defer all.deinit(std.testing.allocator);
+    for (panel) |s| for (s.rows) |row| {
+        for (row) |text| {
+            var it = (try std.unicode.Utf8View.init(text)).iterator();
+            while (it.nextCodepoint()) |cp| try std.testing.expect(cp == '`' or ui.canDraw(cp));
+        }
+        try std.testing.expect(std.mem.count(u8, row[0], "`") % 2 == 0);
+        try all.appendSlice(std.testing.allocator, row[0]);
+        try all.append(std.testing.allocator, '\n');
     };
-    const columns: usize = @intFromFloat(std.math.clamp(@floor((size.x - 40 - 2 * pad) / column_w), 1, 3));
-    var tall: f32 = 0;
-    for (order) |g| tall = @max(tall, height(g));
-    while (columnsFor(&order, tall) > columns) tall += row_h;
-
-    u.box(ui.rect(0, 0, size.x, size.y), .{ 0, 0, 0, 0.5 }, 0);
-    const w = @as(f32, @floatFromInt(columns)) * column_w + 2 * pad;
-    const h = @min(title_h + tall + pad - gap, size.y - 32);
-    const card = ui.rect(@round((size.x - w) / 2), @round((size.y - h) / 2), w, h);
-    u.box(card, theme.panel, 8);
-    u.border(card, theme.line, 8, 1);
-    const line = ui.rect(card.x0 + pad, card.y0 + 16, w - 2 * pad, 26);
-    u.label(line, "Keyboard shortcuts", .title, theme.text, .left);
-    const close = "`Esc` or click to close";
-    u.rich(line.x1 - u.richWidth(close), (line.y0 + line.y1) / 2, close, theme.dim);
-
-    const body: geo.Rect = .{ .x0 = card.x0, .y0 = card.y0 + title_h, .x1 = card.x1, .y1 = card.y1 - 8 };
-    scroll.* = std.math.clamp(scroll.* - u.in.scroll.y, 0, @max(0, title_h + tall + pad - gap - h));
-    const outside = u.clip;
-    u.clip = body;
-    defer u.clip = outside;
-    var x = card.x0 + pad;
-    const top = body.y0 - scroll.*;
-    var y = top;
-    for (order) |g| {
-        if (y > top and y - top + height(g) > tall) {
-            x += column_w;
-            y = top;
-        }
-        u.label(ui.rect(x, y, column_w, head_h - 6), title(g), .strong, if (g == current) theme.accent else theme.text, .left);
-        y += head_h;
-        for (keysOf(g)) |k| {
-            const caps = all_caps.get(k);
-            u.rich(x, y + row_h / 2, caps, theme.text);
-            u.label(ui.rect(x + caps_w, y, column_w - caps_w, row_h), info(k).what, .body, theme.dim, .left);
-            y += row_h;
-        }
-        y += gap;
+    for (std.enums.values(color_panel.Button)) |b| {
+        const name = switch (b) {
+            .prev_still, .next_still => continue, // do nothing
+            .shift_up, .shift_down => continue, // have sections
+            .y_lift => "`Y Lift`",
+            .y_gamma => "`Gamma`",
+            .y_gain => "`Gain`",
+            .reset_lift, .reset_gamma, .reset_gain => "`Reset` above a ring",
+            .h_lite => "`H/Lite`",
+            .add_keyframe => "`Add Keyfrm`",
+            .prev_keyframe, .next_keyframe => "`Prev` `Next` Keyfrm",
+            .prev_node, .next_node => "`Prev` `Next` Node",
+            .prev_clip, .next_clip, .prev_frame, .next_frame => "`Prev` `Next` Clip, Frame",
+            .play_backward => "`◀`",
+            .play_forward => "`▶`",
+            else => {
+                // As the name of the field, with capitals.
+                var buf: [32]u8 = undefined;
+                const tag = @tagName(b);
+                buf[0] = '`';
+                for (tag, buf[1..][0..tag.len], 0..) |ch, *out, i| out.* = if (ch == '_') ' ' else if (i == 0 or tag[i - 1] == '_') std.ascii.toUpper(ch) else ch;
+                buf[tag.len + 1] = '`';
+                try std.testing.expect(std.mem.find(u8, all.items, buf[0 .. tag.len + 2]) != null);
+                continue;
+            },
+        };
+        try std.testing.expect(std.mem.find(u8, all.items, name) != null);
     }
 }
 

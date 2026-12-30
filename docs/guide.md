@@ -48,7 +48,7 @@ Other things that help:
 
 In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. The arrow next to a section's eye sets the whole tool back: *Frame* to the whole scan, but still the right way up, and *Heal* and *Masks* to none at all. It is faint while there is nothing to set back, and <kbd>Cmd</kbd>+<kbd>Z</kbd> undoes it. *View › Reset Panel Layout* restores the original arrangement.
 
-Rest the pointer on a control or a section’s name in the side panel to read what it does, and which keys go with it. Press <kbd>?</kbd> for an overview of all keys.
+Rest the pointer on a control or a section’s name in the side panel to read what it does, and which keys go with it. Press <kbd>?</kbd> for an overview of all keys. If you use a [color panel](#a-colour-panel), its keys and knobs are on a second page there: click *Color panel* or press <kbd>→</kbd>.
 
 On sliders, drag anywhere on the row, hold <kbd>Shift</kbd> for fine control, and double-click to reset.
 

@@ -403,7 +403,7 @@ pub const App = struct {
     tip: struct { at: ?Rect = null, since: i64 = 0, shown: bool = false, gone: bool = false, hidden_at: i64 = 0 } = .{},
     /// The overview of keys, over everything else.
     show_keys: bool = false,
-    keys_scroll: f32 = 0,
+    keys: keys.Overview = .{},
     /// The edit as of the last redraw, to notice which tool is used.
     seen_edit: ?Edit = null,
 
@@ -2394,7 +2394,7 @@ pub const App = struct {
         if (u.down) in.delta = .{ .x = p.x - u.mouse.x, .y = p.y - u.mouse.y };
         u.mouse = p;
         if (a.show_keys and (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_MENU)) {
-            a.show_keys = false;
+            if (a.bare or !a.keys.click(p)) a.show_keys = false;
             return;
         }
         switch (e.type) {
@@ -3181,6 +3181,8 @@ pub const App = struct {
         };
         if (k == '?') return a.toggleKeys();
         if (a.show_keys) {
+            if (a.keys.panel and k == c.FC_KEY_LEFT) return a.keys.show(.keyboard);
+            if (a.keys.panel and k == c.FC_KEY_RIGHT) return a.keys.show(.panel);
             a.show_keys = false;
             // Any other does what the overview says.
             if (k == c.FC_KEY_ESCAPE or k == c.FC_KEY_ENTER or k == c.FC_KEY_DELETE) return;
@@ -4510,7 +4512,7 @@ pub const App = struct {
         if (!a.show_keys) return;
         a.ui.in = in;
         a.ui.cursor = c.FC_CURSOR_ARROW;
-        keys.overview(&a.ui, a.size, switch (a.page) {
+        a.keys.draw(&a.ui, a.size, switch (a.page) {
             .grid, .print => .grid,
             .loupe => .loupe,
             .edit => switch (a.tool) {
@@ -4521,13 +4523,14 @@ pub const App = struct {
                 .mask, .pick_tone => .masks,
                 .strip => .film,
             },
-        }, &a.keys_scroll);
+        });
     }
 
     fn toggleKeys(a: *App) void {
         if (a.form != null or a.info != null) return;
         a.show_keys = !a.show_keys;
-        a.keys_scroll = 0;
+        a.keys.scroll = 0;
+        a.keys.panel = preferences.colorPanel().on;
     }
 
     /// Say what is under the pointer once it has rested there, or at once if
