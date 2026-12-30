@@ -203,7 +203,7 @@ Burns in or lightens the edges of the finished picture, as under an enlarger. It
 
 ### Toning
 
-Tints the shadows and the highlights of the finished picture separately, with *Balance* setting where they meet. That is *Split toning*. *Tritone* adds a third tint for the midtones, on top of the other two and strongest where they meet; switching back leaves it out but remembers it. Each tint has a colour wheel: drag the dot towards a colour, and further from the middle for more of it. Hold <kbd>Shift</kbd> for fine steps, and double-click the wheel or click ↺ to take the tint off. The numbers below are its hue and amount, and can be dragged sideways. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue* and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds colour: lightness, pure black and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
+Tints the shadows and the highlights of the finished picture separately. That is *Split toning*. *Tritone* adds a third tint for the midtones, on top of the other two; switching back leaves it out but remembers it. *Balance* sets where the tints meet, and *Blending* how far those of the shadows and highlights reach into each other. At 50 they mix in the middle tones. Towards 0 each keeps to its own tones, for a strong split. Towards 100 the shadows fade out all the way to white and the highlights all the way to black, as Lift and Gain do in DaVinci Resolve. *Mid blending* does the same for the midtones. It starts at 100, where their tint reaches nearly all tones as Gamma does, strongest a little below middle grey; lower it to keep the tint to the middle tones. With both at 0 the picture has three separate colours. Each tint has a colour wheel: drag the dot towards a colour, and further from the middle for more of it. Hold <kbd>Shift</kbd> for fine steps, and double-click the wheel or click ↺ to take the tint off. The numbers below are its hue and amount, and can be dragged sideways. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue* and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds colour: lightness, pure black and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
 
 | Untoned | Selenium | Sepia | Split |
 |---|---|---|---|
@@ -454,7 +454,7 @@ Turn a knob to change what is printed on it, and press it to go back to where it
 | *Contrast* | *Contrast* | *Paper grade* |
 | *Pivot* | *Pivot* | |
 | *Mid Detail* | *Clarity*; *Sharpening* with *Shift Down* | *Texture* |
-| *Color Boost* | *Balance* of the [toning](#toning) | |
+| *Color Boost* | *Balance* of the [toning](#toning); *Mid blending* with *Shift Down*, in *Tritone* | *Blending* |
 | *Shadows* | *Shadows* | *Toe* |
 | *Highlights* | *Highlights* | *Shoulder* |
 | *Saturation* | How strong the toning is, in the shadows and highlights together, and with *Tritone* in the midtones if they have a tint | |

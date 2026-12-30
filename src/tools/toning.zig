@@ -22,8 +22,15 @@ pub const Toning = extern struct {
     balance: f32 = 0,
     mode: Mode = .split,
     /// Only with `tritone`, and kept meanwhile without it. Comes on top of the
-    /// other two, most where they meet.
+    /// other two.
     midtones: Tint = .{ .hue = 40 },
+    /// How far those of the shadows and highlights reach into each other:
+    /// hardly at 0, in a band of the middle tones at 0.5, and as widely as Lift
+    /// and Gain do at 1.
+    blending: f32 = 0.5,
+    /// The same for the midtones: from tones of their own at 0 to all that
+    /// Gamma reaches at 1.
+    midtone_blending: f32 = 1,
 
     pub const Mode = enum(u32) { split, tritone };
 
@@ -44,8 +51,8 @@ pub const Toning = extern struct {
     fn seen(t: *const Toning) Toning {
         var s = t.*;
         if (!t.hasMidtones()) {
-            s.mode = .split;
             s.midtones = (Toning{}).midtones;
+            s.midtone_blending = (Toning{}).midtone_blending;
         }
         return s;
     }
@@ -103,23 +110,74 @@ pub const Table = struct {
 
 const strongest = 0.12; // Oklab chroma
 
+/// How much of each tint a tone gets, 0..1.
+const Shares = struct { shadows: f32, midtones: f32 = 0, highlights: f32 };
+
+fn shares(t: Toning, v: f32, l: f32) Shares {
+    const balance = std.math.clamp(t.balance, -1, 1);
+    const middle = 0.55 - 0.35 * balance;
+    const ends: Zones = .of(l, middle, t.blending, t.mode == .tritone);
+    const between: Zones = .of(l, middle, t.midtone_blending, true);
+
+    // What a little of Lift, Gamma and Gain does to a tone, as in DaVinci
+    // Resolve: v + lift * (1 - v), v ^ (1 / gamma) and v * gain. That of
+    // Gamma is -v * ln v, most at 1 / e, and here 1 there.
+    const x = std.math.pow(f32, std.math.clamp(v, 0, 1), @exp2(-1.5 * balance));
+    return .{
+        .shadows = std.math.lerp(1 - ends.above, 1 - x, ends.spread),
+        .midtones = std.math.lerp(between.above * (1 - between.high) / between.most, if (x > 0) -std.math.e * x * @log(x) else 0, between.spread),
+        .highlights = std.math.lerp(ends.high, x, ends.spread),
+    };
+}
+
+/// Where a tone is between the shadows, the midtones and the highlights.
+const Zones = struct {
+    /// Past the shadows, and in the highlights, 0..1.
+    above: f32,
+    high: f32,
+    /// Most that can be past the one and not in the other.
+    most: f32,
+    /// How far to go from here to Lift, Gamma and Gain.
+    spread: f32,
+
+    /// From a blending of 0.5 down the zones part, and from there up they
+    /// spread. `three` leaves room for the midtones once they have parted.
+    fn of(l: f32, middle: f32, blending: f32, three: bool) Zones {
+        const b = std.math.clamp(blending, 0, 1);
+        const parted = @max(1 - 2 * b, 0);
+        const soft = 0.3 - 0.25 * parted;
+        const gap: f32 = if (three) 0.15 * parted else 0;
+        const top = ramp(middle, middle - gap, soft);
+        return .{
+            .above = ramp(l, middle - gap, soft),
+            .high = ramp(l, middle + gap, soft),
+            .most = top * top,
+            .spread = @max(2 * b - 1, 0),
+        };
+    }
+};
+
+/// From 0 to 1 around `middle`, within `soft` to either side.
+fn ramp(l: f32, middle: f32, soft: f32) f32 {
+    const x = std.math.clamp((l - middle + soft) / (2 * soft), 0, 1);
+    return x * x * (3 - 2 * x);
+}
+
 fn tint(t: Toning, v: f32) [4]f32 {
     const light = toLight(v);
     const l = std.math.cbrt(light);
     // Pure black and white have no room for colour, and paper has none there.
     const low = 1 - std.math.pow(f32, 1 - @min(l / 0.4, 1), 2);
     const high = 1 - std.math.pow(f32, @max(l - 0.6, 0) / 0.4, 3);
-    const middle = 0.55 - 0.35 * std.math.clamp(t.balance, -1, 1);
-    const x = std.math.clamp((l - middle + 0.3) / 0.6, 0, 1);
-    const share = x * x * (3 - 2 * x);
-    const dark = strongest * low * high * (1 - share) * std.math.clamp(t.shadows.amount, 0, 1);
-    const bright = strongest * low * high * share * std.math.clamp(t.highlights.amount, 0, 1);
+    const share = shares(t, v, l);
+    const dark = strongest * low * high * share.shadows * std.math.clamp(t.shadows.amount, 0, 1);
+    const bright = strongest * low * high * share.highlights * std.math.clamp(t.highlights.amount, 0, 1);
     const hs = std.math.degreesToRadians(t.shadows.hue);
     const hh = std.math.degreesToRadians(t.highlights.hue);
     var a = dark * @cos(hs) + bright * @cos(hh);
     var b = dark * @sin(hs) + bright * @sin(hh);
     if (t.hasMidtones()) {
-        const middling = strongest * low * high * 4 * share * (1 - share) * @min(t.midtones.amount, 1);
+        const middling = strongest * low * high * share.midtones * @min(t.midtones.amount, 1);
         const hm = std.math.degreesToRadians(t.midtones.hue);
         a += middling * @cos(hm);
         b += middling * @sin(hm);
@@ -220,26 +278,94 @@ test "midtones get a tint of their own" {
         }
     }.of;
     try expect(cast(t, 0.45) > 0.05);
-    // Little of it gets to the ends.
-    try expect(cast(t, 0.08) < cast(t, 0.45) / 4);
-    try expect(cast(t, 0.95) < cast(t, 0.45) / 4);
+    // It reaches far both ways, but not to the ends, unless it is held back.
+    const narrow: Table = .of(.{ .mode = .tritone, .midtones = .{ .hue = 250, .amount = 0.5 }, .midtone_blending = 0.5 });
+    for ([_]f32{ 0.12, 0.8 }) |v| {
+        try expect(cast(t, v) > cast(t, 0.45) / 4);
+        try expect(cast(narrow, v) < cast(narrow, 0.45) / 4);
+    }
+    for ([_]f32{ 0.01, 0.98 }) |v| try expect(cast(t, v) < cast(t, 0.45) / 4);
     // It moves with the place where the others meet.
     const lower: Table = .of(.{ .mode = .tritone, .midtones = .{ .hue = 250, .amount = 0.5 }, .balance = 1 });
     try expect(cast(lower, 0.2) > cast(t, 0.2));
     // Its hue alone changes nothing.
-    var look = looks[1].toning;
-    const plain: Table = .of(look);
-    look.mode = .tritone;
+    var three = looks[1].toning;
+    three.mode = .tritone;
+    var look = three;
     look.midtones.hue = 200;
-    try std.testing.expectEqual(plain, Table.of(look));
-    try expect(look.sameLook(&looks[1].toning));
-    // Nor does any of it while there are only two.
+    look.midtone_blending = 0;
+    try std.testing.expectEqual(Table.of(three), Table.of(look));
+    try expect(look.sameLook(&three));
+    // Without it the other two look the same as when split.
+    try std.testing.expectEqual(Table.of(looks[1].toning), Table.of(three));
     look.midtones.amount = 1;
-    try expect(!look.sameLook(&looks[1].toning));
+    try expect(!look.sameLook(&three));
+    // Nor does any of it while there are only two.
     look.mode = .split;
-    try std.testing.expectEqual(plain, Table.of(look));
+    try std.testing.expectEqual(Table.of(looks[1].toning), Table.of(look));
     try expect(look.sameLook(&looks[1].toning));
     try expect((Toning{ .midtones = .{ .hue = 0, .amount = 1 } }).isNeutral());
+}
+
+test "blending goes from zones to Lift, Gamma and Gain" {
+    const t: Toning = .{ .mode = .tritone, .blending = 1 };
+    const of = struct {
+        fn of(x: Toning, v: f32) Shares {
+            return shares(x, v, std.math.cbrt(toLight(v)));
+        }
+    }.of;
+    for ([_][4]f32{
+        .{ 0, 1, 0, 0 },
+        .{ 0.1, 0.9, 0.626, 0.1 },
+        .{ 0.3679, 0.632, 1, 0.368 },
+        .{ 0.5, 0.5, 0.942, 0.5 },
+        .{ 0.8, 0.2, 0.485, 0.8 },
+        .{ 1, 0, 0, 1 },
+    }) |want| {
+        const got = of(t, want[0]);
+        try std.testing.expectApproxEqAbs(want[1], got.shadows, 1e-3);
+        try std.testing.expectApproxEqAbs(want[2], got.midtones, 1e-3);
+        try std.testing.expectApproxEqAbs(want[3], got.highlights, 1e-3);
+    }
+    // With none, each of three has tones to itself, and so has each of two.
+    const none: Toning = .{ .mode = .tritone, .blending = 0, .midtone_blending = 0 };
+    for ([_][4]f32{ .{ 0.15, 1, 0, 0 }, .{ 0.45, 0, 1, 0 }, .{ 0.8, 0, 0, 1 } }) |want| {
+        const got = of(none, want[0]);
+        try std.testing.expectApproxEqAbs(want[1], got.shadows, 1e-3);
+        try std.testing.expectApproxEqAbs(want[2], got.midtones, 1e-3);
+        try std.testing.expectApproxEqAbs(want[3], got.highlights, 1e-3);
+    }
+    try std.testing.expectApproxEqAbs(1, of(.{ .blending = 0 }, 0.35).shadows, 1e-3);
+    try std.testing.expectApproxEqAbs(1, of(.{ .blending = 0 }, 0.6).highlights, 1e-3);
+    for ([_]Toning.Mode{ .split, .tritone }) |mode| for (0..11) |i| {
+        const blending = @as(f32, @floatFromInt(i)) / 10;
+        // Never the wrong way round, nor more than all of a tint.
+        var last: Shares = .{ .shadows = 1, .highlights = 0 };
+        for (0..101) |k| {
+            const got = of(.{ .mode = mode, .blending = blending, .midtone_blending = blending }, @as(f32, @floatFromInt(k)) / 100);
+            try expect(got.shadows <= last.shadows + 1e-5 and got.highlights >= last.highlights - 1e-5);
+            for ([_]f32{ got.shadows, got.midtones, got.highlights }) |s| try expect(s >= -1e-5 and s <= 1.0001);
+            last = got;
+        }
+        // Balance moves all of it the same way.
+        const more = of(.{ .mode = mode, .blending = blending, .balance = 0.5 }, 0.45);
+        const less = of(.{ .mode = mode, .blending = blending, .balance = -0.5 }, 0.45);
+        try expect(more.highlights > less.highlights and more.shadows < less.shadows);
+    };
+}
+
+test "split toning looks as it always did" {
+    // Pictures toned before there were three must not change.
+    for ([_]struct { usize, [3][3]f32 }{
+        .{ 0, .{ .{ 0.03699, -0.01393, 0.00886 }, .{ 0.03822, -0.01281, 0.00602 }, .{ 0.01519, -0.00424, -0.00342 } } },
+        .{ 1, .{ .{ 0.06058, -0.01656, -0.08040 }, .{ 0.08272, -0.01658, -0.13624 }, .{ 0.07487, -0.01187, -0.13225 } } },
+        .{ 5, .{ .{ 0.04073, -0.01523, 0.00674 }, .{ 0.06347, -0.01447, -0.06963 }, .{ 0.06307, -0.00969, -0.11028 } } },
+    }) |want| {
+        const t: Table = .of(looks[want[0]].toning);
+        for ([_]usize{ 40, 115, 200 }, want[1]) |i, rgb| {
+            for (rgb, t.data[i][0..3]) |x, got| try std.testing.expectApproxEqAbs(x, got, 2e-5);
+        }
+    }
 }
 
 test "shadows and highlights get their own tint" {

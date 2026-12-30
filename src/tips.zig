@@ -236,6 +236,8 @@ pub fn of(s: Section) []const Tip {
             .{ .name = "Shadow amount", .text = "How strongly the dark parts are coloured. Pure black stays black." },
             .{ .name = "Highlight hue", .text = "Colour of the light parts." },
             .{ .name = "Highlight amount", .text = "How strongly the light parts are coloured. Pure white stays white." },
+            .{ .name = "Blending", .text = "How far the tints of the shadows and highlights reach into each other. To the left each keeps to its own tones, for a strong split; to the right they overlap as widely as Lift and Gain." },
+            .{ .name = "Mid blending", .text = "How far the tint of the midtones reaches. To the right into nearly all tones, as Gamma does; to the left it keeps to the middle ones." },
             .{ .name = "Balance", .text = "Which colour reaches further into the middle tones: that of the shadows to the left, of the highlights to the right. The tint of the midtones moves along." },
         },
         .presence => &.{

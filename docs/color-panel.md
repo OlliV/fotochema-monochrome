@@ -101,7 +101,7 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | CONTRAST | Contrast | Paper grade | – |
 | PIVOT | Pivot | – | – |
 | MID DETAIL | Clarity | Texture | Sharpening |
-| COLOR BOOST | Balance of the toning | – | – |
+| COLOR BOOST | Balance of the toning | Blending of its shadows and highlights | With *Tritone* that of its midtones |
 | SHADOWS | Shadows | Toe | – |
 | HIGHLIGHTS | Highlights | Shoulder | – |
 | SATURATION | Amounts of the toning, with *Tritone* of the midtones too if they have one | – | – |

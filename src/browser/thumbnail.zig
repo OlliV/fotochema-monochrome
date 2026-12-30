@@ -144,7 +144,7 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
 
 const Header = extern struct {
     magic: [4]u8 = "FCMT".*,
-    version: u32 = 7,
+    version: u32 = 8,
     stamp: Stamp,
     w: u32,
     h: u32,
