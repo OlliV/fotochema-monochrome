@@ -471,6 +471,19 @@ Hold *Shift Up* to move and shape a radial mask or a gradient:
 
 The mask follows your hand on the trackball. If you prefer it the other way round, turn on *Reverse them when adjusting masks* in *Settings › Panels*.
 
+Hold *Shift Down* to frame the picture:
+
+| With *Shift Down* held | Does |
+|---|---|
+| Middle ring | *Straighten* |
+| Right ring | *Punch in* |
+| Right trackball | Moves the picture in its frame, once it is cropped or punched in. In the crop tool it moves the frame |
+| Middle trackball | [Perspective](#perspective): vertical and horizontal |
+
+*Offset*, lit green while on, gives the rings another meaning: the left one is *Film base*, the middle one *Range* and the right one *Exposure*. The right trackball then tones the shadows and highlights together.
+
+*Cursor*, also lit green, puts a pointer on the picture. The right trackball moves it, and *Select* clicks: once to pick a tone or a band of the test strip, twice for 1:1. Hold *Select* and roll to drag or paint. The status bar shows the tone under the pointer.
+
 | Key | Does | With *Shift Up* | With *Shift Down* |
 |---|---|---|---|
 | *Reset Lift*, *Gamma*, *Gain* | Reset what the ring and the trackball below change | Only the toning | Only *Lift*, *Gamma* or *Gain* |
@@ -483,6 +496,8 @@ The mask follows your hand on the trackball. If you prefer it the other way roun
 | *Disable* | Hides *Grade*, or the mask, lit red meanwhile | | |
 | *Loop* | [Test strip](#test-strip): vertical, horizontal, off | Shows masks in red | |
 | *Play Still* | *Compare*, lit green meanwhile | | To the grid and back |
+| *Wipe Still* | While held, shows *Compare*, and the right ring moves the line. *Compare* stays on if you moved it | | |
+| *Offset*, *Cursor*, *Select* | See above | | |
 | *H/Lite* | Marks pure black and white, or shows the mask in red, lit green meanwhile | Shows the zones | |
 | *Viewer* | Only the picture, in full screen | Shows or hides the pictures on the left | To the grid and back |
 | *Previous*, *Next Clip* | Picture before, after | [Version](#versions) before, after | First, last picture |

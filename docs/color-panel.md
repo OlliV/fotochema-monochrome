@@ -1,6 +1,6 @@
 # The Micro Color Panel
 
-What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Not connected to anything yet are the trackballs with SHIFT DOWN, the keys that `App.panelPress` ends with, and the lights of USER, OFFSET, WIPE STILL and CURSOR.
+What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Not connected to anything yet are USER, GRAB STILL, PREV STILL and NEXT STILL, and the light of USER.
 
 ## Connection
 
@@ -108,6 +108,8 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | Left ball | Hue and amount of the shadow toning | – | – |
 | Middle ball | Those of both | Proportions of the mask | – |
 | Right ball | Hue and amount of the highlight toning | Place of the mask | – |
+
+With OFFSET on, the left ring is the film base, the middle one the range and the right one Exposure, and the right ball moves both tints. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
 
 A ball moves a tint over the plane of Oklab, turned by 90° so that the colours lie as on a vectorscope (`dials.push`), and so do the wheels in *Toning* (`wheel_color` in `shaders.metal`). *Settings › Panels* only reverses the balls for masks, as here a direction stands for a colour.
 

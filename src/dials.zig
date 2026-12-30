@@ -7,6 +7,7 @@ const Dial = @import("color_panel.zig").Dial;
 const Edit = @import("document.zig").Edit;
 const masks = @import("tools/masks/masks.zig");
 const toning = @import("tools/toning.zig");
+const geo = @import("tools/frame/geometry.zig");
 
 // ---- the limits
 
@@ -17,6 +18,19 @@ pub const soft_end: Slider = .{ .min = 0, .max = 1, .default = 0.1, .scale = 100
 pub const sharpening: Slider = .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 };
 pub const amount: Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 };
 pub const hue: Slider = .{ .min = 0, .max = 360, .default = 0, .decimals = 0, .unit = "°" };
+
+/// Of the film base, which is `-base`.
+pub fn density(initial_base: f32) Slider {
+    return .{ .min = 0, .max = 3, .default = -initial_base, .unit = " D" };
+}
+pub fn range(initial: f32) Slider {
+    return .{ .min = 0.1, .max = 3.5, .default = initial, .unit = " D" };
+}
+
+/// Of the frame.
+pub const straighten: Slider = .{ .min = -geo.Geometry.most_angle, .max = geo.Geometry.most_angle, .default = 0, .signed = true, .unit = "°" };
+pub const punch: Slider = .{ .min = 1, .max = geo.Geometry.most_punch, .default = 1, .unit = "×" };
+pub const tilt: Slider = .{ .min = -geo.Perspective.most, .max = geo.Perspective.most, .default = 0, .decimals = 1, .signed = true, .unit = "°" };
 
 /// Keeps apart what has the same name in the side panel.
 pub const mask_salt = 1;
@@ -32,8 +46,23 @@ pub fn salted(s: Slider, salt: u64) Slider {
 /// Held while turning or pressing.
 pub const Shift = enum { none, up, down };
 
+pub const Value = struct {
+    name: []const u8,
+    value: *f32,
+    limits: Slider,
+    /// How far the panel moves it in the time others go from end to end, if
+    /// it has to be set more finely.
+    span: ?f32 = null,
+
+    pub fn reach(v: Value) f32 {
+        return v.span orelse v.limits.max - v.limits.min;
+    }
+};
+
 pub const Target = union(enum) {
-    slider: struct { name: []const u8, value: *f32, limits: Slider },
+    slider: Value,
+    /// Kept as a tone, but shown as density, which goes the other way.
+    film_base: Value,
     paper_grade,
     toning_amount: *toning.Toning,
     toning_hue: *toning.Toning,
@@ -47,7 +76,10 @@ pub const Target = union(enum) {
 pub const Part = enum { shadows, both, highlights };
 
 /// `mask` is the grade of the chosen mask, if that is what is to be changed.
-pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade) Target {
+/// `offset` is the untouched picture, if the rings are for its film base,
+/// range and exposure.
+pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?*const Edit) Target {
+    if (offset) |initial| if (ofOffset(dial, e, mask, initial)) |found| return if (shift == .none) found else none;
     if (mask) |g| return ofMask(dial, shift, g);
     const t = &e.tone;
     return switch (dial) {
@@ -82,6 +114,25 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade) Target {
         .left_ball => tints(shift, &e.toning, .shadows),
         .middle_ball => tints(shift, &e.toning, .both),
         .right_ball => tints(shift, &e.toning, .highlights),
+    };
+}
+
+/// Null where it is as always.
+fn ofOffset(dial: Dial, e: *Edit, mask: ?*masks.Grade, initial: *const Edit) ?Target {
+    const t = &e.tone;
+    if (mask) |g| return switch (dial) {
+        .left_ring => .{ .nothing = "Masks have no film base of their own" },
+        .middle_ring => .{ .nothing = "Masks have no range of their own" },
+        .right_ring => slider("Exposure", &g.exposure, salted(exposure, mask_salt)),
+        else => null,
+    };
+    return switch (dial) {
+        .left_ring => .{ .film_base = .{ .name = if (t.invert) "Film base" else "White point", .value = &t.base, .limits = density(initial.tone.base), .span = 1 } },
+        .middle_ring => if (t.invert) .{ .slider = .{ .name = "Range", .value = &t.range, .limits = range(initial.tone.range), .span = 1.2 } } else .{ .nothing = "Only negatives have a range" },
+        .right_ring => slider("Exposure", &t.exposure, exposure),
+        .left_ball, .middle_ball => .{ .nothing = "Does nothing together with Offset" },
+        .right_ball => tints(.none, &e.toning, .both),
+        else => null,
     };
 }
 
@@ -282,16 +333,32 @@ test "shaping masks" {
     try std.testing.expectApproxEqAbs(5, l.linear.to.x, 0.01);
 }
 
+test "the rings with OFFSET" {
+    var e: Edit = .{};
+    var initial: Edit = .{};
+    initial.tone.base = -0.6;
+    var g: masks.Grade = .{};
+    const base = target(.left_ring, .none, &e, null, &initial).film_base;
+    try std.testing.expectApproxEqAbs(0.6, base.limits.default, 1e-6);
+    try std.testing.expectEqual(&e.tone.exposure, target(.right_ring, .none, &e, null, &initial).slider.value);
+    try std.testing.expectEqual(&g.exposure, target(.right_ring, .none, &e, &g, &initial).slider.value);
+    try std.testing.expect(target(.left_ring, .none, &e, &g, &initial) == .nothing);
+    // The knobs stay as they are.
+    try std.testing.expectEqual(&e.tone.lift, target(.y_lift, .none, &e, null, &initial).slider.value);
+    e.tone.invert = false;
+    try std.testing.expect(target(.middle_ring, .none, &e, null, &initial) == .nothing);
+}
+
 test target {
     var e: Edit = .{};
     var g: masks.Grade = .{};
-    try std.testing.expectEqual(&e.tone.exposure, target(.lum_mix, .none, &e, null).slider.value);
-    try std.testing.expectEqual(&g.exposure, target(.lum_mix, .none, &e, &g).slider.value);
-    try std.testing.expectEqual(&e.tone.lift, target(.left_ring, .none, &e, null).slider.value);
-    try std.testing.expectEqual(&e.presence.texture, target(.mid_detail, .up, &e, null).slider.value);
-    try std.testing.expect(target(.pivot, .none, &e, &g) == .nothing);
+    try std.testing.expectEqual(&e.tone.exposure, target(.lum_mix, .none, &e, null, null).slider.value);
+    try std.testing.expectEqual(&g.exposure, target(.lum_mix, .none, &e, &g, null).slider.value);
+    try std.testing.expectEqual(&e.tone.lift, target(.left_ring, .none, &e, null, null).slider.value);
+    try std.testing.expectEqual(&e.presence.texture, target(.mid_detail, .up, &e, null, null).slider.value);
+    try std.testing.expect(target(.pivot, .none, &e, &g, null) == .nothing);
     // A reset goes to what a picture starts with.
-    for (std.enums.values(Dial)) |d| for (std.enums.values(Shift)) |s| switch (target(d, s, &e, null)) {
+    for (std.enums.values(Dial)) |d| for (std.enums.values(Shift)) |s| switch (target(d, s, &e, null, null)) {
         .slider => |v| try std.testing.expectEqual(v.value.*, v.limits.default),
         else => {},
     };

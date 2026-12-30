@@ -441,6 +441,19 @@ pub const App = struct {
     panel_held: u64 = 0,
     panel_turn: ?PanelTurn = null,
     panel_wheels: [3]color_panel.Wheel = @splat(.{}),
+    /// How fast the panel moves what is not part of the edit.
+    panel_glide: color_panel.Pace = .{},
+    /// The rings are for film base, range and exposure, with OFFSET.
+    offset: bool = false,
+    /// Where the pointer is that CURSOR puts on the picture. The mouse moves
+    /// the same one.
+    pointer: ?Vec = null,
+    /// SELECT is held, which is the mouse button.
+    selecting: bool = false,
+    /// For telling a double click.
+    selected: struct { at: Vec, time: i64 } = .{ .at = .{ .x = 0, .y = 0 }, .time = -10_000 },
+    /// While WIPE STILL is held.
+    wipe: ?struct { was: bool, moved: bool = false } = null,
 
     browser: browser.Browser,
     page: Page = .edit,
@@ -2350,7 +2363,11 @@ pub const App = struct {
             a.endPanelTurn();
             a.finishMend();
         }
-        const p: Vec = .{ .x = e.x, .y = e.y };
+        var p: Vec = .{ .x = e.x, .y = e.y };
+        if (a.pointer) |now| switch (e.type) {
+            c.FC_EVENT_KEY, c.FC_EVENT_KEY_UP, c.FC_EVENT_LEAVE => p = now, // wherever the mouse is
+            else => a.pointer = p,
+        };
         if (u.down) in.delta = .{ .x = p.x - u.mouse.x, .y = p.y - u.mouse.y };
         u.mouse = p;
         if (a.show_keys and (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_MENU)) {
@@ -2377,7 +2394,7 @@ pub const App = struct {
                 c.FC_KEY_SPACE => a.space = false,
                 else => {},
             },
-            c.FC_EVENT_LEAVE => if (!u.down) {
+            c.FC_EVENT_LEAVE => if (!u.down and a.pointer == null) {
                 u.mouse = .{ .x = -1, .y = -1 };
             },
             else => {},
@@ -2403,6 +2420,9 @@ pub const App = struct {
         dial: color_panel.Dial,
         shift: dials.Shift,
         mask: ?usize,
+        /// As it was when the turn began, so that going back and forth changes
+        /// nothing.
+        frame: geo.Geometry,
         pace: color_panel.Pace = .{},
         /// In milliseconds: the last movement, and when a redraw is due that
         /// sees whether it was.
@@ -2415,15 +2435,19 @@ pub const App = struct {
     /// `listens` is whether the window is in front, with nothing else in it that
     /// waits for an answer. Otherwise nothing is done, now or later.
     pub fn panelEvent(a: *App, e: color_panel.Event, listens: bool) void {
-        const free = listens and a.doc != null and a.form == null and a.info == null and !a.show_keys and !a.ui.down;
+        const ready = listens and a.doc != null and a.form == null and a.info == null and !a.show_keys;
+        const free = ready and !a.ui.down;
         switch (e.what) {
             .buttons => |now| {
                 const pressed = now & ~a.panel_held;
+                const released = a.panel_held & ~now;
                 a.panel_held = now;
+                if (released & color_panel.Button.select.bit() != 0) a.panelSelect(false);
+                if (released & color_panel.Button.wipe_still.bit() != 0) a.endWipe();
                 for (std.enums.values(color_panel.Button)) |b| if (free and pressed & b.bit() != 0) a.panelPress(b);
             },
             .turn => |t| if (free and a.page == .edit and a.loader == null) a.panelTurn(t.dial, t.by, e.at),
-            .roll => |r| if (free and a.page == .edit and a.loader == null) a.panelRoll(r.dial, r.x, r.y, e.at),
+            .roll => |r| if ((free or ready and a.selecting) and a.page == .edit and a.loader == null) a.panelRoll(r.dial, r.x, r.y, e.at),
         }
         c.fc_request_redraw();
     }
@@ -2436,6 +2460,9 @@ pub const App = struct {
             .bypass = a.bypassed,
             .disable = a.isHidden(a.panelEye()),
             .play_still = a.split,
+            .wipe_still = a.wipe != null,
+            .offset = a.offset,
+            .cursor = a.pointer != null,
             .h_lite = a.marks != .none or mask and a.mask_red,
             .shift_up = a.panelShift() == .up,
             .shift_down = a.panelShift() == .down,
@@ -2460,7 +2487,7 @@ pub const App = struct {
 
     fn panelTarget(a: *App, dial: color_panel.Dial, shift: dials.Shift) dials.Target {
         const e = &a.doc.?.edit;
-        return dials.target(dial, shift, e, if (a.panelMask()) |i| &e.masks.items[i].grade else null);
+        return dials.target(dial, shift, e, if (a.panelMask()) |i| &e.masks.items[i].grade else null, if (a.offset) &a.doc.?.initial else null);
     }
 
     fn panelPress(a: *App, b: color_panel.Button) void {
@@ -2544,6 +2571,23 @@ pub const App = struct {
                     .zones => "Each zone in its own grey",
                 }});
             },
+            .offset => {
+                a.offset = !a.offset;
+                a.notify("{s}", .{if (a.offset) "Rings: film base, range, exposure" else "Rings: lift, gamma, gain"});
+            },
+            .cursor => {
+                const v = a.viewer();
+                a.pointer = if (a.pointer != null) null else if (v.contains(a.ui.mouse)) a.ui.mouse else v.center();
+                if (a.pointer) |p| a.pointTo(p);
+                a.notify("{s}", .{if (a.pointer != null) "The right trackball moves the pointer, and Select clicks" else "Pointer off"});
+            },
+            .select => if (a.pointer != null) a.panelSelect(true) else a.notify("Turn on Cursor first, to have something to click with", .{}),
+            .wipe_still => {
+                a.wipe = .{ .was = a.split };
+                a.bypassed = false;
+                if (!a.split) a.command(c.FC_CMD_SPLIT);
+                a.notify("Compare · turn the right ring to move the line", .{});
+            },
             .viewer => a.command(if (shift == .up) c.FC_CMD_BROWSER else c.FC_CMD_FULLSCREEN),
             .add_keyframe => a.command(c.FC_CMD_VERSION_NEW),
             .add_node => {
@@ -2584,6 +2628,28 @@ pub const App = struct {
             },
             else => a.notify("This key doesn’t do anything yet", .{}),
         }
+    }
+
+    fn pointTo(a: *App, p: Vec) void {
+        a.event(.{ .type = c.FC_EVENT_MOVE, .x = p.x, .y = p.y });
+    }
+
+    fn panelSelect(a: *App, down: bool) void {
+        if (down == a.selecting) return;
+        a.selecting = down;
+        const p = a.pointer orelse a.ui.mouse;
+        if (!down) return a.event(.{ .type = c.FC_EVENT_UP, .x = p.x, .y = p.y });
+        const now = a.milliseconds();
+        const again = now - a.selected.time < 450 and masks.length(masks.sub(p, a.selected.at)) < 4;
+        a.selected = .{ .at = p, .time = if (again) now - 1000 else now }; // a third one begins anew
+        a.event(.{ .type = c.FC_EVENT_DOWN, .x = p.x, .y = p.y, .clicks = if (again) 2 else 1 });
+    }
+
+    /// Compare goes off again if it was only held to have a look.
+    fn endWipe(a: *App) void {
+        const w = a.wipe orelse return;
+        a.wipe = null;
+        if (!w.was and !w.moved and a.split) a.command(c.FC_CMD_SPLIT);
     }
 
     /// To the picture before or after, or the first or last that passes the filter.
@@ -2711,10 +2777,17 @@ pub const App = struct {
         a.endPanelTurn();
         a.finishMend();
         const target = a.panelTarget(dial, a.panelShift());
+        a.setBack(target);
+        a.panelSays(target);
+        a.commit();
+    }
+
+    fn setBack(a: *App, target: dials.Target) void {
         if (target != .nothing) a.bypassed = false; // even if it was reset already
         const usual: toning.Toning = .{};
         switch (target) {
             .slider => |s| s.value.* = s.limits.default,
+            .film_base => |s| s.value.* = -s.limits.default,
             .paper_grade => if (a.panelMask()) |i| {
                 a.doc.?.edit.masks.items[i].grade.printing = null;
             } else {
@@ -2734,8 +2807,6 @@ pub const App = struct {
             },
             .nothing => {},
         }
-        a.panelSays(target);
-        a.commit();
     }
 
     /// A ring and its ball, or with Shift Up only the ball and with Shift Down
@@ -2747,23 +2818,15 @@ pub const App = struct {
         const level = a.panelTarget(ring, .none);
         const colour = a.panelTarget(ball, .none);
         if (shift == .up and colour == .nothing) return a.panelSays(colour);
-        a.bypassed = false;
-        const usual: toning.Toning = .{};
-        if (shift != .up) level.slider.value.* = level.slider.limits.default;
-        var toned = false;
-        if (shift != .down and colour == .tints) {
-            const t = colour.tints;
-            if (t.part != .highlights) {
-                toned = t.of.shadows.amount > 0;
-                t.of.shadows = usual.shadows;
-            }
-            if (t.part != .shadows) {
-                toned = toned or t.of.highlights.amount > 0;
-                t.of.highlights = usual.highlights;
-            }
-        }
+        if (shift != .up) a.setBack(level);
+        const toned = colour == .tints and (colour.tints.part != .highlights and colour.tints.of.shadows.amount > 0 or
+            colour.tints.part != .shadows and colour.tints.of.highlights.amount > 0);
+        if (shift != .down) a.setBack(colour);
         a.panelSays(if (shift == .up) colour else level);
-        if (shift == .none and toned) a.notify("{s} and its toning reset", .{level.slider.name});
+        if (shift == .none and toned) switch (level) {
+            .slider, .film_base => |s| a.notify("{s} and its toning reset", .{s.name}),
+            else => {},
+        };
         a.commit();
     }
 
@@ -2774,14 +2837,23 @@ pub const App = struct {
         const shift = a.panelShift();
         const mask = a.panelMask();
         if (dial.wheel()) |w| if (!a.panel_wheels[w].takes(dial, @abs(@as(f32, @floatFromInt(by))), at, 0)) return;
+        if (dial == .right_ring) if (a.wipe) |*w| {
+            const r = a.splitArea() orelse return;
+            w.moved = true;
+            a.split_at = a.splitIn(r) + a.panel_glide.go(dial, by, at);
+            a.split_at = a.splitIn(r);
+            return;
+        };
         const turn = a.beginPanelTurn(dial, shift, mask);
         defer a.waitForRest(turn);
         const share = turn.pace.go(dial, by, at);
-        if (shift == .up and knob >= color_panel.Dial.knobs) return a.panelShape(dial, .{ share, 0 });
+        if (shift == .up and dial.wheel() != null) return a.panelShape(dial, .{ share, 0 });
+        if (shift == .down and (dial == .middle_ring or dial == .right_ring)) return a.panelFrame(turn, .{ share, 0 });
         const target = a.panelTarget(dial, shift);
         if (target != .nothing) a.bypassed = false; // even if it can go no further
         switch (target) {
-            .slider => |s| s.value.* = std.math.clamp(s.value.* + share * (s.limits.max - s.limits.min), s.limits.min, s.limits.max),
+            .slider => |s| s.value.* = std.math.clamp(s.value.* + share * s.reach(), s.limits.min, s.limits.max),
+            .film_base => |s| s.value.* = -std.math.clamp(-s.value.* + share * s.reach(), s.limits.min, s.limits.max),
             .paper_grade => a.panelGrade(mask, share),
             .toning_amount => |t| dials.turnAmount(t, share),
             .toning_hue => |t| dials.turnHue(t, share),
@@ -2795,7 +2867,7 @@ pub const App = struct {
         if (a.panel_turn == null) {
             a.finishMend();
             a.commit(); // what was done before is a step of its own
-            a.panel_turn = .{ .dial = dial, .shift = shift, .mask = mask };
+            a.panel_turn = .{ .dial = dial, .shift = shift, .mask = mask, .frame = a.doc.?.edit.geometry };
         }
         const turn = &a.panel_turn.?;
         turn.last = a.milliseconds();
@@ -2807,11 +2879,23 @@ pub const App = struct {
         // for it, it says nothing.
         const shift = a.panelShift();
         const mask = a.panelMask();
-        const target = a.panelTarget(dial, shift);
-        if (target != .tints and (shift != .up or dial == .left_ball or mask == null)) return;
-        const least: f32 = if (target == .tints and target.tints.of.isNeutral()) toning_starts else ball_starts;
         const path = std.math.hypot(@as(f32, @floatFromInt(x)), @as(f32, @floatFromInt(y)));
-        if (!a.panel_wheels[dial.wheel().?].takes(dial, path, at, least)) return;
+        const wheel = &a.panel_wheels[dial.wheel().?];
+        if (a.pointer != null and shift == .none and dial == .right_ball) {
+            if (!wheel.takes(dial, path, at, 0)) return;
+            const by = a.panel_glide.roll(dial, x, y, at);
+            const v = a.viewer();
+            const long = @max(v.width(), v.height());
+            const p = a.pointer.?;
+            return a.pointTo(.{ .x = std.math.clamp(p.x + by[0] * long, v.x0 + 1, v.x1 - 1), .y = std.math.clamp(p.y - by[1] * long, v.y0 + 1, v.y1 - 1) });
+        }
+        if (a.selecting) return;
+        const target = a.panelTarget(dial, shift);
+        const frames = shift == .down and dial != .left_ball;
+        const shapes = shift == .up and dial != .left_ball and mask != null;
+        if (target != .tints and !frames and !shapes) return;
+        const least: f32 = if (target == .tints and target.tints.of.isNeutral()) toning_starts else ball_starts;
+        if (!wheel.takes(dial, path, at, least)) return;
         const goes_on = if (a.panel_turn) |t| t.dial == dial else false;
         if (target == .tints and !goes_on) a.reveal(.toning); // to see where the ball leads
         const turn = a.beginPanelTurn(dial, shift, mask);
@@ -2822,7 +2906,55 @@ pub const App = struct {
             dials.push(target.tints.of, target.tints.part, by);
             return a.panelSays(target);
         }
+        if (frames) return a.panelFrame(turn, by);
         a.panelShape(dial, if (preferences.reversesBalls()) .{ -by[0], -by[1] } else by);
+    }
+
+    /// Straightens, tilts, punches in and moves the picture in its frame, by a
+    /// share of the whole range of the control.
+    fn panelFrame(a: *App, turn: *const PanelTurn, by: [2]f32) void {
+        const g = &a.doc.?.edit.geometry;
+        a.bypassed = false;
+        var buf: [2][32]u8 = undefined;
+        switch (turn.dial) {
+            .middle_ring => {
+                // Not over all of the range, or a level horizon is hard to hit.
+                const s = dials.straighten;
+                g.straighten(std.math.clamp(g.angle + by[0] * 30, s.min, s.max), turn.frame.crop);
+                a.notify("Straighten {s}", .{ui_mod.formatValue(&buf[0], g.angle, s)});
+            },
+            .right_ring => {
+                const s = dials.punch;
+                g.punchIn(std.math.clamp(g.punch * @exp2(by[0] * 2), s.min, s.max), turn.frame);
+                a.notify("Punch in {s}", .{ui_mod.formatValue(&buf[0], g.punch, s)});
+            },
+            .middle_ball => {
+                const s = dials.tilt;
+                var p = g.perspective;
+                p.vertical = std.math.clamp(p.vertical + by[1] * 45, s.min, s.max);
+                p.horizontal = std.math.clamp(p.horizontal + by[0] * 45, s.min, s.max);
+                a.setTilt(p);
+                a.notify("Perspective: vertical {s}, horizontal {s}", .{ ui_mod.formatValue(&buf[0], p.vertical, s), ui_mod.formatValue(&buf[1], p.horizontal, s) });
+            },
+            .right_ball => {
+                if (std.meta.eql(g.crop, g.full())) return a.notify("Crop or punch in first, to move the picture in its frame", .{});
+                const was = g.crop;
+                // What moves on the screen follows the hand: the frame while
+                // cropping, and the picture in it otherwise.
+                const cropping = a.tool == .crop;
+                const all = if (cropping) g.full() else was;
+                const k = @max(all.width(), all.height()) * @as(f32, if (cropping) 1 else -1);
+                const m = was.center();
+                const size: Rect = .centered(was.width(), was.height());
+                // One axis at a time, so it slides along the edge of the picture.
+                g.dragCrop(size.at(.{ .x = m.x + by[0] * k, .y = m.y }));
+                g.dragCrop(size.at(.{ .x = g.crop.center().x, .y = m.y - by[1] * k }));
+                a.aspect_of = g.crop;
+                if (!cropping and !a.fit) a.center = add(a.center, masks.sub(g.crop.center(), m));
+                a.notify("{s}", .{if (cropping) "Position of the frame" else "Position in the frame"});
+            },
+            else => {},
+        }
     }
 
     /// Moves and shapes the mask, by a share of the whole range of the control.
@@ -2925,6 +3057,7 @@ pub const App = struct {
         const dot = if (mask != null) " · " else "";
         var buf: [32]u8 = undefined;
         switch (target) {
+            .film_base => |s| a.notify("{s} {s}", .{ s.name, ui_mod.formatValue(&buf, -s.value.*, s.limits) }),
             .slider => |s| a.notify("{s}{s}{s} {s}", .{ of, dot, s.name, ui_mod.formatValue(&buf, s.value.*, s.limits) }),
             .paper_grade => {
                 const p = if (mask) |i| e.masks.items[i].grade.printing orelse return a.notify("{s}{s}Paper grade as picture", .{ of, dot }) else e.tone.printing;
@@ -2947,7 +3080,14 @@ pub const App = struct {
         const t = a.panel_turn orelse return @splat(0);
         if (a.doc == null or t.mask != a.panelMask()) return @splat(0);
         const id = ui_mod.id;
+        if (t.shift == .down) switch (t.dial) {
+            .middle_ring => return .{ id("Straighten"), 0, 0, 0 },
+            .right_ring => return .{ id("Punch in"), 0, 0, 0 },
+            .middle_ball => return .{ id("Vertical"), id("Horizontal"), 0, 0 },
+            else => {},
+        };
         return switch (a.panelTarget(t.dial, t.shift)) {
+            .film_base => |s| .{ id(s.name), 0, 0, 0 },
             .slider => |s| .{ id(s.name) +% s.limits.salt, 0, 0, 0 },
             .paper_grade => .{ id("Paper grade") +% @intFromBool(t.mask != null), 0, 0, 0 },
             .toning_amount => .{ id("Shadow amount"), id("Highlight amount"), 0, 0 },
@@ -3123,6 +3263,7 @@ pub const App = struct {
         a.space = false;
         a.compare = false;
         a.bypassed = false;
+        a.pointer = null;
         a.page = page;
         a.fit = true;
         c.fc_set_setting("page", switch (page) {
@@ -4565,7 +4706,15 @@ pub const App = struct {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
         } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else a.cropOverlay(who);
-        if (a.show_grid) a.drawGrid();
+        const levelling = if (a.panel_turn) |t| t.shift == .down and (t.dial == .middle_ring or t.dial == .middle_ball) else false;
+        if (a.show_grid or levelling) a.drawGrid();
+        if (a.pointer) |p| if (v.contains(p)) for ([_]Vec{ .{ .x = 1, .y = 0 }, .{ .x = -1, .y = 0 }, .{ .x = 0, .y = 1 }, .{ .x = 0, .y = -1 } }) |to| {
+            // Open in the middle, to see what is there.
+            const from = add(p, scaled(to, 5));
+            const end = add(p, scaled(to, 17));
+            u.line(from, end, .{ 0, 0, 0, 0.7 }, 4.5);
+            u.line(from, end, if (a.selecting) theme.accent else grey(0.97), 2);
+        };
     }
 
     fn pan(a: *App, by: Vec) void {
@@ -7127,8 +7276,8 @@ pub const App = struct {
         const start = d.initial.tone;
         // Shown as density, so a larger number is darker film.
         var density = -t.base;
-        if (u.slider(col.row(24), if (t.invert) "Film base" else "White point", &density, .{ .min = 0, .max = 3, .default = -start.base, .unit = " D" })) t.base = -density;
-        if (t.invert) _ = u.slider(col.row(24), "Range", &t.range, .{ .min = 0.1, .max = 3.5, .default = start.range, .unit = " D" });
+        if (u.slider(col.row(24), if (t.invert) "Film base" else "White point", &density, dials.density(start.base))) t.base = -density;
+        if (t.invert) _ = u.slider(col.row(24), "Range", &t.range, dials.range(start.range));
     }
 
     fn frameSection(a: *App, col: *Column, d: *Document) void {
@@ -7166,11 +7315,11 @@ pub const App = struct {
         const row = col.row(24);
         if (u.in.pressed and u.hovering(row)) a.drag_rect = g.crop;
         var angle = g.angle;
-        if (u.slider(row, "Straighten", &angle, .{ .min = -geo.Geometry.most_angle, .max = geo.Geometry.most_angle, .default = 0, .signed = true, .unit = "°" })) g.straighten(angle, a.drag_rect);
+        if (u.slider(row, "Straighten", &angle, dials.straighten)) g.straighten(angle, a.drag_rect);
         const closer = col.row(24);
         if (u.in.pressed and u.hovering(closer)) a.punch_from = g.*;
         var punch = g.punch;
-        if (u.slider(closer, "Punch in", &punch, .{ .min = 1, .max = geo.Geometry.most_punch, .default = 1, .unit = "×" })) g.punchIn(punch, a.punch_from);
+        if (u.slider(closer, "Punch in", &punch, dials.punch)) g.punchIn(punch, a.punch_from);
     }
 
     fn perspectiveSection(a: *App, col: *Column, d: *Document) void {
@@ -7181,7 +7330,7 @@ pub const App = struct {
         if (u.button(col.row(24), if (a.tool == .guide) "Done" else "Guided", .{ .on = a.tool == .guide })) a.setTool(if (a.tool == .guide) .view else .guide);
         col.y += 4;
         const top = col.y;
-        const degrees: Ui.Slider = .{ .min = -geo.Perspective.most, .max = geo.Perspective.most, .default = 0, .decimals = 1, .signed = true, .unit = "°" };
+        const degrees = dials.tilt;
         var p = d.edit.geometry.perspective;
         const tilt = col.row(24);
         u.explain(tilt, "Vertical tilt"); // there is a button of that name
