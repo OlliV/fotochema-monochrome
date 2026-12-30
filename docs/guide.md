@@ -48,7 +48,7 @@ Other things that help:
 
 In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. The arrow next to a section's eye sets the whole tool back: *Frame* to the whole scan, but still the right way up, and *Heal* and *Masks* to none at all. It is faint while there is nothing to set back, and <kbd>Cmd</kbd>+<kbd>Z</kbd> undoes it. *View › Reset Panel Layout* restores the original arrangement.
 
-Rest the pointer on a control or a section’s name in the side panel to read what it does, and which keys go with it. Press <kbd>?</kbd> for an overview of all keys. If you use a [color panel](#a-colour-panel), its keys and knobs are on a second page there: click *Color panel* or press <kbd>→</kbd>.
+Rest the pointer on a control or a section’s name in the side panel to read what it does, and which keys go with it. Press <kbd>?</kbd> for an overview of all keys. If you use a [color panel](#a-color-panel), its keys and knobs are on a second page there: click *Color panel* or press <kbd>→</kbd>.
 
 On sliders, drag anywhere on the row, hold <kbd>Shift</kbd> for fine control, and double-click to reset.
 
@@ -425,7 +425,7 @@ At full size, without straightening, perspective or distortion correction, pixel
 
 ### Settings
 
-*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), *Panels* about [a colour panel](#a-colour-panel), and *Assistant* about [working with an assistant](#working-with-an-assistant).
+*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), *Panels* about [a color panel](#a-color-panel), and *Assistant* about [working with an assistant](#working-with-an-assistant).
 
 ### A video monitor
 
@@ -440,7 +440,7 @@ The monitor shows the whole cropped picture on black, however far you have zoome
 
 Only one program can use the device at a time. If another has it, such as DaVinci Resolve, the page says so; quit that program and come back. To give the device to another program, turn the monitor off or quit this app. If the device is unplugged, the picture returns once it is connected again.
 
-### A colour panel
+### A color panel
 
 The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. The trackballs [tone](#toning) the picture and, with *Shift Up* held, move and shape a mask together with the rings.
 
@@ -516,7 +516,7 @@ Hold *Shift Down* to frame the picture:
 | *Add Node* | New mask by tones; click the tone in the picture | New brush mask, to paint | |
 | *Add Window* | New radial mask in the middle | New gradient in the middle | |
 | *Delete* | Deletes the mask you work on | | Deletes the version in use, after asking |
-| ◀, ▶, *Stop* | One star less, one more, none | | |
+| ◀, ▶, ⏹ | One star less, one more, none | | |
 
 *Previous Still* and *Next Still* don't do anything, and the status bar says so. The panel only works while the window is in front and no dialog or menu is open.
 

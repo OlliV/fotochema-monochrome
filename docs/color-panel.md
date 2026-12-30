@@ -117,7 +117,7 @@ A ball moves a tint over the plane of Oklab, turned by 90° so that the colours 
 
 Rolling a ball also moves its ring a little, by up to about 57,000 in all, and turning a ring can move the ball. `Wheel` in `src/color_panel.zig` goes by the one that moves more until both have rested for half a second or the other clearly takes over. In a picture without toning a ball has to move further before it counts.
 
-What the keys do is in `App.panelPress`, and in the [guide](guide.md#a-colour-panel). The coloured lights follow what the app shows, however that came about: `App.panelLights` is compared after each redraw, and sent if it changed. On other pages than *Edit* they are off, and only the two keys that lead to the grid do anything, to lead back.
+What the keys do is in `App.panelPress`, and in the [guide](guide.md#a-color-panel). The coloured lights follow what the app shows, however that came about: `App.panelLights` is compared after each redraw, and sent if it changed. On other pages than *Edit* they are off, and only the two keys that lead to the grid do anything, to lead back.
 
 While a mask is being worked on, the knobs and rings change its grade instead, which has no pivot, toe, shoulder or toning. With SHIFT UP the rings and the middle and right ball shape the mask itself, in `App.panelShape`, by the directions on the screen. Without SHIFT UP the balls are ignored without a word then, as they are easily touched while turning a ring. A mask follows the hand, unless *Reverse them when adjusting masks* is on in *Settings › Panels*.
 

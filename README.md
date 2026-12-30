@@ -25,7 +25,7 @@ Scans have to be RAW files: from nearly any camera with a Bayer sensor, from mon
 
 None of this is needed, but the app can use it:
 
-- **[Color panel](docs/guide.md#a-colour-panel)**: the DaVinci Resolve Micro Color Panel from Blackmagic Design, over USB or Bluetooth. Its knobs, rings, trackballs and keys work on the *Edit* page.
+- **[Color panel](docs/guide.md#a-color-panel)**: the DaVinci Resolve Micro Color Panel from Blackmagic Design, over USB or Bluetooth. Its knobs, rings, trackballs and keys work on the *Edit* page.
 - **Pen tablets and pen displays**, such as the Wacom One: paint [masks](docs/guide.md#masks) with the pressure of the pen, and erase with its eraser.
 - **[A second screen](docs/guide.md#full-screen)**: the picture alone on one, a pen display for example, and the controls on the other.
 - **HDR screens**, such as those of a MacBook Pro, show pictures with [HDR](docs/guide.md#hdr) on brighter than white.

@@ -303,7 +303,7 @@ const panel = [_]Section{
     } },
     .{ .title = "Pictures", .rows = &.{
         .{ "`Prev` `Next` Clip, Frame", "Picture before, after" },
-        .{ "`◀` `▶` `Stop`", "Star less, more, none" },
+        .{ "`◀` `▶` `■`", "Star less, more, none" },
     } },
     .{ .title = "Masks", .rows = &.{
         .{ "`Prev` `Next` Node", "Whole picture, or a mask" },
@@ -472,6 +472,7 @@ test "the overview of the color panel can be drawn and leaves no key out" {
             .prev_clip, .next_clip, .prev_frame, .next_frame => "`Prev` `Next` Clip, Frame",
             .play_backward => "`◀`",
             .play_forward => "`▶`",
+            .stop => "`■`", // printed as ⏹, which is an emoji to the system
             else => {
                 // As the name of the field, with capitals.
                 var buf: [32]u8 = undefined;
