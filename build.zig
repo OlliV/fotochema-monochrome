@@ -42,17 +42,26 @@ pub fn build(b: *std.Build) void {
     root.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
     root.linkLibrary(libraw);
     root.linkLibrary(libjxl.build(b, target));
+    const objc_flags: []const []const u8 = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" };
     root.addCSourceFiles(.{
-        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/map.m", "src/platform/settings.m", "src/platform/assistant.m" },
-        .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" },
+        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/map.m", "src/platform/settings.m", "src/platform/assistant.m", "src/platform/monitoring.m" },
+        .flags = objc_flags,
     });
+    const decklink = findDeckLink(b);
+    if (decklink) |include| {
+        root.link_libcpp = true;
+        root.addSystemIncludePath(include);
+        root.addCSourceFile(.{ .file = b.path("src/platform/decklink.mm"), .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=c++17" } });
+        root.addCSourceFile(.{ .file = include.path(b, "DeckLinkAPIDispatch.cpp"), .flags = &.{ "-std=c++17", "-w" } });
+        root.linkFramework("CoreFoundation", .{});
+    } else root.addCSourceFile(.{ .file = b.path("src/platform/decklink_none.m"), .flags = objc_flags });
     for ([_][]const u8{ "AppKit", "Foundation", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers", "MapKit", "CoreLocation" }) |name| {
         root.linkFramework(name, .{});
     }
 
     const exe = b.addExecutable(.{ .name = "fotochema-monochrome", .root_module = root });
     const help_tool = b.createModule(.{ .root_source_file = b.path("tools/help.zig"), .target = b.graph.host });
-    const app = bundle(b, exe, helpPages(b, help_tool), identity);
+    const app = bundle(b, exe, helpPages(b, help_tool), identity, decklink != null);
     b.getInstallStep().dependOn(&b.addInstallDirectory(.{
         .source_dir = app,
         .install_dir = .prefix,
@@ -70,6 +79,18 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = help_tool })).step);
 }
 
+/// The headers of Blackmagic's DeckLink SDK, for video output. Whoever builds the
+/// app has to get it from them, as `DeckLink_SDK` beside this file. Without it,
+/// the app is built without video output.
+fn findDeckLink(b: *std.Build) ?std.Build.LazyPath {
+    const include = "DeckLink_SDK/Mac/include";
+    const header = include ++ "/DeckLinkAPI.h";
+    // Look again at each build. `dependOnFileMetadata` fails if there is no such file.
+    b.graph.poisonCache();
+    b.root.root_dir.handle.access(b.graph.io, b.pathJoin(&.{ b.root.sub_path, header }), .{}) catch return null;
+    return b.path(include);
+}
+
 /// The pages of the help book, made from the user guide, docs/guide.md.
 fn helpPages(b: *std.Build, tool: *std.Build.Module) std.Build.LazyPath {
     const run = b.addRunArtifact(b.addExecutable(.{ .name = "help", .root_module = tool }));
@@ -83,7 +104,7 @@ fn helpPages(b: *std.Build, tool: *std.Build.Module) std.Build.LazyPath {
 }
 
 /// The signed .app around the executable.
-fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, help: std.Build.LazyPath, identity: []const u8) std.Build.LazyPath {
+fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, help: std.Build.LazyPath, identity: []const u8, decklink: bool) std.Build.LazyPath {
     const run = b.addSystemCommand(&.{"/bin/sh"});
     run.setName("bundle " ++ app_name);
     run.addFileArg(b.path("tools/bundle.sh"));
@@ -97,6 +118,7 @@ fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, help: std.Build.LazyPath,
     run.addFileArg(b.path("assets/Help-Info.plist"));
     run.addFileArg(b.path("assets/assistant/manifest.json"));
     run.addFileArg(b.path("assets/assistant/start.sh"));
+    if (decklink) run.addFileArg(b.path("assets/DeckLink.entitlements")) else run.addArg("");
     run.addArg("Fotochema Monochrome");
     run.addFileArg(b.path("LICENSE.txt"));
     for ([_][3][]const u8{

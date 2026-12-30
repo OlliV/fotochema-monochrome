@@ -71,6 +71,8 @@ The [user guide](docs/guide.md) explains every tool. It is in the app too, under
 
 ## Development
 
+To show pictures on a video monitor through a Blackmagic UltraStudio, the app has to be built with their SDK, which you supply as the folder `DeckLink_SDK`: see [With video output](docs/development.md#with-video-output).
+
 [docs/development.md](docs/development.md) is for working on the app itself: building, testing and where things are.
 
 ## Licence

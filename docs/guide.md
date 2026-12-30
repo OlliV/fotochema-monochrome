@@ -419,7 +419,20 @@ At full size, without straightening, perspective or distortion correction, pixel
 
 ### Settings
 
-*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Assistant* is about [working with an assistant](#working-with-an-assistant).
+*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), and *Assistant* about [working with an assistant](#working-with-an-assistant).
+
+### A video monitor
+
+With a Blackmagic UltraStudio, such as the UltraStudio Monitor 3G, or a DeckLink card, the picture can also be shown on a reference monitor or television connected to it. Install *Desktop Video*, the driver software from Blackmagic Design, connect the device, and turn on *Show the picture on an UltraStudio* in *Settings › Monitoring*. The page is greyed out while there is no driver software or no device, or if your copy of the app was built without support for it; it says which.
+
+The monitor shows the whole cropped picture on black, however far you have zoomed in, and follows every change. *Before*, the test strip, proofing, clipping and zones show there too, but not the window or its controls. In the grid it keeps showing the open picture.
+
+- *Resolution* and *Frame rate* list what your device can do, from 1080p to 4K. The UltraStudio Monitor 3G goes up to 1080p and 2K. The frame rate only matters for what the monitor accepts, and for how soon it follows.
+- *Signal*: *10-bit YCbCr 4:2:2* works with nearly every monitor. *10-bit RGB 4:4:4* keeps the full detail of colour, which only toned pictures have, and some devices offer it only at lower frame rates.
+- *Range*: *Standard, Rec. 709* for the normal picture. *HDR, PQ in Rec. 2020* also shows the highlights of pictures with [HDR](#hdr) on brighter than white, on monitors that can, even if your own screen can't. White is at 203 nits.
+- *Monitor gamma*, for the standard range, and *Peak brightness*, for HDR: set these to what the monitor is set to, or the tones come out too light or too dark.
+
+Only one program can use the device at a time. If another has it, such as DaVinci Resolve, the page says so; quit that program and come back. To give the device to another program, turn the monitor off or quit this app. If the device is unplugged, the picture returns once it is connected again.
 
 ### Working with an assistant
 

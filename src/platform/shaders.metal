@@ -220,6 +220,56 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
 
+// ---- video ---------------------------------------------------------------------
+
+// FcVideo and FC_WHITE_NITS in platform.h.
+struct Video { uint width, height, row, rgb; float gamma, peak; };
+constant float white_nits = 203;
+
+// What the monitor is sent for a pixel, 0 to 1, from what the picture has.
+static float3 video_signal(constant Video &o, float3 value) {
+    value = max(value, 0.0f);
+    if (o.peak <= 0 && o.gamma <= 0) return saturate(value);
+    float3 y = select(pow((value + 0.055) / 1.055, 2.4), value / 12.92, value <= 0.04045);
+    if (o.peak <= 0) return pow(saturate(y), 1 / o.gamma);
+    // Rec. 709 to Rec. 2020 (ITU-R BT.2087), then PQ (SMPTE ST 2084).
+    y = float3(dot(y, float3(0.6274, 0.3293, 0.0433)), dot(y, float3(0.0691, 0.9195, 0.0114)), dot(y, float3(0.0164, 0.0880, 0.8956)));
+    y = pow(min(y * white_nits, o.peak) / 10000, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375);
+}
+
+// Video levels, 64 to 940, and 64 to 960 for colour.
+static float3 video_ycc(constant Video &o, float3 v) {
+    float3 k = o.peak > 0 ? float3(0.2627, 0.6780, 0.0593) : float3(0.2126, 0.7152, 0.0722);
+    float y = dot(v, k);
+    return float3(64 + 876 * y, 512 + 896 * (v.b - y) / (2 * (1 - k.b)), 512 + 896 * (v.r - y) / (2 * (1 - k.r)));
+}
+
+// r210: a pixel in 32 bits, big-endian.
+kernel void video_rgb(texture2d<float, access::read> image [[texture(0)]], constant Video &o [[buffer(0)]],
+                      device uint *out [[buffer(1)]], uint2 at [[thread_position_in_grid]]) {
+    uint3 v = uint3(round(64 + 876 * video_signal(o, image.read(at).rgb)));
+    uint x = v.r << 20 | v.g << 10 | v.b;
+    out[at.y * (o.row / 4) + at.x] = x << 24 | (x << 8 & 0xff0000) | (x >> 8 & 0xff00) | x >> 24;
+}
+
+// v210: six pixels in four times 32 bits, with colour for every other one.
+kernel void video_yuv(texture2d<float, access::read> image [[texture(0)]], constant Video &o [[buffer(0)]],
+                      device uint *out [[buffer(1)]], uint2 at [[thread_position_in_grid]]) {
+    float3 p[7]; // from the pixel before the six
+    for (int i = 0; i < 7; i++) p[i] = video_ycc(o, video_signal(o, image.read(uint2(clamp(int(at.x) * 6 + i - 1, 0, int(o.width) - 1), at.y)).rgb));
+    uint y[6];
+    uint2 c[3];
+    for (int i = 0; i < 6; i++) y[i] = uint(round(p[i + 1].x));
+    // Colour sits on the first of each two.
+    for (int i = 0; i < 3; i++) c[i] = uint2(round((p[i * 2].yz + 2 * p[i * 2 + 1].yz + p[i * 2 + 2].yz) / 4));
+    device uint *to = out + at.y * (o.row / 4) + at.x * 4;
+    to[0] = c[0].x | y[0] << 10 | c[0].y << 20;
+    to[1] = y[1] | c[1].x << 10 | y[2] << 20;
+    to[2] = c[1].y | y[3] << 10 | c[2].x << 20;
+    to[3] = y[4] | c[2].y << 10 | y[5] << 20;
+}
+
 // ---- interface ----------------------------------------------------------------
 
 // FC_KIND_ in platform.h.

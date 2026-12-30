@@ -32,6 +32,12 @@ export fn fc_app_event(e: *const c.FcEvent) void {
 export fn fc_app_render(w: f32, h: f32, scale: f32) void {
     app.render(w, h, scale);
 }
+export fn fc_app_video(w: u32, h: u32, image: *c.FcImageView, own_before: *bool) bool {
+    const p = app.videoPicture(@floatFromInt(w), @floatFromInt(h)) orelse return false;
+    image.* = p.image;
+    own_before.* = p.own_before;
+    return true;
+}
 export fn fc_app_open(path: [*:0]const u8) void {
     app.openNew(std.mem.span(path));
 }
@@ -198,7 +204,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
     var n: [5]f32 = @splat(0);
-    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
+    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
     }
@@ -381,6 +387,18 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         size.* = n[0..3].*;
     } else if (std.mem.eql(u8, verb, "shot")) {
         if (!c.fc_headless_render(arg.ptr, size[0], size[1], size[2])) return error.RenderFailed;
+    } else if (std.mem.eql(u8, verb, "video")) { // video:out.v210,1920,1080[,gamma 0 2.2 or 2.4[,nits for HDR]] or out.r210: a frame as a video monitor gets it
+        var it = std.mem.splitScalar(u8, arg, ',');
+        const file = it.first();
+        var v = std.mem.zeroes(c.FcVideo);
+        v.width = try std.fmt.parseInt(u32, it.next() orelse return error.BadStep, 10);
+        v.height = try std.fmt.parseInt(u32, it.next() orelse return error.BadStep, 10);
+        v.gamma = try std.fmt.parseFloat(f32, it.next() orelse "2.4");
+        v.peak = try std.fmt.parseFloat(f32, it.next() orelse "0");
+        v.rgb = @intFromBool(std.mem.endsWith(u8, file, ".r210"));
+        var path: [1024]u8 = undefined;
+        if (!c.fc_headless_render(null, size[0], size[1], size[2])) return error.RenderFailed;
+        if (!c.fc_headless_video((try std.fmt.bufPrintSentinel(&path, "{s}", .{file}, 0)).ptr, v)) return error.RenderFailed;
     } else if (std.mem.eql(u8, verb, "dim")) { // dim:2 makes screenshots that many stops darker, with room for HDR
         c.fc_headless_dim(n[0]);
     } else if (std.mem.eql(u8, verb, "clip")) { // clip:out.png saves the picture that was copied

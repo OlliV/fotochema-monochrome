@@ -1,10 +1,10 @@
 #!/bin/sh
-# Assembles and signs the app. Called by build.zig:
-#   bundle.sh OUT.app VERSION MIN_MACOS IDENTITY EXE INFO_PLIST ICON CREDITS HELP_PAGES HELP_PLIST MANIFEST START [NAME LICENCE]...
+# Assembles and signs the app. ENTITLEMENTS may be empty. Called by build.zig:
+#   bundle.sh OUT.app VERSION MIN_MACOS IDENTITY EXE INFO_PLIST ICON CREDITS HELP_PAGES HELP_PLIST MANIFEST START ENTITLEMENTS [NAME LICENCE]...
 set -eu
 app=$1 version=$2 macos=$3 identity=$4 exe=$5 plist=$6 icon=$7 credits=$8 pages=$9 help_plist=${10}
-manifest=${11} start=${12}
-shift 12
+manifest=${11} start=${12} entitlements=${13}
+shift 13
 contents=$app/Contents
 rm -rf "$contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/Licenses"
@@ -44,5 +44,5 @@ if [ "$identity" = - ]; then
     codesign --force --sign - "$app"
 else
     # What notarisation requires.
-    codesign --force --options runtime --timestamp --sign "$identity" "$app"
+    codesign --force --options runtime --timestamp ${entitlements:+--entitlements "$entitlements"} --sign "$identity" "$app"
 fi

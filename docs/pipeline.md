@@ -169,6 +169,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Proofing | `Table` in `src/proof.zig`, `fc_proof` in `src/platform/macos.m` |
 | HDR | `src/hdr.zig`, `brightened` in `src/platform/shaders.metal` |
 | Deciding what to do again | `App.refresh` in `src/app.zig` |
+| Video monitor | `video_yuv` and `video_rgb` in `src/platform/shaders.metal`, `sendVideo` in `src/platform/macos.m` |
 | GPU | `image_fragment` in `src/platform/shaders.metal`; uploads in `src/platform/macos.m` |
 | Scopes | `Scopes` in `src/analysis.zig` |
 | Thumbnails | `src/browser/thumbnail.zig` |

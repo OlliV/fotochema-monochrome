@@ -8,6 +8,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <fcntl.h>
 #import <sys/stat.h>
+#import "monitoring.h"
 #import "platform.h"
 #import "text_keys.h"
 
@@ -20,6 +21,8 @@ static const MTLPixelFormat kFormat = MTLPixelFormatRGBA16Float;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
+static id<MTLComputePipelineState> videoRgb, videoYuv;
+static NSUInteger uploads; // counts what changes the picture, for the video monitor
 static NSPasteboard *pasteboard; // nil for the usual one
 static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, paletteTexture, beforeTexture;
 static id<MTLTexture> layerTextures[FC_LAYERS];
@@ -70,6 +73,9 @@ static bool gpuInit(const char *shaders) {
     }
     imagePipeline = newPipeline(lib, @"image", false);
     uiPipeline = newPipeline(lib, @"ui", true);
+    videoRgb = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"video_rgb"] error:&error];
+    videoYuv = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"video_yuv"] error:&error];
+    if (!videoRgb || !videoYuv) NSLog(@"Video: %@", error);
     const uint8_t zero = 0;
     fc_upload_waveform(&zero, 1, 1);
     fc_upload_mask(0, (const uint16_t[]){0}, 1, 1);
@@ -170,21 +176,114 @@ static NSData *pngOf(id<MTLTexture> target, id<MTLCommandBuffer> commands) {
     return encoded(target, commands, CGRectMake(0, 0, target.width, target.height), 0);
 }
 
+/// Only the picture, or black without one.
+static void drawPicture(id<MTLTexture> target, id<MTLCommandBuffer> commands, const FcImageView *image, bool own_before) {
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = target;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    encoder = [commands renderCommandEncoderWithDescriptor:pass];
+    screen = (Screen){{target.width, target.height}, 1, 0};
+    if (image) fc_submit(&(FcFrame){.has_image = true, .own_before = own_before, .image = *image});
+    [encoder endEncoding];
+    encoder = nil;
+}
+
 /// Only the picture, as a PNG, or a JPEG with a `quality` above 0.
 static NSData *pictureData(const FcImageView *image, bool own_before, uint32_t w, uint32_t h, float quality) {
     id<MTLTexture> target = newTexture(kFormat, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
     if (!target) return nil;
     id<MTLCommandBuffer> commands = [queue commandBuffer];
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = target;
-    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    encoder = [commands renderCommandEncoderWithDescriptor:pass];
-    screen = (Screen){{w, h}, 1, 0};
-    fc_submit(&(FcFrame){.has_image = true, .own_before = own_before, .image = *image});
-    [encoder endEncoding];
-    encoder = nil;
+    drawPicture(target, commands, image, own_before);
     return encoded(target, commands, CGRectMake(0, 0, w, h), quality);
+}
+
+// ---- video ------------------------------------------------------------------
+
+/// How the picture goes on a frame of video, with the room for HDR it has there.
+static bool videoPicture(const FcVideo *v, FcImageView *image, bool *own_before) {
+    const float now = room, best = bestRoom;
+    room = bestRoom = MAX(1, v->peak / FC_WHITE_NITS);
+    const bool any = fc_app_video(v->width, v->height, image, own_before);
+    room = now;
+    bestRoom = best;
+    return any;
+}
+
+/// Draws a frame and packs it into `out`. `image` is null for a black one.
+static void encodeVideo(const FcVideo *v, const FcImageView *image, bool own_before, id<MTLTexture> target, id<MTLBuffer> out, id<MTLCommandBuffer> commands) {
+    drawPicture(target, commands, image, own_before);
+    id<MTLComputePipelineState> pack = v->rgb ? videoRgb : videoYuv;
+    id<MTLComputeCommandEncoder> compute = [commands computeCommandEncoder];
+    [compute setComputePipelineState:pack];
+    [compute setTexture:target atIndex:0];
+    [compute setBytes:v length:sizeof *v atIndex:0];
+    [compute setBuffer:out offset:0 atIndex:1];
+    [compute dispatchThreads:MTLSizeMake(v->rgb ? v->width : (v->width + 5) / 6, v->height, 1)
+        threadsPerThreadgroup:MTLSizeMake(pack.threadExecutionWidth, 8, 1)];
+    [compute endEncoding];
+}
+
+static id<MTLTexture> videoTarget;
+static id<MTLBuffer> videoFrame;
+static bool videoBusy, videoMissed; // a frame is on its way, and another was wanted since
+
+/// Sends the picture to the video monitor, if there is one and something in it
+/// changed. After the window was drawn, which brings all that is needed up to date.
+static void sendVideo(void) {
+    if (videoBusy) { videoMissed = true; return; }
+    bool fresh = false;
+    const FcVideo *v = fc_monitor_video(&fresh);
+    if (!v || !videoRgb || !videoYuv) return;
+    static FcImageView last;
+    static bool lastAny, lastOwn;
+    static NSUInteger lastUploads;
+    FcImageView image;
+    memset(&image, 0, sizeof image);
+    bool own = false;
+    const bool any = videoPicture(v, &image, &own);
+    if (!fresh && any == lastAny && own == lastOwn && uploads == lastUploads && !memcmp(&image, &last, sizeof image)) return;
+    last = image;
+    lastAny = any;
+    lastOwn = own;
+    lastUploads = uploads;
+    const size_t size = (size_t)v->row * v->height;
+    if (videoTarget.width != v->width || videoTarget.height != v->height)
+        videoTarget = newTexture(kFormat, v->width, v->height, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    if (videoFrame.length != size) videoFrame = [device newBufferWithLength:size options:MTLResourceStorageModeShared];
+    if (!videoTarget || !videoFrame) return;
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    encodeVideo(v, any ? &image : NULL, own, videoTarget, videoFrame, commands);
+    videoBusy = true;
+    id<MTLBuffer> frame = videoFrame;
+    [commands addCompletedHandler:^(id<MTLCommandBuffer> c) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            fc_monitor_show(frame.contents, size, ^{
+                videoBusy = false;
+                if (videoMissed) fc_request_redraw();
+                videoMissed = false;
+            });
+        });
+    }];
+    [commands commit];
+}
+
+bool fc_headless_video(const char *path, FcVideo v) {
+    @autoreleasepool {
+        v.row = v.rgb ? (v.width + 63) / 64 * 256 : (v.width + 47) / 48 * 128;
+        FcImageView image;
+        bool own = false;
+        const bool any = videoPicture(&v, &image, &own);
+        id<MTLTexture> target = newTexture(kFormat, v.width, v.height, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        id<MTLBuffer> out = [device newBufferWithLength:(size_t)v.row * v.height options:MTLResourceStorageModeShared];
+        if (!target || !out || !videoRgb || !videoYuv) return false;
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        encodeVideo(&v, any ? &image : NULL, own, target, out, commands);
+        [commands commit];
+        [commands waitUntilCompleted];
+        return !commands.error && [[NSData dataWithBytesNoCopy:out.contents length:out.length freeWhenDone:NO] writeToFile:@(path) atomically:NO];
+    }
 }
 
 bool fc_copy_picture(const FcImageView *view, bool own_before, uint32_t w, uint32_t h) {
@@ -218,16 +317,19 @@ bool fc_upload_image(const void *pixels, uint32_t w, uint32_t h) {
     // A new texture each time: the GPU may still be reading the previous one.
     id<MTLTexture> t = newImage(pixels, w, h);
     if (t) imageTexture = t;
+    uploads++;
     return t != nil;
 }
 
 bool fc_upload_before(const void *pixels, uint32_t w, uint32_t h) {
+    uploads++;
     beforeTexture = nil;
     if (pixels) beforeTexture = newImage(pixels, w, h);
     return beforeTexture != nil;
 }
 
 void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
+    uploads++;
     const uint16_t none[4] = {0};
     if (!pixels) { pixels = none; w = h = 1; }
     layerTextures[layer] = nil; // before making the next, as they are large
@@ -241,6 +343,7 @@ void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
 
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     if (!imageTexture) return;
+    uploads++;
     const size_t stride = imageTexture.width * 2;
     [imageTexture replaceRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0 withBytes:(const char *)pixels + y * stride + x * 2 bytesPerRow:stride];
     id<MTLCommandBuffer> commands = [queue commandBuffer];
@@ -251,22 +354,27 @@ void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uin
 }
 
 void fc_upload_curve(const float *values, size_t count) {
+    uploads++;
     curveBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
 void fc_upload_before_curve(const float *values, size_t count) {
+    uploads++;
     beforeCurve = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
 void fc_upload_toning(const float *values, size_t count) {
+    uploads++;
     toningBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
 void fc_upload_proof(const float *values, size_t count) {
+    uploads++;
     proofBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t w, uint32_t h) {
+    uploads++;
     const bool resized = maskTexture.width != w || maskTexture.height != h;
     if (resized || index >= maskTexture.arrayLength) {
         // Only as much memory as there are masks, or up to twice that.
@@ -475,6 +583,7 @@ static EditorView *view;
             [commands presentDrawable:drawable];
             [commands commit];
         }
+        sendVideo();
     }
 }
 
@@ -1967,7 +2076,10 @@ void fc_set_fullscreen(bool on) {
 - (void)settings:(id)sender { fc_show_settings(); }
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action != @selector(command:) || fc_app_command_enabled((int)item.tag); }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
-- (void)applicationDidBecomeActive:(NSNotification *)n { fc_app_folder_changed(); }
+- (void)applicationDidBecomeActive:(NSNotification *)n {
+    fc_app_folder_changed();
+    fc_monitor_use(); // another program may have let go of it
+}
 // Not while there may be something typed in the other window.
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     if (!fc_fields_open()) return NSTerminateNow;
@@ -1992,6 +2104,7 @@ void fc_set_fullscreen(bool on) {
 - (void)windowDidFailToExitFullScreen:(NSWindow *)w { changingFull = false; wantsFull = true; }
 - (void)applicationWillTerminate:(NSNotification *)n {
     fc_end_text(); // keeps what was typed
+    fc_monitor_end();
     fc_app_quit();
 }
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app { return YES; }
@@ -2159,6 +2272,7 @@ void fc_run(const char *shaders) {
         // A file given on the command line may have finished loading before the
         // view existed to be told about it.
         fc_app_wake();
+        fc_monitor_begin();
         view.dirty = YES;
         [NSApp run];
     }

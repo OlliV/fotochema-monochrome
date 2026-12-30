@@ -55,6 +55,16 @@ typedef struct {
     float hdr_smooth[4];  // how far to go by the light without grain, 0 to 1, and how many stops to dim the shadows; from a position in the picture to one in that
 } FcImageView;
 
+// A frame of video, 10 bits a channel: v210, or r210 if `rgb`.
+typedef struct {
+    uint32_t width, height;
+    uint32_t row;         // bytes
+    uint32_t rgb;
+    float gamma;          // of the monitor, 0 for the curve of sRGB; not for HDR
+    float peak;           // HDR with the PQ curve in Rec. 2020 up to this many nits, or 0 for the normal picture in Rec. 709
+} FcVideo;
+enum { FC_WHITE_NITS = 203 }; // where white is in HDR
+
 typedef struct {
     const FcInstance *instances;
     size_t count;
@@ -85,6 +95,8 @@ void fc_type_text(const char *text);
 // Pictures of the window and `fc_headless_picture` come out this many stops darker
 // from now on, which gives room for HDR to be looked at.
 void fc_headless_dim(float stops);
+// The frame a video monitor would get, as it is sent. `row` is worked out here.
+bool fc_headless_video(const char *path, FcVideo video);
 bool fc_headless_clip(const char *png_path); // the picture that was copied; script runs have a clipboard of their own
 
 void fc_submit(const FcFrame *frame);  // only valid inside fc_app_render
@@ -423,6 +435,9 @@ void fc_end_text(void);
 void fc_app_text(const char *text, bool entered);
 void fc_app_event(const FcEvent *event);
 void fc_app_render(float width, float height, float scale);
+// How to draw the picture in the middle of a frame of video that big. False if
+// none is open. Right after fc_app_render; `fc_hdr_room` is that of the monitor.
+bool fc_app_video(uint32_t width, uint32_t height, FcImageView *image, bool *own_before);
 void fc_app_open(const char *path);
 void fc_app_command(int command);
 bool fc_app_command_enabled(int command);

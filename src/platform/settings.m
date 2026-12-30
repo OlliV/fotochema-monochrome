@@ -3,6 +3,7 @@
 // within one is a row in its grid.
 #import <AppKit/AppKit.h>
 #import "assistant.h"
+#import "monitoring.h"
 #import "platform.h"
 
 // In macos.m: the export options as the export dialogs start with them.
@@ -19,6 +20,9 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSPopUpButton *roll, *film, *stripSteps, *stripStop;
 @property(nonatomic) NSButton *assistant, *addClaude, *setupCopier;
 @property(nonatomic) NSTextField *assistantState;
+@property(nonatomic) NSButton *monitor;
+@property(nonatomic) NSPopUpButton *monitorDevice, *monitorSize, *monitorRate, *monitorSignal, *monitorRange, *monitorGamma, *monitorPeak;
+@property(nonatomic) NSTextField *monitorState, *monitorRangeNote;
 @end
 
 static SettingsController *settings;
@@ -71,6 +75,8 @@ static NSViewController *page(NSString *title, NSView *inside) {
     controller.preferredContentSize = box.fittingSize;
     return controller;
 }
+
+static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2000, @4000 ]; }
 
 @implementation SettingsController
 
@@ -152,7 +158,49 @@ static NSViewController *page(NSString *title, NSView *inside) {
     _addClaude.enabled = fc_assistant_has_claude();
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:FCAssistantChanged object:nil];
 
-    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ assistant, @"sparkles" ] ]) {
+    _monitor = [NSButton checkboxWithTitle:@"Show the picture on an UltraStudio" target:self action:@selector(turnMonitor:)];
+    _monitorState = note(@"");
+    NSPopUpButton *(^popup)(void) = ^{
+        NSPopUpButton *p = [NSPopUpButton new];
+        p.target = self;
+        p.action = @selector(chooseMonitor:);
+        return p;
+    };
+    // The titles of the first three come from the device.
+    _monitorDevice = popup();
+    _monitorSize = popup();
+    _monitorRate = popup();
+    _monitorSignal = popup();
+    [_monitorSignal addItemsWithTitles:@[ @"10-bit YCbCr 4:2:2", @"10-bit RGB 4:4:4" ]];
+    _monitorRange = popup();
+    [_monitorRange addItemsWithTitles:@[ @"Standard, Rec. 709", @"HDR, PQ in Rec. 2020" ]];
+    _monitorRange.autoenablesItems = NO;
+    _monitorRangeNote = note(@"");
+    _monitorGamma = popup();
+    [_monitorGamma addItemsWithTitles:@[ @"2.4 (BT.1886)", @"2.2", @"sRGB" ]];
+    _monitorPeak = popup();
+    for (NSNumber *nits in monitorPeaks()) [_monitorPeak addItemWithTitle:[NSString stringWithFormat:@"%@ nits", nits]];
+    NSViewController *monitoring = page(@"Monitoring", grid(@[
+        @[ heading(@"Blackmagic UltraStudio") ],
+        @[ empty, _monitor ],
+        @[ empty, _monitorState ],
+        @[ empty, note(@"The whole picture, without the window around it, on a monitor connected to an UltraStudio or DeckLink device. No other program can use the device meanwhile.") ],
+        @[ name(@"Device:"), _monitorDevice ],
+        @[ heading(@"Video Format") ],
+        @[ name(@"Resolution:"), _monitorSize ],
+        @[ name(@"Frame rate:"), _monitorRate ],
+        @[ name(@"Signal:"), _monitorSignal ],
+        @[ heading(@"Tones") ],
+        @[ name(@"Range:"), _monitorRange ],
+        @[ empty, _monitorRangeNote ],
+        @[ name(@"Monitor gamma:"), _monitorGamma ],
+        @[ name(@"Peak brightness:"), _monitorPeak ],
+        @[ empty, note(@"Set these to what the monitor is set to, or the tones come out too light or too dark.") ],
+    ]));
+    fc_monitor_look();
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:FCMonitorChanged object:nil];
+
+    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ monitoring, @"display" ], @[ assistant, @"sparkles" ] ]) {
         NSTabViewItem *item = [NSTabViewItem tabViewItemWithViewController:p[0]];
         item.image = [NSImage imageWithSystemSymbolName:p[1] accessibilityDescription:item.label];
         [self addTabViewItem:item];
@@ -170,8 +218,75 @@ static NSViewController *page(NSString *title, NSView *inside) {
     return self;
 }
 
+// Only what the device can do is offered. Without one, everything is greyed out
+// and shows what was chosen.
+- (void)refreshMonitor {
+    FcMonitorChoice c;
+    const bool there = fc_monitor_choice(&c), on = fc_monitor_on() && fc_monitor_look();
+    _monitor.state = on;
+    _monitor.enabled = there || on; // it can still be turned off once unplugged
+    _monitorState.stringValue = fc_monitor_state();
+
+    NSMutableArray<NSString *> *names = [NSMutableArray new], *sizes = [NSMutableArray new], *rates = [NSMutableArray new];
+    DlDevice devices[16];
+    const size_t n = dl_devices(devices, 16);
+    for (size_t i = 0; i < n; i++) [names addObject:@(devices[i].name) ?: @"?"];
+    [_monitorSize removeAllItems];
+    [_monitorRate removeAllItems];
+    for (NSValue *v in there ? fc_monitor_modes(&c) : @[ [NSValue valueWithBytes:&c.mode objCType:@encode(DlMode)] ]) {
+        DlMode m;
+        [v getValue:&m size:sizeof m];
+        NSString *size = [NSString stringWithFormat:@"%ux%u", m.width, m.height];
+        if (![sizes containsObject:size]) {
+            [sizes addObject:size];
+            [_monitorSize addItemWithTitle:[NSString stringWithFormat:@"%u × %u (%@)", m.width, m.height, m.width == 1920 ? @"1080p HD" : m.width == 2048 ? @"2K DCI" : m.width == 3840 ? @"4K UHD" : @"4K DCI"]];
+            _monitorSize.lastItem.representedObject = size;
+        }
+        NSString *rate = [NSString stringWithFormat:@"%.4g", m.rate];
+        if (m.width == c.mode.width && ![rates containsObject:rate]) {
+            [rates addObject:rate];
+            [_monitorRate addItemWithTitle:rate];
+        }
+    }
+    [_monitorDevice removeAllItems];
+    [_monitorDevice addItemsWithTitles:names.count ? names : @[ @"None" ]];
+    if (there) [_monitorDevice selectItemWithTitle:@(c.device.name) ?: @"?"];
+    [_monitorSize selectItemAtIndex:[_monitorSize indexOfItemWithRepresentedObject:[NSString stringWithFormat:@"%ux%u", c.mode.width, c.mode.height]]];
+    [_monitorRate selectItemWithTitle:[NSString stringWithFormat:@"%.4g", c.mode.rate]];
+    [_monitorSignal selectItemAtIndex:c.rgb];
+    [_monitorRange selectItemAtIndex:c.pq];
+    [_monitorRange itemAtIndex:1].enabled = !there || c.device.hdr;
+    _monitorRangeNote.stringValue = there && !c.device.hdr ? @"This device can’t send HDR."
+        : @"HDR brightens the highlights of pictures that have Enable HDR on, whatever your own screen can show. White is at 203 nits.";
+    [_monitorGamma selectItemAtIndex:c.gamma > 2.3 ? 0 : c.gamma > 0 ? 1 : 2];
+    const NSUInteger peak = [monitorPeaks() indexOfObject:@((int)c.peak)];
+    [_monitorPeak selectItemAtIndex:peak == NSNotFound ? 2 : (NSInteger)peak];
+    for (NSPopUpButton *p in @[ _monitorDevice, _monitorSize, _monitorRate, _monitorSignal, _monitorRange, _monitorGamma, _monitorPeak ]) p.enabled = there;
+    _monitorGamma.enabled = there && !c.pq;
+    _monitorPeak.enabled = there && c.pq;
+}
+
+- (void)turnMonitor:(NSButton *)sender {
+    fc_set_setting("monitor", sender.state == NSControlStateValueOn ? "1" : "0");
+    fc_monitor_use();
+    [self refresh];
+}
+
+- (void)chooseMonitor:(NSPopUpButton *)sender {
+    if (sender == _monitorDevice) fc_set_setting("monitorDevice", sender.titleOfSelectedItem.UTF8String);
+    if (sender == _monitorSize) fc_set_setting("monitorSize", [sender.selectedItem.representedObject UTF8String]);
+    if (sender == _monitorRate) fc_set_setting("monitorRate", sender.titleOfSelectedItem.UTF8String);
+    if (sender == _monitorSignal) fc_set_setting("monitorSignal", sender.indexOfSelectedItem == 1 ? "rgb" : "yuv");
+    if (sender == _monitorRange) fc_set_setting("monitorRange", sender.indexOfSelectedItem == 1 ? "pq" : "sdr");
+    if (sender == _monitorGamma) fc_set_setting("monitorGamma", (const char *[]){"2.4", "2.2", "srgb"}[MIN(MAX(sender.indexOfSelectedItem, 0), 2)]);
+    if (sender == _monitorPeak) fc_set_setting("monitorPeak", [monitorPeaks()[(NSUInteger)MAX(sender.indexOfSelectedItem, 0)] stringValue].UTF8String);
+    fc_monitor_use();
+    [self refresh];
+}
+
 // The folder can also be changed from the lens tool.
 - (void)refresh {
+    [self refreshMonitor];
     char path[4096];
     fc_get_lens_folder(path, sizeof path);
     NSString *folder = [NSFileManager.defaultManager stringWithFileSystemRepresentation:path length:strlen(path)];
@@ -288,6 +403,11 @@ bool fc_headless_settings(const char *path, const char *tab) {
             if ([s.tabViewItems[i].label caseInsensitiveCompare:@(tab)] == NSOrderedSame) at = i;
         }
         s.selectedTabViewItemIndex = at;
+        // Devices are told of a moment after they are looked for.
+        if ([s.tabViewItems[at].label isEqualToString:@"Monitoring"] && fc_monitor_look()) {
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
+            [s refresh];
+        }
         NSView *content = s.tabViewItems[at].viewController.view;
         [content setFrameSize:content.fittingSize];
         [content layoutSubtreeIfNeeded];

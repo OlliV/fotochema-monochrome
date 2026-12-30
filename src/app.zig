@@ -3080,11 +3080,35 @@ pub const App = struct {
         image.outside = 0;
         image.nearest = 0;
         image.marks[1] = -1; // where the pointer happens to be
-        if (a.splitArea()) |r| {
-            const v = a.viewer();
-            const x = std.math.lerp(v.x0, v.x1, a.splitIn(r));
-            image.split = (a.center.x + (x - v.center().x) * a.scale / a.zoom - crop.x0) / k;
-        }
+        a.moveSplit(&image, k, crop.x0);
+        return .{ .image = image, .w = w, .h = h, .own_before = a.shown_before != null and a.ownBefore(&look) };
+    }
+
+    /// Puts the split where it is in the window, in a picture drawn as by `picture`.
+    fn moveSplit(a: *const App, image: *c.FcImageView, k: f32, tx: f32) void {
+        const r = a.splitArea() orelse return;
+        const v = a.viewer();
+        const x = std.math.lerp(v.x0, v.x1, a.splitIn(r));
+        image.split = (a.center.x + (x - v.center().x) * a.scale / a.zoom - tx) / k;
+    }
+
+    /// The same whole picture as large as it gets in the middle of a frame of
+    /// video. Black around it, or the colour of the paper while proofing. Goes
+    /// by what the last `render` brought up to date.
+    pub fn videoPicture(a: *const App, w: f32, h: f32) ?Whole {
+        const d = a.doc orelse return null;
+        const look = a.shown(d);
+        const crop = look.geometry.crop;
+        const k = @max(crop.width() / w, crop.height() / h);
+        if (!(k > 0)) return null;
+        const tx = crop.center().x - w * k / 2;
+        const ty = crop.center().y - h * k / 2;
+        var image = a.picture(&look, .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h }, k, tx, ty);
+        if (a.printed() == null) image.background = .{ 0, 0, 0, 1 };
+        image.outside = 0;
+        image.nearest = 0;
+        image.marks[1] = -1; // where the pointer happens to be
+        a.moveSplit(&image, k, tx);
         return .{ .image = image, .w = w, .h = h, .own_before = a.shown_before != null and a.ownBefore(&look) };
     }
 
