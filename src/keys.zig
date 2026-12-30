@@ -314,6 +314,7 @@ const panel = [_]Section{
     .{ .title = "With Shift Up held", .rows = &.{
         .{ "`Contrast`", "Paper grade" },
         .{ "`Mid Detail`", "Texture" },
+        .{ "`Color Boost`", "Blending of the toning" },
         .{ "`Shadows` `Highlights`", "Toe, shoulder" },
         .{ "`Reset` above a ring", "Reset only the toning" },
         .{ "`Reset`", "Reset the tool used last" },
@@ -330,6 +331,7 @@ const panel = [_]Section{
     } },
     .{ .title = "With Shift Down held", .rows = &.{
         .{ "`Mid Detail`", "Sharpening" },
+        .{ "`Color Boost`", "Mid blending, with Tritone" },
         .{ "`Reset` above a ring", "Reset only the ring" },
         .{ "`Reset`", "All but film, frame and repairs" },
         .{ "`Delete`", "Delete the version" },
