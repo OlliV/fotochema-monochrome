@@ -485,6 +485,8 @@ typedef struct {
     int least, most;    // that can be chosen
     bool reverse;       // masks move against the trackballs
     char state[256];    // in words
+    int battery;        // percent, or -1 if not known
+    bool charging;
 } FcColorPanel;
 FcColorPanel fc_app_color_panel(void);
 void fc_app_color_panel_look(void);     // from now on, tell of panels that come and go

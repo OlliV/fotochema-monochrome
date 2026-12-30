@@ -43,11 +43,13 @@ pub const State = packed struct(u32) {
             .off => print(buf, "Found a panel, connected over {s}.", .{over}),
             .taken => print(buf, "Another program has the panel to itself. Quit it, then come back to this app.", .{}),
             .silent => print(buf, "The panel is connected over {s}, but doesn’t respond.", .{over}),
-            .on => if (s.battery == unknown)
-                print(buf, "On. Connected over {s}.", .{over})
-            else
-                print(buf, "On. Connected over {s}, battery at {d}%{s}.", .{ over, s.battery, if (s.charging) ", charging" else "" }),
+            .on => print(buf, "On. Connected over {s}.", .{over}),
         };
+    }
+
+    /// Percent, if the panel has told. It is only asked while it is used.
+    pub fn charge(s: State) ?u8 {
+        return if (s.use == .on and s.battery != unknown) s.battery else null;
     }
 
     fn print(buf: []u8, comptime format: []const u8, args: anytype) []const u8 {
@@ -666,11 +668,11 @@ test Pace {
 test "what the Settings window says" {
     var buf: [160]u8 = undefined;
     const s: State = .{ .link = .bluetooth, .use = .on, .battery = 94 };
-    try std.testing.expectEqualStrings("On. Connected over Bluetooth, battery at 94%.", s.describe(true, &buf));
+    try std.testing.expectEqualStrings("On. Connected over Bluetooth.", s.describe(true, &buf));
+    try std.testing.expectEqual(94, s.charge());
     try std.testing.expectEqualStrings("Off. A panel is connected over Bluetooth.", s.describe(false, &buf));
-    const usb: State = .{ .link = .usb, .use = .on, .battery = 99, .charging = true };
-    try std.testing.expectEqualStrings("On. Connected over USB, battery at 99%, charging.", usb.describe(true, &buf));
     try std.testing.expectEqualStrings("On, but no panel is connected.", (State{}).describe(true, &buf));
+    for ([_]State{ .{}, .{ .link = .usb, .use = .on }, .{ .link = .usb, .use = .silent, .battery = 94 } }) |none| try std.testing.expectEqual(null, none.charge());
 }
 
 // ---- CoreFoundation and IOKit, as far as needed

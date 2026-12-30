@@ -25,7 +25,8 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSTextField *monitorState, *monitorRangeNote;
 @property(nonatomic) NSButton *colorPanel, *colorPanelReverse;
 @property(nonatomic) NSSlider *colorPanelLight;
-@property(nonatomic) NSTextField *colorPanelState, *colorPanelPercent;
+@property(nonatomic) NSTextField *colorPanelState, *colorPanelPercent, *colorPanelBattery;
+@property(nonatomic) NSImageView *colorPanelBatteryIcon;
 @end
 
 static NSNotificationName const ColorPanelChanged = @"FCColorPanelChanged";
@@ -214,12 +215,15 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _colorPanelPercent = [NSTextField labelWithString:@""];
     _colorPanelPercent.font = [NSFont monospacedDigitSystemFontOfSize:NSFont.systemFontSize weight:NSFontWeightRegular];
     [_colorPanelPercent.widthAnchor constraintEqualToConstant:44].active = YES;
+    _colorPanelBatteryIcon = [NSImageView new];
+    _colorPanelBattery = [NSTextField labelWithString:@""];
     _colorPanelReverse = [NSButton checkboxWithTitle:@"Reverse them when adjusting masks" target:self action:@selector(reverseColorPanel:)];
     NSViewController *panels = page(@"Panels", grid(@[
         @[ heading(@"DaVinci Resolve Micro Color Panel") ],
         @[ empty, _colorPanel ],
         @[ empty, _colorPanelState ],
         @[ empty, note(@"Connect it with a USB cable, or press the Bluetooth button on its back and pick Micro Color Panel in the Bluetooth settings of macOS. It is found by itself either way.") ],
+        @[ name(@"Battery:"), [NSStackView stackViewWithViews:@[ _colorPanelBatteryIcon, _colorPanelBattery ]] ],
         @[ name(@"Key lights:"), [NSStackView stackViewWithViews:@[ _colorPanelLight, _colorPanelPercent ]] ],
         @[ name(@"Trackballs:"), _colorPanelReverse ],
         @[ empty, note(@"Usually a mask follows your hand: roll to the right and it goes to the right.") ],
@@ -316,6 +320,16 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     const FcColorPanel p = fc_app_color_panel();
     _colorPanel.state = p.on;
     _colorPanelState.stringValue = @(p.state) ?: @"";
+    // The panel only tells while it is used.
+    const bool known = p.battery >= 0;
+    _colorPanelBatteryIcon.hidden = !known;
+    if (known) {
+        NSString *symbol = p.charging ? @"battery.100percent.bolt" : [NSString stringWithFormat:@"battery.%dpercent", (p.battery + 12) / 25 * 25];
+        _colorPanelBatteryIcon.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+        _colorPanelBatteryIcon.contentTintColor = p.battery <= 10 && !p.charging ? NSColor.systemRedColor : NSColor.labelColor;
+    }
+    _colorPanelBattery.stringValue = !known ? @"–" : [NSString stringWithFormat:p.charging ? @"%d%%, charging" : @"%d%%", p.battery];
+    _colorPanelBattery.textColor = known ? NSColor.labelColor : NSColor.disabledControlTextColor;
     _colorPanelReverse.enabled = p.on;
     _colorPanelReverse.state = p.reverse;
     _colorPanelLight.enabled = p.on;

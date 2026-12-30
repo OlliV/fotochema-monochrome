@@ -122,7 +122,10 @@ export fn fc_app_color_panel_use() void {
 export fn fc_app_color_panel() c.FcColorPanel {
     const choice = preferences.colorPanel();
     var out: c.FcColorPanel = .{ .on = choice.on, .light = choice.light, .least = color_panel.min_light, .most = color_panel.max_light, .reverse = preferences.reversesBalls() };
-    out.state[color_panel.state().describe(choice.on, out.state[0 .. out.state.len - 1]).len] = 0;
+    const state = color_panel.state();
+    out.state[state.describe(choice.on, out.state[0 .. out.state.len - 1]).len] = 0;
+    out.battery = if (state.charge()) |percent| percent else -1;
+    out.charging = state.charging;
     return out;
 }
 

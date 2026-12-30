@@ -444,7 +444,7 @@ Only one program can use the device at a time. If another has it, such as DaVinc
 
 The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. The trackballs [tone](#toning) the picture and, with *Shift Up* held, move and shape a mask together with the rings.
 
-Connect the panel with a USB cable, or press the Bluetooth button on its back and pick *Micro Color Panel* in the Bluetooth settings of macOS. Then turn on *Use the panel* in *Settings › Panels*. The app finds the panel by itself, whichever way it is connected and also if that happens later, and the page says how it is connected and how full its battery is. If it is connected both ways, USB is used.
+Connect the panel with a USB cable, or press the Bluetooth button on its back and pick *Micro Color Panel* in the Bluetooth settings of macOS. Then turn on *Use the panel* in *Settings › Panels*. The app finds the panel by itself, whichever way it is connected and also if that happens later, and the page says how it is connected. *Battery* shows how full its battery is while the panel is on. If it is connected both ways, USB is used.
 
 Turn a knob to change what is printed on it, and press it to go back to where it started. Fast turns go further than slow ones. The status bar names what you change and its value.
 
