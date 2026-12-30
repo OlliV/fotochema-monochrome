@@ -102,14 +102,14 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | COLOR BOOST | Balance of the toning | – | – |
 | SHADOWS | Shadows | Toe | – |
 | HIGHLIGHTS | Highlights | Shoulder | – |
-| SATURATION | Both amounts of the toning | – | – |
-| HUE | Both hues of the toning | – | – |
+| SATURATION | Amounts of the toning, with *Tritone* of the midtones too if they have one | – | – |
+| HUE | All hues of the toning | – | – |
 | LUM MIX | Exposure | – | – |
 | Left ball | Hue and amount of the shadow toning | – | – |
-| Middle ball | Those of both | Proportions of the mask | – |
+| Middle ball | Those of the shadows and highlights together, or with *Tritone* of the midtones | Proportions of the mask | – |
 | Right ball | Hue and amount of the highlight toning | Place of the mask | – |
 
-With OFFSET on, the left ring is the film base, the middle one the range and the right one Exposure, and the right ball moves both tints. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
+With OFFSET on, the left ring is the film base, the middle one the range and the right one Exposure, and the right ball moves the tints of the shadows and highlights, which is all of the picture alike. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
 
 A ball moves a tint over the plane of Oklab, turned by 90° so that the colours lie as on a vectorscope (`dials.push`), and so do the wheels in *Toning* (`wheel_color` in `shaders.metal`). *Settings › Panels* only reverses the balls for masks, as here a direction stands for a colour.
 

@@ -197,7 +197,7 @@ Burns in or lightens the edges of the finished picture, as under an enlarger. It
 
 ### Toning
 
-Tints the shadows and the highlights of the finished picture separately, with *Balance* setting where they meet. Each has a colour wheel: drag the dot towards a colour, and further from the middle for more of it. Hold <kbd>Shift</kbd> for fine steps, and double-click the wheel or click ↺ to take the tint off. The numbers below are its hue and amount, and can be dragged sideways. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue* and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds colour: lightness, pure black and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
+Tints the shadows and the highlights of the finished picture separately, with *Balance* setting where they meet. That is *Split toning*. *Tritone* adds a third tint for the midtones, on top of the other two and strongest where they meet; switching back leaves it out but remembers it. Each tint has a colour wheel: drag the dot towards a colour, and further from the middle for more of it. Hold <kbd>Shift</kbd> for fine steps, and double-click the wheel or click ↺ to take the tint off. The numbers below are its hue and amount, and can be dragged sideways. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue* and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds colour: lightness, pure black and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
 
 | Untoned | Selenium | Sepia | Split |
 |---|---|---|---|
@@ -451,11 +451,11 @@ Turn a knob to change what is printed on it, and press it to go back to where it
 | *Color Boost* | *Balance* of the [toning](#toning) | |
 | *Shadows* | *Shadows* | *Toe* |
 | *Highlights* | *Highlights* | *Shoulder* |
-| *Saturation* | How strong the toning is, in the shadows and highlights together | |
-| *Hue* | The colour of the toning, in both together | |
+| *Saturation* | How strong the toning is, in the shadows and highlights together, and with *Tritone* in the midtones if they have a tint | |
+| *Hue* | The colour of the toning, in all of them together | |
 | *Lum Mix* | *Exposure* | |
 
-The trackballs add colour: the left one to the shadows, the right one to the highlights, and the middle one to both. Roll towards a colour on the wheels of *Toning* to push the tint that way; they come into view when you begin. The further you roll, the stronger the tint, and rolling back takes it away. A light touch does nothing to a picture without toning.
+The trackballs add colour: the left one to the shadows, the right one to the highlights, and the middle one to both, or with *Tritone* to the midtones. Roll towards a colour on the wheels of *Toning* to push the tint that way; they come into view when you begin. The further you roll, the stronger the tint, and rolling back takes it away. A light touch does nothing to a picture without toning.
 
 While you work on a [mask](#masks), the panel changes that mask, and the status bar begins with its name. *Previous Node* and *Next Node* step from the whole picture through its masks, in the order of the list. <kbd>Esc</kbd> also goes back to the whole picture.
 

@@ -1,5 +1,5 @@
-//! Toning: tints for the dark and the light parts of the finished picture, as
-//! chemical toners give them.
+//! Toning: tints for the dark, the middle and the light parts of the finished
+//! picture. The dark and the light ones are as chemical toners give them.
 //!
 //! It comes last and only adds colour, never changing how light anything is.
 //! So all before it, and exported files without toning, stay greyscale.
@@ -20,14 +20,34 @@ pub const Toning = extern struct {
     highlights: Tint = .{ .hue = 75 },
     /// Which of the two reaches further, -1 for the shadows to 1.
     balance: f32 = 0,
+    mode: Mode = .split,
+    /// Only with `tritone`, and kept meanwhile without it. Comes on top of the
+    /// other two, most where they meet.
+    midtones: Tint = .{ .hue = 40 },
+
+    pub const Mode = enum(u32) { split, tritone };
+
+    pub fn hasMidtones(t: *const Toning) bool {
+        return t.mode == .tritone and t.midtones.amount > 0;
+    }
 
     pub fn isNeutral(t: *const Toning) bool {
-        return !(t.shadows.amount > 0.0005 or t.highlights.amount > 0.0005);
+        return !(t.shadows.amount > 0.0005 or t.highlights.amount > 0.0005 or t.mode == .tritone and t.midtones.amount > 0.0005);
     }
 
     /// Without any amount the rest changes nothing.
     pub fn sameLook(a: *const Toning, b: *const Toning) bool {
-        return a.isNeutral() and b.isNeutral() or std.meta.eql(a.*, b.*);
+        return a.isNeutral() and b.isNeutral() or std.meta.eql(a.seen(), b.seen());
+    }
+
+    /// Without what can't be seen of the midtones.
+    fn seen(t: *const Toning) Toning {
+        var s = t.*;
+        if (!t.hasMidtones()) {
+            s.mode = .split;
+            s.midtones = (Toning{}).midtones;
+        }
+        return s;
     }
 };
 
@@ -96,7 +116,15 @@ fn tint(t: Toning, v: f32) [4]f32 {
     const bright = strongest * low * high * share * std.math.clamp(t.highlights.amount, 0, 1);
     const hs = std.math.degreesToRadians(t.shadows.hue);
     const hh = std.math.degreesToRadians(t.highlights.hue);
-    const rgb = colour(light, l, dark * @cos(hs) + bright * @cos(hh), dark * @sin(hs) + bright * @sin(hh));
+    var a = dark * @cos(hs) + bright * @cos(hh);
+    var b = dark * @sin(hs) + bright * @sin(hh);
+    if (t.hasMidtones()) {
+        const middling = strongest * low * high * 4 * share * (1 - share) * @min(t.midtones.amount, 1);
+        const hm = std.math.degreesToRadians(t.midtones.hue);
+        a += middling * @cos(hm);
+        b += middling * @sin(hm);
+    }
+    const rgb = colour(light, l, a, b);
     return .{ toTone(rgb[0]) - v, toTone(rgb[1]) - v, toTone(rgb[2]) - v, 0 };
 }
 
@@ -172,7 +200,7 @@ test "toning keeps black, white and how light everything is" {
     // Even at full strength in every hue.
     for (0..36) |i| {
         const hue: f32 = @floatFromInt(i * 10);
-        const t: Table = .of(.{ .shadows = .{ .hue = hue, .amount = 1 }, .highlights = .{ .hue = 360 - hue, .amount = 1 } });
+        const t: Table = .of(.{ .shadows = .{ .hue = hue, .amount = 1 }, .mode = .tritone, .midtones = .{ .hue = hue, .amount = 1 }, .highlights = .{ .hue = 360 - hue, .amount = 1 } });
         for (0..256) |k| {
             const v = @as(f32, @floatFromInt(k)) / 255;
             const rgb = t.apply(v);
@@ -180,6 +208,38 @@ test "toning keeps black, white and how light everything is" {
             try std.testing.expectApproxEqAbs(v, toTone(lightOf(.{ toLight(rgb[0]), toLight(rgb[1]), toLight(rgb[2]) })), 1e-3);
         }
     }
+}
+
+test "midtones get a tint of their own" {
+    const t: Table = .of(.{ .mode = .tritone, .midtones = .{ .hue = 250, .amount = 0.5 } });
+    try expect(!t.neutral);
+    const cast = struct {
+        fn of(table: Table, v: f32) f32 {
+            const rgb = table.apply(v);
+            return rgb[2] - rgb[0];
+        }
+    }.of;
+    try expect(cast(t, 0.45) > 0.05);
+    // Little of it gets to the ends.
+    try expect(cast(t, 0.08) < cast(t, 0.45) / 4);
+    try expect(cast(t, 0.95) < cast(t, 0.45) / 4);
+    // It moves with the place where the others meet.
+    const lower: Table = .of(.{ .mode = .tritone, .midtones = .{ .hue = 250, .amount = 0.5 }, .balance = 1 });
+    try expect(cast(lower, 0.2) > cast(t, 0.2));
+    // Its hue alone changes nothing.
+    var look = looks[1].toning;
+    const plain: Table = .of(look);
+    look.mode = .tritone;
+    look.midtones.hue = 200;
+    try std.testing.expectEqual(plain, Table.of(look));
+    try expect(look.sameLook(&looks[1].toning));
+    // Nor does any of it while there are only two.
+    look.midtones.amount = 1;
+    try expect(!look.sameLook(&looks[1].toning));
+    look.mode = .split;
+    try std.testing.expectEqual(plain, Table.of(look));
+    try expect(look.sameLook(&looks[1].toning));
+    try expect((Toning{ .midtones = .{ .hue = 0, .amount = 1 } }).isNeutral());
 }
 
 test "shadows and highlights get their own tint" {

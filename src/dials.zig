@@ -71,9 +71,29 @@ pub const Target = union(enum) {
     nothing: []const u8,
 };
 
-/// Which tints a ball changes. There is none for the middle tones, which mix
-/// the two.
-pub const Part = enum { shadows, both, highlights };
+/// Which tints a ball changes. `both` are the shadows and the highlights, which
+/// colour all of the picture alike without the midtones.
+pub const Part = enum {
+    shadows,
+    midtones,
+    highlights,
+    both,
+
+    pub fn has(p: Part, one: Part) bool {
+        return p == one or p == .both and one != .midtones;
+    }
+};
+
+/// The tint of one part.
+pub fn tintOf(t: *toning.Toning, one: Part) *toning.Tint {
+    return switch (one) {
+        .shadows => &t.shadows,
+        .midtones => &t.midtones,
+        .highlights => &t.highlights,
+        .both => unreachable,
+    };
+}
+pub const parts = [_]Part{ .shadows, .midtones, .highlights };
 
 /// `mask` is the grade of the chosen mask, if that is what is to be changed.
 /// `offset` is the untouched picture, if the rings are for its film base,
@@ -112,7 +132,7 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
         .hue => if (shift == .none) .{ .toning_hue = &e.toning } else none,
         .lum_mix => plain(shift, "Exposure", &t.exposure, exposure),
         .left_ball => tints(shift, &e.toning, .shadows),
-        .middle_ball => tints(shift, &e.toning, .both),
+        .middle_ball => tints(shift, &e.toning, if (e.toning.mode == .tritone) .midtones else .both),
         .right_ball => tints(shift, &e.toning, .highlights),
     };
 }
@@ -173,15 +193,14 @@ fn tints(shift: Shift, t: *toning.Toning, which: Part) Target {
     return if (shift == .none) .{ .tints = .{ .of = t, .part = which } } else none;
 }
 
-// ---- toning, which one knob changes for the shadows and the highlights
+// ---- toning, which one knob changes for all of the picture
 
 /// Pushes tints towards a colour, `by` to the right and away from the user.
 /// The colours lie as on a vectorscope and the wheels in Resolve: red up and a
 /// little to the left, yellow left, green down left, blue right. That is Oklab
 /// turned by 90 degrees, give or take 35.
 pub fn push(t: *toning.Toning, which: Part, by: [2]f32) void {
-    if (which != .highlights) pushTint(&t.shadows, by);
-    if (which != .shadows) pushTint(&t.highlights, by);
+    for (parts) |p| if (which.has(p)) pushTint(tintOf(t, p), by);
 }
 
 /// Where a tint is on its wheel, to the right and away from the user.
@@ -196,7 +215,7 @@ pub fn pushTint(t: *toning.Tint, by: [2]f32) void {
     const b = -(p[0] + by[0]);
     const n = @sqrt(a * a + b * b);
     t.amount = @min(n, 1);
-    if (n > 1e-4) t.hue = @mod(std.math.radiansToDegrees(std.math.atan2(b, a)), 360);
+    if (n > 1e-4) t.hue = @mod(std.math.radiansToDegrees(std.math.atan2(b, a)), 360) + 0.0; // never -0
 }
 
 test push {
@@ -215,15 +234,24 @@ test push {
     push(&t, .both, .{ 0, 0.4 });
     try std.testing.expectApproxEqAbs(0, t.highlights.hue, 0.01);
     try std.testing.expect(t.shadows.hue > 270);
+    try std.testing.expectEqual(0, t.midtones.amount);
+    push(&t, .midtones, .{ 0.2, 0 });
+    try std.testing.expectApproxEqAbs(270, t.midtones.hue, 0.01);
+    try std.testing.expectApproxEqAbs(0.4, t.highlights.amount, 1e-4);
 }
 
+/// Of the midtones only if they have a tint already, as it comes on top.
 pub fn turnAmount(t: *toning.Toning, by: f32) void {
+    if (t.hasMidtones()) t.midtones.amount = std.math.clamp(t.midtones.amount + by, 0, 1);
     for ([_]*f32{ &t.shadows.amount, &t.highlights.amount }) |v| v.* = std.math.clamp(v.* + by, 0, 1);
 }
 
 /// All the way round and on. Without an amount choosing a colour would show nothing.
 pub fn turnHue(t: *toning.Toning, by: f32) void {
-    for ([_]*f32{ &t.shadows.hue, &t.highlights.hue }) |v| v.* = @mod(v.* + by * 360, 360);
+    for (parts) |p| if (p != .midtones or t.mode == .tritone) {
+        const v = &tintOf(t, p).hue;
+        v.* = @mod(v.* + by * 360, 360);
+    };
     if (t.isNeutral()) for ([_]*f32{ &t.shadows.amount, &t.highlights.amount }) |v| {
         v.* = 0.25;
     };
@@ -370,6 +398,14 @@ test turnHue {
     try std.testing.expectApproxEqAbs(8, t.shadows.hue, 0.01);
     try std.testing.expectApproxEqAbs(93, t.highlights.hue, 0.01);
     try std.testing.expectEqual(0.25, t.shadows.amount);
+    turnAmount(&t, 0.1);
+    try std.testing.expectEqual(0, t.midtones.amount);
+    t.midtones.amount = 0.2;
+    turnAmount(&t, 0.1);
+    try std.testing.expectEqual(0.2, t.midtones.amount); // out of use
+    t.mode = .tritone;
+    turnAmount(&t, 0.1);
+    try std.testing.expectApproxEqAbs(0.3, t.midtones.amount, 1e-5);
     turnAmount(&t, -1);
     try std.testing.expect(t.isNeutral());
 }
