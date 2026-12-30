@@ -21,6 +21,16 @@ Edits are saved next to the scans, and the scans themselves are never changed.
 
 Scans have to be RAW files: from nearly any camera with a Bayer sensor, from monochrome cameras, or from film scanners through VueScan, SilverFast or Nikon Scan. Fujifilm X-Trans, Sigma Foveon, JPEG and TIFF are not supported for now. [Cameras and scanners](docs/guide.md#cameras-and-scanners) has the details.
 
+## Other hardware
+
+None of this is needed, but the app can use it:
+
+- **[Color panel](docs/guide.md#a-colour-panel)**: the DaVinci Resolve Micro Color Panel from Blackmagic Design, over USB or Bluetooth. Its knobs, rings, trackballs and keys work on the *Edit* page.
+- **Pen tablets and pen displays**, such as the Wacom One: paint [masks](docs/guide.md#masks) with the pressure of the pen, and erase with its eraser.
+- **[A second screen](docs/guide.md#full-screen)**: the picture alone on one, a pen display for example, and the controls on the other.
+- **HDR screens**, such as those of a MacBook Pro, show pictures with [HDR](docs/guide.md#hdr) on brighter than white.
+- **[Video monitors](docs/guide.md#a-video-monitor)**: a reference monitor or television, also in HDR, through a Blackmagic UltraStudio or DeckLink device. The app has to be [built with their SDK](docs/development.md#with-video-output) for this.
+
 ## Installing
 
 There is no ready-made download yet, so your Mac builds the app itself. You don't need to know anything about programming: copy a few lines into Terminal and wait. You need macOS 15 or later and an internet connection.
@@ -71,7 +81,7 @@ The [user guide](docs/guide.md) explains every tool. It is in the app too, under
 
 ## Development
 
-To show pictures on a video monitor through a Blackmagic UltraStudio, the app has to be built with their SDK, which you supply as the folder `DeckLink_SDK`: see [With video output](docs/development.md#with-video-output).
+To show pictures on a video monitor through a Blackmagic UltraStudio or DeckLink device, the app has to be built with their SDK, which you supply as the folder `DeckLink_SDK`: see [With video output](docs/development.md#with-video-output).
 
 [docs/development.md](docs/development.md) is for working on the app itself: building, testing and where things are.
 
