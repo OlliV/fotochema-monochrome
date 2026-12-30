@@ -27,7 +27,7 @@ The first byte is always the number of the report. Numbers of several bytes are 
 |---|---|---:|---|
 | `01` | Feature | 8 | Four bytes of identity, then the firmware version: `01 15 5b 3b fd 02 02 00` is 2.2.0 |
 | `02` | Input | 9 | Buttons, a bit each |
-| `02` | Output | 9 | Lights of single keys, with the same bits. Reported by others; accepted here, but not looked at |
+| `02` | Output | 9 | Accepted, but does nothing that can be seen; see [Lights](#lights) |
 | `03` | Feature | 3 | White light of all keys, `03 p p`, p in percent. Can't be read back |
 | `04` | Output | 7 | Red and green lights, a bit each |
 | `05` | Input | 37 | Trackballs and rings |
@@ -54,6 +54,8 @@ Ten keys also have a light of a fixed colour, which shows whatever the white lig
 | 4 | SHIFT UP | green | 10 | CURSOR | green |
 
 All ten are `04 ff 05 00 00 00 00`. No other key can be coloured, and none can change its colour.
+
+The white light can't be set for single keys, so keys that do nothing at the moment can't be darkened. Tried over USB: report `02` with the bits of some or all keys changes nothing, with the white light on or off, and with the two numbers of `03` different all keys still go on and off together.
 
 ## Buttons
 
