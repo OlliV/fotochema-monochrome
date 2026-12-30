@@ -111,6 +111,8 @@ pub const Ui = struct {
     down: bool = false,
     /// Widget that owns the mouse until it is released.
     active: Id = 0,
+    /// Sliders that look held, as the color panel is changing them.
+    lit: [2]Id = @splat(0),
     cursor: c_int = c.FC_CURSOR_ARROW,
 
     /// For the controls drawn next. Without any they get no tooltips.
@@ -572,16 +574,17 @@ pub const Ui = struct {
                 u.box(.{ .x0 = x0, .x1 = x0 + w, .y0 = track.y0, .y1 = track.y1 }, paint(std.math.lerp(s.min, s.max, (@as(f32, @floatFromInt(i)) + 0.5) / n)), 0);
             }
         } else if (changed) u.box(.{ .x0 = @min(x, origin), .x1 = @max(x, origin), .y0 = track.y0, .y1 = track.y1 }, theme.accent, 1.5);
-        const knob: f32 = if (u.active == who) 6 else 5;
+        const lit = who == u.lit[0] or who == u.lit[1];
+        const knob: f32 = if (u.active == who or lit) 6 else 5;
         const cy = (r.y0 + r.y1) / 2;
-        u.box(.{ .x0 = x - knob, .x1 = x + knob, .y0 = cy - knob, .y1 = cy + knob }, if (hot_now or u.active == who) grey(0.95) else grey(0.72), knob);
+        u.box(.{ .x0 = x - knob, .x1 = x + knob, .y0 = cy - knob, .y1 = cy + knob }, if (lit) theme.accent else if (hot_now or u.active == who) grey(0.95) else grey(0.72), knob);
 
         u.label(r, shown, .body, if (changed) theme.text else theme.dim, .right);
         return v.* != before;
     }
 };
 
-fn formatValue(buf: []u8, value: f32, s: Ui.Slider) []const u8 {
+pub fn formatValue(buf: []u8, value: f32, s: Ui.Slider) []const u8 {
     const unit: f32 = std.math.pow(f32, 10, @floatFromInt(s.decimals));
     // Round first so that tiny negatives don't print as "-0.00".
     const shown = @round(value * s.scale * unit) / unit + 0.0;

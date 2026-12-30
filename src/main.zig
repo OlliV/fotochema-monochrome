@@ -32,6 +32,7 @@ export fn fc_app_event(e: *const c.FcEvent) void {
 }
 export fn fc_app_render(w: f32, h: f32, scale: f32) void {
     app.render(w, h, scale);
+    color_panel.show(app.panelLights());
 }
 export fn fc_app_video(w: u32, h: u32, image: *c.FcImageView, own_before: *bool) bool {
     const p = app.videoPicture(@floatFromInt(w), @floatFromInt(h)) orelse return false;
@@ -48,7 +49,13 @@ export fn fc_app_command(cmd: c_int) void {
 export fn fc_app_command_enabled(cmd: c_int) bool {
     return app.commandEnabled(cmd);
 }
+/// What was done on the color panel since. It counts only while the window can
+/// take it, so that nothing changes behind a dialog or another program.
+fn followColorPanel() void {
+    while (color_panel.next()) |e| app.panelEvent(e, c.fc_window_listens());
+}
 export fn fc_app_wake() void {
+    followColorPanel();
     app.poll();
     if (live) |*l| l.poll();
 }
@@ -219,7 +226,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
     var n: [5]f32 = @splat(0);
-    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
+    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
     }
@@ -427,6 +434,8 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "slide")) { // slide:Grade/Contrast=20 drags a slider to where it shows that
         const eq = std.mem.findScalarLast(u8, arg, '=') orelse return error.BadStep;
         try by_name.slide(&app, size.*, arg[0..eq], try std.fmt.parseFloat(f32, arg[eq + 1 ..]));
+    } else if (std.mem.eql(u8, verb, "panel")) { // panel:contrast=36000,10 turns a knob or ring by that much in each of 10 reports; panel:undo presses, panel:+shift_up holds and panel:-shift_up lets go; panel:lights prints the coloured ones that are lit
+        try panelStep(io, size.*, arg);
     } else if (std.mem.eql(u8, verb, "text")) { // text:what was typed into the open text field
         c.fc_type_text(arg.ptr);
     } else if (std.mem.eql(u8, verb, "key")) {
@@ -457,6 +466,36 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         try io.sleep(.fromMilliseconds(@intFromFloat(n[0])), .awake);
         send(.{ .type = c.FC_EVENT_UP, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
     } else return error.BadStep;
+}
+
+/// Goes the way of a real panel from its reports on. For script runs, which have
+/// the window in front, as it were.
+fn panelStep(io: std.Io, size: [3]f32, arg: []const u8) !void {
+    var buf: [65]u8 = undefined;
+    if (std.mem.findScalar(u8, arg, '=')) |eq| {
+        const dial = std.meta.stringToEnum(color_panel.Dial, arg[0..eq]) orelse return error.NoSuchControl;
+        var it = std.mem.splitScalar(u8, arg[eq + 1 ..], ',');
+        const by = try std.fmt.parseInt(i32, it.first(), 10);
+        const reports = try std.fmt.parseInt(usize, it.next() orelse "1", 10);
+        for (0..reports) |i| {
+            if (i > 0 and waits) try io.sleep(.fromMilliseconds(20), .awake);
+            color_panel.receive(color_panel.encode(.{ .turn = .{ .dial = dial, .by = by } }, &buf));
+            followColorPanel();
+            if (waits) _ = c.fc_headless_render(null, size[0], size[1], 1);
+        }
+        return;
+    }
+    if (std.mem.eql(u8, arg, "lights")) {
+        const on = app.panelLights();
+        inline for (@typeInfo(color_panel.Lights).@"struct".field_names) |f| if (f[0] != '_' and @field(on, f)) std.debug.print("{s} ", .{f});
+        return std.debug.print("lit\n", .{});
+    }
+    const held = app.panel_held;
+    const name = std.mem.trimStart(u8, arg, "+-");
+    const bit = (std.meta.stringToEnum(color_panel.Button, name) orelse return error.NoSuchControl).bit();
+    if (arg[0] != '-') color_panel.receive(color_panel.encode(.{ .buttons = held | bit }, &buf));
+    if (arg[0] != '+') color_panel.receive(color_panel.encode(.{ .buttons = held & ~bit }, &buf));
+    followColorPanel();
 }
 
 fn send(e: c.FcEvent) void {
@@ -509,6 +548,7 @@ test {
     _ = @import("print/print.zig");
     _ = @import("preferences.zig");
     _ = @import("color_panel.zig");
+    _ = @import("dials.zig");
     _ = @import("edits/presets.zig");
     _ = @import("metadata.zig");
     _ = @import("cameras.zig");

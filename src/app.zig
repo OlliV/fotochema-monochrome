@@ -51,6 +51,8 @@ const printing = @import("print/print.zig");
 const sheet = @import("print/sheet.zig");
 const thumbnail = @import("browser/thumbnail.zig");
 const toning = @import("tools/toning.zig");
+const color_panel = @import("color_panel.zig");
+const dials = @import("dials.zig");
 const proof = @import("proof.zig");
 const hdr = @import("hdr.zig");
 const sidecar = @import("sidecar.zig");
@@ -384,6 +386,8 @@ pub const App = struct {
     /// Tools left out of the picture on the edit page until their eye is
     /// clicked again or another picture is opened.
     hidden: bypass.Set = .empty,
+    /// Show the picture as on the left of *Compare*, with BYPASS on the color panel.
+    bypassed: bool = false,
     /// The same for single masks.
     hidden_masks: bypass.MaskSet = .empty,
     /// The mask pressed in the list, and whether it is being moved there.
@@ -433,6 +437,9 @@ pub const App = struct {
     asked: ?Asked = null,
     scripted_answer: ?ScriptedAnswer = null,
     notice: [256]u8 = @splat(0), // status line, until the next action
+    /// Buttons of the color panel that are held, and what is being turned there.
+    panel_held: u64 = 0,
+    panel_turn: ?PanelTurn = null,
 
     browser: browser.Browser,
     page: Page = .edit,
@@ -531,6 +538,7 @@ pub const App = struct {
     }
 
     pub fn open(a: *App, path: []const u8) void {
+        a.endPanelTurn();
         const copy = a.gpa.dupe(u8, path) catch return;
         a.browser.select(copy);
         if (a.loader != null) { // finish the current one, then take the latest
@@ -997,6 +1005,7 @@ pub const App = struct {
     /// A choice from a popup menu.
     pub fn menu(a: *App, cmd: c_int, value: []const u8) void {
         if (a.form != null or a.info != null) return;
+        a.endPanelTurn();
         a.notice[0] = 0;
         switch (cmd) {
             c.FC_CMD_LENS_AUTO => if (a.lens_match) |m| a.useProfile(m.path),
@@ -2336,7 +2345,10 @@ pub const App = struct {
         };
         a.cmd_held = in.cmd;
         // What is done next may depend on the repairs.
-        if (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_KEY) a.finishMend();
+        if (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_KEY) {
+            a.endPanelTurn();
+            a.finishMend();
+        }
         const p: Vec = .{ .x = e.x, .y = e.y };
         if (u.down) in.delta = .{ .x = p.x - u.mouse.x, .y = p.y - u.mouse.y };
         u.mouse = p;
@@ -2371,12 +2383,387 @@ pub const App = struct {
         }
         if (in.pressed and a.exporting == null) a.notice[0] = 0;
         a.layout(in);
-        if (!u.down) a.commit();
+        // Moving the mouse is not the end of a turn on the color panel.
+        if (!u.down and a.panel_turn == null) a.commit();
         a.pollFog();
+    }
+
+    // ---- the color panel
+
+    /// From the first movement of a knob or ring until it rests, which is one
+    /// step to undo.
+    const PanelTurn = struct {
+        dial: color_panel.Dial,
+        shift: dials.Shift,
+        mask: ?usize,
+        pace: color_panel.Pace = .{},
+        /// In milliseconds: the last movement, and when a redraw is due that
+        /// sees whether it was.
+        last: i64 = 0,
+        look: i64 = 0,
+
+        const rest = 500;
+    };
+
+    /// `listens` is whether the window is in front, with nothing else in it that
+    /// waits for an answer. Otherwise nothing is done, now or later.
+    pub fn panelEvent(a: *App, e: color_panel.Event, listens: bool) void {
+        const free = listens and a.doc != null and a.form == null and a.info == null and !a.show_keys and !a.ui.down;
+        switch (e.what) {
+            .buttons => |now| {
+                const pressed = now & ~a.panel_held;
+                a.panel_held = now;
+                for (std.enums.values(color_panel.Button)) |b| if (free and pressed & b.bit() != 0) a.panelPress(b);
+            },
+            .turn => |t| if (free and a.page == .edit and a.loader == null) a.panelTurn(t.dial, t.by, e.at),
+        }
+        c.fc_request_redraw();
+    }
+
+    /// The lights that show whether something is on, however that came about.
+    pub fn panelLights(a: *const App) color_panel.Lights {
+        if (a.page != .edit or a.doc == null) return .{};
+        const mask = a.panelMask() != null;
+        return .{
+            .bypass = a.bypassed,
+            .disable = a.isHidden(a.panelEye()),
+            .play_still = a.split,
+            .h_lite = a.marks != .none or mask and a.mask_red,
+            .shift_up = a.panelShift() == .up,
+            .shift_down = a.panelShift() == .down,
+        };
+    }
+
+    /// What DISABLE is for.
+    fn panelEye(a: *const App) Eye {
+        return if (a.panelMask()) |i| .{ .mask = i } else .{ .section = .grade };
+    }
+
+    fn panelShift(a: *const App) dials.Shift {
+        if (a.panel_held & color_panel.Button.shift_up.bit() != 0) return .up;
+        return if (a.panel_held & color_panel.Button.shift_down.bit() != 0) .down else .none;
+    }
+
+    /// The mask that the panel is for: the one being worked on. After Esc it is
+    /// the picture again.
+    fn panelMask(a: *const App) ?usize {
+        return if (a.tool == .mask or a.tool == .pick_tone) a.selectedMask() else null;
+    }
+
+    fn panelTarget(a: *App, dial: color_panel.Dial, shift: dials.Shift) dials.Target {
+        const e = &a.doc.?.edit;
+        return dials.target(dial, shift, e, if (a.panelMask()) |i| &e.masks.items[i].grade else null);
+    }
+
+    fn panelPress(a: *App, b: color_panel.Button) void {
+        const shift = a.panelShift();
+        // The two keys that lead to the grid also lead back.
+        if (shift == .down and (b == .play_still or b == .viewer)) {
+            a.notice[0] = 0;
+            if (a.page == .edit) a.setPage(.grid) else if (a.page == .grid) a.setPage(.edit);
+            return;
+        }
+        if (a.page != .edit) return;
+        // Going on to another picture doesn't have to wait for the last one.
+        switch (b) {
+            .prev_clip, .next_clip, .prev_frame, .next_frame => {
+                const on = b == .next_clip or b == .next_frame;
+                if (shift != .up) return a.panelStep(on, shift == .down);
+                if (b == .prev_frame or b == .next_frame) return a.notify("Does nothing together with Shift", .{});
+            },
+            else => {},
+        }
+        if (a.loader != null) return;
+        const i = @backingInt(b);
+        if (i < color_panel.Dial.knobs) return a.panelReset(@fromBackingInt(i));
+        a.endPanelTurn();
+        // Where Shift gives a key another meaning, that is below.
+        const shifted = switch (b) {
+            .shift_up, .shift_down, .reset_lift, .reset_gamma, .reset_gain => true,
+            .prev_clip, .next_clip, .loop, .h_lite, .viewer, .paste => shift != .down,
+            .delete => shift == .down,
+            .reset => true,
+            else => false,
+        };
+        if (shift != .none and !shifted) return a.notify("Does nothing together with Shift", .{});
+        switch (b) {
+            .shift_up, .shift_down => {},
+            .auto_color => {
+                a.command(c.FC_CMD_AUTO);
+                a.notify("Measured film base and range", .{});
+            },
+            .copy => a.panelCopy(),
+            .paste => if (shift == .up) a.showPresetMenu(rect(a.viewer().x0 + 12, toolbar_h + 8, 90, 0)) else a.command(c.FC_CMD_PASTE),
+            .delete => if (shift == .none) a.notify("This key doesn’t do anything yet", .{}) else if (a.commandEnabled(c.FC_CMD_VERSION_DELETE)) a.command(c.FC_CMD_VERSION_DELETE) else a.notify("The only version can’t be deleted", .{}),
+            .reset => a.panelResetTools(shift),
+            .bypass => {
+                a.bypassed = !a.bypassed;
+                a.notify("{s}", .{if (a.bypassed) "Before editing" else "As edited"});
+            },
+            .disable => {
+                const eye = a.panelEye();
+                const off = !a.isHidden(eye);
+                a.setHidden(eye, off);
+                var buf: [80]u8 = undefined;
+                const name = switch (eye) {
+                    .mask => |m| maskName(&a.doc.?.edit.masks, m, &buf),
+                    .section => |s| s.title(),
+                };
+                a.notify("{s} {s}", .{ name, if (off) "hidden · exports still use it" else "shown" });
+            },
+            .loop => if (shift == .up) {
+                a.mask_red = !a.mask_red;
+                a.notify("{s}", .{if (a.mask_red) "Masks shown in red" else "Masks not shown in red"});
+            } else {
+                a.cycleStrip();
+                a.notify("Test strip {s}", .{if (a.tool != .strip) "off" else if (a.strip.turned(a.rectToScreen(a.shown(a.doc.?).geometry.crop)) == .vertical) "with upright bands" else "with level bands"});
+            },
+            .play_still => {
+                a.command(c.FC_CMD_SPLIT);
+                a.notify("Compare {s}", .{if (a.split) "on" else "off"});
+            },
+            .h_lite => {
+                // Lit, it goes out, whatever is marked.
+                if (shift == .up) a.command(c.FC_CMD_ZONES) else if (a.marks != .none) {
+                    a.marks = .none;
+                } else if (a.panelMask() != null) {
+                    a.mask_red = !a.mask_red;
+                    return a.notify("{s}", .{if (a.mask_red) "Mask shown in red" else "Mask not shown in red"});
+                } else a.command(c.FC_CMD_CLIPPING);
+                a.notify("{s}", .{switch (a.marks) {
+                    .none => "Nothing marked",
+                    .clipping => "Pure black in blue, pure white in red",
+                    .zones => "Each zone in its own grey",
+                }});
+            },
+            .viewer => a.command(if (shift == .up) c.FC_CMD_BROWSER else c.FC_CMD_FULLSCREEN),
+            .add_keyframe => a.command(c.FC_CMD_VERSION_NEW),
+            .prev_keyframe, .prev_clip => a.panelVersion(false),
+            .next_keyframe, .next_clip => a.panelVersion(true),
+            .play_backward, .play_forward, .stop => {
+                const now = a.currentRating() orelse 0;
+                const new = switch (b) {
+                    .play_backward => now -| 1,
+                    .play_forward => @min(now + 1, 5),
+                    else => 0,
+                };
+                a.rate(null, new);
+                if (new == 0) a.notify("No stars", .{}) else a.notify("{d} of 5 stars", .{new});
+            },
+            .reset_lift => a.panelReset(.left_ring),
+            .reset_gamma => a.panelReset(.middle_ring),
+            .reset_gain => a.panelReset(.right_ring),
+            .undo, .redo => {
+                a.endPanelTurn();
+                const undo = b == .undo;
+                const cmd: c_int = if (undo) c.FC_CMD_UNDO else c.FC_CMD_REDO;
+                if (!a.commandEnabled(cmd)) return a.notify("Nothing to {s}", .{if (undo) "undo" else "redo"});
+                a.command(cmd);
+                a.notify("{s}", .{if (undo) "Undone" else "Redone"});
+            },
+            else => a.notify("This key doesn’t do anything yet", .{}),
+        }
+    }
+
+    /// To the picture before or after, or the first or last that passes the filter.
+    fn panelStep(a: *App, on: bool, end: bool) void {
+        const b = &a.browser;
+        const all = b.visible.items;
+        const to: ?usize = if (!end) b.neighbour(if (on) 1 else -1) else if (all.len == 0) null else if (on) all[all.len - 1] else all[0];
+        if (to == null or to == b.current()) return a.notify("This is the {s} picture", .{if (on) "last" else "first"});
+        a.openItem(to.?);
+    }
+
+    fn panelVersion(a: *App, on: bool) void {
+        const d = a.doc.?;
+        const all = d.versions.items;
+        const last = if (on) all.len - 1 else 0;
+        if (all.len == 1) return a.notify("This is the only version", .{});
+        if (d.current == last) return a.notify("This is the {s} version", .{if (on) "last" else "first"});
+        a.finishMend();
+        a.useVersion(all[if (on) d.current + 1 else d.current - 1].number);
+        a.commit();
+        const v = d.version();
+        const name = v.name.slice();
+        const dot = if (name.len > 0) " · " else "";
+        // Those that are left keep their number when one is deleted.
+        if (v.number == d.current + 1) return a.notify("Version {d} of {d}{s}{s}", .{ v.number, all.len, dot, name });
+        a.notify("Version {d}{s}{s}, {d} of {d}", .{ v.number, dot, name, d.current + 1, all.len });
+    }
+
+    /// What was ticked last under *Copy…*, without asking.
+    fn panelCopy(a: *App) void {
+        if (a.copy_parts.count() == 0) return a.showForm(.copy, "");
+        const clip = a.gather(a.copy_parts) catch return a.notify("Not enough memory", .{});
+        if (a.copied) |old| old.destroy();
+        a.copied = clip;
+        a.notify("Copied from {s}, what was ticked last under Copy…", .{clip.name});
+    }
+
+    fn panelResetTools(a: *App, shift: dials.Shift) void {
+        const d = a.doc.?;
+        a.finishMend();
+        switch (shift) {
+            .none => if (a.panelMask()) |i| {
+                const m = &d.edit.masks;
+                m.items[i].grade = .{};
+                var buf: [80]u8 = undefined;
+                a.notify("{s} reset", .{maskName(m, i, &buf)});
+            } else {
+                a.resetTool(.grade);
+                a.notify("Grade reset", .{});
+            },
+            // The tool that was used last, going by the last step.
+            .up => {
+                const v = d.version();
+                const steps = v.history.items;
+                const used: ?Section = if (v.position == 0) null else for (Section.tools) |s| {
+                    if (settings.differs(s, &steps[v.position - 1], &steps[v.position])) break s;
+                } else null;
+                const s = used orelse return a.notify("No tool was used yet", .{});
+                a.resetTool(s);
+                a.notify("{s} reset", .{s.title()});
+            },
+            // The film and its framing and repairs stay.
+            .down => {
+                for ([_]Section{ .grade, .curve, .toning, .presence, .detail, .vignette, .hdr, .masks }) |s| a.resetTool(s);
+                a.notify("Everything reset but film, frame and repairs", .{});
+            },
+        }
+        a.commit();
+    }
+
+    fn panelReset(a: *App, dial: color_panel.Dial) void {
+        a.endPanelTurn();
+        a.finishMend();
+        const target = a.panelTarget(dial, a.panelShift());
+        if (target != .nothing) a.bypassed = false; // even if it was reset already
+        const usual: toning.Toning = .{};
+        switch (target) {
+            .slider => |s| s.value.* = s.limits.default,
+            .paper_grade => if (a.panelMask()) |i| {
+                a.doc.?.edit.masks.items[i].grade.printing = null;
+            } else {
+                a.doc.?.edit.tone.printing = .{};
+            },
+            .toning_amount => |t| {
+                t.shadows.amount = usual.shadows.amount;
+                t.highlights.amount = usual.highlights.amount;
+            },
+            .toning_hue => |t| {
+                t.shadows.hue = usual.shadows.hue;
+                t.highlights.hue = usual.highlights.hue;
+            },
+            .nothing => {},
+        }
+        a.panelSays(target);
+        a.commit();
+    }
+
+    fn panelTurn(a: *App, dial: color_panel.Dial, by: i32, at: f64) void {
+        // Pressing a knob turns it a little.
+        const knob = @backingInt(dial);
+        if (knob < color_panel.Dial.knobs and a.panel_held & @as(u64, 1) << @intCast(knob) != 0) return;
+        const shift = a.panelShift();
+        const mask = a.panelMask();
+        if (a.panel_turn) |t| if (t.dial != dial or t.shift != shift or t.mask != mask) a.endPanelTurn();
+        if (a.panel_turn == null) {
+            a.finishMend();
+            a.commit(); // what was done before is a step of its own
+            a.panel_turn = .{ .dial = dial, .shift = shift, .mask = mask };
+        }
+        const turn = &a.panel_turn.?;
+        turn.last = a.milliseconds();
+        const share = turn.pace.go(dial, by, at);
+        const target = a.panelTarget(dial, shift);
+        if (target != .nothing) a.bypassed = false; // even if it can go no further
+        switch (target) {
+            .slider => |s| s.value.* = std.math.clamp(s.value.* + share * (s.limits.max - s.limits.min), s.limits.min, s.limits.max),
+            .paper_grade => a.panelGrade(mask, share),
+            .toning_amount => |t| dials.turnAmount(t, share),
+            .toning_hue => |t| dials.turnHue(t, share),
+            .nothing => {},
+        }
+        a.panelSays(target);
+        a.waitForRest(turn);
+    }
+
+    /// Goes smoothly, and the grade follows in halves, as with the slider.
+    fn panelGrade(a: *App, mask: ?usize, share: f32) void {
+        const e = &a.doc.?.edit;
+        const which = @intFromBool(mask != null);
+        const p = if (mask) |i| blk: {
+            const own = &e.masks.items[i].grade.printing;
+            // One that prints as the picture does starts from there.
+            if (own.* == null) own.* = .{ .grade = e.tone.printing.grade };
+            break :blk &own.*.?;
+        } else &e.tone.printing;
+        if (p.split) return;
+        const drag = &a.grade_drag[which];
+        if (tone.Printing.snap(drag.*) != p.grade) drag.* = p.grade;
+        const all = tone.Printing.hardest - tone.Printing.softest;
+        drag.* = std.math.clamp(drag.* + share * all, tone.Printing.softest, tone.Printing.hardest);
+        p.grade = tone.Printing.snap(drag.*);
+    }
+
+    /// Names what was changed and its value in the status bar.
+    fn panelSays(a: *App, target: dials.Target) void {
+        const e = &a.doc.?.edit;
+        const mask = a.panelMask();
+        var name_buf: [80]u8 = undefined;
+        const of = if (mask) |i| maskName(&e.masks, i, &name_buf) else "";
+        const dot = if (mask != null) " · " else "";
+        var buf: [32]u8 = undefined;
+        switch (target) {
+            .slider => |s| a.notify("{s}{s}{s} {s}", .{ of, dot, s.name, ui_mod.formatValue(&buf, s.value.*, s.limits) }),
+            .paper_grade => {
+                const p = if (mask) |i| e.masks.items[i].grade.printing orelse return a.notify("{s}{s}Paper grade as picture", .{ of, dot }) else e.tone.printing;
+                if (p.split) return a.notify("{s}{s}Split grade is on, which has no single paper grade", .{ of, dot });
+                a.notify("{s}{s}Paper grade {s}", .{ of, dot, tone.Printing.name(p.grade, buf[0..8]) });
+            },
+            .toning_amount => |t| a.notify("Toning: shadows {d:.0}, highlights {d:.0}", .{ t.shadows.amount * 100, t.highlights.amount * 100 }),
+            .toning_hue => |t| a.notify("Toning hue: shadows {d:.0}°, highlights {d:.0}°", .{ t.shadows.hue, t.highlights.hue }),
+            .nothing => |why| a.notify("{s}", .{why}),
+        }
+    }
+
+    /// The sliders that are being turned on the panel, to light them up.
+    fn panelLit(a: *App) [2]ui_mod.Id {
+        const t = a.panel_turn orelse return @splat(0);
+        if (a.doc == null or t.mask != a.panelMask()) return @splat(0);
+        const id = ui_mod.id;
+        return switch (a.panelTarget(t.dial, t.shift)) {
+            .slider => |s| .{ id(s.name) +% s.limits.salt, 0 },
+            .paper_grade => .{ id("Paper grade") +% @intFromBool(t.mask != null), 0 },
+            .toning_amount => .{ id("Amount") +% dials.shadow_salt, id("Amount") +% dials.highlight_salt },
+            .toning_hue => .{ id("Shadows") +% dials.shadow_salt, id("Highlights") +% dials.highlight_salt },
+            .nothing => @splat(0),
+        };
+    }
+
+    /// Sees to a redraw once the turn may have come to rest.
+    fn waitForRest(a: *App, t: *PanelTurn) void {
+        const now = a.milliseconds();
+        if (now < t.look) return;
+        const left = t.last + PanelTurn.rest - now;
+        t.look = now + left;
+        c.fc_request_redraw_in(@as(f64, @floatFromInt(left)) / 1000 + 0.01);
+    }
+
+    /// On each redraw.
+    fn followPanelTurn(a: *App) void {
+        const t = if (a.panel_turn) |*t| t else return;
+        if (a.milliseconds() - t.last >= PanelTurn.rest) a.endPanelTurn() else a.waitForRest(t);
+    }
+
+    /// What was turned becomes a step to undo.
+    fn endPanelTurn(a: *App) void {
+        if (a.panel_turn != null) a.commit();
     }
 
     /// A completed change: remember it for undo, and save it shortly.
     pub fn commit(a: *App) void {
+        a.panel_turn = null;
         const d = a.doc orelse return;
         d.commit();
         if (d.needsSaving()) c.fc_save_soon();
@@ -2431,7 +2818,10 @@ pub const App = struct {
             else => {},
         };
         switch (k) {
-            '\\' => a.compare = true,
+            '\\' => {
+                a.compare = true;
+                a.bypassed = false;
+            },
             'y' => a.command(c.FC_CMD_SPLIT),
             'p' => a.command(if (shift) c.FC_CMD_HDR else c.FC_CMD_PROOF),
             'j' => a.command(if (shift) c.FC_CMD_ZONES else c.FC_CMD_CLIPPING),
@@ -2505,11 +2895,13 @@ pub const App = struct {
 
     pub fn setPage(a: *App, page: Page) void {
         if (page == a.page) return;
+        a.endPanelTurn();
         a.save();
         if (a.solo) a.setSolo(false);
         a.setTool(.view);
         a.space = false;
         a.compare = false;
+        a.bypassed = false;
         a.page = page;
         a.fit = true;
         c.fc_set_setting("page", switch (page) {
@@ -2737,6 +3129,7 @@ pub const App = struct {
         if (a.waitsForInfo(cmd)) return c.fc_attend_fields();
         if (cmd == c.FC_CMD_KEYS) return a.toggleKeys();
         a.show_keys = false;
+        a.endPanelTurn();
         a.finishMend();
         switch (cmd) { // what needs no open document
             c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
@@ -2800,6 +3193,7 @@ pub const App = struct {
             c.FC_CMD_FIT => a.fit = true,
             c.FC_CMD_SPLIT => {
                 a.split = !a.split;
+                a.bypassed = false;
                 a.split_at = 0.5;
             },
             c.FC_CMD_PROOF => a.proofing = !a.proofing,
@@ -2952,6 +3346,8 @@ pub const App = struct {
         a.size = .{ .x = w, .y = h };
         a.scale = scale;
         a.ui.ensureFonts(scale);
+        a.followPanelTurn();
+        a.ui.lit = a.panelLit();
         a.refreshSome(if (a.gradual) .in(a.io, repair_slice) else null);
         if (a.mend != null or a.remade != null) c.fc_request_redraw_in(0);
         a.pointer_zone = null;
@@ -3141,6 +3537,7 @@ pub const App = struct {
         if (a.seen_edit) |seen| {
             // Using a hidden tool brings it back, or nothing would happen.
             for (Section.tools) |s| if (settings.differs(s, &seen, &d.edit)) {
+                a.bypassed = false;
                 a.hide(s, false);
                 a.thumb_stale = true;
             };
@@ -3463,12 +3860,14 @@ pub const App = struct {
     /// The edit as it is on the screen, without the tools that are hidden.
     fn shown(a: *const App, d: *const Document) Edit {
         if (a.page != .edit) return d.edit;
+        if (a.bypassed) return settings.before(&d.edit, &d.initial);
         var e = bypass.without(d.edit, &d.initial, a.hidden);
         bypass.withoutMasks(&e.masks, a.hidden_masks);
         return e;
     }
 
     fn showAll(a: *App) void {
+        a.bypassed = false;
         a.hidden = .empty;
         a.hidden_masks = .empty;
         a.held_eye = null;
@@ -3852,6 +4251,8 @@ pub const App = struct {
         return switch (a.tool) {
             .view => if (a.page == .loupe)
                 "`0` – `5` rate · `←` `→` next picture · " ++ cap(.back) ++ " grid · " ++ cap(.edit) ++ " edit · " ++ cap(.overview) ++ " all keys"
+            else if (a.bypassed)
+                "The picture before editing · it comes back when you change something or press " ++ cap(.scan) ++ " · exports are not affected"
             else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit)
                 "Hidden tools are only hidden here · exports still use them"
             else if (a.marks == .clipping)
@@ -5474,8 +5875,8 @@ pub const App = struct {
         col.y += 6;
         const g = &m.grade;
         // The salt keeps these apart from the same sliders under Grade.
-        const part: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true, .salt = 1 };
-        _ = u.slider(col.row(24), "Exposure", &g.exposure, .{ .min = -3, .max = 3, .default = 0, .signed = true, .salt = 1 });
+        const part = dials.salted(dials.part, dials.mask_salt);
+        _ = u.slider(col.row(24), "Exposure", &g.exposure, dials.salted(dials.exposure, dials.mask_salt));
         const kind: usize = if (g.printing) |p| (if (p.split) 2 else 1) else 0;
         if (u.segmented(col.row(24), &.{ "As picture", "One grade", "Split grade" }, kind)) |choice| {
             const main = d.edit.tone.printing;
@@ -6572,7 +6973,7 @@ pub const App = struct {
     fn gradeSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const t = &d.edit.tone;
-        const pct: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true };
+        const pct = dials.part;
         const testing = a.tool == .strip;
         if (u.button(col.row(24), "Test strip", .{ .on = testing })) a.setTool(if (testing) .view else .strip);
         if (testing) {
@@ -6600,9 +7001,9 @@ pub const App = struct {
             }
         }
         col.y += 6;
-        _ = u.slider(col.row(24), "Exposure", &t.exposure, .{ .min = -3, .max = 3, .default = 0, .signed = true });
+        _ = u.slider(col.row(24), "Exposure", &t.exposure, dials.exposure);
         _ = u.slider(col.row(24), "Contrast", &t.contrast, pct);
-        _ = u.slider(col.row(24), "Pivot", &t.pivot, .{ .min = 0.1, .max = 0.9, .default = 0.5, .scale = 100, .decimals = 0, .unit = "%" });
+        _ = u.slider(col.row(24), "Pivot", &t.pivot, dials.pivot);
         col.y += 6;
         if (u.segmented(col.row(24), &.{ "One grade", "Split grade" }, @intFromBool(t.printing.split))) |i| {
             if (i == 1 and !t.printing.split) t.printing = .splitLike(t.printing.grade);
@@ -6616,8 +7017,8 @@ pub const App = struct {
         col.y += 6;
         _ = u.slider(col.row(24), "Shadows", &t.shadows, pct);
         _ = u.slider(col.row(24), "Highlights", &t.highlights, pct);
-        _ = u.slider(col.row(24), "Toe", &t.toe, .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 });
-        _ = u.slider(col.row(24), "Shoulder", &t.shoulder, .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 });
+        _ = u.slider(col.row(24), "Toe", &t.toe, dials.soft_end);
+        _ = u.slider(col.row(24), "Shoulder", &t.shoulder, dials.soft_end);
     }
 
     /// The grade of the paper, or the two times of a split grade.
@@ -6652,26 +7053,28 @@ pub const App = struct {
             col.y += 6;
         }
         const usual: toning.Toning = .{};
-        a.tintSliders(col, &t.shadows, usual.shadows, .{ "Shadows", "Shadow hue", "Shadow amount" }, 3);
-        a.tintSliders(col, &t.highlights, usual.highlights, .{ "Highlights", "Highlight hue", "Highlight amount" }, 4);
-        _ = u.slider(col.row(24), "Balance", &t.balance, .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true });
+        a.tintSliders(col, &t.shadows, usual.shadows, .{ "Shadows", "Shadow hue", "Shadow amount" }, dials.shadow_salt);
+        a.tintSliders(col, &t.highlights, usual.highlights, .{ "Highlights", "Highlight hue", "Highlight amount" }, dials.highlight_salt);
+        _ = u.slider(col.row(24), "Balance", &t.balance, dials.part);
     }
 
     fn tintSliders(a: *App, col: *Column, t: *toning.Tint, usual: toning.Tint, names: [3][]const u8, salt: u64) void {
         const u = &a.ui;
         const hue = col.row(24);
         u.explain(hue, names[1]);
+        var around = dials.salted(dials.hue, salt);
+        around.default = usual.hue;
         // Without an amount choosing a colour would show nothing.
-        if (u.slider(hue, names[0], &t.hue, .{ .min = 0, .max = 360, .default = usual.hue, .decimals = 0, .unit = "°", .salt = salt, .paint = toning.swatch }) and t.amount == 0 and u.in.clicks != 2) t.amount = 0.25;
+        if (u.slider(hue, names[0], &t.hue, around) and t.amount == 0 and u.in.clicks != 2) t.amount = 0.25;
         const amount = col.row(24);
         u.explain(amount, names[2]);
-        _ = u.slider(amount, "Amount", &t.amount, .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0, .salt = salt });
+        _ = u.slider(amount, "Amount", &t.amount, dials.salted(dials.amount, salt));
     }
 
     fn presenceSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const p = &d.edit.presence;
-        const pct: Ui.Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true };
+        const pct = dials.part;
         _ = u.slider(col.row(24), "Texture", &p.texture, pct);
         _ = u.slider(col.row(24), "Clarity", &p.clarity, pct);
         _ = u.slider(col.row(24), "Dehaze", &p.dehaze, pct);
@@ -6682,7 +7085,7 @@ pub const App = struct {
         const v = &d.edit.detail;
         const usual: detail.Detail = .{};
         const pct: Ui.Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 };
-        _ = u.slider(col.row(24), "Sharpening", &v.sharpen, .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 });
+        _ = u.slider(col.row(24), "Sharpening", &v.sharpen, dials.sharpening);
         _ = u.slider(col.row(24), "Radius", &v.radius, .{ .min = 0.5, .max = 5, .default = usual.radius, .decimals = 1, .unit = " px" });
         _ = u.slider(col.row(24), "Masking", &v.masking, .{ .min = 0, .max = 1, .default = usual.masking, .scale = 100, .decimals = 0 });
         col.y += 6;

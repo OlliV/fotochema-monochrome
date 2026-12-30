@@ -436,9 +436,49 @@ Only one program can use the device at a time. If another has it, such as DaVinc
 
 ### A colour panel
 
-The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. So far it only lights its keys; the knobs, trackballs and buttons don't do anything yet.
+The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. The trackballs themselves don't do anything yet.
 
 Connect the panel with a USB cable, or press the Bluetooth button on its back and pick *Micro Color Panel* in the Bluetooth settings of macOS. Then turn on *Use the panel* in *Settings › Panels*. The app finds the panel by itself, whichever way it is connected and also if that happens later, and the page says how it is connected and how full its battery is. If it is connected both ways, USB is used.
+
+Turn a knob to change what is printed on it, and press it to go back to where it started. Fast turns go further than slow ones. The status bar names what you change and its value.
+
+| Knob or ring | Changes | With *Shift Up* held |
+|---|---|---|
+| *Y Lift*, *Y Gamma*, *Y Gain*, and the left, middle and right ring | *Lift*, *Gamma*, *Gain* | |
+| *Contrast* | *Contrast* | *Paper grade* |
+| *Pivot* | *Pivot* | |
+| *Mid Detail* | *Clarity*; *Sharpening* with *Shift Down* | *Texture* |
+| *Color Boost* | *Balance* of the [toning](#toning) | |
+| *Shadows* | *Shadows* | *Toe* |
+| *Highlights* | *Highlights* | *Shoulder* |
+| *Saturation* | How strong the toning is, in the shadows and highlights together | |
+| *Hue* | The colour of the toning, in both together | |
+| *Lum Mix* | *Exposure* | |
+
+While you work on a [mask](#masks), the panel changes that mask, and the status bar begins with its name. Press <kbd>Esc</kbd> to go back to the whole picture.
+
+| Key | Does | With *Shift Up* | With *Shift Down* |
+|---|---|---|---|
+| *Reset Lift*, *Gamma*, *Gain* | Reset what the ring below changes | | |
+| *Undo*, *Redo* | As in the menu. One turn is one step | | |
+| *Auto Color* | Measures film base and range, as *Auto* in *Film* | | |
+| *Copy* | Copies the settings ticked last under *Copy…*, without asking | | |
+| *Paste* | Pastes them | Opens the *Presets* menu | |
+| *Reset* | Resets *Grade*, or the grade of the mask | Resets the tool used last | Resets everything but film, frame and repairs |
+| *Bypass* | Shows the whole picture as on the left of [*Compare*](#before-and-after), lit red meanwhile. Changing something brings the edits back | | |
+| *Disable* | Hides *Grade*, or the mask, lit red meanwhile | | |
+| *Loop* | [Test strip](#test-strip): vertical, horizontal, off | Shows masks in red | |
+| *Play Still* | *Compare*, lit green meanwhile | | To the grid and back |
+| *H/Lite* | Marks pure black and white, or shows the mask in red, lit green meanwhile | Shows the zones | |
+| *Viewer* | Only the picture, in full screen | Shows or hides the pictures on the left | To the grid and back |
+| *Previous*, *Next Clip* | Picture before, after | [Version](#versions) before, after | First, last picture |
+| *Previous*, *Next Frame* | Picture before, after | | First, last picture |
+| *Add Keyframe* | New version from the one in use | | |
+| *Previous*, *Next Keyframe* | Version before, after | | |
+| *Delete* | | | Deletes the version in use, after asking |
+| ◀, ▶, *Stop* | One star less, one more, none | | |
+
+The other keys don't do anything yet, and the status bar says so. The panel only works while the window is in front and no dialog or menu is open.
 
 *Key lights* sets how bright the white lights of the keys are, from 5% to 100%. They go out when the panel is turned off in *Settings* or when you quit the app.
 

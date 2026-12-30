@@ -242,7 +242,7 @@ pub const Live = struct {
     /// Whether to wait for the user. Typing is what the step `text` is for, and
     /// the metadata window that of `info`.
     fn isTaken(l: *Live, w: *Work) bool {
-        if (l.app.ui.down) return true;
+        if (l.app.ui.down or l.app.panel_turn != null) return true;
         const step = w.call.upcoming();
         const busy = c.fc_user_busy();
         if (busy != c.FC_USER_TYPES) l.own_field = false;

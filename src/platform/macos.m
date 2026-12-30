@@ -727,6 +727,12 @@ int fc_user_busy(void) {
     return fc_fields_open() ? FC_USER_FILLS_IN : FC_USER_FREE;
 }
 
+bool fc_window_listens(void) {
+    if (!view) return true;
+    // A menu that is open has the run loop to itself.
+    return NSApp.active && view.window.keyWindow && fc_user_busy() == FC_USER_FREE && ![NSRunLoop.mainRunLoop.currentMode isEqualToString:NSEventTrackingRunLoopMode];
+}
+
 // ---- services ---------------------------------------------------------------
 
 void fc_request_redraw(void) { view.dirty = YES; }

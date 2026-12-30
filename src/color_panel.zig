@@ -1,5 +1,5 @@
 //! The DaVinci Resolve Micro Color Panel, over USB or Bluetooth: finding it,
-//! and lighting its keys. What it says and understands is in
+//! and lighting its keys, and what is turned and pressed on it. What it says and understands is in
 //! docs/color-panel.md. macOS shows both kinds of connection as the same HID
 //! device, so no driver software is needed.
 //!
@@ -55,7 +55,7 @@ pub const State = packed struct(u32) {
     }
 };
 
-const Wanted = packed struct(u32) { on: bool = false, quit: bool = false, light: u8 = usual_light, _: u22 = 0 };
+const Wanted = packed struct(u32) { on: bool = false, quit: bool = false, light: u8 = usual_light, lights: Lights = .{}, _: u6 = 0 };
 
 var wanted: std.atomic.Value(u32) = .init(@bitCast(Wanted{}));
 var current: std.atomic.Value(u32) = .init(@bitCast(State{}));
@@ -86,8 +86,19 @@ pub fn look() void {
 
 /// Follow the settings. Again with the same tries a panel that another program had.
 pub fn set(choice: Choice) void {
-    want(.{ .on = choice.on, .light = std.math.clamp(choice.light, min_light, max_light) });
+    var w = asked();
+    w.on = choice.on;
+    w.light = std.math.clamp(choice.light, min_light, max_light);
+    want(w);
     if (choice.on) look();
+}
+
+/// Light these keys, and no others.
+pub fn show(lights: Lights) void {
+    var w = asked();
+    if (w.lights == lights) return;
+    w.lights = lights;
+    want(w);
 }
 
 /// Before the app quits: the lights go out. Doesn't wait long for a panel that
@@ -109,6 +120,245 @@ fn want(w: Wanted) void {
     if (loop.load(.acquire)) |l| CFRunLoopWakeUp(l);
 }
 
+// ---- what is done on the panel
+
+/// A knob or a ring, in the order of the reports.
+pub const Dial = enum(u8) {
+    y_lift,
+    y_gamma,
+    y_gain,
+    contrast,
+    pivot,
+    mid_detail,
+    color_boost,
+    shadows,
+    highlights,
+    saturation,
+    hue,
+    lum_mix,
+    left_ring,
+    middle_ring,
+    right_ring,
+
+    pub const knobs = 12;
+
+    /// How much its numbers count, for a ring to be as quick to turn as a knob.
+    /// Going by how fast both came in when turned briskly.
+    fn weight(d: Dial) f32 {
+        return if (@backingInt(d) < knobs) 1 else 5;
+    }
+};
+
+/// Bits of the report on buttons. The first are the knobs, pressed.
+pub const Button = enum(u6) {
+    y_lift,
+    y_gamma,
+    y_gain,
+    contrast,
+    pivot,
+    mid_detail,
+    color_boost,
+    shadows,
+    highlights,
+    saturation,
+    hue,
+    lum_mix,
+    auto_color,
+    offset,
+    copy,
+    paste,
+    undo,
+    redo,
+    delete,
+    reset,
+    bypass,
+    disable,
+    user,
+    loop,
+    shift_up,
+    shift_down,
+    play_still,
+    wipe_still,
+    grab_still,
+    h_lite,
+    viewer,
+    cursor,
+    select,
+    reset_lift,
+    reset_gamma,
+    reset_gain,
+    add_node,
+    add_window,
+    add_keyframe,
+    prev_still,
+    next_still,
+    prev_keyframe,
+    next_keyframe,
+    prev_node,
+    next_node,
+    prev_frame,
+    next_frame,
+    prev_clip,
+    next_clip,
+    play_backward,
+    play_forward,
+    stop,
+
+    pub fn bit(b: Button) u64 {
+        return @as(u64, 1) << @backingInt(b);
+    }
+};
+
+/// The red and green lights, in the order of their bits.
+pub const Lights = packed struct(u16) {
+    bypass: bool = false,
+    user: bool = false,
+    offset: bool = false,
+    disable: bool = false,
+    shift_up: bool = false,
+    shift_down: bool = false,
+    play_still: bool = false,
+    wipe_still: bool = false,
+    h_lite: bool = false,
+    _: u1 = 0,
+    cursor: bool = false,
+    __: u5 = 0,
+};
+
+pub const Event = struct {
+    /// Seconds, only to compare with those of other events.
+    at: f64 = 0,
+    what: What,
+
+    pub const What = union(enum) {
+        turn: struct { dial: Dial, by: i32 },
+        /// All that are held now.
+        buttons: u64,
+    };
+};
+
+/// From the thread of the panel, which only moves `head`, to the main thread,
+/// which only moves `tail`.
+var queue: [256]Event = undefined;
+var head: std.atomic.Value(u32) = .init(0);
+var tail: std.atomic.Value(u32) = .init(0);
+
+/// The next thing that was done. Main thread only.
+pub fn next() ?Event {
+    const t = tail.load(.monotonic);
+    if (t == head.load(.acquire)) return null;
+    const e = queue[t % queue.len];
+    tail.store(t +% 1, .release);
+    return e;
+}
+
+/// If the main thread is so far behind that there is no room, it is lost.
+fn put(e: Event) void {
+    const h = head.load(.monotonic);
+    if (h -% tail.load(.acquire) >= queue.len) return;
+    queue[h % queue.len] = e;
+    head.store(h +% 1, .release);
+    c.fc_wake();
+}
+
+var incoming: [128]u8 = undefined;
+
+fn received(_: Ref, result: c_int, _: Ref, _: c_uint, _: u32, report: [*]const u8, len: c_long) callconv(.c) void {
+    if (result == 0 and len > 0) receive(report[0..@intCast(len)]);
+}
+
+/// Hands on what a report says. Scripts, which have no panel, come in here.
+pub fn receive(report: []const u8) void {
+    const at = CFAbsoluteTimeGetCurrent();
+    var it: Decoder = .{ .report = report };
+    while (it.next()) |what| put(.{ .at = at, .what = what });
+}
+
+const Decoder = struct {
+    report: []const u8,
+    i: usize = 0,
+
+    fn next(d: *Decoder) ?Event.What {
+        if (d.report.len == 0) return null;
+        const body = d.report[1..];
+        switch (d.report[0]) {
+            report_buttons => if (d.i == 0 and body.len >= 8) {
+                d.i = 1;
+                return .{ .buttons = std.mem.readInt(u64, body[0..8], .little) };
+            },
+            // x, y and ring of each trackball. The balls aren't used yet.
+            report_balls => while (d.i < 3) {
+                const i = d.i;
+                d.i += 1;
+                const by = number(body, i * 3 + 2) orelse return null;
+                if (by != 0) return .{ .turn = .{ .dial = @fromBackingInt(@intCast(Dial.knobs + i)), .by = by } };
+            },
+            report_knobs => while (d.i < Dial.knobs) {
+                const i = d.i;
+                d.i += 1;
+                const by = number(body, i) orelse return null;
+                if (by != 0) return .{ .turn = .{ .dial = @fromBackingInt(@intCast(i)), .by = by } };
+            },
+            else => {},
+        }
+        return null;
+    }
+
+    fn number(body: []const u8, i: usize) ?i32 {
+        if (body.len < i * 4 + 4) return null;
+        return std.mem.readInt(i32, body[i * 4 ..][0..4], .little);
+    }
+};
+
+/// How a report says it, for scripts and tests. In `buf`.
+pub fn encode(what: Event.What, buf: *[65]u8) []const u8 {
+    @memset(buf, 0);
+    switch (what) {
+        .buttons => |held| {
+            buf[0] = report_buttons;
+            std.mem.writeInt(u64, buf[1..9], held, .little);
+            return buf[0..9];
+        },
+        .turn => |t| {
+            const d: usize = @backingInt(t.dial);
+            const ring = d >= Dial.knobs;
+            const i = if (ring) (d - Dial.knobs) * 3 + 2 else d;
+            buf[0] = if (ring) report_balls else report_knobs;
+            std.mem.writeInt(i32, buf[1 + i * 4 ..][0..4], t.by, .little);
+            return buf[0..@as(usize, if (ring) 37 else 65)];
+        },
+    }
+}
+
+/// How far a turn goes. A fast one counts for more than a slow one of the same
+/// length, as in Resolve. That goes by time and not by report, since they come
+/// more often over USB than over Bluetooth.
+pub const Pace = struct {
+    at: f64 = 0,
+    /// Of the numbers in the reports, per second.
+    speed: f32 = 0,
+
+    /// After which a turn begins anew, slowly.
+    const pause = 0.2;
+    /// Up to here every bit counts the same.
+    const slow = 150_000;
+    const most = 8;
+    /// Of the whole range of a slider, for each that the reports count.
+    const share = 0.02 / 360_000.0;
+
+    /// The share of the range of a slider that this goes.
+    pub fn go(p: *Pace, dial: Dial, by: i32, at: f64) f32 {
+        const amount = @as(f32, @floatFromInt(by)) * dial.weight();
+        const since = at - p.at;
+        if (since > pause or since < 0) p.speed = 0;
+        // Reports can arrive in bunches, which isn't being fast.
+        const dt: f32 = @floatCast(std.math.clamp(since, 0.008, 0.04));
+        p.speed += (@abs(amount) / dt - p.speed) * (1 - @exp(-dt / 0.06));
+        p.at = at;
+        return amount * share * std.math.clamp(std.math.pow(f32, p.speed / slow, 0.6), 1, most);
+    }
+};
+
 // ---- the panel's thread
 
 /// The same panel is there twice while it is connected both ways.
@@ -116,6 +366,7 @@ var devices: [4]Ref = @splat(null);
 var in_use: Ref = null;
 /// What the panel was last told, or null if it has to be told again.
 var lit: ?u8 = null;
+var shown: ?Lights = null;
 var now: State = .{};
 
 /// The panel forgets the light if it isn't repeated. Resolve does so every 30 s.
@@ -159,6 +410,7 @@ fn woken(_: Ref) callconv(.c) void {
 
 fn refresh(_: Ref, _: Ref) callconv(.c) void {
     lit = null;
+    shown = null;
     follow();
 }
 
@@ -174,7 +426,10 @@ fn lost(_: Ref, _: c_int, _: Ref, device: Ref) callconv(.c) void {
     for (&devices) |*d| if (d.* == device) {
         d.* = null;
     };
-    if (in_use == device) in_use = null; // there is nothing left to close
+    if (in_use == device) {
+        in_use = null; // there is nothing left to close
+        put(.{ .what = .{ .buttons = 0 } });
+    }
     follow();
 }
 
@@ -202,6 +457,9 @@ fn follow() void {
             now.use = if (send(feature, &lightReport(w.light))) .on else .silent;
             lit = if (now.use == .on) w.light else null;
         }
+        if (now.use == .on and shown != w.lights) {
+            shown = if (send(output, &lightsReport(w.lights))) w.lights else null;
+        }
     }
     const bits: u32 = @bitCast(now);
     if (current.swap(bits, .acq_rel) != bits) c.fc_color_panel_changed();
@@ -216,8 +474,10 @@ fn take(device: Ref) bool {
         if (now.use == .silent) log.warn("can't open the color panel: 0x{x}", .{@as(u32, @bitCast(result))});
         return false;
     }
+    IOHIDDeviceRegisterInputReportCallback(device, &incoming, incoming.len, received, null);
     in_use = device;
     lit = null;
+    shown = null;
     return true;
 }
 
@@ -225,7 +485,9 @@ fn take(device: Ref) bool {
 /// session. It has no command to reset it, so each has to be put back.
 fn letGo() void {
     if (in_use == null) return;
-    _ = send(output, &.{ report_indicators, 0, 0, 0, 0, 0, 0 });
+    IOHIDDeviceRegisterInputReportCallback(in_use, &incoming, incoming.len, null, null);
+    put(.{ .what = .{ .buttons = 0 } }); // nothing is held any more
+    _ = send(output, &lightsReport(.{}));
     _ = send(feature, &lightReport(0));
     _ = send(feature, &.{ report_session, 0 });
     _ = IOHIDDeviceClose(in_use, 0);
@@ -266,6 +528,9 @@ fn string(text: [*:0]const u8) Ref {
 const vendor = 0x1edb;
 const product = 0xda0f;
 
+const report_buttons = 0x02;
+const report_balls = 0x05;
+const report_knobs = 0x06;
 const report_light = 0x03;
 /// The red and green lights of ten keys, a bit each.
 const report_indicators = 0x04;
@@ -276,6 +541,13 @@ const report_session = 0x0a;
 fn lightReport(percent: u8) [3]u8 {
     const p = @min(percent, 100);
     return .{ report_light, p, p };
+}
+
+fn lightsReport(lights: Lights) [7]u8 {
+    var report: [7]u8 = @splat(0);
+    report[0] = report_indicators;
+    std.mem.writeInt(u16, report[1..3], @bitCast(lights), .little);
+    return report;
 }
 
 const Battery = struct { percent: u8 = State.unknown, charging: bool = false };
@@ -290,11 +562,61 @@ test lightReport {
     try std.testing.expectEqual([3]u8{ 0x03, 100, 100 }, lightReport(255));
 }
 
+test lightsReport {
+    const all: Lights = .{ .bypass = true, .user = true, .offset = true, .disable = true, .shift_up = true, .shift_down = true, .play_still = true, .wipe_still = true, .h_lite = true, .cursor = true };
+    try std.testing.expectEqual([7]u8{ 0x04, 0xff, 0x05, 0, 0, 0, 0 }, lightsReport(all));
+    try std.testing.expectEqual([7]u8{ 0x04, 0x08, 0, 0, 0, 0, 0 }, lightsReport(.{ .disable = true }));
+}
+
 test parseBattery {
     try std.testing.expectEqual(Battery{ .percent = 99, .charging = true }, parseBattery(&.{ 0x08, 0x01, 0x63 }));
     try std.testing.expectEqual(Battery{ .percent = 94 }, parseBattery(&.{ 0x08, 0x00, 0x5e }));
     try std.testing.expectEqual(Battery{}, parseBattery(&.{ 0x08, 0x00 }));
     try std.testing.expectEqual(Battery{}, parseBattery(&.{}));
+}
+
+fn expectDecoded(expected: []const Event.What, report: []const u8) !void {
+    var it: Decoder = .{ .report = report };
+    for (expected) |e| try std.testing.expectEqual(e, it.next().?);
+    try std.testing.expectEqual(null, it.next());
+}
+
+test "reports of buttons, knobs and rings" {
+    try expectDecoded(&.{.{ .buttons = Button.offset.bit() }}, &.{ 0x02, 0, 0x20, 0, 0, 0, 0, 0, 0 });
+    try expectDecoded(&.{.{ .turn = .{ .dial = .left_ring, .by = 4096 } }}, &([_]u8{0x05} ++ @as([8]u8, @splat(0)) ++ [_]u8{ 0, 0x10, 0, 0 } ++ @as([24]u8, @splat(0))));
+    try expectDecoded(&.{}, &([_]u8{ 0x05, 0, 0x10, 0, 0 } ++ @as([32]u8, @splat(0)))); // only a ball
+    // Two knobs at once, one of them to the left.
+    try expectDecoded(&.{ .{ .turn = .{ .dial = .y_lift, .by = 360 } }, .{ .turn = .{ .dial = .y_gamma, .by = -360 } } }, &([_]u8{ 0x06, 0x68, 0x01, 0, 0, 0x98, 0xfe, 0xff, 0xff } ++ @as([56]u8, @splat(0))));
+    for ([_][]const u8{ &.{}, &.{ 0x02, 1 }, &.{ 0x06, 1, 0 }, &.{ 0x08, 0, 90 } }) |report| try expectDecoded(&.{}, report);
+    try std.testing.expectEqual(33, @backingInt(Button.reset_lift));
+    try std.testing.expectEqual(51, @backingInt(Button.stop));
+}
+
+test encode {
+    var buf: [65]u8 = undefined;
+    for (std.enums.values(Dial)) |d| {
+        const what: Event.What = .{ .turn = .{ .dial = d, .by = -7200 } };
+        try expectDecoded(&.{what}, encode(what, &buf));
+    }
+    try expectDecoded(&.{.{ .buttons = Button.stop.bit() }}, encode(.{ .buttons = Button.stop.bit() }, &buf));
+}
+
+fn turned(dial: Dial, reports: usize, by: i32, every: f64) f32 {
+    var p: Pace = .{};
+    var sum: f32 = 0;
+    for (0..reports) |i| sum += p.go(dial, by, 100 + every * @as(f64, @floatFromInt(i)));
+    return sum;
+}
+
+test Pace {
+    // Slowly, each bit counts the same, whichever way it is turned.
+    try std.testing.expectApproxEqAbs(0.02, turned(.contrast, 100, 3600, 0.024), 0.0005);
+    try std.testing.expectApproxEqAbs(-0.02, turned(.contrast, 100, -3600, 0.024), 0.0005);
+    // The same way, but ten times as fast.
+    const fast = turned(.contrast, 10, 36_000, 0.024);
+    try std.testing.expect(fast > 0.05 and fast < 0.09);
+    // USB sends more reports than Bluetooth for the same turn.
+    try std.testing.expectApproxEqRel(turned(.contrast, 50, 30_000, 0.03), turned(.contrast, 150, 10_000, 0.01), 0.1);
 }
 
 test "what the Settings window says" {
@@ -356,6 +678,8 @@ extern fn IOHIDManagerRegisterDeviceRemovalCallback(Ref, DeviceCallback, Ref) vo
 extern fn IOHIDManagerScheduleWithRunLoop(Ref, Ref, Ref) void;
 extern fn IOHIDDeviceOpen(Ref, u32) c_int;
 extern fn IOHIDDeviceClose(Ref, u32) c_int;
+const ReportCallback = *const fn (Ref, c_int, Ref, c_uint, u32, [*]const u8, c_long) callconv(.c) void;
+extern fn IOHIDDeviceRegisterInputReportCallback(Ref, [*]u8, c_long, ?ReportCallback, Ref) void;
 extern fn IOHIDDeviceGetProperty(Ref, Ref) Ref;
 extern fn IOHIDDeviceSetReport(Ref, c_uint, c_long, [*]const u8, c_long) c_int;
 extern fn IOHIDDeviceGetReport(Ref, c_uint, c_long, [*]u8, *c_long) c_int;

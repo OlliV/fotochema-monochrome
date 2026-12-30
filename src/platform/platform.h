@@ -236,6 +236,9 @@ bool fc_assistant_is_acting(void);
 // What the user is doing in the window.
 enum { FC_USER_FREE, FC_USER_TYPES, FC_USER_FILLS_IN, FC_USER_DRAGS, FC_USER_ASKED };
 int fc_user_busy(void);
+// Whether the window is in front and has nothing open that waits for an answer. Always
+// true without a window.
+bool fc_window_listens(void);
 
 // Pages of a PDF, in points from the top left.
 typedef struct {
