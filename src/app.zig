@@ -2824,15 +2824,19 @@ pub const App = struct {
             },
             .toning_amount => |t| {
                 t.shadows.amount = usual.shadows.amount;
+                if (t.mode == .tritone) t.midtones.amount = usual.midtones.amount;
                 t.highlights.amount = usual.highlights.amount;
             },
             .toning_hue => |t| {
                 t.shadows.hue = usual.shadows.hue;
+                if (t.mode == .tritone) t.midtones.hue = usual.midtones.hue;
                 t.highlights.hue = usual.highlights.hue;
             },
             .tints => |t| {
-                if (t.part != .highlights) t.of.shadows = usual.shadows;
-                if (t.part != .shadows) t.of.highlights = usual.highlights;
+                var plain = usual;
+                for (dials.parts) |p| if (t.part.has(p)) {
+                    dials.tintOf(t.of, p).* = dials.tintOf(&plain, p).*;
+                };
             },
             .nothing => {},
         }
@@ -2848,8 +2852,10 @@ pub const App = struct {
         const colour = a.panelTarget(ball, .none);
         if (shift == .up and colour == .nothing) return a.panelSays(colour);
         if (shift != .up) a.setBack(level);
-        const toned = colour == .tints and (colour.tints.part != .highlights and colour.tints.of.shadows.amount > 0 or
-            colour.tints.part != .shadows and colour.tints.of.highlights.amount > 0);
+        var toned = false;
+        if (colour == .tints) for (dials.parts) |p| {
+            if (colour.tints.part.has(p) and dials.tintOf(colour.tints.of, p).amount > 0) toned = true;
+        };
         if (shift != .down) a.setBack(colour);
         a.panelSays(if (shift == .up) colour else level);
         if (shift == .none and toned) switch (level) {
@@ -3093,11 +3099,19 @@ pub const App = struct {
                 if (p.split) return a.notify("{s}{s}Split grade is on, which has no single paper grade", .{ of, dot });
                 a.notify("{s}{s}Paper grade {s}", .{ of, dot, tone.Printing.name(p.grade, buf[0..8]) });
             },
-            .toning_amount => |t| a.notify("Toning: shadows {d:.0}, highlights {d:.0}", .{ t.shadows.amount * 100, t.highlights.amount * 100 }),
-            .toning_hue => |t| a.notify("Toning hue: shadows {d:.0}°, highlights {d:.0}°", .{ t.shadows.hue, t.highlights.hue }),
+            .toning_amount => |t| if (t.hasMidtones())
+                a.notify("Toning: shadows {d:.0}, midtones {d:.0}, highlights {d:.0}", .{ t.shadows.amount * 100, t.midtones.amount * 100, t.highlights.amount * 100 })
+            else
+                a.notify("Toning: shadows {d:.0}, highlights {d:.0}", .{ t.shadows.amount * 100, t.highlights.amount * 100 }),
+            .toning_hue => |t| if (t.hasMidtones())
+                a.notify("Toning hue: shadows {d:.0}°, midtones {d:.0}°, highlights {d:.0}°", .{ t.shadows.hue, t.midtones.hue, t.highlights.hue })
+            else
+                a.notify("Toning hue: shadows {d:.0}°, highlights {d:.0}°", .{ t.shadows.hue, t.highlights.hue }),
             .tints => |t| switch (t.part) {
-                .shadows => a.notify("Toning of the shadows: hue {d:.0}°, amount {d:.0}", .{ t.of.shadows.hue, t.of.shadows.amount * 100 }),
-                .highlights => a.notify("Toning of the highlights: hue {d:.0}°, amount {d:.0}", .{ t.of.highlights.hue, t.of.highlights.amount * 100 }),
+                .shadows, .midtones, .highlights => {
+                    const one = dials.tintOf(t.of, t.part);
+                    a.notify("Toning of the {s}: hue {d:.0}°, amount {d:.0}", .{ @tagName(t.part), one.hue, one.amount * 100 });
+                },
                 .both => a.notify("Toning: shadows {d:.0}° {d:.0}, highlights {d:.0}° {d:.0}", .{ t.of.shadows.hue, t.of.shadows.amount * 100, t.of.highlights.hue, t.of.highlights.amount * 100 }),
             },
             .nothing => |why| a.notify("{s}", .{why}),
@@ -3119,13 +3133,13 @@ pub const App = struct {
             .film_base => |s| .{ id(s.name), 0, 0, 0 },
             .slider => |s| .{ id(s.name) +% s.limits.salt, 0, 0, 0 },
             .paper_grade => .{ id("Paper grade") +% @intFromBool(t.mask != null), 0, 0, 0 },
-            .toning_amount => .{ id("Shadow amount"), id("Highlight amount"), 0, 0 },
-            .toning_hue => .{ id("Shadow hue"), id("Highlight hue"), 0, 0 },
-            .tints => |x| .{
-                if (x.part != .highlights) id("Shadow hue") else 0,
-                if (x.part != .highlights) id("Shadow amount") else 0,
-                if (x.part != .shadows) id("Highlight hue") else 0,
-                if (x.part != .shadows) id("Highlight amount") else 0,
+            .toning_amount => |x| .{ id("Shadow amount"), id("Highlight amount"), if (x.hasMidtones()) id("Midtone amount") else 0, 0 },
+            .toning_hue => .{ id("Shadow hue"), id("Highlight hue"), id("Midtone hue"), 0 },
+            .tints => |x| switch (x.part) {
+                .shadows => .{ id("Shadow hue"), id("Shadow amount"), 0, 0 },
+                .midtones => .{ id("Midtone hue"), id("Midtone amount"), 0, 0 },
+                .highlights => .{ id("Highlight hue"), id("Highlight amount"), 0, 0 },
+                .both => .{ id("Shadow hue"), id("Shadow amount"), id("Highlight hue"), id("Highlight amount") },
             },
             .nothing => @splat(0),
         };
@@ -7580,29 +7594,42 @@ pub const App = struct {
         var i: usize = 0;
         while (i < toning.looks.len) : (i += 3) {
             for (Column.cells(col.row(24), 3), toning.looks[i..][0..3]) |r, look| {
-                const on = std.meta.eql(t.*, look.toning);
-                if (u.button(r, look.name, .{ .on = on })) t.* = if (on) .{} else look.toning;
+                const on = t.sameLook(&look.toning);
+                if (u.button(r, look.name, .{ .on = on })) {
+                    const mode = t.mode;
+                    t.* = if (on) .{} else look.toning;
+                    t.mode = mode;
+                }
             }
             col.y += 6;
         }
         const usual: toning.Toning = .{};
-        const both = Column.cells(col.row(tint_h), 2);
-        a.tintWheel(both[0], &t.shadows, usual.shadows, .{ "Shadows", "Shadow colour", "Shadow hue", "Shadow amount", "Reset shadow toning" });
-        a.tintWheel(both[1], &t.highlights, usual.highlights, .{ "Highlights", "Highlight colour", "Highlight hue", "Highlight amount", "Reset highlight toning" });
+        // Not just Split, which is one of the looks.
+        if (u.segmented(col.row(26), &.{ "Split toning", "Tritone" }, @backingInt(t.mode))) |m| t.mode = @fromBackingInt(@intCast(m));
+        col.y += 8;
+        const three = t.mode == .tritone;
+        const size: f32 = if (three) 90 else 116;
+        const row = col.row(24 + size + 8 + 24);
+        const wheels: [3]Rect = if (three) Column.cells(row, 3) else blk: {
+            const two = Column.cells(row, 2);
+            break :blk .{ two[0], undefined, two[1] };
+        };
+        a.tintWheel(wheels[0], size, &t.shadows, usual.shadows, .{ "Shadows", "Shadow colour", "Shadow hue", "Shadow amount", "Reset shadow toning" });
+        if (three) a.tintWheel(wheels[1], size, &t.midtones, usual.midtones, .{ "Midtones", "Midtone colour", "Midtone hue", "Midtone amount", "Reset midtone toning" });
+        a.tintWheel(wheels[2], size, &t.highlights, usual.highlights, .{ "Highlights", "Highlight colour", "Highlight hue", "Highlight amount", "Reset highlight toning" });
         col.y += 6;
         _ = u.slider(col.row(24), "Balance", &t.balance, dials.part);
     }
 
-    const wheel_d = 116;
-    const tint_h = 24 + wheel_d + 8 + 24;
-
     /// A tint as on the colour wheels of Resolve, for what the trackballs of
     /// its panel do: a title, the wheel, and its hue and amount below.
-    fn tintWheel(a: *App, r: Rect, t: *toning.Tint, usual: toning.Tint, names: [5][]const u8) void {
+    fn tintWheel(a: *App, cell: Rect, size: f32, t: *toning.Tint, usual: toning.Tint, names: [5][]const u8) void {
         const u = &a.ui;
         const lit = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[2])) != null or std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[3])) != null;
-        u.label(rect(r.x0, r.y0, r.width(), 20), names[0], .body, if (t.amount > 0) theme.text else theme.dim, .center);
-        const reset = rect(r.x1 - 22, r.y0, 22, 20);
+        // No wider than the wheel, for the title and the button to belong to it.
+        const r = rect(@round(cell.center().x - size / 2), cell.y0, size, cell.height());
+        u.label(rect(r.x0 + 2, r.y0, r.width(), 20), names[0], .body, if (t.amount > 0) theme.text else theme.dim, .left);
+        const reset = rect(r.x1 - 20, r.y0, 20, 20);
         const back = ui_mod.id(names[4]);
         const can = !std.meta.eql(t.*, usual);
         u.explain(reset, names[4]);
@@ -7612,21 +7639,23 @@ pub const App = struct {
         if (over and u.active == back and u.in.released) t.* = usual;
         u.label(reset, "↺", .strong, if (!can) theme.line else if (over) theme.text else theme.dim, .center);
 
-        const w = rect(@round(r.center().x - wheel_d / 2), r.y0 + 24, wheel_d, wheel_d);
+        const w = rect(r.x0, r.y0 + 24, size, size);
         const who = ui_mod.id(names[1]);
         u.explain(w, names[1]);
         // Relative, as with the sliders, so that taking hold changes nothing.
         if (u.grab(w, who) and u.in.clicks == 2) {
             t.* = usual;
         } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) {
-            const k = @as(f32, if (u.in.shift) 0.1 else 1) / ui_mod.Ui.wheelRadius(w);
+            // The dot lags behind the pointer a little, for finer steps than
+            // the size of the wheel would give.
+            const k: f32 = if (u.in.shift) 0.002 else 0.02;
             dials.pushTint(t, .{ u.in.delta.x * k, -u.in.delta.y * k });
         }
         if (u.hot(w, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
         const at = dials.place(t.*);
         u.wheel(w, .{ .x = at[0], .y = at[1] }, lit or u.active == who);
 
-        const numbers = Column.cells(rect(r.x0 + 4, w.y1 + 8, r.width() - 8, 24), 2);
+        const numbers = Column.cells(rect(r.x0 + 1, w.y1 + 8, r.width() - 2, 24), 2);
         var around = dials.hue;
         around.default = usual.hue;
         // Without an amount choosing a colour would show nothing.

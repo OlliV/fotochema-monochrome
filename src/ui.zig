@@ -538,7 +538,7 @@ pub const Ui = struct {
     };
 
     /// How far a wheel reaches inside its ring.
-    pub fn wheelRadius(r: Rect) f32 {
+    fn wheelRadius(r: Rect) f32 {
         return r.width() / 2 - 6.5;
     }
 
