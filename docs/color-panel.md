@@ -1,6 +1,6 @@
 # The Micro Color Panel
 
-What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Not connected to anything yet are USER, GRAB STILL, PREV STILL and NEXT STILL, and the light of USER.
+What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Only PREV STILL and NEXT STILL are not connected to anything.
 
 ## Connection
 

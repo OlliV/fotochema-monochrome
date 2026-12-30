@@ -496,6 +496,8 @@ Hold *Shift Down* to frame the picture:
 | *Disable* | Hides *Grade*, or the mask, lit red meanwhile | | |
 | *Loop* | [Test strip](#test-strip): vertical, horizontal, off | Shows masks in red | |
 | *Play Still* | *Compare*, lit green meanwhile | | To the grid and back |
+| *User* | [*Proof*](#proofing-for-paper): the picture as it would look on paper, lit green meanwhile | | |
+| *Grab Still* | [Copies the preview](#copying-a-preview), to paste into a message or document | | |
 | *Wipe Still* | While held, shows *Compare*, and the right ring moves the line. *Compare* stays on if you moved it | | |
 | *Offset*, *Cursor*, *Select* | See above | | |
 | *H/Lite* | Marks pure black and white, or shows the mask in red, lit green meanwhile | Shows the zones | |
@@ -510,7 +512,7 @@ Hold *Shift Down* to frame the picture:
 | *Delete* | Deletes the mask you work on | | Deletes the version in use, after asking |
 | ◀, ▶, *Stop* | One star less, one more, none | | |
 
-The other keys don't do anything yet, and the status bar says so. The panel only works while the window is in front and no dialog or menu is open.
+*Previous Still* and *Next Still* don't do anything, and the status bar says so. The panel only works while the window is in front and no dialog or menu is open.
 
 *Key lights* sets how bright the white lights of the keys are, from 5% to 100%. They go out when the panel is turned off in *Settings* or when you quit the app.
 

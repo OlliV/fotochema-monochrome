@@ -2458,6 +2458,7 @@ pub const App = struct {
         const mask = a.panelMask() != null;
         return .{
             .bypass = a.bypassed,
+            .user = a.proofing,
             .disable = a.isHidden(a.panelEye()),
             .play_still = a.split,
             .wipe_still = a.wipe != null,
@@ -2575,6 +2576,11 @@ pub const App = struct {
                 a.offset = !a.offset;
                 a.notify("{s}", .{if (a.offset) "Rings: film base, range, exposure" else "Rings: lift, gamma, gain"});
             },
+            .user => {
+                a.command(c.FC_CMD_PROOF);
+                a.notify("Proof {s}", .{if (a.proofing) "on" else "off"});
+            },
+            .grab_still => a.command(c.FC_CMD_COPY_PICTURE),
             .cursor => {
                 const v = a.viewer();
                 a.pointer = if (a.pointer != null) null else if (v.contains(a.ui.mouse)) a.ui.mouse else v.center();
