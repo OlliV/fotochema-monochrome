@@ -45,6 +45,14 @@ pub fn colorPanel() color_panel.Choice {
     return .{ .on = on[0] == '1', .light = parseLight(std.mem.sliceTo(&light, 0)) };
 }
 
+/// Whether masks move against the trackballs rather than with them: setting
+/// `colorPanelReverse`.
+pub fn reversesBalls() bool {
+    var buf: [8]u8 = @splat(0);
+    c.fc_get_setting("colorPanelReverse", &buf, buf.len);
+    return buf[0] == '1';
+}
+
 fn parseLight(text: []const u8) u8 {
     const percent = std.fmt.parseInt(u32, text, 10) catch return color_panel.usual_light;
     return @intCast(std.math.clamp(percent, color_panel.min_light, color_panel.max_light));

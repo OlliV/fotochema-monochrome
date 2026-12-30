@@ -475,6 +475,7 @@ typedef struct {
     bool on;            // switched on in the settings, connected or not
     int light;          // of the keys, in percent
     int least, most;    // that can be chosen
+    bool reverse;       // masks move against the trackballs
     char state[256];    // in words
 } FcColorPanel;
 FcColorPanel fc_app_color_panel(void);

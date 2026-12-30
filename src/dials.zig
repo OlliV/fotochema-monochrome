@@ -76,6 +76,7 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade) Target {
         .saturation => if (shift == .none) .{ .toning_amount = &e.toning } else none,
         .hue => if (shift == .none) .{ .toning_hue = &e.toning } else none,
         .lum_mix => plain(shift, "Exposure", &t.exposure, exposure),
+        .left_ball, .middle_ball, .right_ball => none,
     };
 }
 
@@ -100,6 +101,7 @@ fn ofMask(dial: Dial, shift: Shift, g: *masks.Grade) Target {
         .lum_mix => plain(shift, "Exposure", &g.exposure, salted(exposure, mask_salt)),
         .pivot => .{ .nothing = "Masks have no pivot of their own" },
         .color_boost, .saturation, .hue => .{ .nothing = "Masks have no toning of their own" },
+        .left_ball, .middle_ball, .right_ball => none,
     };
 }
 
@@ -124,6 +126,110 @@ pub fn turnHue(t: *toning.Toning, by: f32) void {
     if (t.isNeutral()) for ([_]*f32{ &t.shadows.amount, &t.highlights.amount }) |v| {
         v.* = 0.25;
     };
+}
+
+// ---- the shape of a mask, in pixels of the scan
+
+const Vec = @FieldType(masks.Radial, "center");
+const smallest = 8;
+
+/// A gradient between two points is `k` times as long, and stays in its place.
+fn stretched(l: masks.Linear, k: f32) masks.Linear {
+    const m: Vec = .{ .x = (l.from.x + l.to.x) / 2, .y = (l.from.y + l.to.y) / 2 };
+    const h: Vec = .{ .x = (l.to.x - l.from.x) / 2 * k, .y = (l.to.y - l.from.y) / 2 * k };
+    return .{ .from = .{ .x = m.x - h.x, .y = m.y - h.y }, .to = .{ .x = m.x + h.x, .y = m.y + h.y } };
+}
+
+/// `k`, as far as something of this length can be that much longer.
+fn within(k: f32, now: f32, most: f32) f32 {
+    const n = @max(now, 1e-3);
+    return std.math.clamp(k, @min(1, smallest / n), @max(1, most / n));
+}
+
+pub fn resize(s: *masks.Shape, k: f32, most: f32) void {
+    switch (s.*) {
+        .radial => |*r| {
+            const size = masks.length(r.axis);
+            const f = if (k < 1) within(k, @min(size, r.other), most) else within(k, @max(size, r.other), most);
+            r.axis = .{ .x = r.axis.x * f, .y = r.axis.y * f };
+            r.other *= f;
+        },
+        .linear => |l| s.* = .{ .linear = stretched(l, within(k, masks.length(masks.sub(l.to, l.from)), most)) },
+        .brush, .found => {},
+    }
+}
+
+/// `wide` times as wide and `high` times as high. `across` is what is level on
+/// the screen; the axis that is closer to it counts as the width.
+pub fn proportion(s: *masks.Shape, across: Vec, wide: f32, high: f32, most: f32) void {
+    const r = if (s.* == .radial) &s.radial else return;
+    const level = isLevel(r.*, across);
+    const f = within(if (level) wide else high, masks.length(r.axis), most);
+    r.axis = .{ .x = r.axis.x * f, .y = r.axis.y * f };
+    r.other *= within(if (level) high else wide, r.other, most);
+}
+
+pub fn isLevel(r: masks.Radial, across: Vec) bool {
+    return @abs(masks.dot(r.axis, across)) >= @abs(masks.dot(r.second(), across));
+}
+
+/// Round its own middle, from x to y.
+pub fn rotate(s: *masks.Shape, angle: f32) void {
+    switch (s.*) {
+        .radial => |*r| r.axis = rotated(r.axis, angle),
+        .linear => |*l| {
+            const m: Vec = .{ .x = (l.from.x + l.to.x) / 2, .y = (l.from.y + l.to.y) / 2 };
+            const h = rotated(masks.sub(l.to, m), angle);
+            l.* = .{ .from = .{ .x = m.x - h.x, .y = m.y - h.y }, .to = .{ .x = m.x + h.x, .y = m.y + h.y } };
+        },
+        .brush, .found => {},
+    }
+}
+
+fn rotated(v: Vec, angle: f32) Vec {
+    const co = @cos(angle);
+    const si = @sin(angle);
+    return .{ .x = v.x * co - v.y * si, .y = v.x * si + v.y * co };
+}
+
+pub fn move(s: *masks.Shape, by: Vec) void {
+    switch (s.*) {
+        .radial => |*r| r.center = .{ .x = r.center.x + by.x, .y = r.center.y + by.y },
+        .linear => |*l| for ([_]*Vec{ &l.from, &l.to }) |p| {
+            p.* = .{ .x = p.x + by.x, .y = p.y + by.y };
+        },
+        .brush, .found => {},
+    }
+}
+
+test "shaping masks" {
+    var s: masks.Shape = .{ .radial = .{ .center = .{ .x = 100, .y = 100 }, .axis = .{ .x = 50, .y = 0 }, .other = 20 } };
+    resize(&s, 2, 1000);
+    try std.testing.expectApproxEqAbs(100, s.radial.axis.x, 0.01);
+    try std.testing.expectApproxEqAbs(40, s.radial.other, 0.01);
+    // Neither too large nor too small, and in proportion.
+    resize(&s, 100, 1000);
+    try std.testing.expectApproxEqAbs(1000, s.radial.axis.x, 0.1);
+    resize(&s, 0.0001, 1000);
+    try std.testing.expectApproxEqAbs(smallest, s.radial.other, 0.01);
+    try std.testing.expectApproxEqAbs(smallest * 2.5, s.radial.axis.x, 0.01);
+    // The width stays the width once it was turned upright.
+    const across: Vec = .{ .x = 1, .y = 0 };
+    rotate(&s, std.math.pi / 2.0);
+    try std.testing.expectApproxEqAbs(smallest * 2.5, s.radial.axis.y, 0.01);
+    proportion(&s, across, 3, 1, 1000);
+    try std.testing.expectApproxEqAbs(smallest * 3, s.radial.other, 0.01);
+    try std.testing.expectApproxEqAbs(smallest * 2.5, s.radial.axis.y, 0.01);
+
+    var l: masks.Shape = .{ .linear = .{ .from = .{ .x = 0, .y = 0 }, .to = .{ .x = 0, .y = 100 } } };
+    resize(&l, 0.5, 1000);
+    try std.testing.expectApproxEqAbs(25, l.linear.from.y, 0.01);
+    try std.testing.expectApproxEqAbs(75, l.linear.to.y, 0.01);
+    rotate(&l, std.math.pi);
+    try std.testing.expectApproxEqAbs(75, l.linear.from.y, 0.01);
+    move(&l, .{ .x = 5, .y = -5 });
+    try std.testing.expectApproxEqAbs(70, l.linear.from.y, 0.01);
+    try std.testing.expectApproxEqAbs(5, l.linear.to.x, 0.01);
 }
 
 test target {

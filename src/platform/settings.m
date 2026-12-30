@@ -23,7 +23,7 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSButton *monitor;
 @property(nonatomic) NSPopUpButton *monitorDevice, *monitorSize, *monitorRate, *monitorSignal, *monitorRange, *monitorGamma, *monitorPeak;
 @property(nonatomic) NSTextField *monitorState, *monitorRangeNote;
-@property(nonatomic) NSButton *colorPanel;
+@property(nonatomic) NSButton *colorPanel, *colorPanelReverse;
 @property(nonatomic) NSSlider *colorPanelLight;
 @property(nonatomic) NSTextField *colorPanelState, *colorPanelPercent;
 @end
@@ -214,12 +214,15 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _colorPanelPercent = [NSTextField labelWithString:@""];
     _colorPanelPercent.font = [NSFont monospacedDigitSystemFontOfSize:NSFont.systemFontSize weight:NSFontWeightRegular];
     [_colorPanelPercent.widthAnchor constraintEqualToConstant:44].active = YES;
+    _colorPanelReverse = [NSButton checkboxWithTitle:@"Reverse them when adjusting masks" target:self action:@selector(reverseColorPanel:)];
     NSViewController *panels = page(@"Panels", grid(@[
         @[ heading(@"DaVinci Resolve Micro Color Panel") ],
         @[ empty, _colorPanel ],
         @[ empty, _colorPanelState ],
         @[ empty, note(@"Connect it with a USB cable, or press the Bluetooth button on its back and pick Micro Color Panel in the Bluetooth settings of macOS. It is found by itself either way.") ],
         @[ name(@"Key lights:"), [NSStackView stackViewWithViews:@[ _colorPanelLight, _colorPanelPercent ]] ],
+        @[ name(@"Trackballs:"), _colorPanelReverse ],
+        @[ empty, note(@"Usually a mask follows your hand: roll to the right and it goes to the right.") ],
     ]));
     fc_app_color_panel_look();
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshColorPanel) name:ColorPanelChanged object:nil];
@@ -313,6 +316,8 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     const FcColorPanel p = fc_app_color_panel();
     _colorPanel.state = p.on;
     _colorPanelState.stringValue = @(p.state) ?: @"";
+    _colorPanelReverse.enabled = p.on;
+    _colorPanelReverse.state = p.reverse;
     _colorPanelLight.enabled = p.on;
     _colorPanelLight.integerValue = p.light;
     _colorPanelPercent.stringValue = [NSString stringWithFormat:@"%d%%", p.light];
@@ -323,6 +328,10 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     fc_set_setting("colorPanel", sender.state == NSControlStateValueOn ? "1" : "0");
     fc_app_color_panel_use();
     [self refreshColorPanel];
+}
+
+- (void)reverseColorPanel:(NSButton *)sender {
+    fc_set_setting("colorPanelReverse", sender.state == NSControlStateValueOn ? "1" : "0");
 }
 
 // In steps of 5, and followed by the panel during the drag.

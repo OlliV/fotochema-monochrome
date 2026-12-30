@@ -1,6 +1,6 @@
 # The Micro Color Panel
 
-What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Not connected to anything yet are the trackballs, the keys that `App.panelPress` ends with, and the lights of USER, OFFSET, WIPE STILL and CURSOR.
+What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Not connected to anything yet are the left trackball, the others without SHIFT UP, the keys that `App.panelPress` ends with, and the lights of USER, OFFSET, WIPE STILL and CURSOR.
 
 ## Connection
 
@@ -83,7 +83,7 @@ Report `06` is sixteen signed 32-bit numbers: how far each knob was turned since
 
 ## Trackballs and rings
 
-Report `05` is nine signed 32-bit numbers, also distances since the last report: x, y and ring of the left trackball, then of the middle and the right one. Every value seen was a multiple of 4096. The balls gave up to about 827,000 at once, the rings up to about 28,000. Which way x and y are positive wasn't checked.
+Report `05` is nine signed 32-bit numbers, also distances since the last report: x, y and ring of the left trackball, then of the middle and the right one. Every value seen was a multiple of 4096. The balls gave up to about 827,000 at once, the rings up to about 28,000. x is positive to the left and y towards the user. `Decoder` turns both round.
 
 Some descriptions by others skip a byte and read 24 bits, which is wrong: the first number starts right after the number of the report. A step of the left ring is `05`, eight bytes of 0, then `00 10 00 00`.
 
@@ -108,9 +108,9 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 
 What the keys do is in `App.panelPress`, and in the [guide](guide.md#a-colour-panel). The coloured lights follow what the app shows, however that came about: `App.panelLights` is compared after each redraw, and sent if it changed. On other pages than *Edit* they are off, and only the two keys that lead to the grid do anything, to lead back.
 
-While a mask is being worked on, the knobs and rings change its grade instead, which has no pivot, toe, shoulder or toning.
+While a mask is being worked on, the knobs and rings change its grade instead, which has no pivot, toe, shoulder or toning. With SHIFT UP the rings and the middle and right ball shape the mask itself, in `App.panelShape`, by the directions on the screen. Without SHIFT UP the balls are ignored without a word, as they are easily touched while turning a ring. A mask follows the hand, unless *Reverse them when adjusting masks* is on in *Settings › Panels*.
 
-How far a turn goes is worked out in `Pace`. Up to 150,000 a second, 360,000 of a knob are 2% of the range of the slider. Faster turns count for more, up to 8 times as much. Those numbers come from how Resolve's *Saturation* reacted in tests by others. The numbers of a ring count five times, as brisk turns gave about 6 million a second for the knobs and 1.2 million for the rings.
+How far a turn goes is worked out in `Pace`. Up to 150,000 a second, 360,000 of a knob are 2% of the range of the slider. Faster turns count for more, up to 8 times as much. Those numbers come from how Resolve's *Saturation* reacted in tests by others. The numbers of a ring count five times, as brisk turns gave about 6 million a second for the knobs and 1.2 million for the rings. Those of a ball count 0.4 times, as brisk rolls gave about 15 million.
 
 ## In Resolve
 

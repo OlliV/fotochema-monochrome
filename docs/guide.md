@@ -436,7 +436,7 @@ Only one program can use the device at a time. If another has it, such as DaVinc
 
 ### A colour panel
 
-The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. The trackballs themselves don't do anything yet.
+The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. With *Shift Up* held, the trackballs and rings move and shape a mask; the trackballs don't do anything else yet.
 
 Connect the panel with a USB cable, or press the Bluetooth button on its back and pick *Micro Color Panel* in the Bluetooth settings of macOS. Then turn on *Use the panel* in *Settings › Panels*. The app finds the panel by itself, whichever way it is connected and also if that happens later, and the page says how it is connected and how full its battery is. If it is connected both ways, USB is used.
 
@@ -455,7 +455,19 @@ Turn a knob to change what is printed on it, and press it to go back to where it
 | *Hue* | The colour of the toning, in both together | |
 | *Lum Mix* | *Exposure* | |
 
-While you work on a [mask](#masks), the panel changes that mask, and the status bar begins with its name. Press <kbd>Esc</kbd> to go back to the whole picture.
+While you work on a [mask](#masks), the panel changes that mask, and the status bar begins with its name. *Previous Node* and *Next Node* step from the whole picture through its masks, in the order of the list. <kbd>Esc</kbd> also goes back to the whole picture.
+
+Hold *Shift Up* to move and shape a radial mask or a gradient:
+
+| With *Shift Up* held | Radial mask | Gradient |
+|---|---|---|
+| Right trackball | Moves it | Moves it |
+| Middle trackball | Width and height | |
+| Left ring | *Feather* | How far it fades |
+| Middle ring | Turns it | Turns it |
+| Right ring | Size | How far it fades |
+
+The mask follows your hand on the trackball. If you prefer it the other way round, turn on *Reverse them when adjusting masks* in *Settings › Panels*.
 
 | Key | Does | With *Shift Up* | With *Shift Down* |
 |---|---|---|---|
@@ -475,7 +487,10 @@ While you work on a [mask](#masks), the panel changes that mask, and the status 
 | *Previous*, *Next Frame* | Picture before, after | | First, last picture |
 | *Add Keyframe* | New version from the one in use | | |
 | *Previous*, *Next Keyframe* | Version before, after | | |
-| *Delete* | | | Deletes the version in use, after asking |
+| *Previous*, *Next Node* | The whole picture or mask before, after | | The whole picture, last mask |
+| *Add Node* | New mask by tones; click the tone in the picture | New brush mask, to paint | |
+| *Add Window* | New radial mask in the middle | New gradient in the middle | |
+| *Delete* | Deletes the mask you work on | | Deletes the version in use, after asking |
 | ◀, ▶, *Stop* | One star less, one more, none | | |
 
 The other keys don't do anything yet, and the status bar says so. The panel only works while the window is in front and no dialog or menu is open.

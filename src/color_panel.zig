@@ -122,7 +122,7 @@ fn want(w: Wanted) void {
 
 // ---- what is done on the panel
 
-/// A knob or a ring, in the order of the reports.
+/// A knob, a ring or a ball, each kind in the order of the reports.
 pub const Dial = enum(u8) {
     y_lift,
     y_gamma,
@@ -139,13 +139,22 @@ pub const Dial = enum(u8) {
     left_ring,
     middle_ring,
     right_ring,
+    left_ball,
+    middle_ball,
+    right_ball,
 
     pub const knobs = 12;
+    const rings = @backingInt(Dial.left_ring);
+    const balls = @backingInt(Dial.left_ball);
 
-    /// How much its numbers count, for a ring to be as quick to turn as a knob.
-    /// Going by how fast both came in when turned briskly.
+    pub fn isBall(d: Dial) bool {
+        return @backingInt(d) >= balls;
+    }
+
+    /// How much its numbers count, for all to be as quick as a knob. Going by
+    /// how fast they came in when turned briskly.
     fn weight(d: Dial) f32 {
-        return if (@backingInt(d) < knobs) 1 else 5;
+        return if (@backingInt(d) < knobs) 1 else if (d.isBall()) 0.4 else 5;
     }
 };
 
@@ -232,6 +241,8 @@ pub const Event = struct {
 
     pub const What = union(enum) {
         turn: struct { dial: Dial, by: i32 },
+        /// Of a ball, to the right and away from the user.
+        roll: struct { dial: Dial, x: i32, y: i32 },
         /// All that are held now.
         buttons: u64,
     };
@@ -286,12 +297,20 @@ const Decoder = struct {
                 d.i = 1;
                 return .{ .buttons = std.mem.readInt(u64, body[0..8], .little) };
             },
-            // x, y and ring of each trackball. The balls aren't used yet.
-            report_balls => while (d.i < 3) {
+            // x, y and ring of each trackball, first the ball and then the ring.
+            report_balls => while (d.i < 6) {
                 const i = d.i;
                 d.i += 1;
-                const by = number(body, i * 3 + 2) orelse return null;
-                if (by != 0) return .{ .turn = .{ .dial = @fromBackingInt(@intCast(Dial.knobs + i)), .by = by } };
+                const at = i / 2 * 3;
+                if (i % 2 == 0) {
+                    const x = number(body, at) orelse return null;
+                    const y = number(body, at + 1) orelse return null;
+                    // The panel counts to the left and towards the user.
+                    if (x != 0 or y != 0) return .{ .roll = .{ .dial = @fromBackingInt(@intCast(Dial.balls + i / 2)), .x = -%x, .y = -%y } };
+                } else {
+                    const by = number(body, at + 2) orelse return null;
+                    if (by != 0) return .{ .turn = .{ .dial = @fromBackingInt(@intCast(Dial.rings + i / 2)), .by = by } };
+                }
             },
             report_knobs => while (d.i < Dial.knobs) {
                 const i = d.i;
@@ -318,6 +337,13 @@ pub fn encode(what: Event.What, buf: *[65]u8) []const u8 {
             buf[0] = report_buttons;
             std.mem.writeInt(u64, buf[1..9], held, .little);
             return buf[0..9];
+        },
+        .roll => |r| {
+            const i = (@as(usize, @backingInt(r.dial)) - Dial.balls) * 3;
+            buf[0] = report_balls;
+            std.mem.writeInt(i32, buf[1 + i * 4 ..][0..4], -%r.x, .little);
+            std.mem.writeInt(i32, buf[5 + i * 4 ..][0..4], -%r.y, .little);
+            return buf[0..37];
         },
         .turn => |t| {
             const d: usize = @backingInt(t.dial);
@@ -349,13 +375,24 @@ pub const Pace = struct {
     /// The share of the range of a slider that this goes.
     pub fn go(p: *Pace, dial: Dial, by: i32, at: f64) f32 {
         const amount = @as(f32, @floatFromInt(by)) * dial.weight();
+        return amount * share * p.gain(@abs(amount), at);
+    }
+
+    /// The same for a ball, to the right and away from the user.
+    pub fn roll(p: *Pace, dial: Dial, x: i32, y: i32, at: f64) [2]f32 {
+        const v: [2]f32 = .{ @as(f32, @floatFromInt(x)) * dial.weight(), @as(f32, @floatFromInt(y)) * dial.weight() };
+        const k = share * p.gain(@sqrt(v[0] * v[0] + v[1] * v[1]), at);
+        return .{ v[0] * k, v[1] * k };
+    }
+
+    fn gain(p: *Pace, amount: f32, at: f64) f32 {
         const since = at - p.at;
         if (since > pause or since < 0) p.speed = 0;
         // Reports can arrive in bunches, which isn't being fast.
         const dt: f32 = @floatCast(std.math.clamp(since, 0.008, 0.04));
-        p.speed += (@abs(amount) / dt - p.speed) * (1 - @exp(-dt / 0.06));
+        p.speed += (amount / dt - p.speed) * (1 - @exp(-dt / 0.06));
         p.at = at;
-        return amount * share * std.math.clamp(std.math.pow(f32, p.speed / slow, 0.6), 1, most);
+        return std.math.clamp(std.math.pow(f32, p.speed / slow, 0.6), 1, most);
     }
 };
 
@@ -584,7 +621,8 @@ fn expectDecoded(expected: []const Event.What, report: []const u8) !void {
 test "reports of buttons, knobs and rings" {
     try expectDecoded(&.{.{ .buttons = Button.offset.bit() }}, &.{ 0x02, 0, 0x20, 0, 0, 0, 0, 0, 0 });
     try expectDecoded(&.{.{ .turn = .{ .dial = .left_ring, .by = 4096 } }}, &([_]u8{0x05} ++ @as([8]u8, @splat(0)) ++ [_]u8{ 0, 0x10, 0, 0 } ++ @as([24]u8, @splat(0))));
-    try expectDecoded(&.{}, &([_]u8{ 0x05, 0, 0x10, 0, 0 } ++ @as([32]u8, @splat(0)))); // only a ball
+    // A ball is one movement, and its ring another.
+    try expectDecoded(&.{ .{ .roll = .{ .dial = .left_ball, .x = -4096, .y = 4096 } }, .{ .turn = .{ .dial = .left_ring, .by = 4096 } } }, &([_]u8{ 0x05, 0, 0x10, 0, 0, 0, 0xf0, 0xff, 0xff, 0, 0x10, 0, 0 } ++ @as([24]u8, @splat(0))));
     // Two knobs at once, one of them to the left.
     try expectDecoded(&.{ .{ .turn = .{ .dial = .y_lift, .by = 360 } }, .{ .turn = .{ .dial = .y_gamma, .by = -360 } } }, &([_]u8{ 0x06, 0x68, 0x01, 0, 0, 0x98, 0xfe, 0xff, 0xff } ++ @as([56]u8, @splat(0))));
     for ([_][]const u8{ &.{}, &.{ 0x02, 1 }, &.{ 0x06, 1, 0 }, &.{ 0x08, 0, 90 } }) |report| try expectDecoded(&.{}, report);
@@ -595,7 +633,7 @@ test "reports of buttons, knobs and rings" {
 test encode {
     var buf: [65]u8 = undefined;
     for (std.enums.values(Dial)) |d| {
-        const what: Event.What = .{ .turn = .{ .dial = d, .by = -7200 } };
+        const what: Event.What = if (d.isBall()) .{ .roll = .{ .dial = d, .x = 0, .y = -8192 } } else .{ .turn = .{ .dial = d, .by = -7200 } };
         try expectDecoded(&.{what}, encode(what, &buf));
     }
     try expectDecoded(&.{.{ .buttons = Button.stop.bit() }}, encode(.{ .buttons = Button.stop.bit() }, &buf));

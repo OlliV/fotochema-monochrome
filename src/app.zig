@@ -2416,6 +2416,7 @@ pub const App = struct {
                 for (std.enums.values(color_panel.Button)) |b| if (free and pressed & b.bit() != 0) a.panelPress(b);
             },
             .turn => |t| if (free and a.page == .edit and a.loader == null) a.panelTurn(t.dial, t.by, e.at),
+            .roll => |r| if (free and a.page == .edit and a.loader == null) a.panelRoll(r.dial, r.x, r.y, e.at),
         }
         c.fc_request_redraw();
     }
@@ -2480,9 +2481,9 @@ pub const App = struct {
         // Where Shift gives a key another meaning, that is below.
         const shifted = switch (b) {
             .shift_up, .shift_down, .reset_lift, .reset_gamma, .reset_gain => true,
-            .prev_clip, .next_clip, .loop, .h_lite, .viewer, .paste => shift != .down,
-            .delete => shift == .down,
-            .reset => true,
+            .prev_clip, .next_clip, .loop, .h_lite, .viewer, .paste, .add_node, .add_window => shift != .down,
+            .prev_node, .next_node => shift != .up,
+            .delete, .reset => true,
             else => false,
         };
         if (shift != .none and !shifted) return a.notify("Does nothing together with Shift", .{});
@@ -2494,7 +2495,7 @@ pub const App = struct {
             },
             .copy => a.panelCopy(),
             .paste => if (shift == .up) a.showPresetMenu(rect(a.viewer().x0 + 12, toolbar_h + 8, 90, 0)) else a.command(c.FC_CMD_PASTE),
-            .delete => if (shift == .none) a.notify("This key doesn’t do anything yet", .{}) else if (a.commandEnabled(c.FC_CMD_VERSION_DELETE)) a.command(c.FC_CMD_VERSION_DELETE) else a.notify("The only version can’t be deleted", .{}),
+            .delete => if (shift != .down) a.panelDelete() else if (a.commandEnabled(c.FC_CMD_VERSION_DELETE)) a.command(c.FC_CMD_VERSION_DELETE) else a.notify("The only version can’t be deleted", .{}),
             .reset => a.panelResetTools(shift),
             .bypass => {
                 a.bypassed = !a.bypassed;
@@ -2538,6 +2539,19 @@ pub const App = struct {
             },
             .viewer => a.command(if (shift == .up) c.FC_CMD_BROWSER else c.FC_CMD_FULLSCREEN),
             .add_keyframe => a.command(c.FC_CMD_VERSION_NEW),
+            .add_node => {
+                if (a.doc.?.edit.masks.len == masks.max) return a.notify("{d} masks is the most a picture can have", .{masks.max});
+                if (shift == .up) {
+                    a.newMask(.brush);
+                    if (a.placing == .brush) a.notify("Paint the new mask", .{});
+                } else {
+                    a.newTones();
+                    a.commit();
+                    a.notify("Click the tone in the picture that the new mask is for", .{});
+                }
+            },
+            .add_window => a.panelWindow(if (shift == .up) .linear else .radial),
+            .prev_node, .next_node => a.panelNode(b == .next_node, shift == .down),
             .prev_keyframe, .prev_clip => a.panelVersion(false),
             .next_keyframe, .next_clip => a.panelVersion(true),
             .play_backward, .play_forward, .stop => {
@@ -2572,6 +2586,57 @@ pub const App = struct {
         const to: ?usize = if (!end) b.neighbour(if (on) 1 else -1) else if (all.len == 0) null else if (on) all[all.len - 1] else all[0];
         if (to == null or to == b.current()) return a.notify("This is the {s} picture", .{if (on) "last" else "first"});
         a.openItem(to.?);
+    }
+
+    /// From the picture through its masks, or straight to the first or last of
+    /// them, which for the first is the picture.
+    fn panelNode(a: *App, on: bool, end: bool) void {
+        const list = &a.doc.?.edit.masks;
+        if (list.len == 0) return a.notify("There are no masks yet", .{});
+        const now = if (a.panelMask()) |i| i + 1 else 0;
+        const to = if (end) (if (on) list.len else 0) else if (on) @min(now + 1, list.len) else now -| 1;
+        if (to == 0) {
+            a.setTool(.view);
+            a.mask = null;
+            return a.notify("Picture", .{});
+        }
+        a.selectMask(to - 1);
+        a.reveal(.masks);
+        var buf: [80]u8 = undefined;
+        a.notify("{s} · mask {d} of {d}", .{ maskName(list, to - 1, &buf), to, list.len });
+    }
+
+    fn panelDelete(a: *App) void {
+        const i = a.panelMask() orelse return a.notify("Choose a mask to delete first", .{});
+        var buf: [80]u8 = undefined;
+        const name = maskName(&a.doc.?.edit.masks, i, &buf);
+        a.removeMask();
+        a.commit();
+        a.notify("{s} deleted", .{name});
+    }
+
+    /// A new mask in the middle of what can be seen, to be moved from there.
+    fn panelWindow(a: *App, kind: MaskKind) void {
+        const d = a.doc.?;
+        const look = a.shown(d);
+        const crop = look.geometry.crop;
+        const k = a.scale / a.zoom;
+        const v = a.viewer();
+        const m = if (a.fit) crop.center() else a.center;
+        const whole = @min(crop.width(), crop.height());
+        const r = 0.25 * if (a.fit) whole else @min(whole, @min(v.width(), v.height()) * k);
+        const view = look.view();
+        const at = view.toSource(m);
+        const shape: masks.Shape = if (kind == .linear) .{ .linear = .{ .from = view.toSource(.{ .x = m.x, .y = m.y - r }), .to = at } } else blk: {
+            const axis = masks.sub(view.toSource(.{ .x = m.x + r, .y = m.y }), at);
+            break :blk .{ .radial = .{ .center = at, .axis = axis, .other = masks.length(axis) } };
+        };
+        const i = d.edit.masks.append(.{ .shape = shape }) orelse return a.notify("{d} masks is the most a picture can have", .{masks.max});
+        a.selectMask(i);
+        a.reveal(.masks);
+        a.commit();
+        var buf: [80]u8 = undefined;
+        a.notify("{s} added · hold Shift Up to move and shape it", .{maskName(&d.edit.masks, i, &buf)});
     }
 
     fn panelVersion(a: *App, on: bool) void {
@@ -2621,6 +2686,8 @@ pub const App = struct {
                     if (settings.differs(s, &steps[v.position - 1], &steps[v.position])) break s;
                 } else null;
                 const s = used orelse return a.notify("No tool was used yet", .{});
+                // Not all masks because of one.
+                if (s == .masks and a.panelMask() != null) return a.panelResetTools(.none);
                 a.resetTool(s);
                 a.notify("{s} reset", .{s.title()});
             },
@@ -2666,15 +2733,10 @@ pub const App = struct {
         if (knob < color_panel.Dial.knobs and a.panel_held & @as(u64, 1) << @intCast(knob) != 0) return;
         const shift = a.panelShift();
         const mask = a.panelMask();
-        if (a.panel_turn) |t| if (t.dial != dial or t.shift != shift or t.mask != mask) a.endPanelTurn();
-        if (a.panel_turn == null) {
-            a.finishMend();
-            a.commit(); // what was done before is a step of its own
-            a.panel_turn = .{ .dial = dial, .shift = shift, .mask = mask };
-        }
-        const turn = &a.panel_turn.?;
-        turn.last = a.milliseconds();
+        const turn = a.beginPanelTurn(dial, shift, mask);
+        defer a.waitForRest(turn);
         const share = turn.pace.go(dial, by, at);
+        if (shift == .up and knob >= color_panel.Dial.knobs) return a.panelShape(dial, .{ share, 0 });
         const target = a.panelTarget(dial, shift);
         if (target != .nothing) a.bypassed = false; // even if it can go no further
         switch (target) {
@@ -2685,7 +2747,101 @@ pub const App = struct {
             .nothing => {},
         }
         a.panelSays(target);
-        a.waitForRest(turn);
+    }
+
+    fn beginPanelTurn(a: *App, dial: color_panel.Dial, shift: dials.Shift, mask: ?usize) *PanelTurn {
+        if (a.panel_turn) |t| if (t.dial != dial or t.shift != shift or t.mask != mask) a.endPanelTurn();
+        if (a.panel_turn == null) {
+            a.finishMend();
+            a.commit(); // what was done before is a step of its own
+            a.panel_turn = .{ .dial = dial, .shift = shift, .mask = mask };
+        }
+        const turn = &a.panel_turn.?;
+        turn.last = a.milliseconds();
+        return turn;
+    }
+
+    fn panelRoll(a: *App, dial: color_panel.Dial, x: i32, y: i32, at: f64) void {
+        // A ball is easily touched while turning its ring, so without a use
+        // for it, it says nothing.
+        if (a.panelShift() != .up or dial == .left_ball or a.panelMask() == null) return;
+        const turn = a.beginPanelTurn(dial, .up, a.panelMask());
+        defer a.waitForRest(turn);
+        const by = turn.pace.roll(dial, x, y, at);
+        a.panelShape(dial, if (preferences.reversesBalls()) .{ -by[0], -by[1] } else by);
+    }
+
+    /// Moves and shapes the mask, by a share of the whole range of the control.
+    /// Directions are those on the screen, however the scan lies.
+    fn panelShape(a: *App, dial: color_panel.Dial, by: [2]f32) void {
+        const d = a.doc.?;
+        const i = a.panelMask() orelse return a.notify("Choose a mask first, to shape it", .{});
+        const s = &d.edit.masks.items[i].shape;
+        const m = d.edit.masks.items[i].anchor() orelse return a.notify("Only gradients and radial masks can be shaped", .{});
+        if (!hasHandles(s.*)) return a.notify("Only gradients and radial masks can be shaped", .{});
+        a.bypassed = false;
+        const crop = a.rectToScreen(a.shown(d).geometry.crop);
+        const long = @max(crop.width(), crop.height());
+        const on_screen = a.sourceToScreen(m);
+        const across = masks.sub(a.sourceAt(.{ .x = on_screen.x + 1, .y = on_screen.y }), m);
+        const down = masks.sub(a.sourceAt(.{ .x = on_screen.x, .y = on_screen.y + 1 }), m);
+        const g = d.edit.geometry;
+        const most = 2 * @max(g.src_w, g.src_h);
+        const grow = 4; // doublings over the whole range
+        switch (dial) {
+            .left_ring => switch (s.*) {
+                .radial => |*r| r.feather = std.math.clamp(r.feather + by[0], 0, 1),
+                else => dials.resize(s, @exp2(by[0] * grow), most),
+            },
+            .right_ring => dials.resize(s, @exp2(by[0] * grow), most),
+            .middle_ring => {
+                // The scan may lie mirrored.
+                const same: f32 = if (across.x * down.y - across.y * down.x < 0) -1 else 1;
+                dials.rotate(s, by[0] * std.math.pi * same);
+            },
+            .middle_ball => {
+                if (s.* != .radial) return a.notify("A gradient has no proportions", .{});
+                dials.proportion(s, across, @exp2(by[0] * grow), @exp2(by[1] * grow), most);
+            },
+            .right_ball => {
+                // Its middle stays on the picture, where it can be found.
+                const to: Vec = .{ .x = std.math.clamp(on_screen.x + by[0] * long, crop.x0, crop.x1), .y = std.math.clamp(on_screen.y - by[1] * long, crop.y0, crop.y1) };
+                dials.move(s, masks.sub(a.sourceAt(to), m));
+            },
+            else => return,
+        }
+        var name_buf: [80]u8 = undefined;
+        const name = maskName(&d.edit.masks, i, &name_buf);
+        // In percent of the longer side of the picture.
+        const percent = 100 / @max(1, long * masks.length(across));
+        switch (s.*) {
+            .radial => |r| switch (dial) {
+                .left_ring => a.notify("{s} · Feather {d:.0}%", .{ name, r.feather * 100 }),
+                .middle_ring => {
+                    const end = a.sourceToScreen(add(r.center, r.axis));
+                    const half = std.math.pi;
+                    // Half a turn looks the same.
+                    const angle = @mod(std.math.atan2(end.y - on_screen.y, end.x - on_screen.x) + half / 2.0, half) - half / 2.0;
+                    a.notify("{s} · Angle {d:.0}°", .{ name, std.math.radiansToDegrees(angle) + 0.0 });
+                },
+                .right_ball => a.notify("{s} · Position", .{name}),
+                else => {
+                    const level = dials.isLevel(r, across);
+                    const axis = 2 * masks.length(r.axis) * percent;
+                    const other = 2 * r.other * percent;
+                    a.notify("{s} · Width {d:.0}%, height {d:.0}%", .{ name, if (level) axis else other, if (level) other else axis });
+                },
+            },
+            .linear => |l| switch (dial) {
+                .middle_ring => {
+                    const p = masks.sub(a.sourceToScreen(l.to), a.sourceToScreen(l.from));
+                    a.notify("{s} · Angle {d:.0}°", .{ name, std.math.radiansToDegrees(std.math.atan2(p.y, p.x)) + 0.0 });
+                },
+                .right_ball => a.notify("{s} · Position", .{name}),
+                else => a.notify("{s} · Fades over {d:.0}%", .{ name, masks.length(masks.sub(l.to, l.from)) * percent }),
+            },
+            .brush, .found => {},
+        }
     }
 
     /// Goes smoothly, and the grade follows in halves, as with the slider.
@@ -6396,7 +6552,10 @@ pub const App = struct {
         if (a.reveal_section) |s| {
             a.reveal_section = null;
             const y = gaps[std.mem.findScalar(Section, &a.panels.order, s).?];
-            if (y < body.y0 or y > body.y1 - 300) a.inspector_scroll += y - body.y0;
+            if (y < body.y0 or y > body.y1 - 300) {
+                a.inspector_scroll += y - body.y0;
+                c.fc_request_redraw_in(0); // it is drawn there only then
+            }
         }
         const overflow = @max(0, end + 12 - body.y0 - body.height());
         a.inspector_scroll = std.math.clamp(a.inspector_scroll, 0, overflow);

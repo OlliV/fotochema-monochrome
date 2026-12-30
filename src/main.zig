@@ -112,7 +112,7 @@ export fn fc_app_color_panel_use() void {
 }
 export fn fc_app_color_panel() c.FcColorPanel {
     const choice = preferences.colorPanel();
-    var out: c.FcColorPanel = .{ .on = choice.on, .light = choice.light, .least = color_panel.min_light, .most = color_panel.max_light };
+    var out: c.FcColorPanel = .{ .on = choice.on, .light = choice.light, .least = color_panel.min_light, .most = color_panel.max_light, .reverse = preferences.reversesBalls() };
     out.state[color_panel.state().describe(choice.on, out.state[0 .. out.state.len - 1]).len] = 0;
     return out;
 }
@@ -434,7 +434,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "slide")) { // slide:Grade/Contrast=20 drags a slider to where it shows that
         const eq = std.mem.findScalarLast(u8, arg, '=') orelse return error.BadStep;
         try by_name.slide(&app, size.*, arg[0..eq], try std.fmt.parseFloat(f32, arg[eq + 1 ..]));
-    } else if (std.mem.eql(u8, verb, "panel")) { // panel:contrast=36000,10 turns a knob or ring by that much in each of 10 reports; panel:undo presses, panel:+shift_up holds and panel:-shift_up lets go; panel:lights prints the coloured ones that are lit
+    } else if (std.mem.eql(u8, verb, "panel")) { // panel:contrast=36000,10 turns a knob or ring by that much in each of 10 reports, and panel:right_ball=36000,-36000,10 rolls a ball; panel:undo presses, panel:+shift_up holds and panel:-shift_up lets go; panel:lights prints the coloured ones that are lit
         try panelStep(io, size.*, arg);
     } else if (std.mem.eql(u8, verb, "text")) { // text:what was typed into the open text field
         c.fc_type_text(arg.ptr);
@@ -476,10 +476,14 @@ fn panelStep(io: std.Io, size: [3]f32, arg: []const u8) !void {
         const dial = std.meta.stringToEnum(color_panel.Dial, arg[0..eq]) orelse return error.NoSuchControl;
         var it = std.mem.splitScalar(u8, arg[eq + 1 ..], ',');
         const by = try std.fmt.parseInt(i32, it.first(), 10);
+        const what: color_panel.Event.What = if (dial.isBall())
+            .{ .roll = .{ .dial = dial, .x = by, .y = try std.fmt.parseInt(i32, it.next() orelse return error.BadStep, 10) } }
+        else
+            .{ .turn = .{ .dial = dial, .by = by } };
         const reports = try std.fmt.parseInt(usize, it.next() orelse "1", 10);
         for (0..reports) |i| {
             if (i > 0 and waits) try io.sleep(.fromMilliseconds(20), .awake);
-            color_panel.receive(color_panel.encode(.{ .turn = .{ .dial = dial, .by = by } }, &buf));
+            color_panel.receive(color_panel.encode(what, &buf));
             followColorPanel();
             if (waits) _ = c.fc_headless_render(null, size[0], size[1], 1);
         }
