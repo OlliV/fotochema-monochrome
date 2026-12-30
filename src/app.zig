@@ -7594,7 +7594,9 @@ pub const App = struct {
         var i: usize = 0;
         while (i < toning.looks.len) : (i += 3) {
             for (Column.cells(col.row(24), 3), toning.looks[i..][0..3]) |r, look| {
-                const on = t.sameLook(&look.toning);
+                var like = look.toning;
+                like.mode = t.mode;
+                const on = t.sameLook(&like);
                 if (u.button(r, look.name, .{ .on = on })) {
                     const mode = t.mode;
                     t.* = if (on) .{} else look.toning;
@@ -7618,6 +7620,8 @@ pub const App = struct {
         if (three) a.tintWheel(wheels[1], size, &t.midtones, usual.midtones, .{ "Midtones", "Midtone colour", "Midtone hue", "Midtone amount", "Reset midtone toning" });
         a.tintWheel(wheels[2], size, &t.highlights, usual.highlights, .{ "Highlights", "Highlight colour", "Highlight hue", "Highlight amount", "Reset highlight toning" });
         col.y += 6;
+        _ = u.slider(col.row(24), "Blending", &t.blending, dials.blending);
+        if (three) _ = u.slider(col.row(24), "Mid blending", &t.midtone_blending, dials.midtone_blending);
         _ = u.slider(col.row(24), "Balance", &t.balance, dials.part);
     }
 

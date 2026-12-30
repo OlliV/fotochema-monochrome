@@ -17,6 +17,8 @@ pub const pivot: Slider = .{ .min = 0.1, .max = 0.9, .default = 0.5, .scale = 10
 pub const soft_end: Slider = .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 };
 pub const sharpening: Slider = .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 };
 pub const amount: Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 };
+pub const blending: Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100, .decimals = 0 };
+pub const midtone_blending: Slider = .{ .min = 0, .max = 1, .default = 1, .scale = 100, .decimals = 0 };
 pub const hue: Slider = .{ .min = 0, .max = 360, .default = 0, .decimals = 0, .unit = "°" };
 
 /// Of the film base, which is `-base`.
@@ -117,7 +119,14 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
             .up => slider("Texture", &e.presence.texture, part),
             .down => slider("Sharpening", &e.detail.sharpen, sharpening),
         },
-        .color_boost => plain(shift, "Balance", &e.toning.balance, part),
+        .color_boost => switch (shift) {
+            .none => slider("Balance", &e.toning.balance, part),
+            .up => slider("Blending", &e.toning.blending, blending),
+            .down => if (e.toning.mode == .tritone)
+                slider("Mid blending", &e.toning.midtone_blending, midtone_blending)
+            else
+                .{ .nothing = "Only Tritone has a tint for the midtones" },
+        },
         .shadows => switch (shift) {
             .none => slider("Shadows", &t.shadows, part),
             .up => slider("Toe", &t.toe, soft_end),
@@ -385,6 +394,10 @@ test target {
     try std.testing.expectEqual(&e.tone.lift, target(.left_ring, .none, &e, null, null).slider.value);
     try std.testing.expectEqual(&e.presence.texture, target(.mid_detail, .up, &e, null, null).slider.value);
     try std.testing.expect(target(.pivot, .none, &e, &g, null) == .nothing);
+    try std.testing.expectEqual(&e.toning.blending, target(.color_boost, .up, &e, null, null).slider.value);
+    try std.testing.expect(target(.color_boost, .down, &e, null, null) == .nothing);
+    e.toning.mode = .tritone;
+    try std.testing.expectEqual(&e.toning.midtone_blending, target(.color_boost, .down, &e, null, null).slider.value);
     // A reset goes to what a picture starts with.
     for (std.enums.values(Dial)) |d| for (std.enums.values(Shift)) |s| switch (target(d, s, &e, null, null)) {
         .slider => |v| try std.testing.expectEqual(v.value.*, v.limits.default),
