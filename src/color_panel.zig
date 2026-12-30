@@ -151,6 +151,12 @@ pub const Dial = enum(u8) {
         return @backingInt(d) >= balls;
     }
 
+    /// Which of the three trackballs with a ring it is part of.
+    pub fn wheel(d: Dial) ?usize {
+        const i: usize = @backingInt(d);
+        return if (i < rings) null else (i - rings) % 3;
+    }
+
     /// How much its numbers count, for all to be as quick as a knob. Going by
     /// how fast they came in when turned briskly.
     fn weight(d: Dial) f32 {
@@ -721,3 +727,57 @@ extern fn IOHIDDeviceRegisterInputReportCallback(Ref, [*]u8, c_long, ?ReportCall
 extern fn IOHIDDeviceGetProperty(Ref, Ref) Ref;
 extern fn IOHIDDeviceSetReport(Ref, c_uint, c_long, [*]const u8, c_long) c_int;
 extern fn IOHIDDeviceGetReport(Ref, c_uint, c_long, [*]u8, *c_long) c_int;
+
+/// A ball and the ring around it. Moving one shakes the other a little, so
+/// only the one that is really moved counts.
+pub const Wheel = struct {
+    /// How much each moved lately, first the ball.
+    moved: [2]f32 = @splat(0),
+    holder: ?u1 = null,
+    at: f64 = 0,
+
+    /// Seconds after which a movement is mostly forgotten.
+    const memory = 0.15;
+    /// And after which either may begin.
+    const rest = 0.5;
+
+    /// Whether to go by this movement. `least` is how much it takes to begin.
+    pub fn takes(w: *Wheel, dial: Dial, distance: f32, at: f64, least: f32) bool {
+        const past = @max(0, at - w.at);
+        w.at = at;
+        if (past > rest) w.holder = null;
+        for (&w.moved) |*m| m.* *= @exp(-@as(f32, @floatCast(@min(past, 10))) / memory);
+        const me: u1 = if (dial.isBall()) 0 else 1;
+        w.moved[me] += distance * dial.weight();
+        if (w.holder == me) return true;
+        if (w.moved[me] < least or w.moved[me] <= 2 * w.moved[1 - me]) return false;
+        w.holder = me;
+        return true;
+    }
+};
+
+test Wheel {
+    var w: Wheel = .{};
+    var at: f64 = 100;
+    // A roll with a shaking ring.
+    for (0..20) |i| {
+        try std.testing.expect(w.takes(.left_ball, 100_000, at, 10_000));
+        if (i % 3 == 0) try std.testing.expect(!w.takes(.left_ring, 4096, at, 0));
+        at += 0.01;
+    }
+    // The ring is turned right after, and the ball touched meanwhile.
+    var taken: usize = 0;
+    for (0..60) |_| {
+        if (w.takes(.left_ring, 20_000, at, 0)) taken += 1;
+        at += 0.01;
+    }
+    try std.testing.expect(taken > 40);
+    try std.testing.expect(!w.takes(.left_ball, 100_000, at, 10_000));
+    // After a rest the smallest turn counts, but not the lightest touch.
+    at += 1;
+    try std.testing.expect(!w.takes(.left_ball, 4096, at, 10_000));
+    at += 1;
+    try std.testing.expect(w.takes(.left_ring, 4096, at, 0));
+    try std.testing.expectEqual(2, Dial.right_ball.wheel());
+    try std.testing.expectEqual(null, Dial.lum_mix.wheel());
+}

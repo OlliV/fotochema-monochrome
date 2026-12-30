@@ -112,7 +112,7 @@ pub const Ui = struct {
     /// Widget that owns the mouse until it is released.
     active: Id = 0,
     /// Sliders that look held, as the color panel is changing them.
-    lit: [2]Id = @splat(0),
+    lit: [4]Id = @splat(0),
     cursor: c_int = c.FC_CURSOR_ARROW,
 
     /// For the controls drawn next. Without any they get no tooltips.
@@ -533,23 +533,70 @@ pub const Ui = struct {
         text: ?[]const u8 = null,
         /// For telling apart sliders with the same name.
         salt: u64 = 0,
-        /// Paints the track with what each value stands for.
-        paint: ?*const fn (value: f32) Color = null,
     };
 
-    /// Relative drag anywhere on the row, so grabbing never makes the value
-    /// jump. Shift is fine control, double-click resets.
+    /// How far a wheel reaches inside its ring.
+    pub fn wheelRadius(r: Rect) f32 {
+        return r.width() / 2 - 6.5;
+    }
+
+    /// The colours to tint with, round a dark plate, and a dot on it at `at`:
+    /// to the right and up, up to 1 from the middle.
+    pub fn wheel(u: *Ui, r: Rect, at: Vec, lit: bool) void {
+        u.push(c.FC_KIND_WHEEL, r, @splat(0), grey(0.03), 0, 0);
+        const m = r.center();
+        const n = wheelRadius(r);
+        const cross = alpha(grey(1), 0.16);
+        u.box(.{ .x0 = m.x - n, .x1 = m.x + n, .y0 = m.y - 0.5, .y1 = m.y + 0.5 }, cross, 0);
+        u.box(.{ .x0 = m.x - 0.5, .x1 = m.x + 0.5, .y0 = m.y - n, .y1 = m.y + n }, cross, 0);
+        const p: Vec = .{ .x = m.x + at.x * n, .y = m.y - at.y * n };
+        const size: f32 = if (lit) 5 else 4;
+        u.box(rect(p.x - size - 1, p.y - size - 1, 2 * size + 2, 2 * size + 2), alpha(grey(0), 0.6), size + 1);
+        u.box(rect(p.x - size, p.y - size, 2 * size, 2 * size), if (lit) theme.accent else grey(0.86), size);
+    }
+
+    /// A number in a box, to drag sideways like a slider, over a line in
+    /// `mark`. The name is for tooltips and scripts.
+    pub fn number(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider, mark: Color) bool {
+        const reach = 150;
+        u.explain(r, name);
+        const who = id(name) +% s.salt;
+        const before = v.*;
+        u.pull(r, who, v, s, reach);
+        var buf: [32]u8 = undefined;
+        const shown = formatValue(&buf, v.*, s);
+        u.note(.{ .kind = .slider, .name = name, .at = r, .text = shown, .slider = .{ .value = v.* * s.scale, .min = s.min * s.scale, .max = s.max * s.scale, .track = reach } });
+        const over = u.hot(r, who) or u.active == who;
+        if (over) u.cursor = c.FC_CURSOR_EW;
+        const field: Rect = .{ .x0 = r.x0, .x1 = r.x1, .y0 = r.y0, .y1 = r.y1 - 4 };
+        u.box(field, theme.well, 3);
+        u.border(field, if (over) theme.faint else theme.line, 3, 1);
+        const lit = std.mem.findScalar(Id, &u.lit, who) != null;
+        const changed = @abs(v.* - s.default) > (s.max - s.min) * 0.0005;
+        u.label(field, shown, .body, if (lit) theme.accent else if (changed) theme.text else theme.dim, .center);
+        u.box(.{ .x0 = r.x0 + 1, .x1 = r.x1 - 1, .y0 = r.y1 - 2, .y1 = r.y1 }, mark, 1);
+        return v.* != before;
+    }
+
+    /// Relative drag, so grabbing never makes the value jump. `reach` is how
+    /// far it is from one end to the other. Shift is fine control,
+    /// double-click resets.
+    fn pull(u: *Ui, r: Rect, who: Id, v: *f32, s: Slider, reach: f32) void {
+        if (u.grab(r, who) and u.in.clicks == 2) {
+            v.* = s.default;
+        } else if (u.active == who) {
+            const speed: f32 = if (u.in.shift) 0.1 else 1;
+            v.* = std.math.clamp(v.* + u.in.delta.x / reach * (s.max - s.min) * speed, s.min, s.max);
+        }
+    }
+
+    /// Can be dragged anywhere on the row.
     pub fn slider(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider) bool {
         u.explain(r, name);
         const who = id(name) +% s.salt;
         const before = v.*;
         const track: Rect = .{ .x0 = r.x0 + 84, .x1 = r.x1 - 54, .y0 = (r.y0 + r.y1) / 2 - 1.5, .y1 = (r.y0 + r.y1) / 2 + 1.5 };
-        if (u.grab(r, who) and u.in.clicks == 2) {
-            v.* = s.default;
-        } else if (u.active == who) {
-            const speed: f32 = if (u.in.shift) 0.1 else 1;
-            v.* = std.math.clamp(v.* + u.in.delta.x / track.width() * (s.max - s.min) * speed, s.min, s.max);
-        }
+        u.pull(r, who, v, s, track.width());
         var buf: [32]u8 = undefined;
         const shown = s.text orelse formatValue(&buf, v.*, s);
         u.note(.{ .kind = .slider, .name = name, .at = r, .text = shown, .slider = .{ .value = v.* * s.scale, .min = s.min * s.scale, .max = s.max * s.scale, .track = track.width() } });
@@ -566,15 +613,8 @@ pub const Ui = struct {
         const changed = @abs(v.* - s.default) > (s.max - s.min) * 0.0005;
         u.label(r, name, .body, if (changed) theme.text else theme.dim, .left);
         u.box(track, theme.control_hot, 1.5);
-        if (s.paint) |paint| {
-            const n = 24;
-            for (0..n) |i| {
-                const w = track.width() / n;
-                const x0 = track.x0 + w * @as(f32, @floatFromInt(i));
-                u.box(.{ .x0 = x0, .x1 = x0 + w, .y0 = track.y0, .y1 = track.y1 }, paint(std.math.lerp(s.min, s.max, (@as(f32, @floatFromInt(i)) + 0.5) / n)), 0);
-            }
-        } else if (changed) u.box(.{ .x0 = @min(x, origin), .x1 = @max(x, origin), .y0 = track.y0, .y1 = track.y1 }, theme.accent, 1.5);
-        const lit = who == u.lit[0] or who == u.lit[1];
+        if (changed) u.box(.{ .x0 = @min(x, origin), .x1 = @max(x, origin), .y0 = track.y0, .y1 = track.y1 }, theme.accent, 1.5);
+        const lit = std.mem.findScalar(Id, &u.lit, who) != null;
         const knob: f32 = if (u.active == who or lit) 6 else 5;
         const cy = (r.y0 + r.y1) / 2;
         u.box(.{ .x0 = x - knob, .x1 = x + knob, .y0 = cy - knob, .y1 = cy + knob }, if (lit) theme.accent else if (hot_now or u.active == who) grey(0.95) else grey(0.72), knob);

@@ -273,7 +273,7 @@ kernel void video_yuv(texture2d<float, access::read> image [[texture(0)]], const
 // ---- interface ----------------------------------------------------------------
 
 // FC_KIND_ in platform.h.
-enum Kind { kind_box = 0, kind_border = 1, kind_glyph = 2, kind_line = 3, kind_waveform = 4, kind_thumb = 5, kind_star = 6 };
+enum Kind { kind_box = 0, kind_border = 1, kind_glyph = 2, kind_line = 3, kind_waveform = 4, kind_thumb = 5, kind_star = 6, kind_wheel = 7 };
 
 struct Instance {
     float4 rect, uv, color, clip;
@@ -317,6 +317,16 @@ static float star(float2 p, float r) {
     return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
 }
 
+// The colour of a tint in the direction p from the middle, as on a
+// vectorscope: Oklab turned by 90 degrees. `dials.push` turns it the same way.
+static float3 wheel_color(float2 p, float light, float chroma) {
+    float2 ab = float2(-p.y, -p.x) * chroma;
+    float3 lms = light + float3(dot(ab, float2(0.3963377774, 0.2158037573)), dot(ab, float2(-0.1055613458, -0.0638541728)), dot(ab, float2(-0.0894841775, -1.2914855480)));
+    lms *= lms * lms;
+    float3 rgb = float3(dot(lms, float3(4.0767416621, -3.3077115913, 0.2309699292)), dot(lms, float3(-1.2684380046, 2.6097574011, -0.3413193965)), dot(lms, float3(-0.0041960863, -0.7034186147, 1.7076147010)));
+    return pow(saturate(rgb), 1 / 2.2);
+}
+
 fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buffer(0)]], constant Screen &s [[buffer(1)]],
                             texture2d<float> glyphs [[texture(0)]], texture2d<float> waveform [[texture(1)]],
                             texture2d<float> thumbs [[texture(2)]], texture2d<float> palettes [[texture(3)]]) {
@@ -344,6 +354,17 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
         return float4(palettes.sample(smooth, float2((thumb * 255 + 0.5) / 256, (slot.y * 16 + slot.x + 0.5) / 256)).rgb, 1);
     }
     case kind_star: alpha = saturate(0.5 - star(in.point - (i.rect.xy + i.rect.zw) * 0.5, (i.rect.z - i.rect.x) * 0.5) * s.scale); break;
+    case kind_wheel: {
+        // From the outside: a dark edge, a thin ring of the colours, and a
+        // dark plate with only a hint of them, not to bias the eye.
+        float2 p = in.point - (i.rect.xy + i.rect.zw) * 0.5;
+        float r = length(p), outer = (i.rect.z - i.rect.x) * 0.5, rim = outer - 4, plate = rim - 2.5;
+        float2 to = p / max(r, 1e-3);
+        float3 color = mix(i.color.rgb, wheel_color(to, 0.62, 0.17), saturate(0.5 + (rim - r) * s.scale));
+        color = mix(color, wheel_color(to, 0.3, 0.055 * min(r / plate, 1.0f)), saturate(0.5 + (plate - r) * s.scale));
+        alpha = saturate(0.5 + (outer - r) * s.scale);
+        return float4(color * alpha, alpha);
+    }
     }
     alpha *= i.color.a;
     return float4(i.color.rgb * alpha, alpha);

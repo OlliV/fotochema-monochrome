@@ -1,6 +1,6 @@
 # The Micro Color Panel
 
-What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Not connected to anything yet are the left trackball, the others without SHIFT UP, the keys that `App.panelPress` ends with, and the lights of USER, OFFSET, WIPE STILL and CURSOR.
+What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Not connected to anything yet are the trackballs with SHIFT DOWN, the keys that `App.panelPress` ends with, and the lights of USER, OFFSET, WIPE STILL and CURSOR.
 
 ## Connection
 
@@ -105,10 +105,17 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | SATURATION | Both amounts of the toning | – | – |
 | HUE | Both hues of the toning | – | – |
 | LUM MIX | Exposure | – | – |
+| Left ball | Hue and amount of the shadow toning | – | – |
+| Middle ball | Those of both | Proportions of the mask | – |
+| Right ball | Hue and amount of the highlight toning | Place of the mask | – |
+
+A ball moves a tint over the plane of Oklab, turned by 90° so that the colours lie as on a vectorscope (`dials.push`), and so do the wheels in *Toning* (`wheel_color` in `shaders.metal`). *Settings › Panels* only reverses the balls for masks, as here a direction stands for a colour.
+
+Rolling a ball also moves its ring a little, by up to about 57,000 in all, and turning a ring can move the ball. `Wheel` in `src/color_panel.zig` goes by the one that moves more until both have rested for half a second or the other clearly takes over. In a picture without toning a ball has to move further before it counts.
 
 What the keys do is in `App.panelPress`, and in the [guide](guide.md#a-colour-panel). The coloured lights follow what the app shows, however that came about: `App.panelLights` is compared after each redraw, and sent if it changed. On other pages than *Edit* they are off, and only the two keys that lead to the grid do anything, to lead back.
 
-While a mask is being worked on, the knobs and rings change its grade instead, which has no pivot, toe, shoulder or toning. With SHIFT UP the rings and the middle and right ball shape the mask itself, in `App.panelShape`, by the directions on the screen. Without SHIFT UP the balls are ignored without a word, as they are easily touched while turning a ring. A mask follows the hand, unless *Reverse them when adjusting masks* is on in *Settings › Panels*.
+While a mask is being worked on, the knobs and rings change its grade instead, which has no pivot, toe, shoulder or toning. With SHIFT UP the rings and the middle and right ball shape the mask itself, in `App.panelShape`, by the directions on the screen. Without SHIFT UP the balls are ignored without a word then, as they are easily touched while turning a ring. A mask follows the hand, unless *Reverse them when adjusting masks* is on in *Settings › Panels*.
 
 How far a turn goes is worked out in `Pace`. Up to 150,000 a second, 360,000 of a knob are 2% of the range of the slider. Faster turns count for more, up to 8 times as much. Those numbers come from how Resolve's *Saturation* reacted in tests by others. The numbers of a ring count five times, as brisk turns gave about 6 million a second for the knobs and 1.2 million for the rings. Those of a ball count 0.4 times, as brisk rolls gave about 15 million.
 

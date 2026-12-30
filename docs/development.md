@@ -81,7 +81,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tips.zig` | What the tooltips in the side panel say |
 | `src/panels.zig` | Order and state of the side panel sections |
 | `src/color_panel.zig` | The DaVinci Resolve Micro Color Panel: finding it, its lights, and what is turned and pressed; see [color-panel.md](color-panel.md) |
-| `src/dials.zig` | Which slider each knob and ring of the color panel changes, the limits of those sliders, and shaping masks with it |
+| `src/dials.zig` | Which slider each knob, ring and ball of the color panel changes, the limits of those sliders, and shaping masks with it |
 | `src/bypass.zig` | Hiding tools and masks with the eye |
 | `src/parallel.zig`, `src/simd.zig`, `src/files.zig`, `src/natural.zig`, `src/srgb.zig` | Splitting work over the cores, working on several pixels at once, safe writing of files, sorting by number, the sRGB curve |
 | `src/platform/` | AppKit window, Metal drawing, fonts, menus; the metadata window in `fields.m`, its map in `map.m` (MapKit, the only thing in the app that uses the network), the Settings window in `settings.m`, setting up assistants in `assistant.m`, the video monitor in `monitoring.m` and `decklink.mm` (`decklink_none.m` without the SDK); `shaders.zig` checks what the shader shares with C and Zig |

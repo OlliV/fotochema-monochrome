@@ -16,12 +16,10 @@ pub const pivot: Slider = .{ .min = 0.1, .max = 0.9, .default = 0.5, .scale = 10
 pub const soft_end: Slider = .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 };
 pub const sharpening: Slider = .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 };
 pub const amount: Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 };
-pub const hue: Slider = .{ .min = 0, .max = 360, .default = 0, .decimals = 0, .unit = "°", .paint = toning.swatch };
+pub const hue: Slider = .{ .min = 0, .max = 360, .default = 0, .decimals = 0, .unit = "°" };
 
 /// Keeps apart what has the same name in the side panel.
 pub const mask_salt = 1;
-pub const shadow_salt = 3;
-pub const highlight_salt = 4;
 
 pub fn salted(s: Slider, salt: u64) Slider {
     var r = s;
@@ -39,9 +37,14 @@ pub const Target = union(enum) {
     paper_grade,
     toning_amount: *toning.Toning,
     toning_hue: *toning.Toning,
+    tints: struct { of: *toning.Toning, part: Part },
     /// Why nothing happens, for the status bar.
     nothing: []const u8,
 };
+
+/// Which tints a ball changes. There is none for the middle tones, which mix
+/// the two.
+pub const Part = enum { shadows, both, highlights };
 
 /// `mask` is the grade of the chosen mask, if that is what is to be changed.
 pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade) Target {
@@ -76,7 +79,9 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade) Target {
         .saturation => if (shift == .none) .{ .toning_amount = &e.toning } else none,
         .hue => if (shift == .none) .{ .toning_hue = &e.toning } else none,
         .lum_mix => plain(shift, "Exposure", &t.exposure, exposure),
-        .left_ball, .middle_ball, .right_ball => none,
+        .left_ball => tints(shift, &e.toning, .shadows),
+        .middle_ball => tints(shift, &e.toning, .both),
+        .right_ball => tints(shift, &e.toning, .highlights),
     };
 }
 
@@ -100,8 +105,7 @@ fn ofMask(dial: Dial, shift: Shift, g: *masks.Grade) Target {
         .highlights => if (shift == .up) .{ .nothing = "Masks have no shoulder of their own" } else plain(shift, "Highlights", &g.highlights, p),
         .lum_mix => plain(shift, "Exposure", &g.exposure, salted(exposure, mask_salt)),
         .pivot => .{ .nothing = "Masks have no pivot of their own" },
-        .color_boost, .saturation, .hue => .{ .nothing = "Masks have no toning of their own" },
-        .left_ball, .middle_ball, .right_ball => none,
+        .color_boost, .saturation, .hue, .left_ball, .middle_ball, .right_ball => .{ .nothing = "Masks have no toning of their own" },
     };
 }
 
@@ -114,7 +118,53 @@ fn plain(shift: Shift, name: []const u8, value: *f32, limits: Slider) Target {
     return if (shift == .none) slider(name, value, limits) else none;
 }
 
+fn tints(shift: Shift, t: *toning.Toning, which: Part) Target {
+    return if (shift == .none) .{ .tints = .{ .of = t, .part = which } } else none;
+}
+
 // ---- toning, which one knob changes for the shadows and the highlights
+
+/// Pushes tints towards a colour, `by` to the right and away from the user.
+/// The colours lie as on a vectorscope and the wheels in Resolve: red up and a
+/// little to the left, yellow left, green down left, blue right. That is Oklab
+/// turned by 90 degrees, give or take 35.
+pub fn push(t: *toning.Toning, which: Part, by: [2]f32) void {
+    if (which != .highlights) pushTint(&t.shadows, by);
+    if (which != .shadows) pushTint(&t.highlights, by);
+}
+
+/// Where a tint is on its wheel, to the right and away from the user.
+pub fn place(t: toning.Tint) [2]f32 {
+    const h = std.math.degreesToRadians(t.hue);
+    return .{ -t.amount * @sin(h), t.amount * @cos(h) };
+}
+
+pub fn pushTint(t: *toning.Tint, by: [2]f32) void {
+    const p = place(t.*);
+    const a = p[1] + by[1];
+    const b = -(p[0] + by[0]);
+    const n = @sqrt(a * a + b * b);
+    t.amount = @min(n, 1);
+    if (n > 1e-4) t.hue = @mod(std.math.radiansToDegrees(std.math.atan2(b, a)), 360);
+}
+
+test push {
+    var t: toning.Toning = .{};
+    // Left is yellow, however the hue stood while there was no colour.
+    push(&t, .shadows, .{ -0.3, 0 });
+    try std.testing.expectApproxEqAbs(90, t.shadows.hue, 0.01);
+    try std.testing.expectApproxEqAbs(0.3, t.shadows.amount, 1e-4);
+    try std.testing.expectEqual(0, t.highlights.amount);
+    // Straight across the middle to blue, and no further than the edge.
+    push(&t, .shadows, .{ 0.5, 0 });
+    try std.testing.expectApproxEqAbs(270, t.shadows.hue, 0.01);
+    try std.testing.expectApproxEqAbs(0.2, t.shadows.amount, 1e-4);
+    push(&t, .shadows, .{ 5, 0 });
+    try std.testing.expectEqual(1, t.shadows.amount);
+    push(&t, .both, .{ 0, 0.4 });
+    try std.testing.expectApproxEqAbs(0, t.highlights.hue, 0.01);
+    try std.testing.expect(t.shadows.hue > 270);
+}
 
 pub fn turnAmount(t: *toning.Toning, by: f32) void {
     for ([_]*f32{ &t.shadows.amount, &t.highlights.amount }) |v| v.* = std.math.clamp(v.* + by, 0, 1);

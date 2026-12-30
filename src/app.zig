@@ -440,6 +440,7 @@ pub const App = struct {
     /// Buttons of the color panel that are held, and what is being turned there.
     panel_held: u64 = 0,
     panel_turn: ?PanelTurn = null,
+    panel_wheels: [3]color_panel.Wheel = @splat(.{}),
 
     browser: browser.Browser,
     page: Page = .edit,
@@ -2392,6 +2393,12 @@ pub const App = struct {
 
     /// From the first movement of a knob or ring until it rests, which is one
     /// step to undo.
+    /// A movement of a ball that begins to change something, and one that
+    /// begins to tone a picture without any colour, which shouldn't happen by
+    /// touching it. Slow rolls get to about 40,000.
+    const ball_starts = 10_000;
+    const toning_starts = 80_000;
+
     const PanelTurn = struct {
         dial: color_panel.Dial,
         shift: dials.Shift,
@@ -2564,9 +2571,9 @@ pub const App = struct {
                 a.rate(null, new);
                 if (new == 0) a.notify("No stars", .{}) else a.notify("{d} of 5 stars", .{new});
             },
-            .reset_lift => a.panelReset(.left_ring),
-            .reset_gamma => a.panelReset(.middle_ring),
-            .reset_gain => a.panelReset(.right_ring),
+            .reset_lift => a.panelResetWheel(.left_ring, .left_ball),
+            .reset_gamma => a.panelResetWheel(.middle_ring, .middle_ball),
+            .reset_gain => a.panelResetWheel(.right_ring, .right_ball),
             .undo, .redo => {
                 a.endPanelTurn();
                 const undo = b == .undo;
@@ -2721,9 +2728,42 @@ pub const App = struct {
                 t.shadows.hue = usual.shadows.hue;
                 t.highlights.hue = usual.highlights.hue;
             },
+            .tints => |t| {
+                if (t.part != .highlights) t.of.shadows = usual.shadows;
+                if (t.part != .shadows) t.of.highlights = usual.highlights;
+            },
             .nothing => {},
         }
         a.panelSays(target);
+        a.commit();
+    }
+
+    /// A ring and its ball, or with Shift Up only the ball and with Shift Down
+    /// only the ring, as in Resolve.
+    fn panelResetWheel(a: *App, ring: color_panel.Dial, ball: color_panel.Dial) void {
+        a.endPanelTurn();
+        a.finishMend();
+        const shift = a.panelShift();
+        const level = a.panelTarget(ring, .none);
+        const colour = a.panelTarget(ball, .none);
+        if (shift == .up and colour == .nothing) return a.panelSays(colour);
+        a.bypassed = false;
+        const usual: toning.Toning = .{};
+        if (shift != .up) level.slider.value.* = level.slider.limits.default;
+        var toned = false;
+        if (shift != .down and colour == .tints) {
+            const t = colour.tints;
+            if (t.part != .highlights) {
+                toned = t.of.shadows.amount > 0;
+                t.of.shadows = usual.shadows;
+            }
+            if (t.part != .shadows) {
+                toned = toned or t.of.highlights.amount > 0;
+                t.of.highlights = usual.highlights;
+            }
+        }
+        a.panelSays(if (shift == .up) colour else level);
+        if (shift == .none and toned) a.notify("{s} and its toning reset", .{level.slider.name});
         a.commit();
     }
 
@@ -2733,6 +2773,7 @@ pub const App = struct {
         if (knob < color_panel.Dial.knobs and a.panel_held & @as(u64, 1) << @intCast(knob) != 0) return;
         const shift = a.panelShift();
         const mask = a.panelMask();
+        if (dial.wheel()) |w| if (!a.panel_wheels[w].takes(dial, @abs(@as(f32, @floatFromInt(by))), at, 0)) return;
         const turn = a.beginPanelTurn(dial, shift, mask);
         defer a.waitForRest(turn);
         const share = turn.pace.go(dial, by, at);
@@ -2744,7 +2785,7 @@ pub const App = struct {
             .paper_grade => a.panelGrade(mask, share),
             .toning_amount => |t| dials.turnAmount(t, share),
             .toning_hue => |t| dials.turnHue(t, share),
-            .nothing => {},
+            .tints, .nothing => {},
         }
         a.panelSays(target);
     }
@@ -2764,10 +2805,23 @@ pub const App = struct {
     fn panelRoll(a: *App, dial: color_panel.Dial, x: i32, y: i32, at: f64) void {
         // A ball is easily touched while turning its ring, so without a use
         // for it, it says nothing.
-        if (a.panelShift() != .up or dial == .left_ball or a.panelMask() == null) return;
-        const turn = a.beginPanelTurn(dial, .up, a.panelMask());
+        const shift = a.panelShift();
+        const mask = a.panelMask();
+        const target = a.panelTarget(dial, shift);
+        if (target != .tints and (shift != .up or dial == .left_ball or mask == null)) return;
+        const least: f32 = if (target == .tints and target.tints.of.isNeutral()) toning_starts else ball_starts;
+        const path = std.math.hypot(@as(f32, @floatFromInt(x)), @as(f32, @floatFromInt(y)));
+        if (!a.panel_wheels[dial.wheel().?].takes(dial, path, at, least)) return;
+        const goes_on = if (a.panel_turn) |t| t.dial == dial else false;
+        if (target == .tints and !goes_on) a.reveal(.toning); // to see where the ball leads
+        const turn = a.beginPanelTurn(dial, shift, mask);
         defer a.waitForRest(turn);
         const by = turn.pace.roll(dial, x, y, at);
+        if (target == .tints) {
+            a.bypassed = false;
+            dials.push(target.tints.of, target.tints.part, by);
+            return a.panelSays(target);
+        }
         a.panelShape(dial, if (preferences.reversesBalls()) .{ -by[0], -by[1] } else by);
     }
 
@@ -2879,20 +2933,31 @@ pub const App = struct {
             },
             .toning_amount => |t| a.notify("Toning: shadows {d:.0}, highlights {d:.0}", .{ t.shadows.amount * 100, t.highlights.amount * 100 }),
             .toning_hue => |t| a.notify("Toning hue: shadows {d:.0}°, highlights {d:.0}°", .{ t.shadows.hue, t.highlights.hue }),
+            .tints => |t| switch (t.part) {
+                .shadows => a.notify("Toning of the shadows: hue {d:.0}°, amount {d:.0}", .{ t.of.shadows.hue, t.of.shadows.amount * 100 }),
+                .highlights => a.notify("Toning of the highlights: hue {d:.0}°, amount {d:.0}", .{ t.of.highlights.hue, t.of.highlights.amount * 100 }),
+                .both => a.notify("Toning: shadows {d:.0}° {d:.0}, highlights {d:.0}° {d:.0}", .{ t.of.shadows.hue, t.of.shadows.amount * 100, t.of.highlights.hue, t.of.highlights.amount * 100 }),
+            },
             .nothing => |why| a.notify("{s}", .{why}),
         }
     }
 
     /// The sliders that are being turned on the panel, to light them up.
-    fn panelLit(a: *App) [2]ui_mod.Id {
+    fn panelLit(a: *App) [4]ui_mod.Id {
         const t = a.panel_turn orelse return @splat(0);
         if (a.doc == null or t.mask != a.panelMask()) return @splat(0);
         const id = ui_mod.id;
         return switch (a.panelTarget(t.dial, t.shift)) {
-            .slider => |s| .{ id(s.name) +% s.limits.salt, 0 },
-            .paper_grade => .{ id("Paper grade") +% @intFromBool(t.mask != null), 0 },
-            .toning_amount => .{ id("Amount") +% dials.shadow_salt, id("Amount") +% dials.highlight_salt },
-            .toning_hue => .{ id("Shadows") +% dials.shadow_salt, id("Highlights") +% dials.highlight_salt },
+            .slider => |s| .{ id(s.name) +% s.limits.salt, 0, 0, 0 },
+            .paper_grade => .{ id("Paper grade") +% @intFromBool(t.mask != null), 0, 0, 0 },
+            .toning_amount => .{ id("Shadow amount"), id("Highlight amount"), 0, 0 },
+            .toning_hue => .{ id("Shadow hue"), id("Highlight hue"), 0, 0 },
+            .tints => |x| .{
+                if (x.part != .highlights) id("Shadow hue") else 0,
+                if (x.part != .highlights) id("Shadow amount") else 0,
+                if (x.part != .shadows) id("Highlight hue") else 0,
+                if (x.part != .shadows) id("Highlight amount") else 0,
+            },
             .nothing => @splat(0),
         };
     }
@@ -7212,22 +7277,52 @@ pub const App = struct {
             col.y += 6;
         }
         const usual: toning.Toning = .{};
-        a.tintSliders(col, &t.shadows, usual.shadows, .{ "Shadows", "Shadow hue", "Shadow amount" }, dials.shadow_salt);
-        a.tintSliders(col, &t.highlights, usual.highlights, .{ "Highlights", "Highlight hue", "Highlight amount" }, dials.highlight_salt);
+        const both = Column.cells(col.row(tint_h), 2);
+        a.tintWheel(both[0], &t.shadows, usual.shadows, .{ "Shadows", "Shadow colour", "Shadow hue", "Shadow amount", "Reset shadow toning" });
+        a.tintWheel(both[1], &t.highlights, usual.highlights, .{ "Highlights", "Highlight colour", "Highlight hue", "Highlight amount", "Reset highlight toning" });
+        col.y += 6;
         _ = u.slider(col.row(24), "Balance", &t.balance, dials.part);
     }
 
-    fn tintSliders(a: *App, col: *Column, t: *toning.Tint, usual: toning.Tint, names: [3][]const u8, salt: u64) void {
+    const wheel_d = 116;
+    const tint_h = 24 + wheel_d + 8 + 24;
+
+    /// A tint as on the colour wheels of Resolve, for what the trackballs of
+    /// its panel do: a title, the wheel, and its hue and amount below.
+    fn tintWheel(a: *App, r: Rect, t: *toning.Tint, usual: toning.Tint, names: [5][]const u8) void {
         const u = &a.ui;
-        const hue = col.row(24);
-        u.explain(hue, names[1]);
-        var around = dials.salted(dials.hue, salt);
+        const lit = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[2])) != null or std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[3])) != null;
+        u.label(rect(r.x0, r.y0, r.width(), 20), names[0], .body, if (t.amount > 0) theme.text else theme.dim, .center);
+        const reset = rect(r.x1 - 22, r.y0, 22, 20);
+        const back = ui_mod.id(names[4]);
+        const can = !std.meta.eql(t.*, usual);
+        u.explain(reset, names[4]);
+        u.note(.{ .kind = .button, .name = names[4], .at = reset, .enabled = can });
+        const over = can and u.hot(reset, back);
+        _ = u.grab(reset, back);
+        if (over and u.active == back and u.in.released) t.* = usual;
+        u.label(reset, "↺", .strong, if (!can) theme.line else if (over) theme.text else theme.dim, .center);
+
+        const w = rect(@round(r.center().x - wheel_d / 2), r.y0 + 24, wheel_d, wheel_d);
+        const who = ui_mod.id(names[1]);
+        u.explain(w, names[1]);
+        // Relative, as with the sliders, so that taking hold changes nothing.
+        if (u.grab(w, who) and u.in.clicks == 2) {
+            t.* = usual;
+        } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) {
+            const k = @as(f32, if (u.in.shift) 0.1 else 1) / ui_mod.Ui.wheelRadius(w);
+            dials.pushTint(t, .{ u.in.delta.x * k, -u.in.delta.y * k });
+        }
+        if (u.hot(w, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
+        const at = dials.place(t.*);
+        u.wheel(w, .{ .x = at[0], .y = at[1] }, lit or u.active == who);
+
+        const numbers = Column.cells(rect(r.x0 + 4, w.y1 + 8, r.width() - 8, 24), 2);
+        var around = dials.hue;
         around.default = usual.hue;
         // Without an amount choosing a colour would show nothing.
-        if (u.slider(hue, names[0], &t.hue, around) and t.amount == 0 and u.in.clicks != 2) t.amount = 0.25;
-        const amount = col.row(24);
-        u.explain(amount, names[2]);
-        _ = u.slider(amount, "Amount", &t.amount, dials.salted(dials.amount, salt));
+        if (u.number(numbers[0], names[2], &t.hue, around, toning.swatch(t.hue)) and t.amount == 0 and u.in.clicks != 2) t.amount = 0.25;
+        _ = u.number(numbers[1], names[3], &t.amount, dials.amount, theme.faint);
     }
 
     fn presenceSection(a: *App, col: *Column, d: *Document) void {

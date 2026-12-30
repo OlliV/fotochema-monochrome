@@ -7,7 +7,7 @@
 
 // ---- drawing ---------------------------------------------------------------
 
-enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4, FC_KIND_THUMB = 5, FC_KIND_STAR = 6 };
+enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4, FC_KIND_THUMB = 5, FC_KIND_STAR = 6, FC_KIND_WHEEL = 7 };
 
 // One UI primitive. Coordinates are in points; colours are display-encoded.
 typedef struct {
