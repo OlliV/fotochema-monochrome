@@ -2051,21 +2051,46 @@ void fc_set_cursor(int cursor) {
 // ---- full screen. The window can't be asked to change while it is animating, so
 // what is wanted is kept and applied when the animation ends.
 
-static bool wantsFull, wasFull, changingFull;
+static bool wantsFull;    // how the window should end up
+static bool wasFull;      // the user had made it full screen before the picture was
+static bool pictureFull;  // it is for the picture alone
+static bool changingFull; // it is on its way
+static bool askedFull;    // by the app, and not with the green button
+static int triesFull;
 
+static void applyFullscreen(void);
+
+static void applyFullscreenIn(double seconds) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ applyFullscreen(); });
+}
+
+// The system ignores a request that comes right after the last change, without
+// a word. So look later whether it was heard, and ask again.
 static void applyFullscreen(void) {
     if (!view || changingFull) return;
-    if (wantsFull != ((view.window.styleMask & NSWindowStyleMaskFullScreen) != 0)) [view.window toggleFullScreen:nil];
+    askedFull = false;
+    if (wantsFull == ((view.window.styleMask & NSWindowStyleMaskFullScreen) != 0)) {
+        triesFull = 0;
+        return;
+    }
+    if (++triesFull > 8) return;
+    askedFull = true;
+    [view.window toggleFullScreen:nil];
+    applyFullscreenIn(0.5);
 }
 
 void fc_set_fullscreen(bool on) {
     if (!view) return;
     if (on) {
-        wasFull = !changingFull && (view.window.styleMask & NSWindowStyleMaskFullScreen);
+        // By what was wanted, as the window may still be on its way there.
+        if (!pictureFull) wasFull = wantsFull;
         [NSCursor setHiddenUntilMouseMoves:YES];
     }
+    pictureFull = on;
     wantsFull = on || wasFull;
-    applyFullscreen();
+    triesFull = 0;
+    // If it was just asked for the opposite, that has to come first.
+    if (!askedFull) applyFullscreen();
 }
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
@@ -2098,17 +2123,36 @@ void fc_set_fullscreen(bool on) {
     fc_attend_fields();
     return NO;
 }
-- (void)windowWillEnterFullScreen:(NSNotification *)n { changingFull = wantsFull = true; }
+- (void)windowWillEnterFullScreen:(NSNotification *)n {
+    changingFull = true;
+    if (!askedFull) wantsFull = true;
+}
 - (void)windowWillExitFullScreen:(NSNotification *)n {
     changingFull = true;
-    wantsFull = false;
+    if (askedFull) return;
+    wantsFull = wasFull = pictureFull = false;
     fc_app_left_fullscreen();
     view.dirty = YES;
 }
-- (void)windowDidEnterFullScreen:(NSNotification *)n { changingFull = false; applyFullscreen(); }
-- (void)windowDidExitFullScreen:(NSNotification *)n { changingFull = false; applyFullscreen(); }
-- (void)windowDidFailToEnterFullScreen:(NSWindow *)w { changingFull = wantsFull = false; fc_app_left_fullscreen(); view.dirty = YES; }
-- (void)windowDidFailToExitFullScreen:(NSWindow *)w { changingFull = false; wantsFull = true; }
+- (void)windowDidEnterFullScreen:(NSNotification *)n { [self changedFullscreen]; }
+- (void)windowDidExitFullScreen:(NSNotification *)n { [self changedFullscreen]; }
+- (void)changedFullscreen {
+    changingFull = askedFull = false;
+    applyFullscreenIn(0.1);
+}
+// Mostly it can a moment later.
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)w {
+    changingFull = false;
+    if (askedFull && triesFull < 4) return applyFullscreenIn(0.4);
+    askedFull = wantsFull = wasFull = pictureFull = false;
+    fc_app_left_fullscreen();
+    view.dirty = YES;
+}
+// It may well do so right after saying this.
+- (void)windowDidFailToExitFullScreen:(NSWindow *)w {
+    changingFull = askedFull = false;
+    applyFullscreenIn(0.5);
+}
 - (void)applicationWillTerminate:(NSNotification *)n {
     fc_end_text(); // keeps what was typed
     fc_monitor_end();
