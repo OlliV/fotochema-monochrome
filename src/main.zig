@@ -590,6 +590,7 @@ test {
     _ = @import("files.zig");
     _ = @import("browser/thumbnail.zig");
     _ = @import("browser/listing.zig");
+    _ = @import("browser/library.zig");
     _ = @import("browser/browser.zig");
     _ = @import("export/batch.zig");
     _ = @import("export/naming.zig");
