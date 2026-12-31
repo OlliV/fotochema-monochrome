@@ -3,7 +3,11 @@
 //!
 //! It comes last and only adds colour, never changing how light anything is.
 //! So all before it, and exported files without toning, stay greyscale.
+//!
+//! Colours are worked out in Fotochema Wide Gamut and only fitted into sRGB as
+//! they go into the table.
 const std = @import("std");
+const fwg = @import("../fwg.zig");
 const srgb = @import("../srgb.zig");
 const toLight = srgb.toLight;
 const toTone = srgb.toTone;
@@ -188,35 +192,81 @@ fn tint(t: Toning, v: f32) [4]f32 {
 
 /// Linear sRGB with exactly the given light, as close as it gets to an Oklab
 /// colour.
+///
+/// Where there is more colour than fits, mixing it with grey keeps the most of
+/// it but turns the hue: yellow goes brown in the shadows, and red purple. Less
+/// of it in Oklab keeps the hue, but makes dark blue dull. So the hue is kept
+/// as far as that costs hardly any colour. `fwg.Compressor` would make strong
+/// tints lighter.
 fn colour(light: f32, l: f32, a: f32, b: f32) [3]f32 {
-    const lms = [3]f32{
-        cube(l + 0.3963377774 * a + 0.2158037573 * b),
-        cube(l - 0.1055613458 * a - 0.0638541728 * b),
-        cube(l - 0.0894841775 * a - 1.2914855480 * b),
-    };
-    var rgb = [3]f32{
-        4.0767416621 * lms[0] - 3.3077115913 * lms[1] + 0.2309699292 * lms[2],
-        -1.2684380046 * lms[0] + 2.6097574011 * lms[1] - 0.3413193965 * lms[2],
-        -0.0041960863 * lms[0] - 0.7034186147 * lms[1] + 1.7076147010 * lms[2],
-    };
-    const got = lightOf(rgb);
-    if (!(got > 1e-9)) return @splat(light);
-    // Less colour where there would be more than fits.
+    const wide = lit(light, l, a, b) orelse return @splat(light);
+    if (inside(wide)) |rgb| return rgb;
+    const strong = greyed(light, wide);
+    const true_hue = weakened(light, l, a, b);
+    const most = chromaOf(strong);
+    if (most < 1e-4) return strong;
+    // All of the hue if none of the colour is lost, nothing from 30% on.
+    const keep = ramp(chromaOf(true_hue) / most, 0.85, 0.15);
+    // Both have the same light and fit, and so does what lies between.
+    var out: [3]f32 = undefined;
+    for (&out, strong, true_hue) |*o, x, y| o.* = std.math.lerp(x, y, keep);
+    return out;
+}
+
+/// The colour in the wide space, brought to the given light.
+fn lit(light: f32, l: f32, a: f32, b: f32) ?[3]f32 {
+    var wide = fwg.fromOklab(l, a, b);
+    const got = fwg.lightOf(wide);
+    if (!(got > 1e-9)) return null;
+    for (&wide) |*x| x.* *= light / got;
+    return wide;
+}
+
+/// Linear sRGB of what fits into it, for the screen and for files.
+fn inside(wide: [3]f32) ?[3]f32 {
+    var rgb = fwg.times(comptime fwg.outOf(fwg.srgb), wide);
+    for (&rgb) |*x| {
+        if (x.* < -1e-6 or x.* > 1 + 1e-6) return null;
+        x.* = std.math.clamp(x.*, 0, 1);
+    }
+    return rgb;
+}
+
+/// Mixed with grey of the same light until it fits into sRGB.
+fn greyed(light: f32, wide: [3]f32) [3]f32 {
+    var rgb = fwg.times(comptime fwg.outOf(fwg.srgb), wide);
     var k: f32 = 1;
     for (&rgb) |*x| {
-        x.* = (x.* - got) * light / got;
+        x.* -= light;
         if (x.* > 0) k = @min(k, (1 - light) / x.*) else if (x.* < 0) k = @min(k, -light / x.*);
     }
     for (&rgb) |*x| x.* = std.math.clamp(light + k * x.*, 0, 1);
     return rgb;
 }
 
-pub fn lightOf(rgb: [3]f32) f32 {
-    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+/// The most of the same hue that fits into sRGB.
+fn weakened(light: f32, l: f32, a: f32, b: f32) [3]f32 {
+    var best: [3]f32 = @splat(light);
+    var fits: f32 = 0;
+    var too_much: f32 = 1;
+    for (0..20) |_| {
+        const part = (fits + too_much) / 2;
+        const rgb = if (lit(light, l, a * part, b * part)) |wide| inside(wide) else null;
+        if (rgb) |x| {
+            fits = part;
+            best = x;
+        } else too_much = part;
+    }
+    return best;
 }
 
-fn cube(v: f32) f32 {
-    return v * v * v;
+fn chromaOf(rgb: [3]f32) f32 {
+    return fwg.chroma(fwg.times(comptime fwg.into(fwg.srgb), rgb));
+}
+
+/// How much light there is in linear sRGB.
+pub fn lightOf(rgb: [3]f32) f32 {
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
 }
 
 /// To show a hue by, display-encoded.
@@ -365,6 +415,35 @@ test "split toning looks as it always did" {
         for ([_]usize{ 40, 115, 200 }, want[1]) |i, rgb| {
             for (rgb, t.data[i][0..3]) |x, got| try std.testing.expectApproxEqAbs(x, got, 2e-5);
         }
+    }
+}
+
+test "the strongest tints keep their hue, or else their colour" {
+    // Three full ones of the same hue, most of which don't fit into sRGB.
+    // Pictures toned like this must not change.
+    for ([_]struct { f32, [3][3]f32 }{
+        .{ 0, .{ .{ 0.17871, -0.15686, 0.00583 }, .{ 0.42679, -0.45098, 0.01392 }, .{ 0.21569, -0.08217, 0.00558 } } },
+        .{ 60, .{ .{ 0.19110, -0.15487, -0.15686 }, .{ 0.27615, -0.11078, -0.45098 }, .{ 0.21569, -0.05668, -0.28081 } } },
+        .{ 95, .{ .{ 0.04865, -0.00817, -0.15686 }, .{ 0.08295, -0.00633, -0.45098 }, .{ 0.11673, -0.00669, -0.50747 } } },
+        .{ 210, .{ .{ -0.15686, 0.01802, 0.05891 }, .{ -0.45098, 0.04665, 0.11109 }, .{ -0.78431, 0.07778, 0.18093 } } },
+        .{ 260, .{ .{ -0.15686, -0.08806, 0.36622 }, .{ -0.45098, -0.03704, 0.53106 }, .{ -0.12183, 0.00676, 0.21569 } } },
+    }) |want| {
+        const full: Tint = .{ .hue = want[0], .amount = 1 };
+        const t: Table = .of(.{ .shadows = full, .mode = .tritone, .midtones = full, .highlights = full });
+        for ([_]usize{ 40, 115, 200 }, want[1]) |i, rgb| {
+            for (rgb, t.data[i][0..3]) |x, got| try std.testing.expectApproxEqAbs(x, got, 5e-5);
+        }
+    }
+    // Yellow loses no colour by keeping its hue, so it does; dark blue would.
+    const l = 0.28;
+    const light = l * l * l;
+    for ([_]struct { f32, f32, bool }{ .{ 100, strongest, true }, .{ 260, 2.5 * strongest, false } }) |x| {
+        const h = std.math.degreesToRadians(x[0]);
+        const a = x[1] * @cos(h);
+        const b = x[1] * @sin(h);
+        const got = colour(light, l, a, b);
+        const other = if (x[2]) weakened(light, l, a, b) else greyed(light, lit(light, l, a, b).?);
+        for (other, got) |want, y| try std.testing.expectApproxEqAbs(want, y, 1e-3);
     }
 }
 

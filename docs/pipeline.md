@@ -165,7 +165,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Tones without grain | `Guide` in `src/tools/detail.zig`, read by `Reading` in `src/tools/masks/masks.zig` |
 | Tone tables, masks | `Curves` and `Raster` in `src/tools/masks/masks.zig`, `Lut` in `src/tone.zig` |
 | Vignette | `Field` in `src/tools/vignette.zig` |
-| Toning | `Table` in `src/tools/toning.zig` |
+| Toning | `Table` in `src/tools/toning.zig`, in the wide space of `src/fwg.zig` and fitted into sRGB |
 | Proofing | `Table` in `src/proof.zig`, `fc_proof` in `src/platform/macos.m` |
 | HDR | `src/hdr.zig`, `brightened` in `src/platform/shaders.metal` |
 | Deciding what to do again | `App.refresh` in `src/app.zig` |
