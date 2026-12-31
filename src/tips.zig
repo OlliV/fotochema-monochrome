@@ -136,6 +136,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
         .{ .name = "Rec. 709", .text = "The imported .cube table is made for the camera curve of Rec. 709, in and out. Try the other one if the picture looks wrong." },
         .{ .name = "Pick neutral", .text = "Click something that was grey to set the white balance." },
         .{ .name = "As shot", .text = "White balance the camera has written into the file." },
+        .{ .name = "Daylight", .text = "White balance for daylight. This camera always writes the same one into its files, whatever the light, so there is none as shot." },
         .{ .name = "Temp", .text = "Colour of the light the picture was taken in, in kelvin. Higher makes the picture warmer." },
         .{ .name = "Tint", .text = "How green that light was. Higher makes the picture more magenta, lower greener." },
     };

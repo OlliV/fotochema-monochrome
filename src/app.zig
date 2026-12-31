@@ -7825,7 +7825,9 @@ pub const App = struct {
                 s.wb_r = d.source.gain_r;
                 s.wb_b = d.source.gain_b;
             }
-            if (u.button(b[if (monochrome) 2 else 1], "As shot", .{})) {
+            if (mode.light == .kelvin and !kelvins.isMeasured(&d.source.info)) {
+                if (u.button(b[1], "Daylight", .{})) s.wb_r, s.wb_b = kelvins.startOf(&d.source.info);
+            } else if (u.button(b[if (monochrome) 2 else 1], "As shot", .{})) {
                 s.wb_r = d.source.info.as_shot[0];
                 s.wb_b = d.source.info.as_shot[2];
             }

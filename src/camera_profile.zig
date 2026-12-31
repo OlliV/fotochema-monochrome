@@ -162,9 +162,8 @@ const x1d2: Measured = .{
 /// 5800 K, so it is the same in any light.
 /// To add one, put its kelvin and matrix in order beside this.
 ///
-/// The matrix the back writes for D55, `ForwardMatrix2` of its DNGs, and then
-/// what a colour chart was matched with; a test has both. MOS files have no
-/// matrix, but the sensor is the same.
+/// The matrix the back writes into MOS files, which is `ForwardMatrix2` in DNGs
+/// made of them, and then what a colour chart was matched with; a test has both.
 const aptus_ii_5: Measured = .{
     .kelvins = &.{5800},
     .matrices = &.{

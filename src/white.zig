@@ -29,10 +29,13 @@ pub const Camera = struct {
     /// One that LibRaw doesn't know counts as one that sees sRGB.
     pub fn of(info: *const c.FcRawInfo) Camera {
         if (std.mem.allEqual(f32, &info.from_xyz[0], 0)) return .one(.{ .{ 3.2406, -1.5372, -0.4986 }, .{ -0.9689, 1.8758, 0.0415 }, .{ 0.0557, -0.2040, 1.0570 } });
+        const to_xyz: ?[2]fwg.Matrix = if (std.mem.allEqual(f32, &info.to_xyz[0], 0)) null else .{ rows(info.to_xyz[0]), rows(info.to_xyz[1]) };
+        // Only the one for daylight, which a MOS file and a DNG made of it share.
+        if (isAptus(info)) return .{ .kelvins = @splat(5500), .from_xyz = @splat(aptus_ii_5), .to_xyz = if (to_xyz) |m| @splat(m[1]) else null };
         return .{
             .kelvins = .{ info.light[0], info.light[1] },
             .from_xyz = .{ rows(info.from_xyz[0]), rows(info.from_xyz[1]) },
-            .to_xyz = if (std.mem.allEqual(f32, &info.to_xyz[0], 0)) null else .{ rows(info.to_xyz[0]), rows(info.to_xyz[1]) },
+            .to_xyz = to_xyz,
         };
     }
 
@@ -61,6 +64,30 @@ pub const Camera = struct {
         return out;
     }
 };
+
+/// Leaf Aptus-II 5. That of LibRaw, with red and blue scaled so that the greys of a
+/// colour chart in the light of a flash, a Godox AD200 Pro II, are at 5800 K with no
+/// tint. As it is, that light would have a tint of -20, and one of +68 by the
+/// matrices that Adobe's programs write into DNGs.
+const aptus_ii_5: fwg.Matrix = .{ .{ 0.8583, 0.1534, -0.1291 }, .{ -0.8777, 1.6582, 0.2280 }, .{ -0.2861, 0.4687, 0.5661 } };
+
+fn isAptus(info: *const c.FcRawInfo) bool {
+    return std.ascii.eqlIgnoreCase(std.mem.sliceTo(&info.make, 0), "Leaf") and std.mem.eql(u8, std.mem.sliceTo(&info.model, 0), "Aptus-II 5");
+}
+
+/// Whether the white balance in the file was measured. This back always writes the
+/// same one, whatever the light, and DNGs made of its files have it as well.
+pub fn isMeasured(info: *const c.FcRawInfo) bool {
+    const always = [2]f32{ 16383.0 / 14742.0, 16383.0 / 13478.0 };
+    return !(isAptus(info) and @abs(info.as_shot[0] - always[0]) < 0.001 and @abs(info.as_shot[2] - always[1]) < 0.001);
+}
+
+/// The strengths a digital picture in colour starts with: those in the file, or
+/// daylight if they mean nothing.
+pub fn startOf(info: *const c.FcRawInfo) [2]f32 {
+    if (isMeasured(info)) return .{ info.as_shot[0], info.as_shot[2] };
+    return gainsOf(&.of(info), .{ .kelvin = 5500, .tint = 0 });
+}
 
 /// What the camera saw of a grey, by the strengths that make it one.
 pub fn neutralOf(gains: [2]f32) [3]f64 {
@@ -246,4 +273,30 @@ test "a camera set to the light behind the film sees it as white" {
     // Set to a warmer light, its white has less blue.
     const warm = againstPanel(m, gainsOf(m, .{ .kelvin = 3200, .tint = 0 }));
     try testing.expect(warm[0] > warm[1] and warm[1] > warm[2]);
+}
+
+test "the Aptus has the light of the flash right, and starts in daylight" {
+    const near = std.testing.expectApproxEqAbs;
+    var info = std.mem.zeroes(c.FcRawInfo);
+    @memcpy(info.make[0..4], "Leaf");
+    @memcpy(info.model[0..10], "Aptus-II 5");
+    info.from_xyz = @splat(.{ 0.7914, 0.1414, -0.119, -0.8777, 1.6582, 0.228, -0.2811, 0.4605, 0.5562 });
+    info.light = .{ 2850, 5500 };
+    // Three greys of the chart.
+    for ([_][2]f32{ .{ 1.2055, 1.3533 }, .{ 1.2067, 1.3583 }, .{ 1.2079, 1.3582 } }) |gains| {
+        const light = lightOf(&.of(&info), gains);
+        try near(5800, light.kelvin, 40);
+        try near(0, light.tint, 1.5);
+    }
+    info.as_shot = .{ 1.1113, 1, 1.2155 };
+    try std.testing.expect(!isMeasured(&info));
+    const start = lightOf(&.of(&info), startOf(&info));
+    try near(5500, start.kelvin, 1);
+    try near(0, start.tint, 0.1);
+    // Another balance has been set by somebody, and other cameras mean theirs.
+    info.as_shot[0] = 1.3;
+    try std.testing.expectEqual([2]f32{ 1.3, 1.2155 }, startOf(&info));
+    info.as_shot[0] = 1.1113;
+    info.model[9] = '6';
+    try std.testing.expect(isMeasured(&info));
 }

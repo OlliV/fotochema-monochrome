@@ -28,6 +28,7 @@ typedef struct {
     float to_srgb[9];        // from its colours, white balanced, to linear sRGB; row by row
     // What is known of its colours in two kinds of light, the warmer one first; both
     // are the same if there is only one. From a DNG that has it, or else LibRaw's own.
+    // MOS files of Leaf only have `to_xyz`.
     float light[2];          // kelvin
     float from_xyz[2][9];    // from XYZ to its colours as they are; all 0 if unknown
     float to_xyz[2][9];      // from its colours, white balanced, to XYZ in D50; all 0 if not in the file

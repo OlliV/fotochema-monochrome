@@ -342,6 +342,20 @@ static void own_colors(const libraw_colordata_t &c, FcRawInfo *info) {
     }
 }
 
+// The matrix that Leaf's backs write into MOS files, white balanced colours to
+// ProPhoto. LibRaw reads it but goes by a table of its own; it has it for sRGB.
+static void leaf_colors(const libraw_colordata_t &c, FcRawInfo *info) {
+    static const float to_d50[3][3] = {{0.4360747f, 0.3850649f, 0.1430804f}, {0.2225045f, 0.7168786f, 0.0606169f}, {0.0139322f, 0.0971045f, 0.7141733f}};
+    bool any = false;
+    for (int i = 0; i < 9; i++) any |= c.cmatrix[i / 3][i % 3] != 0;
+    if (!any) return;
+    for (int i = 0; i < 9; i++) {
+        float sum = 0;
+        for (int x = 0; x < 3; x++) sum += to_d50[i / 3][x] * c.cmatrix[x][i % 3];
+        info->to_xyz[0][i] = info->to_xyz[1][i] = sum;
+    }
+}
+
 static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
     snprintf(err, n, "%s", msg);
     delete raw;
@@ -418,6 +432,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
         for (int i = 0; i < 9; i++) info->from_xyz[k][i] = mono ? 0 : c.cam_xyz[i / 3][i % 3];
     }
     if (!mono && d.idata.dng_version) own_colors(d.color, info);
+    else if (!mono && !strcasecmp(d.idata.make, "Leaf")) leaf_colors(d.color, info);
 
     switch (d.sizes.flip) {
     case 3: info->orientation = 2; break;

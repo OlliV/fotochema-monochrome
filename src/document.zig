@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const mono = @import("mono.zig");
 const color = @import("color.zig");
+const white = @import("white.zig");
 const camera_profile = @import("camera_profile.zig");
 const tone = @import("tone.zig");
 const geo = @import("tools/frame/geometry.zig");
@@ -375,6 +376,7 @@ pub const Document = struct {
         d.color_film.source = d.digital.source;
         d.color_digital = d.digital;
         d.color_digital.medium = .color_digital;
+        d.color_digital.source.wb_r, d.color_digital.source.wb_b = white.startOf(&d.source.info);
         for ([_]*Edit{ &d.color_film, &d.color_digital }) |e| {
             e.tone.toe = color.soft_end;
             e.tone.shoulder = color.soft_end;
@@ -463,6 +465,7 @@ pub const Document = struct {
         if (!settings.differences(e, from).contains(.toe_shoulder)) settings.keep(e, new, .initOne(.toe_shoulder));
         if (modes.of(e.medium).film == modes.of(to).film) {
             // Only in colour or not. Each has levels of its own.
+            if (!modes.of(to).film and !settings.differences(e, from).contains(.white_balance)) settings.keep(e, new, .initOne(.white_balance));
             settings.keep(e, new, .initOne(.medium));
             if (modes.of(to).film) settings.keep(e, new, .initMany(&.{ .method, .white_balance }));
             if (to == .color_film and !e.colors.measured) d.measureColors(e) catch {};
