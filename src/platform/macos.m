@@ -416,16 +416,27 @@ void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
     [layerTextures[layer] replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w * 8];
 }
 
-void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    if (!imageTexture) return;
-    uploads++;
-    const size_t stride = imageTexture.width * 2;
-    [imageTexture replaceRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0 withBytes:(const char *)pixels + y * stride + x * 2 bytesPerRow:stride];
+static void updateImage(id<MTLTexture> t, const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (!t) return;
+    const size_t stride = t.width * 2;
+    [t replaceRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0 withBytes:(const char *)pixels + y * stride + x * 2 bytesPerRow:stride];
     id<MTLCommandBuffer> commands = [queue commandBuffer];
     id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
-    [blit generateMipmapsForTexture:imageTexture];
+    [blit generateMipmapsForTexture:t];
     [blit endEncoding];
     [commands commit];
+}
+
+void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    uploads++;
+    updateImage(imageTexture, pixels, x, y, w, h);
+}
+
+void fc_update_colors(const void *red, const void *green, const void *blue, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    uploads++;
+    updateImage(imageTexture, red, x, y, w, h);
+    updateImage(greenTexture, green, x, y, w, h);
+    updateImage(blueTexture, blue, x, y, w, h);
 }
 
 void fc_upload_curve(const float *values, size_t count) {

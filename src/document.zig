@@ -216,6 +216,8 @@ const Colors = struct {
     planes: color.Planes,
     /// What it was made for.
     held: ?color.Scan = null,
+    /// Those in `planes`.
+    repairs: heal.InColors = .{},
     /// The scan in small, the same finished, and how light that is, as
     /// `color.asLight` of its tones.
     small: [3]mono.Proxy,
@@ -250,6 +252,7 @@ const Colors = struct {
         }
         s.seen.deinit(gpa);
         s.raster.deinit();
+        s.repairs.deinit(gpa);
     }
 };
 
@@ -414,6 +417,8 @@ pub const Document = struct {
             while (!d.renderSome(d.edit.rendered(), .in(io, 30))) {
                 p.done.store(1000 + @as(u32, @intFromFloat(1000 * d.repairedShare(d.edit.heal))), .monotonic);
             }
+            // Here rather than in the window, which would stand still.
+            if (modes.of(d.edit.medium).channels == .three) d.drawColors(&d.edit, false) catch {};
         } else if (draw) d.renderSource();
         return d;
     }
@@ -605,18 +610,27 @@ pub const Document = struct {
         s.drawn = key;
     }
 
-    /// The scan in colour, unless it is there.
+    /// The scan in colour with its repairs, unless it is there.
     fn scanColors(d: *Document, e: *const Edit, quick: bool) !*Colors {
         const w = d.source.info.width;
         const h = d.source.info.height;
         if (d.colors == null) d.colors = try .init(d.gpa, w, h);
         const s = &d.colors.?;
         const want: color.Scan = .of(e);
-        if (s.held) |*now| if (std.meta.eql(now.*, want) or quick and now.isNear(&want)) return s;
-        s.drawn = null;
-        color.scan(d.gpa, d.evened(e.flat.use()), e, s.planes);
-        for (&s.small, s.planes) |*p, plane| p.update(plane, w, 0, h);
-        s.held = want;
+        const there = if (s.held) |*now| std.meta.eql(now.*, want) or quick and now.isNear(&want) else false;
+        if (!there) {
+            color.scan(d.gpa, d.evened(e.flat.use()), e, s.planes);
+            s.held = want;
+            s.repairs.restart(d.gpa, w, h);
+        }
+        const r = &s.repairs;
+        // Whatever was done until it failed shows.
+        defer if (!r.for_small.isEmpty()) {
+            s.drawn = null;
+            for (&s.small, s.planes) |*p, plane| p.update(plane, w, r.for_small.y0, r.for_small.y1);
+            r.for_small = .{};
+        };
+        try r.bring(d.gpa, s.planes, w, e.rendered().heal);
         return s;
     }
 

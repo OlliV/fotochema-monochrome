@@ -242,9 +242,11 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
         if (edit.masks.readsTones()) {
             // Masks go by the tones in monochrome, as on the screen.
             try lit.render(gpa, edit.source, edit.optics(), planes[0]);
+            for (edit.rendered().heal) |spot| (try heal.apply(gpa, planes[0], w, spot)).deinit(gpa);
             raster.reading = .{ .guide = try .of(gpa, planes[0], w), .tone = edit.tone };
         }
         colors.scan(gpa, lit, &edit, planes);
+        for (edit.rendered().heal) |spot| for (try heal.applyColors(gpa, planes, w, spot)) |p| p.deinit(gpa);
         const last: colors.Finish = .of(source, &edit);
         if (edit.masks.readsColors()) raster.reading.setHues(gpa, try .of(gpa, &last, f16, .{ planes[0], planes[1], planes[2] }, w, masks.Raster.detail, 1));
         try raster.drawAll(&edit.masks);

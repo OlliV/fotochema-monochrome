@@ -156,7 +156,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .channels = .three,
         .pictures = "pictures of colour film",
         .tools = colorTools("Color head", .usual, .{ .named = "Scanning lens" }, .usual),
-        .repairs = no_repairs,
+        .repairs = color_repairs,
         .polarity = true,
         .monochrome = false,
         .light = .filters,
@@ -169,7 +169,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .channels = .three,
         .pictures = "digital pictures in colour",
         .tools = colorTools("White balance", .{ .named = "White point" }, .{ .named = "Taking lens" }, .none),
-        .repairs = no_repairs,
+        .repairs = color_repairs,
         .polarity = false,
         .monochrome = false,
         .light = .kelvin,
@@ -198,14 +198,14 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool) std.En
         .vignette = .usual,
         .hdr = .none,
         .defects = .none,
-        .heal = .none,
+        .heal = .usual,
         .masks = .usual,
         .info = .usual,
     });
 }
 
-/// The one for film stays, as the app falls back on it.
-const no_repairs: std.EnumArray(Repair, bool) = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = false, .rectangle = false });
+/// Film in colour has drying marks and spills as well, but they can't be repaired there yet.
+const color_repairs: std.EnumArray(Repair, bool) = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = true, .rectangle = true });
 
 const parts_of: std.EnumArray(Medium, settings.Set) = blk: {
     @setEvalBranchQuota(100_000);
@@ -238,6 +238,10 @@ test "a mode without a tool has none of its settings, and its repairs go around"
     try t.expect(parts(.digital).contains(.levels) and parts(.digital).contains(.heal));
     try t.expectEqual(.patch, of(.digital).repairAfter(.film));
     try t.expectEqual(.film, of(.digital).repairAfter(.rectangle));
+    for ([_]Medium{ .color_film, .color_digital }) |m| {
+        try t.expect(parts(m).contains(.heal));
+        try t.expect(of(m).repairs.get(.patch) and !of(m).repairs.get(.drying) and !of(m).repairs.get(.spill));
+    }
     for (std.enums.values(Medium)) |m| {
         // The app falls back on it.
         try t.expect(of(m).repairs.get(.film));

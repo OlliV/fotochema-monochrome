@@ -130,7 +130,7 @@ Opening a file goes on in a thread that tells how far it has got through `docume
 
 Other files may be decoded meanwhile: for thumbnails, exports, prints, pasting, and the flat field, each on a thread of its own. So nothing in LibRaw may be shared between files, which is why it is never built with `LIBRAW_NOTHREADS`.
 
-Repairs that take longer than a tenth of a second are made between redraws, with their progress at the bottom of the window: `Document.renderSome` when they are made again, `mendSome` when what was found is repaired. Until the last one is made, the screen keeps the picture from before.
+Repairs that take longer than a tenth of a second are made between redraws, with their progress at the bottom of the window: `Document.renderSome` when they are made again, `mendSome` when what was found is repaired. Until the last one is made, the screen keeps the picture from before. The planes of a picture in colour get theirs in one go, or while the picture is opened.
 
 | Change | Done again on the CPU | Sent to the GPU |
 |---|---|---|
@@ -162,7 +162,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Decode | `src/raw/libraw_shim.cpp` |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
 | Evening out mottle | `find` and `apply` in `src/tools/mottle.zig`, called by `Document.evenOut` and by `render` in `src/export/export.zig` |
-| Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks, `src/tools/heal/spill.zig` and `src/tools/heal/edge.zig` for spills, and `src/tools/heal/patch.zig` for patches |
+| Repairs | `apply` in `src/tools/heal/heal.zig`, `applyColors` there for pictures in colour, in `src/tools/heal/drying.zig` for drying marks, `src/tools/heal/spill.zig` and `src/tools/heal/edge.zig` for spills, and `src/tools/heal/patch.zig` for patches |
 | Finding dust, drying marks, or spills | `find` in `src/tools/heal/dust.zig`, `src/tools/heal/residue.zig`, or `src/tools/heal/stains.zig`, `Document.addHeals` to repair it |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |

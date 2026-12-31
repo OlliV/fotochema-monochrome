@@ -248,12 +248,13 @@ pub const Key = struct {
     chroma: Chroma,
     roll_off: f32,
     masks: masks.List,
+    heal: heal.List,
 
     pub fn of(e: *const Edit) Key {
         var local = e.masks;
         for (local.items[0..local.len]) |*m| m.name = .{};
         const process: camera_profile.Settings = if (modes.of(e.medium).film) .{} else e.camera_profile;
-        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .chroma = e.chroma, .roll_off = e.roll_off, .masks = local };
+        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .chroma = e.chroma, .roll_off = e.roll_off, .masks = local, .heal = e.rendered().heal };
     }
 };
 
@@ -270,10 +271,11 @@ pub const Origin = struct {
     filters: film.Filters,
     base: f32,
     invert: bool,
+    heal: heal.List,
 
     pub fn of(e: *const Edit, held: Scan) Origin {
         const k: Key = .of(e);
-        return .{ .held = held, .scan = k.scan, .process = k.process, .table = k.table, .chart = k.chart, .film = k.film, .measured = k.measured, .filters = k.filters, .base = e.tone.base, .invert = e.tone.invert };
+        return .{ .held = held, .scan = k.scan, .process = k.process, .table = k.table, .chart = k.chart, .film = k.film, .measured = k.measured, .filters = k.filters, .base = e.tone.base, .invert = e.tone.invert, .heal = k.heal };
     }
 };
 

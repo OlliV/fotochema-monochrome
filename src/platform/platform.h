@@ -357,6 +357,8 @@ void fc_upload_color_look(const float *values, size_t count);
 int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *in, float *out, size_t n);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+// The same after `fc_upload_colors`.
+void fc_update_colors(const void *red, const void *green, const void *blue, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 // Tables of the same size one after the other: the picture, then each mask. For
 // a test strip of paper grades, these for each band.
 void fc_upload_curve(const float *values, size_t count);

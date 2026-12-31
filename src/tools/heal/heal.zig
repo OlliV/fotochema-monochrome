@@ -256,6 +256,104 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
     return .{ .spot = s, .area = area, .before = before };
 }
 
+/// The same repair in red, green and blue. What is copied comes from the same place in
+/// all of them, and fits what surrounds it in each. A patch has its outline in the
+/// spot, and is evened out by what it did to each colour. The others find their
+/// outline by themselves, which three times might leave coloured edges, so
+/// green says what to do.
+pub fn applyColors(gpa: std.mem.Allocator, planes: [3][]f16, w: usize, s: Spot) ![3]Patch {
+    var out: [3]Patch = undefined;
+    var made: [3]bool = @splat(false);
+    errdefer for (out, made, planes) |p, there, plane| if (there) {
+        p.undo(plane, w);
+        p.deinit(gpa);
+    };
+    const own = s.kind == .film or s.kind.isPatch();
+    for ([_]usize{ 1, 0, 2 }) |k| {
+        out[k] = if (own or k == 1) try apply(gpa, planes[k], w, s) else try follow(gpa, planes[k], planes[1], w, out[1]);
+        made[k] = true;
+    }
+    return out;
+}
+
+/// Changes a plane by as many stops as a repair did another one.
+fn follow(gpa: std.mem.Allocator, plane: []f16, other: []const f16, w: usize, done: Patch) !Patch {
+    const area = done.area;
+    const n = area.width();
+    const before = try gpa.alloc(f16, n * area.height());
+    for (area.y0..area.y1, 0..) |y, i| {
+        const row = plane[y * w + area.x0 ..][0..n];
+        @memcpy(before[i * n ..][0..n], row);
+        for (row, other[y * w + area.x0 ..][0..n], done.before[i * n ..][0..n]) |*o, new, old| {
+            if (new != old and old > 1e-4) o.* = @floatCast(@as(f32, o.*) * @as(f32, new) / @as(f32, old));
+        }
+    }
+    return .{ .spot = done.spot, .area = area, .before = before, .found = done.found };
+}
+
+/// The repairs that were made in the three planes of a picture in colour.
+pub const InColors = struct {
+    made: std.ArrayList([3]Patch) = .empty,
+    /// As `Document.undone`: taken back, the next one to make last.
+    undone: std.ArrayList([3]Patch) = .empty,
+    /// What changed since each of these was last brought up to date.
+    for_small: Area = .{},
+    for_gpu: Area = .{},
+
+    pub fn deinit(r: *InColors, gpa: std.mem.Allocator) void {
+        r.forget(gpa);
+        r.made.deinit(gpa);
+        r.undone.deinit(gpa);
+    }
+
+    /// The planes hold a new scan, of this size.
+    pub fn restart(r: *InColors, gpa: std.mem.Allocator, w: usize, h: usize) void {
+        r.forget(gpa);
+        r.changed(.{ .x1 = w, .y1 = h });
+    }
+
+    /// Take back repairs up to where the lists differ, and go on from there.
+    pub fn bring(r: *InColors, gpa: std.mem.Allocator, planes: [3][]f16, w: usize, list: List) !void {
+        var keep: usize = 0;
+        while (keep < @min(list.len, r.made.items.len) and std.meta.eql(list[keep], r.made.items[keep][0].spot)) keep += 1;
+        while (r.made.items.len > keep) {
+            try r.undone.ensureUnusedCapacity(gpa, 1);
+            r.undone.appendAssumeCapacity(r.swapped(planes, w, r.made.pop().?));
+        }
+        for (list[keep..]) |spot| {
+            try r.made.ensureUnusedCapacity(gpa, 1);
+            if (r.undone.getLastOrNull()) |next| if (std.meta.eql(next[0].spot, spot)) {
+                r.made.appendAssumeCapacity(r.swapped(planes, w, next));
+                _ = r.undone.pop();
+                continue;
+            };
+            // The others were made on top of another one.
+            drop(gpa, &r.undone);
+            const patches = try applyColors(gpa, planes, w, spot);
+            r.made.appendAssumeCapacity(patches);
+            r.changed(patches[0].area);
+        }
+    }
+
+    fn swapped(r: *InColors, planes: [3][]f16, w: usize, patches: [3]Patch) [3]Patch {
+        for (patches, planes) |p, plane| p.swap(plane, w);
+        r.changed(patches[0].area);
+        return patches;
+    }
+    fn changed(r: *InColors, area: Area) void {
+        r.for_small = r.for_small.join(area);
+        r.for_gpu = r.for_gpu.join(area);
+    }
+    fn forget(r: *InColors, gpa: std.mem.Allocator) void {
+        drop(gpa, &r.made);
+        drop(gpa, &r.undone);
+    }
+    fn drop(gpa: std.mem.Allocator, list: *std.ArrayList([3]Patch)) void {
+        for (list.items) |patches| for (patches) |p| p.deinit(gpa);
+        list.clearRetainingCapacity();
+    }
+};
+
 /// How much denser or thinner the copy must become: the difference around the
 /// repair, carried on smoothly across it.
 const Shift = struct {
@@ -577,6 +675,84 @@ test "damaged values do no harm" {
     }) |s| (try apply(gpa, pixels, TestFilm.w, s)).deinit(gpa);
     for (pixels) |p| try std.testing.expect(std.math.isFinite(p));
     try std.testing.expectEqual(null, try findSource(gpa, pixels, TestFilm.w, .{ .radius = 1000, .points = .{ .xy = &.{.{ 10, 10 }} } }, &.{}));
+}
+
+/// The film of `TestFilm` in three densities, as behind an orange mask.
+fn testColors(gpa: std.mem.Allocator, all: []f16) ![3][]f16 {
+    const n = TestFilm.w * TestFilm.h;
+    const one = try TestFilm.make(gpa);
+    defer gpa.free(one);
+    for ([_]f32{ 1.5, 0.7, 0.3 }, 0..) |much, k| {
+        for (all[k * n ..][0..n], one) |*o, v| o.* = @floatCast(much * @as(f32, v));
+    }
+    return .{ all[0..n], all[n..][0..n], all[2 * n ..][0..n] };
+}
+
+test "repairs keep the colour of what is around them" {
+    const gpa = std.testing.allocator;
+    const n = TestFilm.w * TestFilm.h;
+    const all = try gpa.alloc(f16, 3 * n);
+    defer gpa.free(all);
+    const planes = try testColors(gpa, all);
+    // Copied from film of another colour: the red of it falls off to the right.
+    for (planes[0], 0..) |*v, i| v.* = @floatCast(@as(f32, v.*) * @exp2(-0.004 * @as(f32, @floatFromInt(i % TestFilm.w))));
+    const s: Spot = .{ .radius = 12, .from = .{ 60, 0 }, .points = .{ .xy = &.{.{ 200, 150 }} } };
+    for (planes) |plane| TestFilm.dust(plane, s, 9);
+    for (try applyColors(gpa, planes, TestFilm.w, s)) |p| p.deinit(gpa);
+    var sums: [2]f32 = @splat(0);
+    var count: f32 = 0;
+    for (0..n) |i| {
+        const x: f32 = @floatFromInt(i % TestFilm.w);
+        if (s.distance(.{ .x = x, .y = @floatFromInt(i / TestFilm.w) }, false) > s.radius) continue;
+        const green = @log2(@as(f32, planes[1][i]));
+        sums[0] += @log2(@as(f32, planes[0][i])) - green - (@log2(1.5 / 0.7) - 0.004 * x);
+        sums[1] += @log2(@as(f32, planes[2][i])) - green - @log2(0.3 / 0.7);
+        count += 1;
+    }
+    for (sums) |sum| try std.testing.expectApproxEqAbs(0, sum / count, 0.015);
+}
+
+test "repairs in colour are taken back and made again exactly" {
+    const gpa = std.testing.allocator;
+    const n = TestFilm.w * TestFilm.h;
+    const all = try gpa.alloc(f16, 3 * n);
+    defer gpa.free(all);
+    const planes = try testColors(gpa, all);
+    // A drop that all kinds of repairs have something to do with.
+    for (planes) |plane| for (plane, 0..) |*v, i| {
+        const x = @as(f32, @floatFromInt(i % TestFilm.w)) - 200;
+        const y = @as(f32, @floatFromInt(i / TestFilm.w)) - 150;
+        if (x * x + y * y < 40 * 40) v.* = @floatCast(@as(f32, v.*) * 1.2);
+    };
+    const scan = try gpa.dupe(f16, all);
+    defer gpa.free(scan);
+    const list = [_]Spot{
+        .{ .radius = 60, .kind = .spill, .points = .{ .xy = &.{.{ 200, 150 }} } },
+        .{ .radius = 8, .from = .{ 40, 30 }, .points = .{ .xy = &.{.{ 80, 80 }} } },
+        .{ .radius = 8, .from = .{ 40, 30 }, .points = .{ .xy = &.{.{ 86, 80 }} } },
+    };
+    var r: InColors = .{};
+    defer r.deinit(gpa);
+    try r.bring(gpa, planes, TestFilm.w, &list);
+    try std.testing.expect(r.made.items[0][1].found);
+    // Alike in all colours, or it would have a coloured edge.
+    const done = r.made.items[0];
+    for (done[0].before, done[1].before, 0..) |red, green, i| {
+        const at = (done[0].area.y0 + i / done[0].area.width()) * TestFilm.w + done[0].area.x0 + i % done[0].area.width();
+        const x = @as(f32, @floatFromInt(at % TestFilm.w));
+        if (x < 120) continue; // where the other two are
+        try std.testing.expectApproxEqAbs(@as(f32, planes[1][at]) / @as(f32, green), @as(f32, planes[0][at]) / @as(f32, red), 0.003);
+    }
+    const repaired = try gpa.dupe(f16, all);
+    defer gpa.free(repaired);
+    const kept = r.made.items[2][0].before.ptr;
+    r.for_gpu = .{};
+    try r.bring(gpa, planes, TestFilm.w, none);
+    try std.testing.expectEqualSlices(f16, scan, all);
+    try std.testing.expect(!r.for_gpu.isEmpty());
+    try r.bring(gpa, planes, TestFilm.w, &list);
+    try std.testing.expectEqualSlices(f16, repaired, all);
+    try std.testing.expectEqual(kept, r.made.items[2][0].before.ptr); // not made anew
 }
 
 test "long strokes are split" {

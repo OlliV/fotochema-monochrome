@@ -4644,10 +4644,15 @@ pub const App = struct {
         };
         const s = &d.colors.?;
         var changed = false;
+        const part = s.repairs.for_gpu;
+        s.repairs.for_gpu = .{};
         if (a.shown_colors == null or !std.meta.eql(a.shown_colors, s.held)) {
             if (!c.fc_upload_colors(s.planes[0].ptr, s.planes[1].ptr, s.planes[2].ptr, d.source.info.width, d.source.info.height)) return false;
             a.shown_colors = s.held;
             a.shown_finish = null;
+            changed = true;
+        } else if (!part.isEmpty()) {
+            c.fc_update_colors(s.planes[0].ptr, s.planes[1].ptr, s.planes[2].ptr, @intCast(part.x0), @intCast(part.y0), @intCast(part.width()), @intCast(part.height()));
             changed = true;
         }
         const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
@@ -4703,6 +4708,7 @@ pub const App = struct {
         if (a.compare) {
             look.colors.measured = false;
             look.masks = .{};
+            look.heal = heal.none;
             look.tone = .{ .invert = look.tone.invert, .toe = color.soft_end, .shoulder = color.soft_end };
         }
         return look;
