@@ -433,6 +433,9 @@ enum {
     FC_CMD_PRINT,       // the contact sheet, from the Print page
     FC_CMD_SAVE_PDF,    // asks where; the value of the answer is the path
     FC_CMD_SHEET_PAPER, // the value is a kind of paper, by its name in src/sheet.zig
+    FC_CMD_SEARCH,         // type what to search for in the library
+    FC_CMD_LIBRARY_ADD,    // the value is a folder, or empty to ask for one
+    FC_CMD_LIBRARY_REMOVE, // the value is one of its folders
 };
 
 // A text field over the interface, for as long as it is asked for: the first

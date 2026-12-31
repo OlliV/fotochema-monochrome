@@ -1,4 +1,4 @@
-//! The folder being browsed: the pane on the left with its subfolders and
+//! The folder being browsed, or what a search found in many: the pane on the left with its subfolders and
 //! pictures, and the culling grid with larger ones. Reading happens on worker threads; everything else, including
 //! taking over their results, on the main thread.
 const std = @import("std");
@@ -11,6 +11,7 @@ const toning = @import("../tools/toning.zig");
 const Start = @import("../edits/start.zig").Start;
 const Listing = @import("listing.zig").Listing;
 const Item = @import("listing.zig").Item;
+const Library = @import("library.zig").Library;
 const Document = @import("../document.zig").Document;
 const Thumb = thumbnail.Thumb;
 const Ui = ui_mod.Ui;
@@ -148,6 +149,13 @@ pub const Browser = struct {
     /// `folder` as it can be drawn.
     title: []u8 = &.{},
     listing: ?*Listing = null,
+    /// What is being searched for in all folders of the library. Empty while a
+    /// folder is shown.
+    query: []u8 = &.{},
+    library: Library,
+    /// The library has been looked through since the search began. What is
+    /// found then stays, even if it is changed so that it no longer fits.
+    settled: bool = false,
     tiles: []Tile = &.{},
     /// Items in `listing` before the first picture.
     folders: usize = 0,
@@ -175,6 +183,12 @@ pub const Browser = struct {
     scanner: ?std.Thread = null,
     scanned: std.atomic.Value(bool) = .init(false),
     scan_path: []u8 = &.{},
+    /// Pictures to read instead of a folder.
+    scan_found: ?std.heap.ArenaAllocator = null,
+    scan_paths: []const []const u8 = &.{},
+    /// Counts what is shown, to tell which scans are for something else.
+    place: usize = 0,
+    scan_place: usize = 0,
     scan_result: ?*Listing = null,
     scan_again: bool = false,
     /// Ratings changed after the scan read them.
@@ -189,10 +203,12 @@ pub const Browser = struct {
     pub fn deinit(b: *Browser) void {
         if (b.scanner) |t| t.join();
         if (b.scan_result) |l| l.destroy();
+        if (b.scan_found) |*a| a.deinit();
+        b.library.deinit();
         for (&b.jobs) |*slot| if (slot.*) |j| b.finish(j);
         b.clearTiles();
         if (b.listing) |l| l.destroy();
-        for ([_][]u8{ b.folder, b.title, b.selected, b.reveal, b.scan_path, b.live }) |s| b.gpa.free(s);
+        for ([_][]u8{ b.folder, b.title, b.selected, b.reveal, b.scan_path, b.live, b.query }) |s| b.gpa.free(s);
         b.visible.deinit(b.gpa);
     }
 
@@ -213,7 +229,9 @@ pub const Browser = struct {
         b.assign(&b.reveal, item);
         b.side.reveal = item.len > 0;
         b.grid.reveal = item.len > 0;
-        if (!std.mem.eql(u8, folder, b.folder)) {
+        const searched = b.query.len > 0;
+        b.assign(&b.query, "");
+        if (searched or !std.mem.eql(u8, folder, b.folder)) {
             b.assign(&b.folder, folder);
             b.assign(&b.title, "");
             if (b.gpa.dupeSentinel(u8, std.fs.path.basename(folder), 0)) |z| {
@@ -223,11 +241,7 @@ pub const Browser = struct {
                 const name = std.mem.sliceTo(&buf, 0);
                 b.assign(&b.title, if (name.len > 0) name else "/");
             } else |_| {}
-            b.clearTiles();
-            if (b.listing) |l| l.destroy();
-            b.listing = null;
-            b.side.scroll = 0;
-            b.grid.scroll = 0;
+            b.leave();
             if (b.gpa.dupeSentinel(u8, folder, 0)) |z| {
                 defer b.gpa.free(z);
                 c.fc_watch_folder(z.ptr);
@@ -237,10 +251,53 @@ pub const Browser = struct {
         }
     }
 
+    /// Forget what is shown, for something else.
+    fn leave(b: *Browser) void {
+        b.clearTiles();
+        if (b.listing) |l| l.destroy();
+        b.listing = null;
+        b.applyFilter();
+        b.side.scroll = 0;
+        b.grid.scroll = 0;
+        b.place += 1;
+    }
+
+    /// Show the pictures of the library that have all these words, or the folder
+    /// again without any.
+    pub fn search(b: *Browser, text: []const u8) void {
+        const wanted = b.gpa.dupe(u8, std.mem.trim(u8, text, " \t\r\n")) catch return;
+        defer b.gpa.free(wanted);
+        if (wanted.len == 0) return b.endSearch();
+        b.assign(&b.query, wanted);
+        b.settled = false;
+        b.leave();
+        b.library.refresh();
+        b.refresh();
+    }
+
+    pub fn endSearch(b: *Browser) void {
+        if (b.query.len == 0) return;
+        const folder = b.gpa.dupe(u8, b.folder) catch return;
+        defer b.gpa.free(folder);
+        const name = b.gpa.dupe(u8, std.fs.path.basename(b.selected)) catch return;
+        defer b.gpa.free(name);
+        b.assign(&b.selected, name);
+        if (folder.len > 0) return b.go(folder, name);
+        b.assign(&b.query, "");
+        b.leave();
+    }
+
     /// Follow a file that is being opened, wherever it was opened from.
     pub fn select(b: *Browser, path: []const u8) void {
         const folder = std.fs.path.dirname(path) orelse return;
         if (!std.fs.path.isAbsolute(path)) return;
+        if (b.query.len > 0) if (b.indexOf(path)) |i| {
+            b.assign(&b.selected, b.listing.?.items[i].name);
+            b.assign(&b.reveal, b.selected);
+            b.side.reveal = true;
+            b.grid.reveal = true;
+            return;
+        };
         // Copied, as `path` may be one of our own strings.
         const name = b.gpa.dupe(u8, std.fs.path.basename(path)) catch return;
         defer b.gpa.free(name);
@@ -262,7 +319,7 @@ pub const Browser = struct {
         const from = b.current() orelse return null;
         var best: ?usize = null;
         outer: for (b.visible.items) |i| {
-            for (paths) |p| if (std.mem.eql(u8, std.fs.path.basename(p), b.listing.?.items[i].name)) continue :outer;
+            for (paths) |p| if (b.indexOf(p) == i) continue :outer;
             best = i;
             if (i > from) break;
         }
@@ -270,6 +327,7 @@ pub const Browser = struct {
     }
 
     fn up(b: *Browser) void {
+        if (b.query.len > 0) return b.endSearch();
         const parent = std.fs.path.dirname(b.folder) orelse return;
         const from = b.gpa.dupe(u8, std.fs.path.basename(b.folder)) catch return;
         defer b.gpa.free(from);
@@ -293,6 +351,11 @@ pub const Browser = struct {
     pub fn pathOf(b: *const Browser, i: usize, buf: []u8) ?[:0]const u8 {
         const l = b.listing orelse return null;
         return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ if (l.path.len == 1) "" else l.path, l.items[i].name }, 0) catch null;
+    }
+
+    /// The item with this path, if it is among those shown.
+    pub fn indexOf(b: *const Browser, path: []const u8) ?usize {
+        return (b.listing orelse return null).at(path);
     }
 
     pub fn current(b: *const Browser) ?usize {
@@ -382,24 +445,53 @@ pub const Browser = struct {
 
     /// Read the folder again; its contents may have changed.
     pub fn refresh(b: *Browser) void {
-        if (b.folder.len == 0) return;
+        if (b.folder.len == 0 and b.query.len == 0) return;
         if (b.scanner != null) {
             b.scan_again = true;
             return;
         }
+        if (b.scan_found) |*a| a.deinit();
+        b.scan_found = null;
+        if (b.query.len > 0) {
+            b.scan_found = .init(b.gpa);
+            b.scan_paths = b.matches(b.scan_found.?.allocator()) catch return;
+            if (!b.library.busy()) b.settled = true;
+        }
         b.assign(&b.scan_path, b.folder);
+        b.scan_place = b.place;
         b.scanned.store(false, .release);
         b.scanner = std.Thread.spawn(.{}, scan, .{b}) catch return;
     }
 
     fn scan(b: *Browser) void {
-        b.scan_result = Listing.read(b.gpa, b.io, b.scan_path) catch null;
+        b.scan_result = (if (b.scan_found != null) Listing.of(b.gpa, b.io, b.scan_paths) else Listing.read(b.gpa, b.io, b.scan_path)) catch null;
         b.scanned.store(true, .release);
         c.fc_wake();
     }
 
+    /// The paths to show for the search.
+    fn matches(b: *const Browser, arena: std.mem.Allocator) ![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        if (b.library.index) |x| try out.appendSlice(arena, try x.search(arena, b.query));
+        const l = b.listing orelse return out.items;
+        if (!b.settled) return out.items;
+        var known: std.StringHashMapUnmanaged(void) = .empty;
+        for (out.items) |path| try known.put(arena, path, {});
+        for (l.items) |item| {
+            const path = try std.fmt.allocPrint(arena, "/{s}", .{item.name});
+            if (!known.contains(path)) try out.append(arena, path);
+        }
+        return out.items;
+    }
+
+    /// Files may have changed while the app was away.
+    pub fn lookAgain(b: *Browser) void {
+        if (b.query.len > 0) b.library.refresh();
+        b.refresh();
+    }
+
     pub fn busy(b: *const Browser) bool {
-        if (b.scanner != null) return true;
+        if (b.scanner != null or b.library.busy()) return true;
         for (b.jobs) |j| if (j != null) return true;
         return false;
     }
@@ -410,12 +502,13 @@ pub const Browser = struct {
             b.finish(j);
             slot.* = null;
         };
+        if (b.library.poll() and b.query.len > 0) b.refresh();
         if (b.scanner == null or !b.scanned.load(.acquire)) return;
         b.scanner.?.join();
         b.scanner = null;
         if (b.scan_result) |l| {
             b.scan_result = null;
-            if (!b.scan_outdated and std.mem.eql(u8, l.path, b.folder)) b.adopt(l) else l.destroy();
+            if (!b.scan_outdated and b.scan_place == b.place) b.adopt(l) else l.destroy();
         }
         if (b.scan_again or b.scan_outdated) {
             b.scan_outdated = false;
@@ -447,6 +540,7 @@ pub const Browser = struct {
     }
 
     fn isLive(b: *const Browser, l: *const Listing, name: []const u8) bool {
+        if (l.found) return b.live.len > 0 and std.mem.eql(u8, b.live[1..], name);
         return std.mem.eql(u8, std.fs.path.basename(b.live), name) and std.mem.eql(u8, std.fs.path.dirname(b.live) orelse "", l.path);
     }
 
@@ -545,7 +639,7 @@ pub const Browser = struct {
             b.gpa.free(j.path);
             b.gpa.destroy(j);
         }
-        if (b.tileAt(j.path)) |i| {
+        if (b.indexOf(j.path)) |i| {
             const tile = &b.tiles[i];
             const valid = j.stamp.edits != 0 or j.generation == b.generation;
             // The listing may have been read again, or the file opened, since.
@@ -585,15 +679,9 @@ pub const Browser = struct {
         }
     }
 
-    fn tileAt(b: *const Browser, path: []const u8) ?usize {
-        const l = b.listing orelse return null;
-        if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "", l.path)) return null;
-        return l.find(std.fs.path.basename(path));
-    }
-
     /// Replace a thumbnail with one drawn from the open document.
     pub fn update(b: *Browser, path: []const u8, t: *const Thumb) void {
-        const i = b.tileAt(path) orelse return;
+        const i = b.indexOf(path) orelse return;
         const tile = &b.tiles[i];
         if (tile.thumb == null) tile.thumb = b.gpa.create(Thumb) catch return;
         tile.thumb.?.* = t.*;
@@ -605,7 +693,7 @@ pub const Browser = struct {
     /// The grid's thumbnail of a picture in this folder, in the atlas to draw,
     /// once it has one.
     pub fn thumbOf(b: *Browser, path: []const u8) ?struct { slot: usize, thumb: *const Thumb } {
-        const i = b.tileAt(path) orelse return null;
+        const i = b.indexOf(path) orelse return null;
         // Out of sight in the pane, or with the pane hidden: make one.
         if (b.tiles[i].state == .wanted) b.start(i, false);
         if (b.tiles[i].state != .ready) return null;
@@ -615,7 +703,7 @@ pub const Browser = struct {
 
     /// Whether there is a tile that `update` would change.
     pub fn has(b: *const Browser, path: []const u8) bool {
-        return b.tileAt(path) != null;
+        return b.indexOf(path) != null;
     }
 
     // ---- drawing
@@ -662,14 +750,15 @@ pub const Browser = struct {
         u.box(.{ .x0 = r.x1 - 1, .x1 = r.x1, .y0 = r.y0, .y1 = r.y1 }, theme.line, 0);
         var action: ?Action = null;
 
-        if (b.folder.len == 0) {
+        if (b.folder.len == 0 and b.query.len == 0) {
             u.label(rect(r.x0, r.y0 + 60, width, 20), "Pick a folder to browse", .body, theme.dim, .center);
             return if (u.button(rect(r.x0 + width / 2 - 64, r.y0 + 90, 128, 26), "Choose Folder…", .{})) .choose_folder else null;
         }
 
         const back = rect(r.x0 + pad, r.y0 + 8, 24, 24);
-        const can_go_up = std.fs.path.dirname(b.folder) != null;
-        u.called(back, "Folder above");
+        const can_go_up = b.query.len > 0 or std.fs.path.dirname(b.folder) != null;
+        const searched = b.query.len > 0;
+        u.called(back, if (searched) "Back to the folder" else "Folder above");
         const go_up = u.button(back, "", .{ .enabled = can_go_up });
         const m = back.center();
         const ink = if (can_go_up) theme.text else theme.faint;
@@ -678,7 +767,7 @@ pub const Browser = struct {
         const name = rect(back.x1 + 6, back.y0, width - 2 * pad - 31, 24);
         var short: [1100]u8 = undefined;
         var title: [1110]u8 = undefined;
-        const text = std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, b.title, name.width() - 30)}) catch "▾";
+        const text = std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, if (searched) b.query else b.title, name.width() - 30)}) catch "▾";
         u.called(name, "Folder");
         if (u.button(name, text, .{})) action = .{ .folder_menu = name };
 
@@ -698,7 +787,7 @@ pub const Browser = struct {
         };
         const shown = if (pictures) b.visible.items else &.{};
         if (shown.len == 0 and (pictures or l.failed or b.folders == 0)) {
-            const why = if (l.failed) "This folder can’t be opened" else if (!pictures) "No folders inside" else b.emptyText();
+            const why = if (searched and l.items.len > 0 and !pictures) "Pictures from the library" else if (l.failed) "This folder can’t be opened" else if (!pictures and !searched) "No folders inside" else b.emptyText();
             u.label(rect(r.x0, area.folder(b.folders).y0 + 16, width, 20), why, .body, theme.dim, .center);
         }
 
@@ -762,7 +851,7 @@ pub const Browser = struct {
         if (u.hovering(r) and u.in.magnify != 0) b.resizeCells(1 + u.in.magnify);
         area.fit(r, @intFromFloat(@max(1, @floor((r.width() - 2 * pad + gap) / (b.cell + gap)))));
         const l = b.listing orelse {
-            if (b.folder.len == 0) {
+            if (b.folder.len == 0 and b.query.len == 0) {
                 const m = r.center();
                 u.label(rect(r.x0, m.y - 40, r.width(), 24), "Pick a folder to browse", .title, theme.text, .center);
                 if (u.button(rect(m.x - 64, m.y, 128, 28), "Choose Folder…", .{})) action = .choose_folder;
@@ -833,6 +922,7 @@ pub const Browser = struct {
 
     fn emptyText(b: *const Browser) []const u8 {
         for (b.listing.?.items) |item| if (!item.folder) return "Nothing with this rating";
+        if (b.query.len > 0) return if (b.library.busy()) "Searching…" else "Nothing found";
         return "No RAW files here";
     }
 
@@ -922,7 +1012,13 @@ pub const Browser = struct {
         if (now and (!marks or in_grid or marked)) u.border(if (marked) r else frame, theme.accent, 4, if (in_grid) 2 else 1.5);
         var buf: [1100]u8 = undefined;
         const name = rect(r.x0, frame.y1 + 2, r.width(), 16);
-        const label = u.shortened(&buf, .body, item.label, r.width() - 12);
+        // The same name may be in several folders.
+        var both: [1100]u8 = undefined;
+        const full = if (in_grid and b.listing.?.found)
+            std.fmt.bufPrint(&both, "{s} · {s}", .{ item.label, item.home }) catch item.label
+        else
+            item.label;
+        const label = u.shortened(&buf, .body, full, r.width() - 12);
         u.label(name, label, .body, if (now or marked) theme.text else theme.dim, .center);
         // Has saved edits.
         if (item.stamp.edits != 0) u.box(rect(@min(r.x1 - 4, name.center().x + u.textWidth(.body, label) / 2 + 4), name.center().y - 2, 4, 4), theme.accent, 2);

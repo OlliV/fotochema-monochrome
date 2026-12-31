@@ -100,7 +100,7 @@ export fn fc_app_left_fullscreen() void {
     app.leftFullscreen();
 }
 export fn fc_app_folder_changed() void {
-    app.browser.refresh();
+    app.browser.lookAgain();
 }
 export fn fc_app_save() void {
     app.save();
@@ -170,6 +170,11 @@ pub fn main(init: std.process.Init) !void {
     var cache: [4096]u8 = @splat(0);
     c.fc_cache_folder(&cache, cache.len);
     app.browser.cache = std.mem.sliceTo(&cache, 0);
+    app.browser.library.keepIn(app.browser.cache);
+    var roots: [32 << 10]u8 = undefined;
+    roots[0] = 0;
+    c.fc_get_setting("library", &roots, roots.len);
+    app.browser.library.setRoots(std.mem.sliceTo(&roots, 0));
     var shown: [8]u8 = @splat(0);
     c.fc_get_setting("browser", &shown, shown.len);
     app.browser.shown = shown[0] != '0';
@@ -238,7 +243,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
     var n: [7]f32 = @splat(0);
-    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
+    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
     }
@@ -260,6 +265,13 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         if (std.mem.eql(u8, arg, "auto")) app.menu(c.FC_CMD_LENS_AUTO, "") else app.menu(c.FC_CMD_LENS_PROFILE, arg);
     } else if (std.mem.eql(u8, verb, "cache")) { // cache:folder for thumbnails
         app.browser.cache = arg;
+        app.browser.library.keepIn(arg);
+    } else if (std.mem.eql(u8, verb, "library")) { // library:/folder to search in, for this run
+        if (!app.browser.library.addRoot(arg)) return error.BadStep;
+    } else if (std.mem.eql(u8, verb, "search")) { // search:words in the library, or nothing for the folder again
+        app.setPage(.grid);
+        app.browser.search(arg);
+        while (app.browser.busy()) if (!try wait(io)) break;
     } else if (std.mem.eql(u8, verb, "presets")) { // presets:folder to keep presets in
         app.setPresetFolder(arg);
     } else if (std.mem.eql(u8, verb, "menu")) { // menu:command,value as if chosen from a popup menu

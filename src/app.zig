@@ -77,6 +77,8 @@ const Rect = geo.Rect;
 const Vec = geo.Vec;
 
 const toolbar_h = 40;
+/// Above the grid.
+const search_h = 35;
 const status_h = 26;
 const inspector_w = 312;
 /// Milliseconds after which letting go of an eye undoes the press.
@@ -312,6 +314,8 @@ pub const App = struct {
     renaming: ?usize = null,
     /// Whether its text field was drawn this time.
     renaming_shown: bool = false,
+    /// The search is being typed.
+    typing_search: bool = false,
     /// From the pointer to the line while it is dragged.
     split_offset: f32 = 0,
     /// Bring this section into view.
@@ -556,7 +560,7 @@ pub const App = struct {
     print_scroll: f32 = 0,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io }, .presets = .{ .gpa = gpa, .io = io }, .export_presets = .init(gpa, io), .start = .init(gpa, io), .recent = .{ .gpa = gpa }, .print = .{ .gpa = gpa, .io = io } };
+        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io, .library = .{ .gpa = gpa, .io = io } }, .presets = .{ .gpa = gpa, .io = io }, .export_presets = .init(gpa, io), .start = .init(gpa, io), .recent = .{ .gpa = gpa }, .print = .{ .gpa = gpa, .io = io } };
     }
 
     /// Once it is where it stays.
@@ -704,8 +708,7 @@ pub const App = struct {
     fn syncRating(a: *App) void {
         const d = a.doc orelse return;
         const l = a.browser.listing orelse return;
-        if (!std.mem.eql(u8, std.fs.path.dirname(d.path) orelse "", l.path)) return;
-        if (l.find(std.fs.path.basename(d.path))) |i| if (!d.foreign_sidecar and a.browser.scanner == null) {
+        if (l.at(d.path)) |i| if (!d.foreign_sidecar and a.browser.scanner == null) {
             d.rating = l.items[i].rating;
             d.rejected = l.items[i].rejected;
         };
@@ -1069,6 +1072,8 @@ pub const App = struct {
             // Once without a folder to ask for one, then with the answer.
             c.FC_CMD_LENS_FOLDER => if (value.len > 0) a.setLensFolder(value) else a.chooseLensFolder(),
             c.FC_CMD_FOLDER => if (value.len > 0) a.browse(value) else a.chooseFolder(),
+            c.FC_CMD_LIBRARY_ADD => return if (value.len > 0) a.addToLibrary(value) else a.askLibrary(),
+            c.FC_CMD_LIBRARY_REMOVE => return a.removeFromLibrary(value),
             c.FC_CMD_FLAT_FILE => if (value.len > 0) a.measureFlat(value) else a.chooseFlat(),
             c.FC_CMD_PAPER => a.usePaper(value),
             c.FC_CMD_SHEET_PAPER => {
@@ -1479,7 +1484,7 @@ pub const App = struct {
         const item = b.listing.?.items[i];
         if (item.folder) return false;
         if (a.inGrid()) return b.isTarget(i, any);
-        return std.mem.eql(u8, item.name, if (a.aim.len > 0) std.fs.path.basename(a.aim) else b.selected);
+        return if (a.aim.len > 0) b.indexOf(a.aim) == i else std.mem.eql(u8, item.name, b.selected);
     }
 
     /// Paths of the selected pictures, or of the open one outside the grid.
@@ -1619,7 +1624,9 @@ pub const App = struct {
                     failed += 1;
                     continue;
                 }
-                if (std.mem.eql(u8, std.fs.path.basename(path), b.selected)) gone = true;
+                if (b.indexOf(path)) |i| if (b.current() == i) {
+                    gone = true;
+                };
                 if (open_doc) a.dropDocument();
             }
             const side = std.fmt.allocPrintSentinel(a.gpa, "{s}" ++ sidecar.extension, .{path}, 0) catch continue;
@@ -1737,7 +1744,7 @@ pub const App = struct {
         const parts = if (old) |o| o.parts else if (purpose == .copy) a.copy_parts else settings.look;
         const clip = a.gather(parts) catch |e| return switch (e) {
             error.Opening => a.notify("Wait until the picture has been opened", .{}),
-            error.NoEdits => a.notify("{s} has no saved edits to take settings from", .{if (a.aim.len > 0) std.fs.path.basename(a.aim) else a.browser.selected}),
+            error.NoEdits => a.notify("{s} has no saved edits to take settings from", .{std.fs.path.basename(if (a.aim.len > 0) a.aim else a.browser.selected)}),
             error.OutOfMemory => a.notify("Not enough memory", .{}),
         };
         a.form = .{ .clip = clip, .purpose = purpose, .name = .of(preset), .taken = preset.len > 0 and old != null, .typing = purpose == .preset and preset.len == 0 };
@@ -3417,6 +3424,7 @@ pub const App = struct {
 
     pub fn setPage(a: *App, page: Page) void {
         if (page == a.page) return;
+        a.typing_search = false;
         a.endPanelTurn();
         a.save();
         if (a.solo) a.setSolo(false);
@@ -3460,6 +3468,109 @@ pub const App = struct {
         const z = a.gpa.dupeSentinel(u8, a.browser.folder, 0) catch return;
         defer a.gpa.free(z);
         c.fc_choose_folder(c.FC_CMD_FOLDER, "Choose a folder of scans to browse.", z.ptr);
+    }
+
+    // ---- the library
+
+    /// Type what to search for, once there are folders to search.
+    fn startSearch(a: *App) void {
+        a.setPage(.grid);
+        if (a.solo) a.setSolo(false);
+        if (a.browser.library.roots.items.len == 0) return a.askLibrary();
+        a.typing_search = true;
+    }
+
+    fn askLibrary(a: *App) void {
+        const z = a.gpa.dupeSentinel(u8, a.browser.folder, 0) catch return;
+        defer a.gpa.free(z);
+        c.fc_choose_folder(c.FC_CMD_LIBRARY_ADD, "Choose a folder to search in. Folders inside it are included.", z.ptr);
+    }
+
+    fn addToLibrary(a: *App, folder: []const u8) void {
+        const l = &a.browser.library;
+        const first = l.roots.items.len == 0;
+        if (!l.addRoot(folder)) return a.notify("{s} is searched already", .{std.fs.path.basename(folder)});
+        a.libraryChanged();
+        if (first) a.startSearch();
+    }
+
+    fn removeFromLibrary(a: *App, folder: []const u8) void {
+        a.browser.library.removeRoot(folder);
+        a.libraryChanged();
+    }
+
+    fn libraryChanged(a: *App) void {
+        const b = &a.browser;
+        if (b.library.rootsText(a.gpa)) |z| {
+            defer a.gpa.free(z);
+            c.fc_set_setting("library", z.ptr);
+        } else |_| {}
+        if (b.query.len == 0) return b.library.refresh();
+        const query = a.gpa.dupe(u8, b.query) catch return;
+        defer a.gpa.free(query);
+        b.search(query);
+    }
+
+    fn showLibraryMenu(a: *App, at: Rect) void {
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        a.buildLibraryMenu(arena.allocator(), at) catch a.notify("Not enough memory for the menu", .{});
+    }
+
+    fn buildLibraryMenu(a: *App, arena: std.mem.Allocator, at: Rect) !void {
+        var m: Menu = .{ .arena = arena };
+        try m.add("Add Folder…", c.FC_CMD_LIBRARY_ADD, "", null, false);
+        const roots = a.browser.library.roots.items;
+        if (roots.len > 0) try m.separator();
+        for (roots) |root| try m.add(try std.fmt.allocPrint(arena, "Stop Searching {s}", .{std.fs.path.basename(root)}), c.FC_CMD_LIBRARY_REMOVE, root, null, false);
+        m.show(at);
+    }
+
+    /// Above the grid.
+    fn searchBar(a: *App, bar: Rect) void {
+        const u = &a.ui;
+        const b = &a.browser;
+        const l = &b.library;
+        u.box(bar, theme.panel, 0);
+        u.box(rect(bar.x0, bar.y1 - 1, bar.width(), 1), theme.line, 0);
+        const field = rect(bar.x0 + 12, bar.y0 + 5, @min(300, bar.width() - 220), 24);
+        const inner: Rect = .{ .x0 = field.x0 + 8, .y0 = field.y0, .x1 = field.x1 - 8, .y1 = field.y1 };
+        u.called(field, "Search");
+        if (u.button(field, "", .{})) a.command(c.FC_CMD_SEARCH);
+        u.box(field, theme.well, 4);
+        if (a.typing_search) {
+            a.renaming_shown = true;
+            if (a.gpa.dupeSentinel(u8, b.query, 0)) |z| {
+                defer a.gpa.free(z);
+                c.fc_edit_text(z.ptr, inner.x0 - 2, field.y0 + 4, inner.width() + 4, field.height() - 6);
+            } else |_| {}
+        } else {
+            var short: [1100]u8 = undefined;
+            const text = if (b.query.len > 0) u.shortened(&short, .body, b.query, inner.width()) else "Search the library";
+            u.label(inner, text, .body, if (b.query.len > 0) theme.text else theme.dim, .left);
+        }
+        var x = field.x1 + 6;
+        if (b.query.len > 0) {
+            if (u.button(rect(x, field.y0, 52, 24), "Clear", .{})) return b.endSearch();
+            x += 58;
+        }
+        const folders = rect(x, field.y0, 76, 24);
+        u.called(folders, "Library folders");
+        if (u.button(folders, "Folders ▾", .{})) a.showLibraryMenu(folders);
+
+        var buf: [128]u8 = undefined;
+        const n = l.roots.items.len;
+        const text = if (b.query.len > 0) blk: {
+            const listing = b.listing orelse break :blk "Searching…";
+            const more = if (l.busy()) " so far" else "";
+            const in = listing.folders();
+            break :blk std.fmt.bufPrint(&buf, "{d} found in {d} {s}{s}", .{ listing.items.len, in, if (in == 1) "folder" else "folders", more }) catch "";
+        } else if (n == 0) "Choose folders to search for what you have edited or rated" else if (l.index) |index|
+            std.fmt.bufPrint(&buf, "{d} edited or rated pictures", .{index.count()}) catch ""
+        else
+            "";
+        const rest: Rect = .{ .x0 = folders.x1 + 12, .y0 = field.y0, .x1 = bar.x1 - 12, .y1 = field.y1 };
+        if (u.textWidth(.body, text) <= rest.width()) u.label(rest, text, .body, theme.dim, .left);
     }
 
     fn chooseLensFolder(a: *App) void {
@@ -3577,8 +3688,7 @@ pub const App = struct {
     fn commandFor(a: *App, cmd: c_int, path: []const u8) void {
         const b = &a.browser;
         const l = b.listing orelse return;
-        if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "", l.path)) return;
-        const i = l.find(std.fs.path.basename(path)) orelse return;
+        const i = l.at(path) orelse return;
         const folder = l.items[i].folder;
         if (!folder and !a.inGrid() and !std.mem.eql(u8, l.items[i].name, b.selected)) a.aim = path;
         defer a.aim = "";
@@ -3615,9 +3725,9 @@ pub const App = struct {
     }
 
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
-        if (a.renaming != null or a.form != null or a.waitsForInfo(cmd)) return false;
+        if (a.renaming != null or a.typing_search or a.form != null or a.waitsForInfo(cmd)) return false;
         switch (cmd) {
-            c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER, c.FC_CMD_KEYS => return true,
+            c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER, c.FC_CMD_KEYS, c.FC_CMD_SEARCH, c.FC_CMD_LIBRARY_ADD => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
             c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_PRINT_PAGE, c.FC_CMD_CONFIRMED => return true,
@@ -3660,6 +3770,8 @@ pub const App = struct {
         switch (cmd) { // what needs no open document
             c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
             c.FC_CMD_FOLDER => return a.chooseFolder(),
+            c.FC_CMD_SEARCH => return a.startSearch(),
+            c.FC_CMD_LIBRARY_ADD => return a.askLibrary(),
             c.FC_CMD_BROWSER => return a.toggleBrowser(),
             c.FC_CMD_NEXT => return a.step(1),
             c.FC_CMD_PREVIOUS => return a.step(-1),
@@ -4560,7 +4672,10 @@ pub const App = struct {
         if (a.page == .print) {
             a.printPane();
         } else if (a.inGrid()) {
-            action = a.browser.gridPane(u, a.viewer());
+            const v = a.viewer();
+            const bar = rect(v.x0, v.y0, v.width(), search_h);
+            action = a.browser.gridPane(u, .{ .x0 = v.x0, .y0 = bar.y1, .x1 = v.x1, .y1 = v.y1 });
+            a.searchBar(bar);
         } else {
             a.updateFit();
             if (a.doc != null) a.viewerPane() else a.emptyState(opening);
@@ -4837,6 +4952,14 @@ pub const App = struct {
         if (a.page == .print) return a.printStatus(bar);
         if (a.inGrid()) {
             if (exporting orelse if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else null) |text| return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, text, .body, theme.dim, .left);
+            // Names alone may be the same in every folder.
+            const l = a.browser.listing;
+            if (l != null and l.?.found) if (a.browser.current()) |i| {
+                var short: [1100]u8 = undefined;
+                var whole: [1100]u8 = undefined;
+                const folder = std.fmt.bufPrint(&whole, "/{s}", .{std.fs.path.dirname(l.?.items[i].name) orelse ""}) catch "";
+                return u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, u.shortened(&short, .body, folder, bar.width() - 24), .body, theme.dim, .left);
+            };
             const hint = "`0` – `5` rate · " ++ cap(.reject) ++ " reject · " ++ cap(.look) ++ " look closer · `⇧` or `⌘` click to select several · " ++ cap(.overview) ++ " all keys · pinch to resize";
             return u.rich(left + 12, (bar.y0 + bar.y1) / 2, u.richFit(hint, bar.width() - 24), theme.dim);
         }
@@ -6142,6 +6265,11 @@ pub const App = struct {
             f.unseen = taken and !f.taken;
             f.taken = taken;
             if (entered) a.answerForm(.yes);
+            return;
+        }
+        if (a.typing_search) {
+            a.typing_search = false;
+            if (entered) a.browser.search(text orelse return);
             return;
         }
         const i = a.renaming orelse return;

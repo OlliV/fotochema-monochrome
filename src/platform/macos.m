@@ -2312,6 +2312,7 @@ static void buildMenus(void) {
     addCommand(edit, @"Copy Preview", FC_CMD_COPY_PICTURE, @"", 0);
     [edit addItem:NSMenuItem.separatorItem];
     addCommand(edit, @"Select All", FC_CMD_SELECT_ALL, @"a", cmd);
+    addCommand(edit, @"Search Library…", FC_CMD_SEARCH, @"f", cmd | NSEventModifierFlagOption);
 
     NSMenu *image = addMenu(bar, @"Image");
     addCommand(image, @"New Version", FC_CMD_VERSION_NEW, @"'", cmd);

@@ -3,7 +3,7 @@
 Fotochema Monochrome turns black-and-white negatives scanned with a camera into positives, and prints and exports them. Edits are saved next to the scans, and the scans themselves are never changed.
 
 - [Cameras and scanners](#cameras-and-scanners): which RAW files open, and what helps.
-- [Finding your way](#finding-your-way): the side panel, the file browser, culling, before and after, and clipping and zones.
+- [Finding your way](#finding-your-way): the side panel, the file browser, searching all rolls, culling, before and after, and clipping and zones.
 - [From scan to positive](#from-scan-to-positive): RAW to monochrome, inverting, flat fields, and lens profiles.
 - [Framing](#framing): turning, straightening, cropping, and perspective.
 - [Grading](#grading): test strips, paper grades, curves, masks, vignette, toning, and HDR.
@@ -55,6 +55,16 @@ On sliders, drag anywhere on the row, hold <kbd>Shift</kbd> for fine control, an
 ### File browser
 
 The panel on the left shows one folder: its subfolders, then its RAW files in number order. It follows whatever file you open, and *Open…* (<kbd>Cmd</kbd>+<kbd>O</kbd>) also takes a folder, without choosing a file in it. It notices files being added, and returns to the last folder at the next launch. Thumbnails come from the preview inside the RAW, inverted and cropped, so their tones are approximate until you have opened the file. A red dot by a name means there are saved edits. Files that are only in the cloud are marked and not downloaded until you open them.
+
+### Searching all rolls
+
+The field above the grid (<kbd>Option</kbd>+<kbd>Cmd</kbd>+<kbd>F</kbd>) finds pictures in many folders at once, by any words in their metadata and in the names of the files and folders: `hp5 rodinal 2024`, say, or `apx100`. Press <kbd>Return</kbd> to search. All words have to be there, in any order. Small and capital letters, spaces, and punctuation make no difference, so `apx100` also finds *APX 100*. The stars filter what was found.
+
+The first time, choose a folder to search in, such as the one that all your rolls are in. The folders inside it are included. *Folders* adds more or takes one away, which leaves the files as they are.
+
+Only pictures you have edited, rated, or rejected are found. If one has several versions, the metadata of the version in use counts. What was found can be rated, edited, exported, and printed like the pictures of one folder, and each has the name of its folder after its own. It stays there until the next search, even if you change it so that it no longer fits. *Clear* goes back to the folder.
+
+There is no catalog to look after. The app reads the saved edits next to your pictures and only remembers what they said, to be quicker the next time. Saved edits that are only in the cloud are downloaded for this, which is little, but the pictures themselves are not.
 
 ### Right-click menus
 
@@ -589,6 +599,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Open the neighbouring picture in the browser |
 | <kbd>Cmd</kbd>+<kbd>B</kbd> | Show or hide the file browser |
 | <kbd>Cmd</kbd>+<kbd>O</kbd> | Open a file or folder |
+| <kbd>Option</kbd>+<kbd>Cmd</kbd>+<kbd>F</kbd> | [Search all rolls](#searching-all-rolls) |
 | <kbd>Cmd</kbd>+<kbd>F</kbd> | Only the picture, in [full screen](#full-screen) (<kbd>Esc</kbd> to return) |
 | <kbd>Cmd</kbd>+<kbd>C</kbd>, <kbd>Cmd</kbd>+<kbd>V</kbd> | Copy settings, paste them |
 | <kbd>Cmd</kbd>+<kbd>'</kbd> | New version from the one in use, for all selected in the grid |

@@ -46,12 +46,13 @@ pub const Index = struct {
 
     /// Look through `roots` and the folders inside. Sidecars that `old` knows
     /// are not read again. `download`: also read those only in the cloud.
-    pub fn build(gpa: std.mem.Allocator, io: std.Io, roots: []const []const u8, old: ?*const Index, download: bool) !*Index {
+    /// `stop`: give up.
+    pub fn build(gpa: std.mem.Allocator, io: std.Io, roots: []const []const u8, old: ?*const Index, download: bool, stop: *const std.atomic.Value(bool)) !*Index {
         const x = try create(gpa);
         errdefer x.destroy();
         var scratch: std.heap.ArenaAllocator = .init(gpa);
         defer scratch.deinit();
-        var walk: Walk = .{ .x = x, .io = io, .scratch = scratch.allocator(), .download = download };
+        var walk: Walk = .{ .x = x, .io = io, .scratch = scratch.allocator(), .download = download, .stop = stop };
         if (old) |o| for (o.entries) |*e| try walk.known.put(walk.scratch, e.path, e);
         for (roots) |root| {
             if (try walk.folder(root, std.fs.path.dirname(root) orelse "")) continue;
@@ -120,6 +121,7 @@ const Walk = struct {
     io: std.Io,
     scratch: std.mem.Allocator,
     download: bool,
+    stop: *const std.atomic.Value(bool),
     known: std.StringHashMapUnmanaged(*const Entry) = .empty,
     /// Folders to look through may be inside one another.
     seen: std.StringHashMapUnmanaged(void) = .empty,
@@ -136,7 +138,8 @@ const Walk = struct {
 
     /// `above`: the part of the path that isn't searched. False if the folder
     /// can't be read.
-    fn folder(w: *Walk, path: []const u8, above: []const u8) std.mem.Allocator.Error!bool {
+    fn folder(w: *Walk, path: []const u8, above: []const u8) (std.mem.Allocator.Error || error{Stopped})!bool {
+        if (w.stop.load(.acquire)) return error.Stopped;
         var raws: std.StringHashMapUnmanaged(void) = .empty;
         var sidecars: std.ArrayList([]const u8) = .empty;
         var inside: std.ArrayList([]const u8) = .empty;
@@ -162,6 +165,7 @@ const Walk = struct {
     }
 
     fn picture(w: *Walk, path: []const u8, above: []const u8) !void {
+        if (w.stop.load(.acquire)) return error.Stopped;
         const file = try std.fmt.allocPrintSentinel(w.scratch, "{s}{s}", .{ path, sidecar.extension }, 0);
         var e: Entry = .{ .path = path };
         var offline = false;
@@ -239,6 +243,8 @@ pub const Library = struct {
     worker: ?*Worker = null,
     /// Look through the folders once more when it is done.
     again: bool = false,
+    /// The app is about to end.
+    stop: std.atomic.Value(bool) = .init(false),
 
     const Worker = struct {
         thread: std.Thread,
@@ -251,7 +257,7 @@ pub const Library = struct {
 
         fn run(w: *Worker) void {
             const l = w.library;
-            w.result = Index.build(l.gpa, l.io, w.roots, w.old, w.download) catch null;
+            w.result = Index.build(l.gpa, l.io, w.roots, w.old, w.download, &l.stop) catch null;
             if (w.result) |x| if (l.file.len > 0) x.save(l.gpa, l.io, l.file) catch {}; // only a cache
             w.done.store(true, .release);
             c.fc_wake();
@@ -259,6 +265,7 @@ pub const Library = struct {
     };
 
     pub fn deinit(l: *Library) void {
+        l.stop.store(true, .release);
         if (l.worker) |w| {
             w.thread.join();
             if (w.result) |x| x.destroy();
@@ -399,7 +406,7 @@ const Fixture = struct {
         try sidecar.save(std.testing.allocator, std.testing.io, path, .{ .versions = &.{version} });
     }
     fn build(f: *Fixture, old: ?*const Index) !*Index {
-        return .build(std.testing.allocator, std.testing.io, &.{f.root}, old, true);
+        return .build(std.testing.allocator, std.testing.io, &.{f.root}, old, true, &.init(false));
     }
     fn expect(f: *Fixture, x: *const Index, text: []const u8, want: []const []const u8) !void {
         const got = try x.search(f.arena.allocator(), text);

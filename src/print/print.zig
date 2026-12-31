@@ -398,12 +398,22 @@ pub const Print = struct {
         return n;
     }
 
+    /// The one that all pictures are in, or "".
+    fn commonFolder(p: *const Print) []const u8 {
+        if (p.count() == 0) return "";
+        const first = std.fs.path.dirname(p.frame(0).path) orelse "";
+        for (1..p.count()) |i| if (!std.mem.eql(u8, std.fs.path.dirname(p.frame(i).path) orelse "", first)) return "";
+        return first;
+    }
+
     /// The line at the top: the folder, then the film, camera and date of the
-    /// first pictures that have them.
+    /// first pictures that have them. Nothing for pictures from several folders,
+    /// as it would be wrong for some.
     pub fn header(p: *const Print, buf: []u8) []const u8 {
         if (p.count() == 0) return "";
         var w: std.Io.Writer = .fixed(buf);
-        const folder = std.fs.path.dirname(p.frame(0).path) orelse "";
+        const folder = p.commonFolder();
+        if (folder.len == 0) return "";
         var name: [1024]u8 = undefined;
         if (std.fmt.bufPrintSentinel(&name, "{s}", .{std.fs.path.basename(folder)}, 0)) |z| {
             var shown: [1024]u8 = @splat(0);
@@ -436,14 +446,14 @@ pub const Print = struct {
     /// What a PDF of it is called: the folder for a sheet, the picture for a
     /// single print of one.
     pub fn fileName(p: *const Print, buf: []u8) [:0]const u8 {
-        const folder = if (p.count() > 0) std.fs.path.basename(std.fs.path.dirname(p.frame(0).path) orelse "") else "";
+        const folder = std.fs.path.basename(p.commonFolder());
         if (p.layout.kind == .single and p.count() == 1) {
             const file = std.fs.path.basename(p.frame(0).path);
             const stem = file[0 .. std.mem.findScalarLast(u8, file, '.') orelse file.len];
             return std.fmt.bufPrintSentinel(buf, "{s} print.pdf", .{stem}, 0) catch "Print.pdf";
         }
         const what = if (p.layout.kind == .single) "prints" else "contact sheet";
-        return std.fmt.bufPrintSentinel(buf, "{s} {s}.pdf", .{ folder, what }, 0) catch "Print.pdf";
+        return std.fmt.bufPrintSentinel(buf, "{s}{s}{s}.pdf", .{ folder, if (folder.len > 0) " " else "", what }, 0) catch "Print.pdf";
     }
 
     /// Write the sheet as a PDF. Pictures that aren't rendered are left out.

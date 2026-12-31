@@ -95,7 +95,7 @@ pub const Tool = enum { open, run, look, get_edit, set_edit, pictures, measure, 
 
 /// Steps that make sense in the user's window. The others are for tests, wait
 /// without letting the window go on, or write wherever they are told to.
-const live_steps = [_][]const u8{ "press", "slide", "controls", "cmd", "menu", "key", "text", "info", "infodone", "infomenu", "save", "exportall", "exportto", "sheet" };
+const live_steps = [_][]const u8{ "press", "slide", "controls", "cmd", "menu", "key", "text", "info", "infodone", "infomenu", "save", "exportall", "exportto", "sheet", "search" };
 
 pub const Call = struct {
     s: *Session,
@@ -253,7 +253,7 @@ pub const Call = struct {
                 if (!s.app.inGrid()) return call.told("Step {d}: the picture isn't open, so its edits could not be kept in a version of their own. Use infodone:cancel, then open it or select it in the grid", .{call.at + 1});
                 if (try call.settleSelected()) return true;
             }
-        } else for ([_][]const u8{ "open", "browse" }) |other| {
+        } else for ([_][]const u8{ "open", "browse", "library", "search" }) |other| {
             // Those would not go through the copies.
             if (std.mem.eql(u8, verb, other)) return call.told("Step {d}: use the tool open instead", .{call.at + 1});
         }
@@ -392,7 +392,17 @@ pub const Call = struct {
             const n = l.items[i].name;
             if (std.ascii.eqlIgnoreCase(n, name) or std.ascii.eqlIgnoreCase(std.fs.path.stem(n), name)) return i;
         }
-        return null;
+        if (!l.found) return null;
+        if (b.indexOf(name)) |i| return i;
+        // By the name of the file, if only one of them has it.
+        var only: ?usize = null;
+        for (b.visible.items) |i| {
+            const n = std.fs.path.basename(l.items[i].name);
+            if (!std.ascii.eqlIgnoreCase(n, name) and !std.ascii.eqlIgnoreCase(std.fs.path.stem(n), name)) continue;
+            if (only != null) return null;
+            only = i;
+        }
+        return only;
     }
 
     fn select(call: *Call) !void {
@@ -424,10 +434,10 @@ pub const Call = struct {
         const l = b.listing orelse return call.told("No folder is shown. Open one", .{});
         var out: std.ArrayList(u8) = .empty;
         const a = call.arena;
-        try out.print(a, "{s}: {d} pictures, {d} selected\n", .{ b.folder, b.visible.items.len, b.picked() });
+        try out.print(a, "{s}: {d} pictures, {d} selected\n", .{ if (l.found) "Found in the library" else b.folder, b.visible.items.len, b.picked() });
         for (b.visible.items) |i| {
             const item = l.items[i];
-            try out.print(a, "{s}: {d} stars", .{ item.name, item.rating });
+            try out.print(a, "{s}{s}: {d} stars", .{ if (l.found) "/" else "", item.name, item.rating });
             if (item.rejected) try out.appendSlice(a, ", rejected");
             if (item.stamp.edits != 0) try out.appendSlice(a, ", edited");
             if (item.versions > 1) try out.print(a, ", version {d} of {d}", .{ item.version, item.versions });
@@ -525,7 +535,9 @@ pub const Call = struct {
             else => {},
         };
         const beside = if (app.doc) |d| std.mem.eql(u8, std.fs.path.dirname(d.path) orelse "", app.browser.folder) and app.page == .edit else false;
-        if (app.browser.folder.len > 0 and !beside) try out.print(a, "\nFolder: {s}, {d} shown, {d} selected", .{ app.browser.folder, app.browser.visible.items.len, app.browser.picked() });
+        if (app.browser.query.len > 0) {
+            try out.print(a, "\nSearch for {s}, {d} shown, {d} selected", .{ app.browser.query, app.browser.visible.items.len, app.browser.picked() });
+        } else if (app.browser.folder.len > 0 and !beside) try out.print(a, "\nFolder: {s}, {d} shown, {d} selected", .{ app.browser.folder, app.browser.visible.items.len, app.browser.picked() });
         const notice = std.mem.sliceTo(&app.notice, 0);
         if (notice.len > 0) try out.print(a, "\nThe app says: {s}", .{notice});
         try call.add(out.items);

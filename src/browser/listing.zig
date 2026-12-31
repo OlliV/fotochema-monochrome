@@ -1,4 +1,4 @@
-//! The folders and RAW files in one folder.
+//! The folders and RAW files in one folder, or pictures found in many.
 const std = @import("std");
 const c = @import("c");
 const natural = @import("../natural.zig");
@@ -6,9 +6,12 @@ const sidecar = @import("../sidecar.zig");
 const thumbnail = @import("thumbnail.zig");
 
 pub const Item = struct {
+    /// Among pictures found in many folders, the whole path but for the first slash.
     name: [:0]const u8,
-    /// `name` as the interface can draw it.
+    /// The name of the file as the interface can draw it.
     label: []const u8,
+    /// The same for the folder it is in, among pictures found in many.
+    home: []const u8 = "",
     folder: bool,
     stamp: thumbnail.Stamp = .{},
     /// `sidecar.Summary.edits`.
@@ -27,6 +30,8 @@ pub const Listing = struct {
     arena: std.heap.ArenaAllocator,
     path: []const u8,
     items: []Item = &.{},
+    /// Pictures from many folders rather than what is in one. `path` is "/".
+    found: bool = false,
     /// The folder could not be read.
     failed: bool = false,
 
@@ -57,20 +62,44 @@ pub const Listing = struct {
             var item: Item = .{ .name = name, .label = try label(arena, name), .folder = folder };
             if (!folder) {
                 const full = try std.fmt.allocPrintSentinel(arena, "{s}/{s}", .{ path, name }, 0);
-                const s = sidecar.summary(gpa, io, full);
-                item.rating = s.rating;
-                item.rejected = s.rejected;
-                item.sidecar = s.exists;
-                item.versions = s.versions;
-                item.version = s.current;
-                item.stamp = thumbnail.Stamp.of(full, s.look) orelse continue;
-                item.edits = s.edits;
+                if (!describe(&item, gpa, io, full)) continue;
             }
             try items.append(arena, item);
         }
         std.mem.sort(Item, items.items, {}, before);
         l.items = items.items;
         return l;
+    }
+
+    /// Pictures from anywhere, by their paths. Those that are gone are left out.
+    pub fn of(gpa: std.mem.Allocator, io: std.Io, paths: []const []const u8) !*Listing {
+        const l = try gpa.create(Listing);
+        l.* = .{ .arena = .init(gpa), .path = "/", .found = true };
+        errdefer l.destroy();
+        const arena = l.arena.allocator();
+        var items: std.ArrayList(Item) = .empty;
+        for (paths) |path| {
+            const full = try arena.dupeSentinel(u8, path, 0);
+            var item: Item = .{ .name = full[1..], .label = try label(arena, try arena.dupeSentinel(u8, std.fs.path.basename(path), 0)), .folder = false };
+            item.home = try label(arena, try arena.dupeSentinel(u8, std.fs.path.basename(std.fs.path.dirname(path) orelse ""), 0));
+            if (describe(&item, gpa, io, full)) try items.append(arena, item);
+        }
+        std.mem.sort(Item, items.items, {}, before);
+        l.items = items.items;
+        return l;
+    }
+
+    /// False if the picture is gone.
+    fn describe(item: *Item, gpa: std.mem.Allocator, io: std.Io, full: [:0]const u8) bool {
+        const s = sidecar.summary(gpa, io, full);
+        item.rating = s.rating;
+        item.rejected = s.rejected;
+        item.sidecar = s.exists;
+        item.versions = s.versions;
+        item.version = s.current;
+        item.stamp = thumbnail.Stamp.of(full, s.look) orelse return false;
+        item.edits = s.edits;
+        return true;
     }
 
     fn before(_: void, a: Item, b: Item) bool {
@@ -81,6 +110,25 @@ pub const Listing = struct {
     pub fn find(l: *const Listing, name: []const u8) ?usize {
         for (l.items, 0..) |item, i| if (std.mem.eql(u8, item.name, name)) return i;
         return null;
+    }
+
+    /// The same by its path.
+    pub fn at(l: *const Listing, path: []const u8) ?usize {
+        if (l.found) return if (path.len > 0 and path[0] == '/') l.find(path[1..]) else null;
+        if (!std.mem.eql(u8, std.fs.path.dirname(path) orelse "", l.path)) return null;
+        return l.find(std.fs.path.basename(path));
+    }
+
+    /// How many folders the pictures are in.
+    pub fn folders(l: *const Listing) usize {
+        var n: usize = 0;
+        var last: []const u8 = "";
+        for (l.items) |item| {
+            const folder = std.fs.path.dirname(item.name) orelse "";
+            n += @intFromBool(n == 0 or !std.mem.eql(u8, folder, last));
+            last = folder;
+        }
+        return n;
     }
 };
 
@@ -127,4 +175,32 @@ test "folders come first, then files in number order" {
     const gone: *Listing = try .read(gpa, io, "/nowhere/at/all");
     defer gone.destroy();
     try std.testing.expect(gone.failed);
+}
+
+test "pictures found in many folders are told apart by their paths" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var buf: [std.c.PATH_MAX]u8 = undefined;
+    const root = std.mem.span(std.c.realpath(try std.fmt.allocPrintSentinel(arena, ".zig-cache/tmp/{s}", .{tmp.sub_path}, 0), &buf).?);
+    var paths: [4][]const u8 = undefined;
+    for (&paths, [_][]const u8{ "b/A1.3FR", "a/A10.3FR", "a/A1.3FR", "a/gone.3FR" }, 0..) |*p, name, i| {
+        p.* = try std.fmt.allocPrint(arena, "{s}/{s}", .{ root, name });
+        try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(p.*).?);
+        if (i < 3) try @import("../files.zig").writeAtomic(io, p.*, "x");
+    }
+    const l: *Listing = try .of(gpa, io, &paths);
+    defer l.destroy();
+    try std.testing.expectEqual(3, l.items.len);
+    try std.testing.expectEqual(0, l.at(paths[2]).?);
+    try std.testing.expectEqual(1, l.at(paths[1]).?);
+    try std.testing.expectEqual(2, l.at(paths[0]).?);
+    try std.testing.expectEqual(null, l.at(paths[3]));
+    try std.testing.expectEqualStrings("A1.3FR", l.items[2].label);
+    try std.testing.expectEqualStrings("b", l.items[2].home);
+    try std.testing.expectEqual(2, l.folders());
 }
