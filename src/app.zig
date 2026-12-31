@@ -1881,7 +1881,7 @@ pub const App = struct {
         defer p.destroy();
         if (p.cancel) return a.notify("Stopped measuring", .{});
         const report = (development.judge(a.gpa, frames) catch return a.notify("Not enough memory", .{})) orelse
-            return a.notify("{s}", .{if (p.paths.len == 1) "No film to measure: is it a negative?" else "No film to measure in these: are they negatives?"});
+            return a.notify("{s}", .{if (p.paths.len == 1) "No film to measure: is it a monochrome negative?" else "No film to measure in these: are they monochrome negatives?"});
         defer a.gpa.free(report.each);
         const names = a.gpa.alloc([]const u8, p.paths.len) catch return a.notify("Not enough memory", .{});
         defer a.gpa.free(names);
@@ -2418,7 +2418,7 @@ pub const App = struct {
         };
         if (p.rolling) |r| if (r.bending == null) {
             const found = r.found orelse {
-                a.notify("{s}", .{if (p.cancel) "Stopped measuring" else "Fewer than two of these show film to measure as a roll"});
+                a.notify("{s}", .{if (p.cancel) "Stopped measuring" else "Fewer than two of these are monochrome negatives with film to measure"});
                 return p.destroy();
             };
             if (p.failed == 0 and !p.cancel) {

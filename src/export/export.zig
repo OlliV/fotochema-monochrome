@@ -617,9 +617,10 @@ inline fn catmullRomLanes(t: simd.F) [4]simd.F {
 }
 
 /// The colours of a toned picture, three samples per pixel, or null if grey is
-/// all there is to it.
+/// all there is to it. Pictures in colour have none, whatever is left over
+/// from when they were monochrome.
 pub fn colored(gpa: std.mem.Allocator, image: Image, edit: *const Edit, color: Color) !?[]u16 {
-    if (color == .never or edit.toning.isNeutral()) return null;
+    if (color == .never or !modes.of(edit.medium).has(.toning) or edit.toning.isNeutral()) return null;
     const table: toning.Table = .of(edit.toning);
     const out = try gpa.alloc(u16, image.data.len * 3);
     parallel.balanced(image.h, Tone{ .table = &table, .grey = image, .out = out }, Tone.run);
@@ -817,6 +818,9 @@ test "only a toned picture is exported in colour" {
     edit.toning = toning.looks[1].toning;
     try std.testing.expectEqual(null, try colored(gpa, image, &edit, .never));
     const rgb = (try colored(gpa, image, &edit, .if_toned)).?;
+    var other = edit;
+    other.medium = .color_film;
+    try std.testing.expectEqual(null, try colored(gpa, image, &other, .if_toned));
     defer gpa.free(rgb);
     try std.testing.expectEqual(12, rgb.len);
     for (rgb[0..3]) |v| try std.testing.expect(v < 10);

@@ -314,11 +314,15 @@ pub const Paste = struct {
     }
 
     /// Only negatives: the base of a positive is its white.
+    fn isComparable(d: *const Document) bool {
+        return d.edit.tone.invert and modes.of(d.edit.medium).comparesFilm();
+    }
+
     fn measure(p: *Paste) !?roll.Frame {
         var err: [256]u8 = undefined;
         const d = try Document.open(p.gpa, p.io, p.paths[p.at], p.start, &err);
         defer d.close();
-        if (!d.edit.tone.invert) return null;
+        if (!isComparable(d)) return null;
         return roll.measure(d);
     }
 
@@ -326,7 +330,7 @@ pub const Paste = struct {
         var err: [256]u8 = undefined;
         const d = try Document.open(p.gpa, p.io, p.paths[p.at], p.start, &err);
         defer d.close();
-        if (!d.edit.tone.invert) return null;
+        if (!isComparable(d)) return null;
         return development.measure(d);
     }
 

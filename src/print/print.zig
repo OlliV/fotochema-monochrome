@@ -130,7 +130,7 @@ fn render(gpa: std.mem.Allocator, io: std.Io, first: ?*Start, w: *const Work) !R
     errdefer if (rgb) |x| gpa.free(x);
     const thumb = try gpa.create(thumbnail.Thumb);
     shrink(image, thumb);
-    thumb.toning = edit.toning;
+    thumb.toning = if (rgb == null) .{} else edit.toning;
     return .{ .image = image, .rgb = rgb, .thumb = thumb, .info = d.edit.info, .asked = w.px, .sharpen = w.sharpen };
 }
 

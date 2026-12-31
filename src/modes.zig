@@ -79,6 +79,12 @@ pub const Mode = struct {
         return order[i];
     }
 
+    /// Whether a negative has one film base and one range, which can be compared
+    /// with those of others. Colour film has them for each channel.
+    pub fn comparesFilm(m: *const Mode) bool {
+        return m.film and m.channels == .one;
+    }
+
     fn parts(m: *const Mode) settings.Set {
         var set: settings.Set = .empty;
         for (std.enums.values(settings.Part)) |p| if (m.has(p.info().section)) set.insert(p);
@@ -249,4 +255,8 @@ test "modes can be used to compile code for each on its own" {
         inline else => |m| comptime of(m).polarity,
     };
     try std.testing.expect(!inverts);
+}
+
+test "only monochrome film is measured as a roll" {
+    for (std.enums.values(Medium)) |m| try std.testing.expectEqual(m == .film, of(m).comparesFilm());
 }
