@@ -278,13 +278,13 @@ const Falloff = struct {
     out: []f16,
     /// Gain over the squared radius, so that each pixel is only a lookup.
     table: [@as(usize, size) + 2]f32,
+    reach: f32,
 
     const size = 2048.0;
-    const reach = 1.5; // squared; past the corners for an off-centre lens
 
     fn init(o: Optics, w: usize, h: usize, out: []f16) Falloff {
-        var f: Falloff = .{ .radius = .init(o, w, h), .w = w, .out = out, .table = undefined };
-        for (&f.table, 0..) |*t, i| t.* = o.gain(@as(f32, @floatFromInt(i)) * reach / size);
+        var f: Falloff = .{ .radius = .init(o, w, h), .w = w, .out = out, .table = undefined, .reach = o.reach };
+        for (&f.table, 0..) |*t, i| t.* = o.gain(@as(f32, @floatFromInt(i)) * o.reach / size);
         return f;
     }
 
@@ -293,7 +293,7 @@ const Falloff = struct {
             const dy = @as(f32, @floatFromInt(y)) + 0.5 - f.radius.cy;
             for (f.out[y * f.w ..][0..f.w], 0..) |*v, x| {
                 const dx = @as(f32, @floatFromInt(x)) + 0.5 - f.radius.cx;
-                const at = @min(size, (dx * dx + dy * dy) * f.radius.inv_r2 * (size / reach));
+                const at = @min(size, (dx * dx + dy * dy) * f.radius.inv_r2 * (size / f.reach));
                 const i: usize = @intFromFloat(at);
                 const gain = std.math.lerp(f.table[i], f.table[i + 1], at - @as(f32, @floatFromInt(i)));
                 v.* = @floatCast(v.* * gain);
@@ -358,7 +358,7 @@ const Align = struct {
             if (ch == 1) continue;
             const dx = @as(f32, @floatFromInt(x)) + 0.5 - c0.cx;
             const dy = @as(f32, @floatFromInt(y)) + 0.5 - c0.cy;
-            const r2 = (dx * dx + dy * dy) * c0.inv_r2;
+            const r2 = @min((dx * dx + dy * dy) * c0.inv_r2, a.optics.known);
             const move = Optics.channelScale(if (ch == 0) a.optics.red else a.optics.blue, r2) - 1;
             // Below a fiftieth of a pixel, keep the photosite as it is.
             if (@abs(dx * move) < 0.02 and @abs(dy * move) < 0.02) continue;

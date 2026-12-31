@@ -34,7 +34,7 @@ typedef struct {
     float film_r[4];      // what makes a squared radius relative, its limit, and 1 to apply it
     float outside;        // brightness of the picture outside the crop, 0 hides it
     float nearest;        // 1 = show real pixels when magnified
-    float undistort;      // 1 = apply lens_center and lens_k
+    float undistort;      // squared radius up to which lens_k bends, 0 = not at all
     float overlay;        // which mask to show in red, counting from 1
     float mask_scale[2];  // from a position in the picture to one in the masks
     float mask_count;

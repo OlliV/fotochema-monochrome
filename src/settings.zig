@@ -101,6 +101,7 @@ pub const Part = enum {
     lens_profile,
     lens_strength,
     lens_edges,
+    lens_center,
     original_profile,
     original_strength,
     original_center,
@@ -159,6 +160,7 @@ pub const Part = enum {
             .lens_profile => .{ .section = .lens, .title = "Profile and focus distance", .fields = &.{ "lens.enabled", "lens.path", "lens.name", "lens.distance", "lens.coefficients" } },
             .lens_strength => .{ .section = .lens, .title = "Amount of correction", .fields = &.{ "lens.distortion", "lens.vignetting", "lens.ca" } },
             .lens_edges => .{ .section = .lens, .title = "Vignetting by hand", .fields = &.{"lens.manual"} },
+            .lens_center => .{ .section = .lens, .title = "Centre", .fields = &.{ "lens.offset", "lens.sensor" }, .usual = false },
             .original_profile => .{ .section = .original, .title = "Profile and film format", .fields = &.{ "original.enabled", "original.path", "original.name", "original.distance", "original.coefficients", "original.format" }, .usual = false },
             .original_strength => .{ .section = .original, .title = "Amount of correction", .fields = &.{ "original.distortion", "original.vignetting", "original.bend", "original.edges" }, .usual = false },
             .original_center => .{ .section = .original, .title = "Centre", .fields = &.{ "original.offset", "original.film" }, .usual = false },
@@ -244,11 +246,11 @@ pub const look = usual.differenceWith(.initMany(&.{ .medium, .lens_profile, .len
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
-pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .medium, .flat, .levels, .orientation, .straighten, .crop, .perspective, .mottle, .heal }));
+pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .medium, .flat, .levels, .lens_center, .orientation, .straighten, .crop, .perspective, .mottle, .heal }));
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
-const common: Set = .initMany(&.{ .medium, .flat, .polarity, .lens_profile, .lens_strength, .lens_edges, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
+const common: Set = .initMany(&.{ .medium, .flat, .polarity, .lens_profile, .lens_strength, .lens_edges, .lens_center, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
 
 /// `e` before anything was done to it but turning it into a picture.
 /// `initial` is the untouched starting point of the same picture.
@@ -340,9 +342,9 @@ pub fn differences(a: *const Edit, b: *const Edit) Set {
     return set;
 }
 
-/// Whether the settings of one tool are different.
+/// Whether the settings of one tool are different, as far as `a` has them.
 pub fn differs(s: Section, a: *const Edit, b: *const Edit) bool {
-    return differences(a, b).intersectWith(s.parts()).count() > 0;
+    return differences(a, b).intersectWith(s.parts()).intersectWith(modes.parts(a.medium)).count() > 0;
 }
 
 /// Make `e` as it would be if a tool had not been used. `initial` is the
@@ -529,11 +531,12 @@ test "each part is copied on its own" {
     defer arena.deinit();
     const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
     const from = changed(initial);
-    // Whether it is of film decides what else can be copied, so it has a test
-    // of its own.
-    try std.testing.expectEqual(Set.full.differenceWith(.initOne(.medium)), differences(&initial, &from));
+    // Whether it is of film decides what else can be copied, and film has no
+    // shifted lens, so they have a test of their own.
+    const elsewhere: Set = .initMany(&.{ .medium, .lens_center });
+    try std.testing.expectEqual(Set.full.differenceWith(elsewhere), differences(&initial, &from));
     for (std.enums.values(Part)) |p| {
-        if (p == .medium) continue;
+        if (elsewhere.contains(p)) continue;
         var e = initial;
         try transfer(arena.allocator(), &e, &from, .initOne(p));
         var want: Set = .initOne(p);
@@ -572,8 +575,8 @@ test "what is made for a colour sensor stays away from a monochrome one" {
     const color = changed(.{ .geometry = .init(300, 200, 0) });
     var mono: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .mono } };
     const untouched = mono;
-    try std.testing.expectEqual(sensor_bound, unfit(&color, &mono, .full));
-    try std.testing.expectEqual(Set.empty, unfit(&color, &color, .full));
+    try std.testing.expectEqual(sensor_bound.unionWith(.initOne(.lens_center)), unfit(&color, &mono, .full));
+    try std.testing.expectEqual(Set.initOne(.lens_center), unfit(&color, &color, .full));
     try transfer(arena.allocator(), &mono, &color, .full);
     try std.testing.expectEqual(untouched.source, mono.source);
     try std.testing.expectEqual(untouched.flat, mono.flat);
@@ -603,6 +606,30 @@ test "the light and the lens of a camera stay away from a scan, but not those of
     try std.testing.expectEqual(mono.tone.exposure, scan.tone.exposure);
 }
 
+test "the centre of a shifted lens goes from one digital picture to another" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const initial: Edit = .{ .medium = .digital, .geometry = .init(300, 200, 0) };
+    var from = initial;
+    from.lens.offset = .{ 3, -4 };
+    from.lens.sensor = 50;
+    var e = initial;
+    try transfer(arena.allocator(), &e, &from, .initOne(.lens_center));
+    try std.testing.expectEqual(from, e);
+    try std.testing.expectEqual(Set.initOne(.lens_center), differences(&initial, &e));
+    try std.testing.expectEqual(e, before(&e, &initial));
+    try std.testing.expect(differs(.lens, &e, &initial));
+    // Left over without effect, it is nothing the user changed.
+    var left = e;
+    left.medium = .film;
+    try std.testing.expect(!differs(.lens, &left, &initial));
+    reset(&e, &initial, .lens);
+    try std.testing.expectEqual(initial, e);
+    var of_film: Edit = .{ .geometry = .init(300, 200, 0) };
+    try transfer(arena.allocator(), &of_film, &from, .initOne(.lens_center));
+    try std.testing.expectEqual([2]f32{ 0, 0 }, of_film.lens.offset);
+}
+
 test "what is made for film stays away from other pictures, unless they become film" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
@@ -611,10 +638,11 @@ test "what is made for film stays away from other pictures, unless they become f
     const untouched = digital;
     const rest = Set.full.differenceWith(.initOne(.medium));
     const unlike = medium_bound.unionWith(modes.parts(.digital).complement());
+    try std.testing.expect(unlike.contains(.lens_center));
     try std.testing.expectEqual(unlike, unfit(&of_film, &digital, rest));
     try std.testing.expectEqual(unlike, unfit(&digital, &of_film, rest));
     try std.testing.expectEqual(modes.parts(.digital).complement(), unfit(&digital, &digital, .full));
-    try std.testing.expectEqual(Set.empty, unfit(&of_film, &digital, .full));
+    try std.testing.expectEqual(modes.parts(.film).complement(), unfit(&of_film, &digital, .full));
     try transfer(arena.allocator(), &digital, &of_film, rest);
     try std.testing.expectEqual(.digital, digital.medium);
     try std.testing.expect(!digital.tone.invert);

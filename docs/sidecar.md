@@ -55,7 +55,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | `flat` | Flat field, with the measured light itself | `src/tools/flat/flat.zig` |
 | `tone` | Film base and range, grade with the paper grade in `printing`, point curve | `src/tone.zig` |
 | `geometry` | Size of the RAW, orientation, perspective, straightening, crop. `crop` is the final one, with `punch` applied; `punch` only says how to get back | `src/tools/frame/geometry.zig` |
-| `lens` | Scanning lens, with the coefficients from its profile | `src/tools/lens/correction.zig` |
+| `lens` | Scanning lens, or the taking lens of a digital picture, with the coefficients from its profile. `offset` is how far it was shifted in mm, and `sensor` the diagonal that goes by; only used in digital pictures | `src/tools/lens/correction.zig` |
 | `original` | Taking lens, and where the exposed frame is | `src/tools/lens/original.zig` |
 | `vignette`, `toning` | Finishing | `src/tools/vignette.zig`, `src/tools/toning.zig` |
 | `hdr` | Highlights brighter than white, and dimmed shadows. Off if missing; of the exports, JPEG has it, and JPEG XL if asked for | `src/hdr.zig` |

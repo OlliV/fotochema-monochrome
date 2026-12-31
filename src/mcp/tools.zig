@@ -622,6 +622,7 @@ pub const Call = struct {
             if (!try call.isOpen(d, &d.edit)) try call.ownVersion(d);
         }
         d.edit = e;
+        if (set.object.get("lens") != null) d.edit.lens.measure(d.source.info.sensor_diagonal);
         if (set.object.get("original") != null) d.settleOriginal(s.io, &d.edit, false);
         s.app.commit();
     }

@@ -31,9 +31,9 @@ static float2 undistort(constant ImageView &v, float2 uv) {
         float s2 = min(dot(p, p) * v.film_r.x, v.film_r.y);
         uv = (v.film_center.xy + p * (1 + s2 * (v.film_k.x + s2 * (v.film_k.y + s2 * v.film_k.z)))) / size;
     }
-    if (v.undistort < 0.5) return uv;
+    if (v.undistort <= 0) return uv;
     float2 q = (uv - 0.5) * size * v.lens_k.w + size * 0.5 - center;
-    float r2 = dot(q, q) * 4 / dot(size, size);
+    float r2 = min(dot(q, q) * 4 / dot(size, size), v.undistort);
     return (center + q * (1 + r2 * (v.lens_k.x + r2 * (v.lens_k.y + r2 * v.lens_k.z)))) / size;
 }
 

@@ -45,6 +45,9 @@ pub const Mode = struct {
     /// There is a piece of film in the scan: its base and frame can be found, it
     /// has a side with emulsion, and light may have leaked in at its edges.
     film: bool,
+    /// The lens may have been shifted, as on a technical camera. One that copies
+    /// film is in front of it.
+    shifts: bool,
     /// Where a lens usually was focused, as files rarely say.
     focus: enum { nearest, farthest },
 
@@ -76,6 +79,7 @@ pub const Mode = struct {
         var set: settings.Set = .empty;
         for (std.enums.values(settings.Part)) |p| if (m.has(p.info().section)) set.insert(p);
         if (!m.polarity) set.remove(.polarity);
+        if (!m.shifts) set.remove(.lens_center);
         return set;
     }
 };
@@ -91,6 +95,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .polarity = true,
         .monochrome = true,
         .film = true,
+        .shifts = false,
         .focus = .nearest,
     },
     .digital = .{
@@ -121,6 +126,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .polarity = false,
         .monochrome = false,
         .film = false,
+        .shifts = true,
         .focus = .farthest,
     },
 });
@@ -150,7 +156,8 @@ pub const titles: [std.enums.values(Medium).len][]const u8 = blk: {
 
 test "a mode without a tool has none of its settings, and its repairs go around" {
     const t = std.testing;
-    try t.expectEqual(settings.Set.full, parts(.film));
+    try t.expectEqual(settings.Set.full.differenceWith(.initOne(.lens_center)), parts(.film));
+    try t.expect(parts(.digital).contains(.lens_center));
     try t.expect(!parts(.digital).contains(.mottle) and !parts(.digital).contains(.original_profile) and !parts(.digital).contains(.polarity));
     try t.expect(parts(.digital).contains(.levels) and parts(.digital).contains(.heal));
     try t.expectEqual(.patch, of(.digital).repairAfter(.film));

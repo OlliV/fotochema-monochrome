@@ -4151,7 +4151,7 @@ pub const App = struct {
             .nearest = if (a.scale / k >= 2) 1 else 0,
             .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
             .lens_k = .{ warp.k[0], warp.k[1], warp.k[2], warp.fill },
-            .undistort = if (warp.active) 1 else 0,
+            .undistort = if (warp.active) warp.limit else 0,
             .film_center = .{ film.center.x, film.center.y, film.middle.x, film.middle.y },
             .film_k = .{ film.k[0], film.k[1], film.k[2], film.fill },
             .film_r = .{ film.inv_r2, film.limit, if (film.active) 1 else 0, 0 },
@@ -7580,6 +7580,19 @@ pub const App = struct {
             }
             if (k.has_ca and !d.source.info.mono and u.checkbox(col.row(22), "Align red and blue photosites", s.ca)) s.ca = !s.ca;
         }
+        a.edgeSliders(col, d);
+        if (modes.of(d.edit.medium).shifts and (s.enabled or s.manual.amount != 0 or s.isShifted())) {
+            const info_diagonal = d.source.info.sensor_diagonal;
+            const diagonal: f32 = if (info_diagonal > 0) info_diagonal else correction.full_frame;
+            if (a.centreSliders(col, &d.edit.geometry, &s.offset, @round(diagonal / 2))) s.measure(info_diagonal);
+            if (info_diagonal <= 0 and s.isShifted()) u.label(col.row(20), "Sensor size unknown, taken for 36 × 24 mm", .body, theme.dim, .left);
+        }
+    }
+
+    /// Vignetting of the lens next to the sensor, by hand.
+    fn edgeSliders(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const s = &d.edit.lens;
         const m = &s.manual;
         if (d.edit.isEven()) {
             if (s.enabled and s.coefficients.has_vignette) u.label(col.row(20), "The flat field takes care of vignetting", .body, theme.dim, .left);
@@ -7644,11 +7657,19 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Distortion", &o.bend, .{ .min = -0.15, .max = 0.15, .default = 0, .scale = 100, .decimals = 1, .signed = true, .unit = "%", .salt = 1 });
         _ = u.slider(col.row(24), "Vignetting", &o.edges, .{ .min = -3, .max = 3, .default = 0, .signed = true, .salt = 1 });
 
-        // The way it looks on screen, whichever way round the film was.
-        var g = d.edit.geometry;
+        _ = a.centreSliders(col, &d.edit.geometry, &o.offset, 0.25 * o.actualFormat().size()[0]);
+        if (u.hovering(pair[1])) a.show_axis = true;
+    }
+
+    /// Where the centre of a lens is, in millimetres from the middle. Returns
+    /// whether it was moved.
+    fn centreSliders(a: *App, col: *Column, geometry: *const geo.Geometry, offset: *[2]f32, limit: f32) bool {
+        const u = &a.ui;
+        // The way it looks on screen, whichever way round the picture is.
+        var g = geometry.*;
         g.angle = 0;
-        var on_screen = g.toFrame(.{ .x = g.src_w / 2 + o.offset[0], .y = g.src_h / 2 + o.offset[1] });
-        const limit = 0.25 * o.actualFormat().size()[0];
+        g.perspective = .{};
+        var on_screen = g.toFrame(.{ .x = g.src_w / 2 + offset[0], .y = g.src_h / 2 + offset[1] });
         const shift: Ui.Slider = .{ .min = -limit, .max = limit, .default = 0, .decimals = 1, .signed = true, .unit = " mm" };
         const first = col.row(24);
         const second = col.row(24);
@@ -7656,9 +7677,10 @@ pub const App = struct {
         const moved_y = u.slider(second, "Centre Y", &on_screen.y, shift);
         if (moved_x or moved_y) {
             const p = g.toSource(on_screen);
-            o.offset = .{ p.x - g.src_w / 2, p.y - g.src_h / 2 };
+            offset.* = .{ p.x - g.src_w / 2, p.y - g.src_h / 2 };
         }
-        a.show_axis = u.hovering(first) or u.hovering(second) or u.hovering(pair[1]) or u.active == ui_mod.id("Centre X") or u.active == ui_mod.id("Centre Y");
+        a.show_axis = u.hovering(first) or u.hovering(second) or u.active == ui_mod.id("Centre X") or u.active == ui_mod.id("Centre Y");
+        return moved_x or moved_y;
     }
 
     /// Turn the correction of the taking lens on, if it isn't.
@@ -7685,17 +7707,26 @@ pub const App = struct {
     /// The exposed frame, and where the axis of its lens went through it.
     fn drawAxis(a: *App) void {
         const d = a.doc orelse return;
-        const o = &a.shown(d).original;
-        if (!(a.show_axis or a.keep_axis) or !o.enabled) return;
+        if (!(a.show_axis or a.keep_axis)) return;
         const u = &a.ui;
         const w = d.edit.geometry.src_w;
         const h = d.edit.geometry.src_h;
+        const e = a.shown(d);
+        if (modes.of(e.medium).shifts) return a.drawCross(e.nearLens().axis(w, h));
+        const o = &e.original;
+        if (!o.enabled or !modes.of(e.medium).has(.original)) return;
         const film = if (o.isPlaced()) o.film else @TypeOf(o.film).whole(w, h);
         const corners = [4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
         var at: [4]Vec = undefined;
         for (corners, &at) |k, *p| p.* = a.sourceToScreen(.{ .x = film.center[0] + k[0] * film.size[0] / 2, .y = film.center[1] + k[1] * film.size[1] / 2 });
         for (at, 0..) |p, i| u.line(p, at[(i + 1) % 4], theme.accent, 1);
-        const p = a.sourceToScreen(o.axis(w, h));
+        a.drawCross(o.axis(w, h));
+    }
+
+    /// Where the axis of a lens was, in source pixels.
+    fn drawCross(a: *App, at: Vec) void {
+        const u = &a.ui;
+        const p = a.sourceToScreen(at);
         for ([_]struct { f32, ui_mod.Color }{ .{ 3, .{ 0, 0, 0, 0.6 } }, .{ 1.2, theme.accent } }) |s| {
             u.line(.{ .x = p.x - 14, .y = p.y }, .{ .x = p.x + 14, .y = p.y }, s[1], s[0]);
             u.line(.{ .x = p.x, .y = p.y - 14 }, .{ .x = p.x, .y = p.y + 14 }, s[1], s[0]);

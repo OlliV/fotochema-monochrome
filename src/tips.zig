@@ -132,6 +132,8 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Vignetting", .text = "Evens out the edges by hand, for a lens without a profile. Plus makes them lighter. Adds to the profile." },
             .{ .name = "Midpoint", .text = "How far from the middle the correction by hand begins." },
             .{ .name = "Focused at", .text = "Distance the lens was focused at. It starts at the farthest the profile knows, as files rarely say." },
+            .{ .name = "Centre X", .text = "Where the lens pointed at the sensor, for one that was shifted sideways. Its corrections go around there. A cross shows where it is." },
+            .{ .name = "Centre Y", .text = "The same for a lens that was raised or lowered. A raised lens puts the centre lower in the picture." },
             .{ .name = "Align red and blue photosites", .text = "Corrects lateral colour fringes, which blur the corners in black and white." },
         },
         .heal => return &.{

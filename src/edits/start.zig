@@ -55,6 +55,7 @@ pub const Start = struct {
         const p = s.preset orelse return .{};
         const parts = p.parts.differenceWith(settings.unfit(&p.edit, e, p.parts));
         try settings.transfer(arena, e, &p.edit, parts);
+        if (info) |i| e.lens.measure(i.sensor_diagonal);
         if (info) |i| if (parts.contains(.lens_profile)) lens_default.refit(s.gpa, s.io, &e.lens, i);
         return .{ .parts = parts, .version = s.version };
     }

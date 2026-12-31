@@ -116,6 +116,7 @@ pub const Edit = struct {
         // The same lens made the picture of the light.
         if (e.isEven()) o.vignetting = 0;
         e.lens.manual.addTo(&o, e.tone.invert);
+        e.nearLens().shiftLight(&o, e.geometry.src_w, e.geometry.src_h);
         if (modes.of(e.medium).has(.original)) o.film = e.original.light(e.geometry.src_w, e.geometry.src_h, e.tone.invert);
         return o;
     }
@@ -150,7 +151,14 @@ pub const Edit = struct {
 
     /// With the film as it lies there, only the scan corrected.
     pub fn scanView(e: *const Edit) geo.View {
-        return .{ .geometry = e.geometry, .warp = e.lens.warp(e.geometry.src_w, e.geometry.src_h) };
+        return .{ .geometry = e.geometry, .warp = e.nearLens().warp(e.geometry.src_w, e.geometry.src_h) };
+    }
+
+    /// The lens next to the sensor, as far as it can be set in this mode.
+    pub fn nearLens(e: *const Edit) lens.Settings {
+        var out = e.lens;
+        if (!modes.of(e.medium).shifts) out.offset = .{ 0, 0 };
+        return out;
     }
 };
 
@@ -896,6 +904,7 @@ pub const Document = struct {
             }
             // The profile is the same, but not necessarily the aperture.
             if (change.parts.contains(.lens_profile)) lens_default.refit(d.gpa, io, &e.lens, &d.source.info);
+            e.lens.measure(d.source.info.sensor_diagonal);
             d.settleOriginal(io, &e, false);
         }
         if (change.info) |filled| {
@@ -1102,6 +1111,16 @@ test "a picture that isn't of film starts anew where that matters" {
     try std.testing.expect(e.mottle.amount == 0.5 and e.rendered().mottle.amount == 0);
     d.setMedium(&e, .film);
     try std.testing.expectEqual(film, e);
+
+    // A lens is only shifted in front of the picture itself.
+    e.medium = .digital;
+    e.lens.manual.amount = 1;
+    e.lens.offset = .{ 5, 0 };
+    e.lens.measure(50);
+    try std.testing.expect(e.optics().center[0] > 0.55);
+    e.medium = .film;
+    try std.testing.expectEqual(@as(f32, 0.5), e.optics().center[0]);
+    e = film;
 
     // What the user chose for the frame stays, and for the lens if the file
     // doesn't say.

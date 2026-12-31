@@ -106,7 +106,7 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 
 - Nothing is inverted or mirrored, and *Film* becomes *White point*, which starts where the sensor is full.
 - *RAW to monochrome* always mixes the picture from red, green, and blue, with the white balance of the camera. More red darkens a blue sky, as a red filter does.
-- There is only one lens, so *Scanning lens* becomes *Taking lens*. Its profile is found by the lens named in the RAW, and starts at the farthest focus distance it was measured at. It replaces the one chosen for *Scanning lens*, unless there is none for the lens in the RAW.
+- There is only one lens, so *Scanning lens* becomes *Taking lens*. Its profile is found by the lens named in the RAW, and starts at the farthest focus distance it was measured at. It replaces the one chosen for *Scanning lens*, unless there is none for the lens in the RAW. It can also be [shifted](#lens-profiles).
 - What is only for film isn't there: *Film defects*, *Drying marks* and *Spills* in *Heal*, *Find fog and bands* in *Masks*, *Crop to film*, and *Emulsion side faces the camera*.
 - Below the picture, the light under the pointer is given in stops below white rather than as density.
 
@@ -127,6 +127,12 @@ Evens out the light panel and the falloff of the lens with a picture of the ligh
 ### Lens profiles
 
 Reads Adobe's `.lcp` files: the ones installed with Lightroom or Camera Raw, your own in `~/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0`, and those in one extra folder, chosen in *Settings* or from the lens tool’s menu. The lens named in the RAW is matched automatically; any other is picked by hand. Correction is on from the start when a profile matches. Pictures that already have saved edits stay as they were saved. The focus distance starts at the closest the profile was measured at, since negatives are copied close up. The correction is stored with the edit, so it looks the same if the profile later disappears. Fisheye profiles, and those made for JPEGs, are left out.
+
+For a technical camera, *Centre X* and *Centre Y* of the *Taking lens* in *Digital* say how far the lens was shifted, in millimetres on the sensor, as on the scales of the camera. The profile, the colour fringes, and *Vignetting* then go around that point, and a cross shows it while you drag. The sliders are there once a profile or *Vignetting* is in use. The picture on the sensor is upside down, so a lens raised by 10 mm has its centre 10 mm below the middle of the picture, and one moved to the right, as seen from behind the camera, has it to the left. A back that was moved goes the other way: lowering it is like raising the lens. In a stitched panorama every frame has a centre of its own.
+
+- A shifted lens shows parts of its picture that the profile may never have been measured for. Vignetting and fringes are corrected there as at the edge of what is known, and distortion is estimated. Use *Vignetting* for what is left.
+- The size of the sensor is known for full frame, Hasselblad's X system with its CFV backs, and most Leaf backs, among others. Where it isn't, it is taken for 36 × 24 mm, and a line below the sliders says so. For another size, enter the shift multiplied by 43.3 and divided by the diagonal of the sensor in millimetres.
+- Tilt and swing move the plane of focus, which can't be changed afterwards. Set the centre to where the lens pointed and that takes care of most of the rest; for a tilted back use *Perspective* as well. Uneven colour or light from strong movements is best evened out by a *Flat field* taken with the same movements.
 
 ### Two lenses
 
