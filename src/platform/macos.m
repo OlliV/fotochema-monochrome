@@ -20,11 +20,12 @@ static const MTLPixelFormat kFormat = MTLPixelFormatRGBA16Float;
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
-static id<MTLRenderPipelineState> imagePipeline, uiPipeline;
+static id<MTLRenderPipelineState> imagePipeline, colorPipeline, uiPipeline;
 static id<MTLComputePipelineState> videoRgb, videoYuv;
 static NSUInteger uploads; // counts what changes the picture, for the video monitor
 static NSPasteboard *pasteboard; // nil for the usual one
-static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, paletteTexture, beforeTexture;
+static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, tintTexture, paletteTexture, beforeTexture;
+static id<MTLTexture> greenTexture, blueTexture; // with imageTexture as red, or nil in monochrome
 static id<MTLTexture> layerTextures[FC_LAYERS];
 static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer;
 
@@ -44,9 +45,9 @@ static id<MTLTexture> newTexture(MTLPixelFormat format, NSUInteger w, NSUInteger
     return [device newTextureWithDescriptor:d];
 }
 
-static id<MTLRenderPipelineState> newPipeline(id<MTLLibrary> lib, NSString *name, bool blend) {
+static id<MTLRenderPipelineState> newPipeline(id<MTLLibrary> lib, NSString *vertex, NSString *name, bool blend) {
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
-    d.vertexFunction = [lib newFunctionWithName:[name stringByAppendingString:@"_vertex"]];
+    d.vertexFunction = [lib newFunctionWithName:[vertex stringByAppendingString:@"_vertex"]];
     d.fragmentFunction = [lib newFunctionWithName:[name stringByAppendingString:@"_fragment"]];
     MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[0];
     c.pixelFormat = kFormat;
@@ -71,8 +72,9 @@ static bool gpuInit(const char *shaders) {
         NSLog(@"Shaders: %@", error);
         return false;
     }
-    imagePipeline = newPipeline(lib, @"image", false);
-    uiPipeline = newPipeline(lib, @"ui", true);
+    imagePipeline = newPipeline(lib, @"image", @"image", false);
+    colorPipeline = newPipeline(lib, @"image", @"color", false);
+    uiPipeline = newPipeline(lib, @"ui", @"ui", true);
     videoRgb = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"video_rgb"] error:&error];
     videoYuv = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"video_yuv"] error:&error];
     if (!videoRgb || !videoYuv) NSLog(@"Video: %@", error);
@@ -81,11 +83,12 @@ static bool gpuInit(const char *shaders) {
     fc_upload_mask(0, (const uint16_t[]){0}, 1, 1);
     for (int i = 0; i < FC_LAYERS; i++) fc_upload_layer(i, NULL, 1, 1);
     thumbTexture = newTexture(MTLPixelFormatR8Unorm, FC_THUMB_SIZE * FC_THUMB_ACROSS, FC_THUMB_SIZE * FC_THUMB_ACROSS, false, MTLTextureUsageShaderRead);
+    tintTexture = newTexture(MTLPixelFormatRG8Unorm, FC_TINT_SIZE * FC_THUMB_ACROSS, FC_TINT_SIZE * FC_THUMB_ACROSS, false, MTLTextureUsageShaderRead);
     paletteTexture = newTexture(MTLPixelFormatRGBA8Unorm, 256, FC_THUMB_SLOTS, false, MTLTextureUsageShaderRead);
     static const float untoned[256 * 4];
     fc_upload_toning(untoned, 256 * 4);
     fc_upload_proof(untoned, 256 * 4);
-    return imagePipeline && uiPipeline;
+    return imagePipeline && colorPipeline && uiPipeline;
 }
 
 static void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, bool second, float w, float h, float scale) {
@@ -103,7 +106,16 @@ static void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, bool 
 
 void fc_submit(const FcFrame *f) {
     if (!encoder) return;
-    if (f->has_image && imageTexture && curveBuffer) {
+    if (f->has_image && imageTexture && greenTexture && blueTexture) {
+        [encoder setRenderPipelineState:colorPipeline];
+        [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
+        [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
+        [encoder setFragmentBytes:&f->image length:sizeof f->image atIndex:0];
+        [encoder setFragmentTexture:imageTexture atIndex:0];
+        [encoder setFragmentTexture:greenTexture atIndex:1];
+        [encoder setFragmentTexture:blueTexture atIndex:2];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    } else if (f->has_image && imageTexture && curveBuffer) {
         [encoder setRenderPipelineState:imagePipeline];
         [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
@@ -129,6 +141,7 @@ void fc_submit(const FcFrame *f) {
     [encoder setFragmentTexture:waveTexture atIndex:1];
     [encoder setFragmentTexture:thumbTexture atIndex:2];
     [encoder setFragmentTexture:paletteTexture atIndex:3];
+    [encoder setFragmentTexture:tintTexture atIndex:4];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
 }
 
@@ -316,9 +329,22 @@ static id<MTLTexture> newImage(const void *pixels, uint32_t w, uint32_t h) {
 bool fc_upload_image(const void *pixels, uint32_t w, uint32_t h) {
     // A new texture each time: the GPU may still be reading the previous one.
     id<MTLTexture> t = newImage(pixels, w, h);
-    if (t) imageTexture = t;
+    if (t) {
+        imageTexture = t;
+        greenTexture = blueTexture = nil;
+    }
     uploads++;
     return t != nil;
+}
+
+bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t w, uint32_t h) {
+    uploads++;
+    id<MTLTexture> r = newImage(red, w, h), g = newImage(green, w, h), b = newImage(blue, w, h);
+    if (!r || !g || !b) return false;
+    imageTexture = r;
+    greenTexture = g;
+    blueTexture = b;
+    return true;
 }
 
 bool fc_upload_before(const void *pixels, uint32_t w, uint32_t h) {
@@ -403,10 +429,15 @@ void fc_upload_waveform(const uint8_t *values, uint32_t w, uint32_t h) {
     [waveTexture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:values bytesPerRow:w];
 }
 
-void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t w, uint32_t h, const uint8_t *palette) {
-    [paletteTexture replaceRegion:MTLRegionMake2D(0, slot, 256, 1) mipmapLevel:0 withBytes:palette bytesPerRow:256 * 4];
+void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t w, uint32_t h, const uint8_t *palette, const uint8_t *tints) {
+    // Its alpha says whether the slot has tints.
+    uint8_t row[256 * 4];
+    memcpy(row, palette, sizeof row);
+    if (tints) for (size_t i = 0; i < 256; i++) row[i * 4 + 3] = 0;
+    [paletteTexture replaceRegion:MTLRegionMake2D(0, slot, 256, 1) mipmapLevel:0 withBytes:row bytesPerRow:256 * 4];
     const NSUInteger x = slot % FC_THUMB_ACROSS, y = slot / FC_THUMB_ACROSS;
     [thumbTexture replaceRegion:MTLRegionMake2D(x * FC_THUMB_SIZE, y * FC_THUMB_SIZE, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w];
+    if (tints) [tintTexture replaceRegion:MTLRegionMake2D(x * FC_TINT_SIZE, y * FC_TINT_SIZE, FC_TINT_SIZE, FC_TINT_SIZE) mipmapLevel:0 withBytes:tints bytesPerRow:FC_TINT_SIZE * 2];
 }
 
 void fc_load_fonts(float scale, const uint32_t *codepoints, size_t count, FcGlyph *out) {

@@ -140,7 +140,7 @@ pub const Compressor = struct {
     pub const to_adobe_rgb: Compressor = .{ .limits = .{ 1.14, 1.13, 1.08 } };
     pub const to_rec2020: Compressor = .{ .limits = .{ 1.04, 1.01, 1.01 } };
 
-    const threshold = 0.8;
+    pub const threshold = 0.8;
     const power = 1.2;
 
     /// `rgb` is linear light of the space to fit into.
@@ -187,7 +187,7 @@ fn adaptation(from: [3]f64, to: [3]f64) Matrix {
     return product(inverse(bradford), product(diagonal(scale), bradford));
 }
 
-fn column(m: Matrix, v: [3]f64) [3]f64 {
+pub fn column(m: Matrix, v: [3]f64) [3]f64 {
     var out: [3]f64 = undefined;
     for (&out, m) |*o, r| o.* = r[0] * v[0] + r[1] * v[1] + r[2] * v[2];
     return out;
@@ -197,7 +197,7 @@ fn diagonal(v: [3]f64) Matrix {
     return .{ .{ v[0], 0, 0 }, .{ 0, v[1], 0 }, .{ 0, 0, v[2] } };
 }
 
-fn product(a: Matrix, b: Matrix) Matrix {
+pub fn product(a: Matrix, b: Matrix) Matrix {
     @setEvalBranchQuota(20_000);
     var out: Matrix = undefined;
     for (&out, a) |*row, r| {
@@ -206,7 +206,7 @@ fn product(a: Matrix, b: Matrix) Matrix {
     return out;
 }
 
-fn inverse(m: Matrix) Matrix {
+pub fn inverse(m: Matrix) Matrix {
     @setEvalBranchQuota(20_000);
     var out: Matrix = undefined;
     for (0..3) |i| for (0..3) |j| {

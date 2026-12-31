@@ -13,6 +13,7 @@ const Listing = @import("listing.zig").Listing;
 const Item = @import("listing.zig").Item;
 const Library = @import("library.zig").Library;
 const Document = @import("../document.zig").Document;
+const modes = @import("../modes.zig");
 const Thumb = thumbnail.Thumb;
 const Ui = ui_mod.Ui;
 const Rect = geo.Rect;
@@ -628,7 +629,8 @@ pub const Browser = struct {
         const stamp = b.cacheStamp(j.stamp);
         const d = Document.open(b.gpa, b.io, j.path, b.first, &err) catch return .failed;
         defer d.close();
-        thumbnail.fromEdit(b.gpa, j.thumb, &d.proxy, &d.edit, null) catch return .failed;
+        if (modes.of(d.edit.medium).channels == .three) _ = d.drawColors(&d.edit) catch return .failed;
+        thumbnail.fromDocument(b.gpa, j.thumb, d, null) catch return .failed;
         thumbnail.store(b.gpa, b.io, b.cache, j.path, stamp, j.thumb) catch {}; // only a cache
         return .ready;
     }
@@ -1034,7 +1036,7 @@ pub const Browser = struct {
             return k;
         };
         const oldest = b.oldestSlot() orelse return null;
-        c.fc_upload_thumbnail(@intCast(oldest), &t.pixels, t.w, t.h, &toning.Table.of(t.toning).palette()[0]);
+        c.fc_upload_thumbnail(@intCast(oldest), &t.pixels, t.w, t.h, &toning.Table.of(t.toning).palette()[0], t.colors());
         b.slots[oldest] = .{ .other = key, .used = b.frame };
         return oldest;
     }
@@ -1057,7 +1059,7 @@ pub const Browser = struct {
             return s;
         };
         const oldest = b.oldestSlot() orelse return null;
-        c.fc_upload_thumbnail(@intCast(oldest), &t.pixels, t.w, t.h, &toning.Table.of(t.toning).palette()[0]);
+        c.fc_upload_thumbnail(@intCast(oldest), &t.pixels, t.w, t.h, &toning.Table.of(t.toning).palette()[0], t.colors());
         b.slots[oldest] = .{ .tile = i, .used = b.frame };
         tile.slot = @intCast(oldest);
         return oldest;

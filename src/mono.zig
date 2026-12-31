@@ -1,4 +1,5 @@
-//! Photosites -> single-channel linear transmittance.
+//! Photosites -> linear transmittance: a single channel, or red, green and blue
+//! for the modes in colour.
 //!
 //! A silver negative on a light panel is colourless: every photosite, whatever
 //! its filter, measures the same film density up to a constant channel gain.
@@ -181,20 +182,35 @@ pub const Source = struct {
     /// Render to full-resolution linear transmittance (1 = sensor saturation),
     /// with light falloff and lateral colour error corrected.
     pub fn render(s: *const Source, gpa: std.mem.Allocator, settings: Settings, optics: Optics, out: []f16) !void {
-        std.debug.assert(out.len == @as(usize, s.info.width) * s.info.height);
+        return s.renderTo(1, gpa, settings, optics, .{out});
+    }
+
+    /// The same for red, green and blue apart: the camera's own, with white
+    /// balance. Only for a sensor with colour filters.
+    pub fn renderColors(s: *const Source, gpa: std.mem.Allocator, settings: Settings, optics: Optics, out: [3][]f16) !void {
+        std.debug.assert(!s.info.mono);
+        return s.renderTo(3, gpa, settings, optics, out);
+    }
+
+    fn renderTo(s: *const Source, comptime channels: usize, gpa: std.mem.Allocator, settings: Settings, optics: Optics, out: [channels][]f16) !void {
+        const count = @as(usize, s.info.width) * s.info.height;
+        for (out) |plane| std.debug.assert(plane.len == count);
         if (optics.ca and !s.info.mono) {
             // Realign the red and blue photosites first; everything after that
             // works on the mosaic as if the lens had no colour error.
-            const aligned = try gpa.alloc(u16, out.len);
+            const aligned = try gpa.alloc(u16, count);
             defer gpa.free(aligned);
             parallel.rows(s.info.height, Align{ .src = s, .optics = optics, .out = aligned }, Align.run);
             var copy = s.*;
             copy.info.data = aligned.ptr;
             copy.info.stride = s.info.width;
-            copy.convert(settings, out);
-        } else s.convert(settings, out);
-        if (optics.vignetting != 0 or optics.manual != 0) parallel.rows(s.info.height, Falloff.init(optics, s.info.width, s.info.height, out), Falloff.run);
-        if (optics.film.active) parallel.rows(s.info.height, FilmFalloff.init(optics.film, s.info.width, out), FilmFalloff.run);
+            copy.convert(channels, settings, out);
+        } else s.convert(channels, settings, out);
+        // Light falls off alike in all colours.
+        for (out) |plane| {
+            if (optics.vignetting != 0 or optics.manual != 0) parallel.rows(s.info.height, Falloff.init(optics, s.info.width, s.info.height, plane), Falloff.run);
+            if (optics.film.active) parallel.rows(s.info.height, FilmFalloff.init(optics.film, s.info.width, plane), FilmFalloff.run);
+        }
     }
 
     /// The same scan as if the light had been even. Null if there is nothing to
@@ -220,11 +236,13 @@ pub const Source = struct {
         return .{ .data = s.info.data, .stride = s.info.stride, .w = s.info.width, .h = s.info.height, .mono = s.info.mono, .cfa = s.info.cfa, .black = s.info.black, .white = s.info.white, .electrons = 45_000 * 100 / @max(100, s.info.iso) };
     }
 
-    fn convert(s: *const Source, settings: Settings, out: []f16) void {
-        const job: Job = .{ .src = s, .set = settings, .out = out };
+    fn convert(s: *const Source, comptime channels: usize, settings: Settings, out: [channels][]f16) void {
+        const J = Job(channels);
+        const job: J = .{ .src = s, .set = settings, .out = out };
+        if (channels == 3) return parallel.rows(s.info.height, job, J.color);
         switch (if (s.info.mono) .neutral else settings.mode) {
-            .neutral => parallel.rows(s.info.height, job, Job.neutral),
-            .color => parallel.rows(s.info.height, job, Job.color),
+            .neutral => parallel.rows(s.info.height, job, J.neutral),
+            .color => parallel.rows(s.info.height, job, J.color),
         }
     }
 };
@@ -407,95 +425,107 @@ pub inline fn catmullRom(t: f32) [4]f32 {
     };
 }
 
-const Job = struct {
-    src: *const Source,
-    set: Settings,
-    out: []f16,
+/// For one plane, mixed from the colours or not, or for three of them.
+fn Job(comptime channels: usize) type {
+    return struct {
+        src: *const Source,
+        set: Settings,
+        out: [channels][]f16,
+        const Planar = @This();
 
-    fn neutral(j: Job, y0: usize, y1: usize) void {
-        const s = j.src;
-        const w: usize = s.info.width;
-        const k = s.scale();
-        for (y0..y1) |y| {
-            // Bilinear gain field: interpolate in y once per row, then in x.
-            const fy = gridPos(y, s.info.height, tiles_y);
-            var row: [tiles_x][2]f32 = undefined;
-            for (&row, 0..) |*r, tx| for (r, 0..) |*v, ch| {
-                v.* = std.math.lerp(s.gains[fy.i][tx][ch], s.gains[fy.i + 1][tx][ch], fy.t);
-            };
-            const line = j.out[y * w ..][0..w];
-            for (0..2) |phase| {
-                const ch = s.color(phase, y);
-                var x = phase;
-                while (x < w) : (x += 2) {
-                    var v = s.value(x, y) * k;
-                    if (ch != 1) {
-                        const fx = gridPos(x, w, tiles_x);
-                        const i: usize = if (ch == 0) 0 else 1;
-                        v *= std.math.lerp(row[fx.i][i], row[fx.i + 1][i], fx.t);
+        fn neutral(j: Planar, y0: usize, y1: usize) void {
+            const s = j.src;
+            const w: usize = s.info.width;
+            const k = s.scale();
+            for (y0..y1) |y| {
+                // Bilinear gain field: interpolate in y once per row, then in x.
+                const fy = gridPos(y, s.info.height, tiles_y);
+                var row: [tiles_x][2]f32 = undefined;
+                for (&row, 0..) |*r, tx| for (r, 0..) |*v, ch| {
+                    v.* = std.math.lerp(s.gains[fy.i][tx][ch], s.gains[fy.i + 1][tx][ch], fy.t);
+                };
+                const line = j.out[0][y * w ..][0..w];
+                for (0..2) |phase| {
+                    const ch = s.color(phase, y);
+                    var x = phase;
+                    while (x < w) : (x += 2) {
+                        var v = s.value(x, y) * k;
+                        if (ch != 1) {
+                            const fx = gridPos(x, w, tiles_x);
+                            const i: usize = if (ch == 0) 0 else 1;
+                            v *= std.math.lerp(row[fx.i][i], row[fx.i + 1][i], fx.t);
+                        }
+                        line[x] = @floatCast(v);
                     }
-                    line[x] = @floatCast(v);
                 }
             }
         }
-    }
 
-    const GridPos = struct { i: usize, t: f32 };
-    inline fn gridPos(p: usize, size: usize, comptime n: usize) GridPos {
-        const f = (@as(f32, @floatFromInt(p)) + 0.5) / @as(f32, @floatFromInt(size)) * n - 0.5;
-        const g = std.math.clamp(f, 0, @as(f32, n) - 1.0001);
-        const i: usize = @intFromFloat(g);
-        return .{ .i = i, .t = g - @as(f32, @floatFromInt(i)) };
-    }
-
-    /// Malvar-He-Cutler gradient-corrected demosaic, mixed on the fly.
-    fn color(j: Job, y0: usize, y1: usize) void {
-        const s = j.src;
-        const w: usize = s.info.width;
-        const mix = j.set.mix;
-        const total = mix[0] + mix[1] + mix[2];
-        const norm = s.scale() / (if (@abs(total) < 0.05) 0.05 else total);
-        const weight = [3]f32{ mix[0] * j.set.wb_r * norm, mix[1] * norm, mix[2] * j.set.wb_b * norm };
-        for (y0..y1) |y| for (0..w) |x| {
-            const rgb = j.demosaic(x, y);
-            j.out[y * w + x] = @floatCast(@max(0, rgb[0] * weight[0] + rgb[1] * weight[1] + rgb[2] * weight[2]));
-        };
-    }
-
-    inline fn at(j: Job, x: usize, y: usize, comptime dx: isize, comptime dy: isize) f32 {
-        return j.src.value(mirror(x, dx, j.src.info.width), mirror(y, dy, j.src.info.height));
-    }
-
-    /// Reflect at the borders; reflection preserves Bayer parity.
-    inline fn mirror(p: usize, comptime d: isize, size: usize) usize {
-        const q = @as(isize, @intCast(p)) + d;
-        const last = @as(isize, @intCast(size)) - 1;
-        return @intCast(if (q < 0) -q else if (q > last) 2 * last - q else q);
-    }
-
-    inline fn demosaic(j: Job, x: usize, y: usize) [3]f32 {
-        const o = j.at(x, y, 0, 0);
-        const n1 = j.at(x, y, 0, -1) + j.at(x, y, 0, 1);
-        const e1 = j.at(x, y, -1, 0) + j.at(x, y, 1, 0);
-        const n2 = j.at(x, y, 0, -2) + j.at(x, y, 0, 2);
-        const e2 = j.at(x, y, -2, 0) + j.at(x, y, 2, 0);
-        const diag = j.at(x, y, -1, -1) + j.at(x, y, 1, -1) + j.at(x, y, -1, 1) + j.at(x, y, 1, 1);
-        const here = j.src.color(x, y);
-        var rgb: [3]f32 = undefined;
-        rgb[here] = o;
-        if (here == 1) {
-            const horizontal = (5 * o + 4 * e1 - diag - e2 + 0.5 * n2) / 8;
-            const vertical = (5 * o + 4 * n1 - diag - n2 + 0.5 * e2) / 8;
-            const side = j.src.color(x ^ 1, y);
-            rgb[side] = horizontal;
-            rgb[2 - side] = vertical;
-        } else {
-            rgb[1] = (4 * o + 2 * (n1 + e1) - (n2 + e2)) / 8;
-            rgb[2 - here] = (6 * o + 2 * diag - 1.5 * (n2 + e2)) / 8;
+        const GridPos = struct { i: usize, t: f32 };
+        inline fn gridPos(p: usize, size: usize, comptime n: usize) GridPos {
+            const f = (@as(f32, @floatFromInt(p)) + 0.5) / @as(f32, @floatFromInt(size)) * n - 0.5;
+            const g = std.math.clamp(f, 0, @as(f32, n) - 1.0001);
+            const i: usize = @intFromFloat(g);
+            return .{ .i = i, .t = g - @as(f32, @floatFromInt(i)) };
         }
-        return rgb;
-    }
-};
+
+        /// Malvar-He-Cutler gradient-corrected demosaic, mixed on the fly unless
+        /// the colours are kept.
+        fn color(j: Planar, y0: usize, y1: usize) void {
+            const s = j.src;
+            const w: usize = s.info.width;
+            if (channels == 3) {
+                const weight = [3]f32{ j.set.wb_r * s.scale(), s.scale(), j.set.wb_b * s.scale() };
+                for (y0..y1) |y| for (0..w) |x| {
+                    for (j.out, j.demosaic(x, y), weight) |plane, v, k| plane[y * w + x] = @floatCast(@max(0, v * k));
+                };
+                return;
+            }
+            const mix = j.set.mix;
+            const total = mix[0] + mix[1] + mix[2];
+            const norm = s.scale() / (if (@abs(total) < 0.05) 0.05 else total);
+            const weight = [3]f32{ mix[0] * j.set.wb_r * norm, mix[1] * norm, mix[2] * j.set.wb_b * norm };
+            for (y0..y1) |y| for (0..w) |x| {
+                const rgb = j.demosaic(x, y);
+                j.out[0][y * w + x] = @floatCast(@max(0, rgb[0] * weight[0] + rgb[1] * weight[1] + rgb[2] * weight[2]));
+            };
+        }
+
+        inline fn at(j: Planar, x: usize, y: usize, comptime dx: isize, comptime dy: isize) f32 {
+            return j.src.value(mirror(x, dx, j.src.info.width), mirror(y, dy, j.src.info.height));
+        }
+
+        /// Reflect at the borders; reflection preserves Bayer parity.
+        inline fn mirror(p: usize, comptime d: isize, size: usize) usize {
+            const q = @as(isize, @intCast(p)) + d;
+            const last = @as(isize, @intCast(size)) - 1;
+            return @intCast(if (q < 0) -q else if (q > last) 2 * last - q else q);
+        }
+
+        inline fn demosaic(j: Planar, x: usize, y: usize) [3]f32 {
+            const o = j.at(x, y, 0, 0);
+            const n1 = j.at(x, y, 0, -1) + j.at(x, y, 0, 1);
+            const e1 = j.at(x, y, -1, 0) + j.at(x, y, 1, 0);
+            const n2 = j.at(x, y, 0, -2) + j.at(x, y, 0, 2);
+            const e2 = j.at(x, y, -2, 0) + j.at(x, y, 2, 0);
+            const diag = j.at(x, y, -1, -1) + j.at(x, y, 1, -1) + j.at(x, y, -1, 1) + j.at(x, y, 1, 1);
+            const here = j.src.color(x, y);
+            var rgb: [3]f32 = undefined;
+            rgb[here] = o;
+            if (here == 1) {
+                const horizontal = (5 * o + 4 * e1 - diag - e2 + 0.5 * n2) / 8;
+                const vertical = (5 * o + 4 * n1 - diag - n2 + 0.5 * e2) / 8;
+                const side = j.src.color(x ^ 1, y);
+                rgb[side] = horizontal;
+                rgb[2 - side] = vertical;
+            } else {
+                rgb[1] = (4 * o + 2 * (n1 + e1) - (n2 + e2)) / 8;
+                rgb[2 - here] = (6 * o + 2 * diag - 1.5 * (n2 + e2)) / 8;
+            }
+            return rgb;
+        }
+    };
+}
 
 /// Box-averaged small copy used by the scopes and automatic analysis.
 pub const Proxy = struct {
@@ -624,6 +654,25 @@ test "colour mode with matching white balance agrees on neutral film" {
     const wb = src.pickWhiteBalance(100, 100).?;
     try std.testing.expectApproxEqRel(@as(f32, 2), wb[0], 0.02);
     try std.testing.expectApproxEqRel(@as(f32, 1.25), wb[1], 0.02);
+}
+
+test "in colour, each channel is what a mix of it alone gives" {
+    var scan: TestScan = .{};
+    const src: Source = .init(scan.fill(.{ 0.5, 0.8 }), null);
+    const n = TestScan.w * TestScan.h;
+    const S = struct {
+        var planes: [3][n]f16 = undefined;
+        var alone: [n]f16 = undefined;
+    };
+    const optics: Optics = .{ .vignette = .{ -0.4, 0, 0 }, .vignetting = 1 };
+    var set: Settings = .{ .mode = .color, .wb_r = 1.7, .wb_b = 1.25 };
+    try src.renderColors(std.testing.allocator, set, optics, .{ &S.planes[0], &S.planes[1], &S.planes[2] });
+    for (&S.planes, 0..) |*plane, channel| {
+        set.mix = @splat(0);
+        set.mix[channel] = 1;
+        try src.render(std.testing.allocator, set, optics, &S.alone);
+        for (plane, S.alone) |a, b| try std.testing.expectApproxEqRel(@as(f32, b), @as(f32, a), 0.002);
+    }
 }
 
 test "lateral CA is realigned and falloff undone" {

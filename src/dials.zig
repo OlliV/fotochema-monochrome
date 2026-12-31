@@ -5,6 +5,8 @@ const std = @import("std");
 const Slider = @import("ui.zig").Ui.Slider;
 const Dial = @import("color_panel.zig").Dial;
 const Edit = @import("document.zig").Edit;
+const modes = @import("modes.zig");
+const color = @import("color.zig");
 const masks = @import("tools/masks/masks.zig");
 const toning = @import("tools/toning.zig");
 const geo = @import("tools/frame/geometry.zig");
@@ -20,6 +22,12 @@ pub const amount: Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .d
 pub const blending: Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100, .decimals = 0 };
 pub const midtone_blending: Slider = .{ .min = 0, .max = 1, .default = 1, .scale = 100, .decimals = 0 };
 pub const hue: Slider = .{ .min = 0, .max = 360, .default = 0, .decimals = 0, .unit = "°" };
+
+/// Of the colour head for film, in hundredths of density. The value is how far
+/// it is from what was measured.
+pub fn filter(measured: f32) Slider {
+    return .{ .min = -measured, .max = color.Filters.most - measured, .default = 0, .zero = measured, .decimals = 0 };
+}
 
 /// Of the film base, which is `-base`.
 pub fn density(initial_base: f32) Slider {
@@ -101,6 +109,15 @@ pub const parts = [_]Part{ .shadows, .midtones, .highlights };
 /// `offset` is the untouched picture, if the rings are for its film base,
 /// range and exposure.
 pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?*const Edit) Target {
+    const mode = modes.of(e.medium);
+    if (mode.light == .filters) switch (dial) {
+        .y_lift => return plain(shift, "Cyan", &e.filtration.cyan, filter(e.colors.filters.cyan)),
+        .y_gamma => return plain(shift, "Magenta", &e.filtration.magenta, filter(e.colors.filters.magenta)),
+        .y_gain => return plain(shift, "Yellow", &e.filtration.yellow, filter(e.colors.filters.yellow)),
+        else => {},
+    };
+    // What the others change can't be seen there.
+    if (mode.channels == .three) return .{ .nothing = "Does nothing in color yet" };
     if (offset) |initial| if (ofOffset(dial, e, mask, initial)) |found| return if (shift == .none) found else none;
     if (mask) |g| return ofMask(dial, shift, g);
     const t = &e.tone;
@@ -368,6 +385,24 @@ test "shaping masks" {
     move(&l, .{ .x = 5, .y = -5 });
     try std.testing.expectApproxEqAbs(70, l.linear.from.y, 0.01);
     try std.testing.expectApproxEqAbs(5, l.linear.to.x, 0.01);
+}
+
+test "the three knobs on the left are the filters for colour film" {
+    var e: Edit = .{ .medium = .color_film };
+    const dialled = [_]struct { Dial, *f32 }{ .{ .y_lift, &e.filtration.cyan }, .{ .y_gamma, &e.filtration.magenta }, .{ .y_gain, &e.filtration.yellow } };
+    for (dialled) |d| {
+        // Also with OFFSET, which is for the rings.
+        for ([_]?*const Edit{ null, &e }) |offset| {
+            const found = target(d[0], .none, &e, null, offset).slider;
+            try std.testing.expectEqual(d[1], found.value);
+            try std.testing.expectEqual(d[1].*, found.limits.default);
+        }
+        try std.testing.expect(target(d[0], .up, &e, null, null) == .nothing);
+    }
+    // Nothing is changed unseen.
+    for ([_]Dial{ .left_ring, .contrast, .lum_mix, .right_ball }) |d| try std.testing.expect(target(d, .none, &e, null, null) == .nothing);
+    e.medium = .color_digital;
+    try std.testing.expect(target(.y_lift, .none, &e, null, null) == .nothing);
 }
 
 test "the rings with OFFSET" {

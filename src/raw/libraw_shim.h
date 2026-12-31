@@ -25,6 +25,8 @@ typedef struct {
     float black[4];          // black level for the same four positions
     float white;             // saturation level, same scale as data
     float as_shot[3];        // camera white balance multipliers, G = 1
+    float to_srgb[9];        // from its colours, white balanced, to linear sRGB; row by row
+    float from_xyz[9];       // from XYZ to its colours as they are; all 0 if unknown
     int32_t orientation;     // clockwise quarter turns needed to display upright
     float iso, shutter, aperture, focal;
     float sensor_diagonal;   // mm, 0 if unknown

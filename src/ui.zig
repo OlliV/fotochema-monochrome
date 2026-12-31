@@ -526,8 +526,9 @@ pub const Ui = struct {
         min: f32,
         max: f32,
         default: f32,
-        /// Value shown = value * scale.
+        /// Value shown = (value + zero) * scale.
         scale: f32 = 1,
+        zero: f32 = 0,
         decimals: u8 = 2,
         signed: bool = false,
         unit: []const u8 = "",
@@ -567,7 +568,7 @@ pub const Ui = struct {
         u.pull(r, who, v, s, reach);
         var buf: [32]u8 = undefined;
         const shown = formatValue(&buf, v.*, s);
-        u.note(.{ .kind = .slider, .name = name, .at = r, .text = shown, .slider = .{ .value = v.* * s.scale, .min = s.min * s.scale, .max = s.max * s.scale, .track = reach } });
+        u.note(.{ .kind = .slider, .name = name, .at = r, .text = shown, .slider = .{ .value = (v.* + s.zero) * s.scale, .min = (s.min + s.zero) * s.scale, .max = (s.max + s.zero) * s.scale, .track = reach } });
         const over = u.hot(r, who) or u.active == who;
         if (over) u.cursor = c.FC_CURSOR_EW;
         const field: Rect = .{ .x0 = r.x0, .x1 = r.x1, .y0 = r.y0, .y1 = r.y1 - 4 };
@@ -601,7 +602,7 @@ pub const Ui = struct {
         u.pull(r, who, v, s, track.width());
         var buf: [32]u8 = undefined;
         const shown = s.text orelse formatValue(&buf, v.*, s);
-        u.note(.{ .kind = .slider, .name = name, .at = r, .text = shown, .slider = .{ .value = v.* * s.scale, .min = s.min * s.scale, .max = s.max * s.scale, .track = track.width() } });
+        u.note(.{ .kind = .slider, .name = name, .at = r, .text = shown, .slider = .{ .value = (v.* + s.zero) * s.scale, .min = (s.min + s.zero) * s.scale, .max = (s.max + s.zero) * s.scale, .track = track.width() } });
         const hot_now = u.hot(r, who);
         if (hot_now or u.active == who) u.cursor = c.FC_CURSOR_EW;
 
@@ -629,7 +630,7 @@ pub const Ui = struct {
 pub fn formatValue(buf: []u8, value: f32, s: Ui.Slider) []const u8 {
     const unit: f32 = std.math.pow(f32, 10, @floatFromInt(s.decimals));
     // Round first so that tiny negatives don't print as "-0.00".
-    const shown = @round(value * s.scale * unit) / unit + 0.0;
+    const shown = @round((value + s.zero) * s.scale * unit) / unit + 0.0;
     const sign = if (shown < 0) "−" else if (s.signed and shown > 0) "+" else "";
     const m = @abs(shown);
     return (switch (s.decimals) {

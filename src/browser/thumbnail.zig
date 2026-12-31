@@ -6,6 +6,8 @@
 const std = @import("std");
 const c = @import("c");
 const mono = @import("../mono.zig");
+const modes = @import("../modes.zig");
+const color = @import("../color.zig");
 const flat = @import("../tools/flat/flat.zig");
 const masks = @import("../tools/masks/masks.zig");
 const Layers = @import("../tools/detail.zig").Layers;
@@ -27,7 +29,21 @@ pub const Thumb = struct {
     toning: Toning = .{},
     /// Display-encoded grey, `w` by `h`, packed.
     pixels: [side * side]u8,
+    /// Whether `tints` has anything in it.
+    colored: bool = false,
+    /// How much more red and blue than `pixels` there is, 128 for none. In
+    /// less detail, which the eye doesn't miss, and past the edges as at them.
+    tints: Tints = undefined,
+
+    const Tints = [tint_side * tint_side][2]u8;
+
+    /// What to upload: null for greys.
+    pub fn colors(t: *const Thumb) ?[*]const u8 {
+        return if (t.colored) &t.tints[0] else null;
+    }
 };
+const tint_side = c.FC_TINT_SIZE;
+const tint_step = side / tint_side;
 
 /// Identifies a version of a RAW and its edits.
 pub const Stamp = extern struct {
@@ -43,8 +59,9 @@ pub const Stamp = extern struct {
     }
 };
 
-/// `scale` converts the edit's source pixels to the proxy's.
-fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, scale: geo.Vec) void {
+/// `scale` converts the edit's source pixels to the proxy's. The proxy has either
+/// light, or tones that are `finished` but for the vignette.
+fn draw(comptime finished: bool, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, scale: geo.Vec) void {
     const view = edit.view();
     const crop = view.geometry.crop;
     const limit: f32 = side;
@@ -70,7 +87,7 @@ fn draw(out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const
             }
         };
         const middle: geo.Vec = .{ .x = std.math.lerp(crop.x0, crop.x1, at(x, out.w)), .y = std.math.lerp(crop.y0, crop.y1, at(y, out.h)) };
-        const v = if (hits > 0) curves.finished(raster, layers, sum / hits, place, .{}, &edges, middle) else 0;
+        const v = if (hits > 0) curves.finished(raster, layers, if (finished) color.asLight(sum / hits) else sum / hits, place, .{}, &edges, middle) else 0;
         out.pixels[y * out.w + x] = @intFromFloat(v * 255 + 0.5);
     };
 }
@@ -78,13 +95,60 @@ fn at(i: usize, n: usize) f32 {
     return (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(n));
 }
 
-/// `raster` may be given if the masks have been drawn already.
+/// Of an open picture, which has to be drawn if it is in colour. `raster` may be
+/// given if the masks have been drawn already.
+pub fn fromDocument(gpa: std.mem.Allocator, out: *Thumb, d: *const document.Document, raster: ?*const masks.Raster) !void {
+    if (modes.of(d.edit.medium).channels == .three) return fromColors(gpa, out, d.finished() orelse return error.NotDrawn, &color.plain(d.edit));
+    try develop(gpa, out, &d.proxy, &d.edit, raster, .{ .x = 1, .y = 1 });
+}
+
 pub fn fromEdit(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster) !void {
     try develop(gpa, out, proxy, edit, raster, .{ .x = 1, .y = 1 });
 }
 
+fn fromColors(gpa: std.mem.Allocator, out: *Thumb, colors: *const [3]mono.Proxy, edit: *const Edit) !void {
+    const curves = try gpa.create(masks.Curves);
+    defer gpa.destroy(curves);
+    curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
+    const planes = try gpa.alloc(Thumb, 3);
+    defer gpa.free(planes);
+    for (planes, colors) |*plane, *proxy| draw(true, plane, proxy, edit, curves, null, null, .{ .x = 1, .y = 1 });
+    combine(out, planes[0..3]);
+}
+
+/// The weights that `ui_fragment` in the shader gets green back with.
+const weights = [3]f32{ 0.2126, 0.7152, 0.0722 };
+
+/// One thumbnail in colour of the greys of each channel.
+fn combine(out: *Thumb, planes: *const [3]Thumb) void {
+    out.w = planes[0].w;
+    out.h = planes[0].h;
+    out.toning = .{};
+    out.colored = true;
+    for (out.pixels[0 .. out.w * out.h], 0..) |*v, i| {
+        var sum: f32 = 0;
+        for (planes, weights) |*p, k| sum += k * @as(f32, @floatFromInt(p.pixels[i]));
+        v.* = @intFromFloat(sum + 0.5);
+    }
+    for (0..tint_side) |cy| for (0..tint_side) |cx| {
+        const x0 = @min(cx, (out.w - 1) / tint_step) * tint_step;
+        const y0 = @min(cy, (out.h - 1) / tint_step) * tint_step;
+        var sums: [3]f32 = @splat(0);
+        var n: f32 = 0;
+        for (y0..@min(y0 + tint_step, out.h)) |y| for (x0..@min(x0 + tint_step, out.w)) |x| {
+            for (&sums, planes) |*s, *p| s.* += @floatFromInt(p.pixels[y * out.w + x]);
+            n += 1;
+        };
+        const grey = weights[0] * sums[0] + weights[1] * sums[1] + weights[2] * sums[2];
+        for (&out.tints[cy * tint_side + cx], [2]f32{ sums[0], sums[2] }) |*v, s| {
+            v.* = @intFromFloat(128.5 + (s - grey) / n / 255 * 127);
+        }
+    };
+}
+
 fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster, scale: geo.Vec) !void {
     out.toning = edit.toning;
+    out.colored = false;
     const curves = try gpa.create(masks.Curves);
     defer gpa.destroy(curves);
     curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
@@ -92,12 +156,12 @@ fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: 
     if (curves.any_local) local = try .fromSmall(gpa, proxy.data, proxy.w, edit.geometry.src_w, edit.tone.invert);
     defer if (local) |*l| l.deinit();
     const layers = if (local) |*l| l else null;
-    if (raster != null or edit.masks.len == 0) return draw(out, proxy, edit, curves, raster, layers, scale);
+    if (raster != null or edit.masks.len == 0) return draw(false, out, proxy, edit, curves, raster, layers, scale);
     var own: masks.Raster = .init(gpa, @intFromFloat(edit.geometry.src_w), @intFromFloat(edit.geometry.src_h), mono.Proxy.factor);
     defer own.deinit();
     if (edit.masks.readsTones()) own.reading = .{ .guide = try .fromSmall(gpa, proxy.data, proxy.w, edit.geometry.src_w), .tone = edit.tone };
     try own.drawAll(&edit.masks);
-    draw(out, proxy, edit, curves, &own, layers, scale);
+    draw(false, out, proxy, edit, curves, &own, layers, scale);
 }
 
 pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first: ?*Start, out: *Thumb) !void {
@@ -126,13 +190,19 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
     if (saved.edit()) |e| {
         edit = e.*;
     } else {
-        if (first) |f| if (!scanner and f.medium() == .digital) {
-            edit.medium = .digital;
+        if (first) |f| if (f.medium()) |m| if (!scanner and !modes.of(m).film) {
+            edit.medium = m;
             edit.tone.invert = false;
             edit.geometry.mirror = false;
         };
         if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
         document.filmFromFile(&edit, polarity);
+    }
+    // Only grey for now, but without the tools that are left out in colour.
+    if (modes.of(edit.medium).channels == .three) {
+        const invert = edit.tone.invert;
+        edit = color.plain(edit);
+        edit.tone = .{ .invert = invert };
     }
     flat.evenPreview(gpa, edit.flat.use(), data, w, h);
     const film = try analysis.measureFilm(gpa, &proxy, view);
@@ -149,11 +219,15 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
 
 const Header = extern struct {
     magic: [4]u8 = "FCMT".*,
-    version: u32 = 8,
+    /// One more if there are `tints` after the pixels.
+    version: u32,
     stamp: Stamp,
     w: u32,
     h: u32,
     toning: Toning,
+
+    /// The version of a grey one. Always even.
+    const greys = 8;
 };
 
 fn cachePath(buf: []u8, dir: []const u8, path: []const u8) ![]const u8 {
@@ -166,11 +240,13 @@ pub fn store(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, path: []const 
     if (dir.len == 0) return;
     try std.Io.Dir.cwd().createDirPath(io, dir);
     const n = t.w * t.h;
-    const bytes = try gpa.alloc(u8, @sizeOf(Header) + n);
+    const tints: []const u8 = if (t.colored) std.mem.asBytes(&t.tints) else &.{};
+    const bytes = try gpa.alloc(u8, @sizeOf(Header) + n + tints.len);
     defer gpa.free(bytes);
-    const header: Header = .{ .stamp = stamp, .w = t.w, .h = t.h, .toning = t.toning };
+    const header: Header = .{ .version = Header.greys + @as(u32, @intFromBool(t.colored)), .stamp = stamp, .w = t.w, .h = t.h, .toning = t.toning };
     @memcpy(bytes[0..@sizeOf(Header)], std.mem.asBytes(&header));
-    @memcpy(bytes[@sizeOf(Header)..], t.pixels[0..n]);
+    @memcpy(bytes[@sizeOf(Header)..][0..n], t.pixels[0..n]);
+    @memcpy(bytes[@sizeOf(Header) + n ..], tints);
     var buf: [4096]u8 = undefined;
     try files.writeAtomic(io, try cachePath(&buf, dir, path), bytes);
 }
@@ -179,19 +255,23 @@ pub fn fetch(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, path: []const 
     if (dir.len == 0) return false;
     var buf: [4096]u8 = undefined;
     const name = cachePath(&buf, dir, path) catch return false;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, name, gpa, .limited(@sizeOf(Header) + side * side + 1)) catch return false;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, name, gpa, .limited(@sizeOf(Header) + side * side + @sizeOf(Thumb.Tints) + 1)) catch return false;
     defer gpa.free(bytes);
     if (bytes.len < @sizeOf(Header)) return false;
     var header: Header = undefined;
     @memcpy(std.mem.asBytes(&header), bytes[0..@sizeOf(Header)]);
-    const want: Header = .{ .stamp = stamp, .w = header.w, .h = header.h, .toning = header.toning };
+    const colored = header.version == Header.greys + 1;
+    const want: Header = .{ .version = Header.greys + @as(u32, @intFromBool(colored)), .stamp = stamp, .w = header.w, .h = header.h, .toning = header.toning };
     if (!std.meta.eql(header, want) or header.w > side or header.h > side) return false;
     const n = header.w * header.h;
-    if (n == 0 or bytes.len != @sizeOf(Header) + n) return false;
+    const tints: usize = if (colored) @sizeOf(Thumb.Tints) else 0;
+    if (n == 0 or bytes.len != @sizeOf(Header) + n + tints) return false;
     out.w = header.w;
     out.h = header.h;
     out.toning = header.toning;
-    @memcpy(out.pixels[0..n], bytes[@sizeOf(Header)..]);
+    @memcpy(out.pixels[0..n], bytes[@sizeOf(Header)..][0..n]);
+    out.colored = colored;
+    if (colored) @memcpy(std.mem.asBytes(&out.tints), bytes[@sizeOf(Header) + n ..]);
     return true;
 }
 
@@ -237,4 +317,37 @@ test "cached thumbnails are only used for the same version of a file" {
     try std.testing.expectEqualSlices(u8, t.pixels[0..6], got.pixels[0..6]);
     try std.testing.expect(!fetch(gpa, io, dir, "/a/b.3FR", .{ .modified = 5, .size = 6, .edits = 8 }, got));
     try std.testing.expect(!fetch(gpa, io, dir, "/a/c.3FR", stamp, got));
+    try std.testing.expect(!got.colored);
+    t.colored = true;
+    t.tints = @splat(.{ 100, 200 });
+    try store(gpa, io, dir, "/a/b.3FR", stamp, t);
+    try std.testing.expect(fetch(gpa, io, dir, "/a/b.3FR", stamp, got));
+    try std.testing.expect(got.colored);
+    try std.testing.expectEqualSlices([2]u8, &t.tints, &got.tints);
+}
+
+test "a thumbnail in colour gives the colours back" {
+    const gpa = std.testing.allocator;
+    const planes = try gpa.alloc(Thumb, 4);
+    defer gpa.free(planes);
+    const rgb = [3]u8{ 220, 90, 40 };
+    for (planes[0..3], rgb) |*p, v| {
+        p.w = 9;
+        p.h = 5;
+        @memset(p.pixels[0..45], v);
+    }
+    const t = &planes[3];
+    combine(t, planes[0..3]);
+    // As in the shader, also past the edge.
+    for ([_]usize{ 0, 2, tint_side - 1 }) |i| {
+        const y: f32 = @floatFromInt(t.pixels[@min(i, 8)]);
+        const red = y + (@as(f32, @floatFromInt(t.tints[i][0])) - 128) / 127 * 255;
+        const blue = y + (@as(f32, @floatFromInt(t.tints[i][1])) - 128) / 127 * 255;
+        const green = (y - weights[0] * red - weights[2] * blue) / weights[1];
+        for ([3]f32{ red, green, blue }, rgb) |got, want| try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(want)), got, 2);
+    }
+    // Greys have no tint at all.
+    for (planes[0..3]) |*p| @memset(p.pixels[0..45], 77);
+    combine(t, planes[0..3]);
+    try std.testing.expectEqual([2]u8{ 128, 128 }, t.tints[0]);
 }

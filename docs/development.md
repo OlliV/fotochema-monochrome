@@ -44,7 +44,9 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tone.zig` | Inversion and grading curve |
 | `src/tools/toning.zig` | Tints for shadows, midtones, and highlights |
 | `src/fwg.zig`, `docs/fwg/` | Fotochema Wide Gamut, the space colour is worked out in, and its specification |
-| `src/color_film.zig` | Colour negatives and slides: from the light of a scan to a finished picture in the wide space. Only the maths, which nothing uses yet |
+| `src/color_film.zig` | Colour negatives and slides: from the light of a scan to a finished picture in the wide space |
+| `src/white.zig` | White balance as kelvin and tint, by the colours of the camera |
+| `src/color.zig` | The pipeline of the modes in colour, from the planes of the RAW to finished tones |
 | `src/proof.zig` | Soft proofing: papers, and how they change each tone |
 | `src/hdr.zig` | Highlights brighter than white, on the screen and in JPEG files |
 | `src/tools/vignette.zig` | Vignette of the finished picture |
@@ -72,7 +74,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
 | `src/settings.zig` | The tools and their parts: which settings belong together |
-| `src/modes.zig` | Film or digital: which tools each has, and what they are called |
+| `src/modes.zig` | Film or digital, monochrome or colour: which tools each has, and what they are called |
 | `src/edits/clipboard.zig`, `src/edits/paste.zig` | Copy dialog, and changing several pictures at once |
 | `src/roll/roll.zig` | Measuring frames as one roll: film base and range, allowing for the exposure of each scan |
 | `src/roll/development.zig` | Judging how a roll was exposed and developed, from the density of its deep shadows and its range, and the report in words |
@@ -111,7 +113,9 @@ The mode also picks where the edit starts: `Document.origin` is the untouched pi
 
 **Colour.** The picture is grey until toning, which works in Fotochema Wide Gamut: linear light with very wide primaries, defined in [its specification](fwg/spec.html). `src/fwg.zig` derives its matrices while compiling, and is tested against `docs/fwg/fwg_reference.json`. `colour` in `src/tools/toning.zig` then brings each colour into sRGB for the toning table, always with the same light. Where there is more colour than fits, it takes away colour in Oklab, which keeps the hue. Where that would cost more than mixing with grey does, as in dark blue, it goes over to mixing with grey, which turns the hue a little. The gamut compressor of the specification isn't used, as it makes strong tints lighter. The compressor, FWG Log, and most of the other spaces are there and tested, but the app doesn't use them yet.
 
-**Colour film.** `src/color_film.zig` isn't part of the app yet. `Measured.of` finds the levels and the white balance in a small copy of the picture, the balance from what is nearly grey, starting from what negatives typically need, `Settings.of` has what a picture starts with, and `Development.of` makes a curve for each channel out of them, for `apply` to use on each pixel. It takes linear light in the wide space, so the matrix of the camera has to come first. It works in ProPhoto's primaries with the curve of sRGB, and gives back linear light in the wide space, already tone-mapped: 1 is the white of the output. It has no version for several pixels at once, and the shader has none of it.
+**Colour film.** `src/color_film.zig` is what `src/color.zig` uses for film. `Measured.of` finds the levels and the white balance in a small copy of the picture, the balance from what is nearly grey, starting from what negatives typically need, `Settings.of` has what a picture starts with, and `Development.of` makes a curve for each channel out of them, for `apply` to use on each pixel. It takes linear light in the wide space, so the matrix of the camera has to come first. It works on each channel of that alone, with the curve of sRGB, and gives back linear light in the wide space, already tone-mapped: 1 is the white of the output. It has no version for several pixels at once, and the shader has none of it.
+
+**Modes in colour.** They have a pipeline of their own, so that monochrome stays as it is. What they share with it is compiled for one or three channels, or works on one plane at a time: `Source.renderTo` in `src/mono.zig` takes the number of channels as a `comptime` argument, and light falloff, `reframe`, resizing and sharpening run once for each plane. `Finish` in `src/color.zig` makes finished tones of the planes, on the CPU for the screen as well, by tables that a test compares with `Finish.pixel`. While a control is dragged, `Rough` does the same with a quarter of the size, and `App.refreshColors` draws the whole once it is let go. `color_fragment` in the shader only frames them and adds the vignette. `Document.pixels` stay monochrome, for what looks for the film or for lines. The rest of the app sees a colour picture as `color.plain`, an edit whose tone changes nothing, with `Document.seen`, how light the finished colours are. A tool that is to work in colour has to be let in in `src/modes.zig`, taken out of `plain`, and added to `Finish` with what it depends on in `Key`.
 
 **Proofing.** Each tone has one colour once it is toned, so the whole effect of a paper is a table like that of toning, and takes its place in the shader. ColorSync converts the 256 colours to the profile and back with the paper as white; the white of the paper comes from the `wtpt` tag afterwards. Black point compensation is done in `src/proof.zig`, since ColorSync's own gets white wrong on the way back to the screen. The warnings are just red entries in the table.
 
@@ -192,7 +196,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 | Taking away fog | `unfogged` | `clear` in `src/tools/masks/fog.zig` |
 | Tone table: its range and size (checked) | `lut_min`, `lut_max`, `lut_size` | `Lut` in `src/tone.zig` |
 | Tone with masks | `tone`, and the sums in `image_fragment` | `Curves.eval` in `src/tools/masks/masks.zig` |
-| Vignette | `vignette` | `Field.apply` in `src/tools/vignette.zig` |
+| Vignette | `vignette`, in `image_fragment` and `color_fragment` | `Field.apply` in `src/tools/vignette.zig` |
 | Bands of the test strip | `strip_band`, and the lines with `v.strip` in `image_fragment` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar through `Curves.evalBand`, after detail and fog. For paper grades each band has its own tables, made in `App.uploadCurves` |
 | Toning | `toned` | `Table` in `src/tools/toning.zig` |
 | HDR | `brightened`, and the lines with `hdr` in `image_fragment` | `rise` and `change` in `src/hdr.zig`, used by `Shine` and `Brighten` in `src/export/export.zig` |
@@ -219,7 +223,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 - Sidecars, presets, and the default preset hold an `Edit` as JSON. A new setting needs a default that changes nothing. Before renaming a setting or giving it another meaning, read [when to raise the format version](sidecar.md#when-to-raise-the-format-version).
 - The names of `Part`, and of sections in the panel layout, are saved in presets and the app's settings.
 - Export presets have a format of their own, in `src/export/presets.zig`.
-- If thumbnails come out differently for the same edit, raise `version` in `Header` in `src/browser/thumbnail.zig`, or the cached ones stay.
+- If thumbnails come out differently for the same edit, raise `version` in `Header` in `src/browser/thumbnail.zig`, or the cached ones stay. Keep it even: those in colour have one more.
 
 **Words.** A new or renamed control needs its tooltip in `src/tips.zig`, found by the control's name, and its place in the [user guide](guide.md). A new step in the pipeline, or one that moves between CPU and GPU, belongs in [pipeline.md](pipeline.md), and a new source file in the table above and, if it has tests, in the list at the end of `src/main.zig`.
 

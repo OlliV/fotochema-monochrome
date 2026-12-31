@@ -323,6 +323,9 @@ void fc_show_hdr(bool on);
 float fc_hdr_room(float *best);
 
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
+// The same for a picture in colour, until the next `fc_upload_image`: finished
+// tones of each channel. Only the frame and vignette of FcImageView apply to it.
+bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 // Tables of the same size one after the other: the picture, then each mask. For
@@ -345,9 +348,10 @@ void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t width, uint32_t height);
 // Thumbnails share one texture, divided into square slots. `pixels` are 8-bit
 // grey, packed, at most FC_THUMB_SIZE either way. `palette` has the colour of
-// each of the 256 tones, as RGBA.
-enum { FC_THUMB_SIZE = 512, FC_THUMB_ACROSS = 16, FC_THUMB_SLOTS = 256 };
-void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t width, uint32_t height, const uint8_t *palette);
+// each of the 256 tones, as RGBA. `tints` is null for those, or how much more red
+// and blue there is, 128 for none, in pairs, FC_TINT_SIZE either way for the slot.
+enum { FC_THUMB_SIZE = 512, FC_THUMB_ACROSS = 16, FC_THUMB_SLOTS = 256, FC_TINT_SIZE = 128 };
+void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t width, uint32_t height, const uint8_t *palette, const uint8_t *tints);
 
 // The preview stored in a RAW as linear grey, at most `max` pixels either way,
 // and the clockwise quarter turns that make it upright. Any thread.

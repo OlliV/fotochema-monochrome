@@ -61,6 +61,8 @@ const naming = @import("export/naming.zig");
 const Batch = batch.Batch;
 const clipboard = @import("edits/clipboard.zig");
 const modes = @import("modes.zig");
+const color = @import("color.zig");
+const kelvins = @import("white.zig");
 const Paste = @import("edits/paste.zig").Paste;
 const development = @import("roll/development.zig");
 const preferences = @import("preferences.zig");
@@ -284,6 +286,13 @@ pub const App = struct {
     scopes: analysis.Scopes = .{},
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
+    /// What the picture on the GPU was made for, if it is one in colour.
+    shown_colors: ?color.Key = null,
+    /// Whether that is only a sketch, until a control is let go.
+    sketched: bool = false,
+    /// The mode the picture is being switched to, which takes several redraws,
+    /// so that the progress is seen.
+    switching: ?struct { to: document.Medium, prepared: ?bool = null } = null,
     shown_tone: ?ShownTone = null,
     /// The picture left of the split, as far as it isn't the edited one.
     shown_before: ?Rendered = null,
@@ -678,6 +687,7 @@ pub const App = struct {
             a.storeThumb();
             if (a.doc) |old| old.close();
             a.doc = doc;
+            a.switching = null;
             a.other_paper = false;
             _ = doc.restart(&a.start); // if the default changed meanwhile
             a.showAll();
@@ -1194,7 +1204,10 @@ pub const App = struct {
     fn storeThumb(a: *App) void {
         const d = a.doc orelse return;
         // Hidden tools are missing from the pixels, but not from the thumbnail.
-        if (a.thumb_stale) d.renderSource();
+        if (a.thumb_stale) {
+            d.renderSource();
+            if (inColor(d)) _ = d.drawColors(&d.edit) catch {};
+        }
         a.updateThumb();
         // Edits that could not be saved would be filed under the wrong ones.
         if (d.needsSaving()) return;
@@ -1205,7 +1218,8 @@ pub const App = struct {
     fn updateThumb(a: *App) void {
         const d = a.doc orelse return;
         if (!a.thumb_stale or !std.meta.eql(d.rendered, d.edit.rendered())) return;
-        thumbnail.fromEdit(a.gpa, &a.thumb, &d.proxy, &d.edit, if (a.raster.shows(&d.edit.masks, d.edit.tone)) &a.raster else null) catch return;
+        if (inColor(d) and !d.showsColors(&d.edit)) return;
+        thumbnail.fromDocument(a.gpa, &a.thumb, d, if (a.raster.shows(&d.edit.masks, d.edit.tone)) &a.raster else null) catch return;
         a.browser.update(d.path, &a.thumb);
         a.thumb_stale = !a.browser.has(d.path);
     }
@@ -2639,7 +2653,12 @@ pub const App = struct {
 
     /// What DISABLE is for.
     fn panelEye(a: *const App) Eye {
-        return if (a.panelMask()) |i| .{ .mask = i } else .{ .section = .grade };
+        return if (a.panelMask()) |i| .{ .mask = i } else .{ .section = a.panelSection() };
+    }
+
+    /// What RESET and DISABLE are for.
+    fn panelSection(a: *const App) Section {
+        return if (a.doc == null or suits(a.doc.?, .grade)) .grade else .source;
     }
 
     fn panelShift(a: *const App) dials.Shift {
@@ -2921,8 +2940,8 @@ pub const App = struct {
                 var buf: [80]u8 = undefined;
                 a.notify("{s} reset", .{maskName(m, i, &buf)});
             } else {
-                a.resetTool(.grade);
-                a.notify("Grade reset", .{});
+                a.resetTool(a.panelSection());
+                a.notify("{s} reset", .{a.panelSection().titleFor(d.edit.medium)});
             },
             // The tool that was used last, going by the last step.
             .up => {
@@ -3770,6 +3789,11 @@ pub const App = struct {
             c.FC_CMD_REDO => d.canRedo(),
             c.FC_CMD_VERSION_DELETE => d.versions.items.len > 1,
             c.FC_CMD_INVERT => modes.of(d.edit.medium).polarity,
+            c.FC_CMD_HEAL => suits(d, .heal),
+            c.FC_CMD_HDR => suits(d, .hdr),
+            c.FC_CMD_RESET_GRADE => suits(d, .grade),
+            c.FC_CMD_MASK_LINEAR, c.FC_CMD_MASK_RADIAL, c.FC_CMD_MASK_BRUSH, c.FC_CMD_MASK_OVERLAY => suits(d, .masks),
+            c.FC_CMD_SPLIT, c.FC_CMD_PROOF, c.FC_CMD_CLIPPING, c.FC_CMD_ZONES, c.FC_CMD_PAPER_VERSION => !inColor(d),
             c.FC_CMD_EXPORT => a.exporting == null and a.batch == null,
             else => true,
         };
@@ -3829,6 +3853,8 @@ pub const App = struct {
             else => {},
         };
         const d = a.doc orelse return;
+        // Keys get here without asking.
+        if (inColor(d) and !a.commandEnabled(cmd)) return a.notify("Not there for pictures in colour yet", .{});
         const g = &d.edit.geometry;
         switch (cmd) {
             c.FC_CMD_UNDO => {
@@ -3892,8 +3918,30 @@ pub const App = struct {
         a.commit();
     }
 
+    fn inColor(d: *const Document) bool {
+        return modes.of(d.edit.medium).channels == .three;
+    }
+    fn suits(d: *const Document, s: Section) bool {
+        return s.suits(d.edit.medium);
+    }
+
+    /// Whether the picture has the tool section that a tool belongs to.
+    fn hasTool(d: *const Document, tool: Tool) bool {
+        return switch (tool) {
+            .view => true,
+            .crop => suits(d, .frame),
+            // The levels of colour film are one for each channel.
+            .pick_base, .pick_white => suits(d, .film) and d.edit.medium != .color_film,
+            .pick_wb => suits(d, .source),
+            .mask, .pick_tone => suits(d, .masks),
+            .heal => suits(d, .heal),
+            .guide => suits(d, .perspective),
+            .strip => suits(d, .grade),
+        };
+    }
+
     fn setTool(a: *App, tool: Tool) void {
-        if (a.doc == null) return;
+        if (!hasTool(a.doc orelse return, tool)) return a.notify("Not there for pictures in colour yet", .{});
         // Tools need the panels around the picture.
         if (a.solo and tool != .view) a.setSolo(false);
         if (a.page == .loupe and tool != .view) a.setPage(.edit);
@@ -4028,7 +4076,11 @@ pub const App = struct {
 
     fn setInvert(a: *App, invert: bool) void {
         if (!modes.of(a.doc.?.edit.medium).polarity) return a.notify("Only pictures of film can be negatives", .{});
-        a.doc.?.edit.tone.invert = invert;
+        const d = a.doc.?;
+        if (d.edit.tone.invert == invert) return;
+        d.edit.tone.invert = invert;
+        // A slide begins and ends elsewhere, and needs no balance.
+        if (d.edit.medium == .color_film) d.autoLevels() catch {};
     }
 
     // ---- view transform ------------------------------------------------------
@@ -4103,6 +4155,7 @@ pub const App = struct {
         if (!a.bare) a.ui.ensureFonts(scale);
         a.followPanelTurn();
         a.ui.lit = a.panelLit();
+        a.stepSwitch();
         a.refreshSome(if (a.gradual) .in(a.io, repair_slice) else null);
         if (a.mend != null or a.remade != null) c.fc_request_redraw_in(0);
         a.pointer_zone = null;
@@ -4275,7 +4328,7 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.mend != null or a.remade != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
     }
 
     /// Bring everything derived from the edit up to date.
@@ -4298,6 +4351,8 @@ pub const App = struct {
                 a.hide(s, false);
                 a.thumb_stale = true;
             };
+            // It belongs to no tool.
+            if (seen.medium != d.edit.medium) a.thumb_stale = true;
             a.hidden_masks = bypass.follow(a.hidden_masks, &seen.masks, &d.edit.masks);
         }
         a.seen_edit = d.edit;
@@ -4311,6 +4366,9 @@ pub const App = struct {
         };
         const look = a.shown(d);
         a.ahead = 0;
+        // The GPU holds one or the other.
+        if (inColor(d) != (a.shown_colors != null)) a.shown_source = null;
+        if (!inColor(d)) a.shown_colors = null;
         var stale = false;
         // Film says which way vignetting goes, but hiding it does not change
         // the light.
@@ -4333,7 +4391,9 @@ pub const App = struct {
             }
             const part = d.takeChanged();
             const whole = part.width() == d.source.info.width and part.height() == d.source.info.height;
-            if (a.shown_source == null or whole) {
+            if (inColor(d)) {
+                // It gets the colours, below.
+            } else if (a.shown_source == null or whole) {
                 if (!c.fc_upload_image(d.pixels.ptr, d.source.info.width, d.source.info.height)) return;
             } else if (!part.isEmpty()) c.fc_update_image(d.pixels.ptr, @intCast(part.x0), @intCast(part.y0), @intCast(part.width()), @intCast(part.height()));
             a.shown_source = rendered;
@@ -4341,6 +4401,7 @@ pub const App = struct {
             a.guide_stale = true;
             stale = true;
         }
+        if (inColor(d) and a.refreshColors(d)) stale = true;
         if (!a.compare and a.refreshLayers(d, look.layers())) stale = true;
         a.refreshBefore(d, &look);
         const local: masks.List = if (a.compare) .{} else look.masks;
@@ -4382,9 +4443,38 @@ pub const App = struct {
         }
         if (stale) {
             const coarse = a.layers.coarse();
-            a.scopes.update(&d.proxy, &a.curves, &a.raster, &coarse, view, params.vignette);
+            a.scopes.update(d.seen() orelse &d.proxy, &a.curves, &a.raster, &coarse, view, params.vignette);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
+    }
+
+    /// Returns whether the picture in colour is another one now.
+    fn refreshColors(a: *App, d: *Document) bool {
+        var look = a.unhidden(d);
+        if (a.compare) {
+            look.colors.measured = false;
+            look.tone.base = 0;
+        }
+        const wanted: color.Key = .of(&look);
+        if (a.gradual and (a.ui.down or a.panel_turn != null) and a.shown_colors != null and !d.showsColors(&look)) {
+            if (a.sketched and std.meta.eql(a.shown_colors.?, wanted)) return false;
+            if (d.sketchColors(&look)) |r| {
+                if (!c.fc_upload_colors(r.done[0].ptr, r.done[1].ptr, r.done[2].ptr, @intCast(r.w), @intCast(r.h))) return false;
+                a.shown_colors = wanted;
+                a.sketched = true;
+                return true;
+            } else |_| {} // the whole then, however slowly
+        }
+        _ = d.drawColors(&look) catch {
+            a.notify("Not enough memory for colour", .{});
+            return false;
+        };
+        const s = &d.colors.?;
+        if (!a.sketched and a.shown_colors != null and std.meta.eql(a.shown_colors, s.drawn)) return false;
+        if (!c.fc_upload_colors(s.planes[0].ptr, s.planes[1].ptr, s.planes[2].ptr, d.source.info.width, d.source.info.height)) return false;
+        a.shown_colors = s.drawn;
+        a.sketched = false;
+        return true;
     }
 
     /// The grades of the test strip, if it is one of grades.
@@ -4541,7 +4631,8 @@ pub const App = struct {
 
     /// The part of the picture that can be seen, if it is split.
     fn splitArea(a: *const App) ?Rect {
-        if (!a.split or a.compare or a.tool == .crop or a.inGrid()) return null;
+        if (!a.split or if (a.doc) |d| inColor(d) else false) return null;
+        if (a.compare or a.tool == .crop or a.inGrid()) return null;
         const r = a.rectToScreen(a.shown(a.doc orelse return null).geometry.crop);
         const v = a.viewer();
         const out: Rect = .{ .x0 = @max(r.x0, v.x0), .y0 = @max(r.y0, v.y0), .x1 = @min(r.x1, v.x1), .y1 = @min(r.y1, v.y1) };
@@ -4551,6 +4642,7 @@ pub const App = struct {
     /// How the picture is changed by the paper, if it is shown on one now.
     fn printed(a: *const App) ?*const proof.Table {
         if (!a.proofing or a.compare or a.tool == .crop or a.inGrid()) return null;
+        if (a.doc) |d| if (inColor(d)) return null;
         return if (a.proof_table) |*t| t else null;
     }
 
@@ -4611,11 +4703,18 @@ pub const App = struct {
     /// While comparing, show the scan as it came from the camera.
     fn visibleTone(a: *const App, look: *const Edit) tone.Params {
         const p = look.tone;
+        if (inColor(a.doc.?)) return p;
         return if (a.compare) .{ .invert = false, .base = p.base, .toe = 0, .shoulder = 0 } else p;
     }
 
-    /// The edit as it is on the screen, without the tools that are hidden.
+    /// The edit as it is on the screen, without the tools that are hidden, or
+    /// that the mode doesn't have. In colour, tones are finished before this.
     fn shown(a: *const App, d: *const Document) Edit {
+        const e = a.unhidden(d);
+        return if (inColor(d)) color.plain(e) else e;
+    }
+
+    fn unhidden(a: *const App, d: *const Document) Edit {
         if (a.page != .edit) return d.edit;
         if (a.bypassed) return settings.before(&d.edit, d.origin());
         var e = bypass.without(d.edit, d.origin(), a.hidden);
@@ -4884,8 +4983,8 @@ pub const App = struct {
         if (u.button(rect(end - 232, 8, 40, 24), "Fit", .{})) a.command(c.FC_CMD_FIT);
         if (u.button(rect(end - 188, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
         a.exportButton("Export…", true);
-        if (u.button(rect(end - 144, 8, 70, 24), "Compare", .{ .on = a.split })) a.command(c.FC_CMD_SPLIT);
-        if (u.button(rect(end - 70, 8, 58, 24), "Proof", .{ .on = a.proofing })) a.command(c.FC_CMD_PROOF);
+        if (u.button(rect(end - 144, 8, 70, 24), "Compare", .{ .on = a.split and !inColor(d), .enabled = !inColor(d) })) a.command(c.FC_CMD_SPLIT);
+        if (u.button(rect(end - 70, 8, 58, 24), "Proof", .{ .on = a.proofing and !inColor(d), .enabled = !inColor(d) })) a.command(c.FC_CMD_PROOF);
     }
 
     fn copyButtons(a: *App, x: f32, can_paste: bool) void {
@@ -4962,8 +5061,9 @@ pub const App = struct {
         const searched: ?f32 = if (a.finding) |f| f.progress.share() else if (a.fogging) |f| f.progress.share() else null;
         if (searched != null) c.fc_request_redraw_in(0.1);
         const repaired: ?f32 = if (a.mend) |m| m.job.share() else a.remade;
+        const switched: ?f32 = if (a.switching) |t| if (t.prepared orelse false) 0.6 else 0.15 else null;
         const finished: ?[2]usize = if (a.batch) |b| .{ b.at.load(.acquire), b.paths.len } else if (a.pasting) |p| .{ p.at, p.paths.len } else null;
-        if (if (finished) |f| @as(f32, @floatFromInt(@min(f[0], f[1]))) / @as(f32, @floatFromInt(@max(1, f[1]))) else repaired orelse searched) |part| {
+        if (if (finished) |f| @as(f32, @floatFromInt(@min(f[0], f[1]))) / @as(f32, @floatFromInt(@max(1, f[1]))) else switched orelse repaired orelse searched) |part| {
             u.box(rect(left, bar.y0, bar.width(), 2), theme.control, 0);
             if (part > 0) u.box(rect(left, bar.y0, bar.width() * part, 2), theme.accent, 0);
         } else if (opening) |o| u.progress(rect(left, bar.y0, bar.width(), 2), o.share, o.phase);
@@ -4989,7 +5089,7 @@ pub const App = struct {
         if (a.page == .loupe) a.versionButtons(rect(stars_x - 226, bar.y0 + 3, 210, 20));
         const room = (if (a.page == .loupe) stars_x - 226 else stars_x) - left - 24;
         var repairs: [64]u8 = undefined;
-        const message: ?[]const u8 = exporting orelse if (opening) |o| o.text else if (repaired) |part| std.fmt.bufPrint(&repairs, "Repairing… {d:.0}%", .{100 * part}) catch "" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else if (a.fogging) |f| std.fmt.bufPrint(&repairs, "Looking for fog and bands… {d:.0}%", .{100 * f.progress.share()}) catch "" else null;
+        const message: ?[]const u8 = exporting orelse if (opening) |o| o.text else if (a.switching) |t| (if (modes.of(t.to).channels == .three) "Switching to color…" else "Switching…") else if (repaired) |part| std.fmt.bufPrint(&repairs, "Repairing… {d:.0}%", .{100 * part}) catch "" else if (a.message[0] != 0) std.mem.sliceTo(&a.message, 0) else if (a.notice[0] != 0) std.mem.sliceTo(&a.notice, 0) else if (a.fogging) |f| std.fmt.bufPrint(&repairs, "Looking for fog and bands… {d:.0}%", .{100 * f.progress.share()}) catch "" else null;
         if (message) |text| {
             var short: [1200]u8 = undefined;
             u.label(.{ .x0 = left + 12, .y0 = bar.y0, .x1 = bar.x1, .y1 = bar.y1 }, u.shortened(&short, .body, text, room), .body, theme.dim, .left);
@@ -5005,6 +5105,12 @@ pub const App = struct {
         // Densitometer under the pointer.
         if (!a.viewer().contains(u.mouse)) return;
         const t = a.sampleAt(u.mouse) orelse return;
+        if (inColor(d)) {
+            const p = a.sourceAt(u.mouse);
+            const tone_ = a.curves.finished(null, null, (d.seen() orelse return).sample(p.x, p.y) orelse return, p, .{}, &a.shown(d).vignette.over(d.edit.geometry.crop), a.toFrame(u.mouse));
+            var line: [32]u8 = undefined;
+            return u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, std.fmt.bufPrint(&line, "Tone {d:.0}%", .{tone_ * 100}) catch return, .body, theme.text, .right);
+        }
         // It measures the edited picture.
         if (a.printed() == null) if (a.splitArea()) |r| if (u.mouse.x < std.math.lerp(a.viewer().x0, a.viewer().x1, a.splitIn(r))) return;
         var buf: [128]u8 = undefined;
@@ -5056,6 +5162,8 @@ pub const App = struct {
                 "Each zone in its own grey, the one under the pointer in red · exports are not affected · " ++ cap(.zones) ++ " back to normal"
             else if (a.printed() != null)
                 "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side"
+            else if (inColor(d))
+                cap(.overview) ++ " all keys · double-click for 1:1 · scroll to pan · pinch to zoom"
             else
                 cap(.overview) ++ " all keys · " ++ cap(.split) ++ " before and after · double-click for 1:1 · scroll to pan · pinch to zoom",
             .crop => if (a.leveling or a.level_from != null)
@@ -6165,7 +6273,7 @@ pub const App = struct {
         if (d.edit.masks.len == masks.max) return a.notify("{d} masks is the most a picture can have", .{masks.max});
         const again = a.tool == .mask and a.placing == kind;
         a.setTool(if (again) .view else .mask);
-        if (again) return;
+        if (again or a.tool != .mask) return;
         a.mask = null;
         a.placing = kind;
         a.reveal(.masks);
@@ -7178,11 +7286,7 @@ pub const App = struct {
         }
         a.versionButtons(top.row(24));
         top.y += 8;
-        // Scanners only ever see film.
-        if (d.source.sensor() != .scan) {
-            if (u.segmented(top.row(26), &modes.titles, @backingInt(d.edit.medium))) |i| a.setMedium(@fromBackingInt(@intCast(i)));
-            top.y += 8;
-        }
+        a.modeButtons(&top, d);
         u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
         // The scopes stay put; the controls scroll if the window is short.
         const body: Rect = .{ .x0 = x, .y0 = top.y + 1, .x1 = a.size.x, .y1 = a.size.y };
@@ -7285,16 +7389,75 @@ pub const App = struct {
         if (u.button(col.row(24), "New version for this paper", .{ .enabled = !made_for })) a.command(c.FC_CMD_PAPER_VERSION);
     }
 
+    /// Film or digital, and in colour or not: only what the file can be.
+    fn modeButtons(a: *App, top: *Column, d: *const Document) void {
+        const u = &a.ui;
+        const now = modes.of(if (a.switching) |t| t.to else d.edit.medium);
+        const in_color = now.channels == .three;
+        const origins = d.allows(.digital);
+        const colors = d.allows(.color_film);
+        if (!origins and !colors) return;
+        const row = top.row(26);
+        const both = origins and colors;
+        const middle = row.x0 + @round((row.width() - 8) * 0.42);
+        if (origins) {
+            const at: Rect = .{ .x0 = row.x0, .y0 = row.y0, .x1 = if (both) middle else row.x1, .y1 = row.y1 };
+            if (u.segmented(at, &.{ "Film", "Digital" }, @intFromBool(!now.film))) |i| a.setMedium(modes.find(i == 0, in_color));
+        }
+        if (colors) {
+            const at: Rect = .{ .x0 = if (both) middle + 8 else row.x0, .y0 = row.y0, .x1 = row.x1, .y1 = row.y1 };
+            if (u.segmented(at, &.{ "Monochrome", "Color" }, @intFromBool(in_color))) |i| a.setMedium(modes.find(now.film, i == 1));
+        }
+        top.y += 8;
+    }
+
     const heading_h = 36;
 
     /// Click to collapse or expand, drag to reorder.
     fn setMedium(a: *App, to: document.Medium) void {
         const d = a.doc orelse return;
+        if (a.switching == null and d.edit.medium == to) return;
+        // Script runs have nobody to show the progress to.
+        if (!a.gradual) return a.setMediumNow(to);
+        a.switching = .{ .to = to };
+        c.fc_request_redraw_in(0);
+    }
+
+    /// First show the progress, then prepare, then switch, each before a redraw.
+    fn stepSwitch(a: *App) void {
+        const t = if (a.switching) |*t| t else return;
+        const d = a.doc orelse {
+            a.switching = null;
+            return;
+        };
+        c.fc_request_redraw_in(0);
+        const prepared = t.prepared orelse {
+            t.prepared = false;
+            return;
+        };
+        if (!prepared) {
+            d.prepare(t.to);
+            t.prepared = true;
+            return;
+        }
+        const to = t.to;
+        a.switching = null;
+        a.setMediumNow(to);
+        a.commit();
+    }
+
+    fn setMediumNow(a: *App, to: document.Medium) void {
+        const d = a.doc.?;
         if (d.edit.medium == to) return;
         // Tools that are going away, or mean something else.
         switch (a.tool) {
             .pick_base, .pick_white, .pick_wb => a.setTool(.view),
             else => {},
+        }
+        if (modes.of(to).channels == .three) {
+            a.setTool(.view);
+            a.marks = .none;
+            a.mask = null;
         }
         const frame = d.edit.geometry;
         d.setMedium(&d.edit, to);
@@ -7459,7 +7622,17 @@ pub const App = struct {
         const u = &a.ui;
         const s = &d.edit.source;
         if (d.source.info.mono) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in colour. The colours are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
-        const monochrome = modes.of(d.edit.medium).monochrome;
+        const mode = modes.of(d.edit.medium);
+        const monochrome = mode.monochrome;
+        if (mode.light == .filters) {
+            const f = &d.edit.filtration;
+            const start = d.edit.colors.filters;
+            _ = u.slider(col.row(24), "Cyan", &f.cyan, dials.filter(start.cyan));
+            _ = u.slider(col.row(24), "Magenta", &f.magenta, dials.filter(start.magenta));
+            _ = u.slider(col.row(24), "Yellow", &f.yellow, dials.filter(start.yellow));
+            _ = u.slider(col.row(24), "Density", &f.density, dials.filter(start.density));
+            return;
+        }
         if (monochrome) if (u.segmented(col.row(26), &.{ "Every photosite", "Channel mix" }, @backingInt(s.mode))) |i| {
             s.mode = @fromBackingInt(@intCast(i));
             if (s.mode == .neutral and a.tool == .pick_wb) a.tool = .view;
@@ -7482,6 +7655,7 @@ pub const App = struct {
                 s.wb_b = d.source.info.as_shot[2];
             }
             col.y += 4;
+            if (mode.light == .kelvin) return a.kelvin(col, d);
             _ = u.slider(col.row(24), "WB red", &s.wb_r, .{ .min = 0.3, .max = 6, .default = d.origin().source.wb_r });
             _ = u.slider(col.row(24), "WB blue", &s.wb_b, .{ .min = 0.3, .max = 6, .default = d.origin().source.wb_b });
             const defaults: mono.Settings = .{};
@@ -7489,6 +7663,21 @@ pub const App = struct {
                 _ = u.slider(col.row(24), name, &s.mix[i], .{ .min = 0, .max = 1, .default = defaults.mix[i], .scale = 100, .decimals = 0, .unit = "%" });
             }
         }
+    }
+
+    /// Another way to show and set the strengths of red and blue.
+    fn kelvin(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const s = &d.edit.source;
+        const camera = d.source.info.from_xyz;
+        const first = d.origin().source;
+        const start = kelvins.lightOf(camera, .{ first.wb_r, first.wb_b });
+        var now = kelvins.lightOf(camera, .{ s.wb_r, s.wb_b });
+        const warmer = u.slider(col.row(24), "Temp", &now.kelvin, .{ .min = 2000, .max = 12000, .default = start.kelvin, .decimals = 0, .unit = " K" });
+        const pinker = u.slider(col.row(24), "Tint", &now.tint, .{ .min = -150, .max = 150, .default = start.tint, .decimals = 0, .signed = true });
+        if (!warmer and !pinker) return;
+        // Exactly, or there would still be something to reset.
+        s.wb_r, s.wb_b = if (std.meta.eql(now, start)) .{ first.wb_r, first.wb_b } else kelvins.gainsOf(camera, now);
     }
 
     fn flatSection(a: *App, col: *Column, d: *Document) void {
@@ -7790,6 +7979,7 @@ pub const App = struct {
         }
         const b = Column.cells(col.row(24), 3);
         if (u.button(b[0], "Auto", .{})) d.autoLevels() catch {};
+        if (d.edit.medium == .color_film) return;
         if (u.button(b[1], if (t.invert) "Pick base" else "Pick white", .{ .on = a.tool == .pick_base })) a.setTool(.pick_base);
         if (t.invert and u.button(b[2], "Pick highlight", .{ .on = a.tool == .pick_white })) a.setTool(.pick_white);
         col.y += 4;

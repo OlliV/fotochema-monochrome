@@ -220,6 +220,27 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
 
+// A picture in colour. Its tones are finished, one texture for each channel;
+// what is left is to frame them and the vignette. Apart from `image_fragment`,
+// so that monochrome pays nothing for it. The place is found in the same way.
+fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
+                               texture2d<float> red [[texture(0)]], texture2d<float> green [[texture(1)]],
+                               texture2d<float> blue [[texture(2)]]) {
+    constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
+    float3 p = float3(in.point, 1);
+    float w = dot(v.to_source_w.xyz, p);
+    float2 uv = float2(dot(v.to_source_x.xyz, p), dot(v.to_source_y.xyz, p)) / max(w, 1e-4);
+    bool missing = w < 1e-4 || any(uv < 0) || any(uv > 1);
+    uv = undistort(v, uv);
+    float3 value = v.nearest > 0.5 ? float3(red.sample(sharp, uv).r, green.sample(sharp, uv).r, blue.sample(sharp, uv).r)
+                                   : float3(red.sample(smooth, uv).r, green.sample(smooth, uv).r, blue.sample(smooth, uv).r);
+    bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
+    if (missing || (!inside && v.outside <= 0)) return v.background;
+    value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
+    return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
+}
+
 // ---- video ---------------------------------------------------------------------
 
 // FcVideo and FC_WHITE_NITS in platform.h.
@@ -329,11 +350,15 @@ static float3 wheel_color(float2 p, float light, float chroma) {
 
 fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buffer(0)]], constant Screen &s [[buffer(1)]],
                             texture2d<float> glyphs [[texture(0)]], texture2d<float> waveform [[texture(1)]],
-                            texture2d<float> thumbs [[texture(2)]], texture2d<float> palettes [[texture(3)]]) {
+                            texture2d<float> thumbs [[texture(2)]], texture2d<float> palettes [[texture(3)]],
+                            texture2d<float> tints [[texture(4)]]) {
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     constant Instance &i = list[in.id];
     float glyph = glyphs.sample(smooth, in.uv).r;
     float thumb = thumbs.sample(smooth, in.uv).r;
+    // Not into the next slot, which is 128 wide.
+    float2 slot = floor(in.uv * 16);
+    float2 tint = tints.sample(smooth, clamp(in.uv, (slot + 0.5 / 128) / 16, (slot + 127.5 / 128) / 16)).rg;
     float wave = waveform.sample(smooth, in.uv).r;
     if (any(in.point < i.clip.xy) || any(in.point > i.clip.zw)) discard_fragment();
     float alpha = 0;
@@ -350,8 +375,11 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
     case kind_waveform: alpha = wave; break;
     case kind_thumb: {
         // A row for each slot of the atlas, 16 by 16.
-        float2 slot = floor(in.uv * 16);
-        return float4(palettes.sample(smooth, float2((thumb * 255 + 0.5) / 256, (slot.y * 16 + slot.x + 0.5) / 256)).rgb, 1);
+        float4 tone = palettes.sample(smooth, float2((thumb * 255 + 0.5) / 256, (slot.y * 16 + slot.x + 0.5) / 256));
+        if (tone.a > 0.5) return float4(tone.rgb, 1);
+        // In colour; see `combine` in thumbnail.zig.
+        float2 rb = thumb + (tint * 255 - 128) / 127;
+        return float4(saturate(float3(rb.x, (thumb - 0.2126 * rb.x - 0.0722 * rb.y) / 0.7152, rb.y)), 1);
     }
     case kind_star: alpha = saturate(0.5 - star(in.point - (i.rect.xy + i.rect.zw) * 0.5, (i.rect.z - i.rect.x) * 0.5) * s.scale); break;
     case kind_wheel: {

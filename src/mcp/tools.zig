@@ -491,7 +491,9 @@ pub const Call = struct {
         for (share, 0..) |part, i| zones[@intFromFloat(@round(curve.zone(@as(f32, @floatFromInt(i)) / 255)))] += part;
         for (zones, curve.zones) |part, name| try out.print(a, " {s} {d:.0}%", .{ name, part * 100 });
         const t = d.edit.tone;
-        if (t.invert) {
+        if (modes.of(d.edit.medium).channels == .three) {
+            try out.appendSlice(a, "\nIn colour. The tones are how light the colours are.");
+        } else if (t.invert) {
             try out.print(a, "\nNegative. In use: film base {d:.2} D, range {d:.2} D.", .{ -t.base, t.range });
             if (try analysis.measureFilm(d.gpa, &d.proxy, d.edit.view())) |f| {
                 try out.print(a, " Measured inside the crop: film base {d:.2} D, range {d:.2} D", .{ -f.base, f.range });
@@ -612,7 +614,7 @@ pub const Call = struct {
         // Strokes and repairs stay as long as the document.
         // The rest that comes with it first, so that what is asked for wins.
         if (set == .object) if (set.object.get("medium")) |m| if (m == .string) if (std.meta.stringToEnum(Medium, m.string)) |to| {
-            if (to == .digital and d.source.sensor() == .scan) return call.told("Nothing was changed. This is a file from a film scanner", .{});
+            if (!d.allows(to)) return call.told("Nothing was changed. The file is from a film scanner or a monochrome sensor", .{});
             d.setMedium(&e, to);
         };
         patch.apply(call.arena, d.arena.allocator(), &e, set, &problem) catch |err| return call.told("Nothing was changed. {s}: {s}", .{ @errorName(err), problem });

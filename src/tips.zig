@@ -10,6 +10,11 @@ const cap = @import("keys.zig").cap;
 
 /// For the heading of a section.
 pub fn about(s: Section, medium: Medium) []const u8 {
+    if (modes.of(medium).channels == .three) switch (s) {
+        .source => return if (medium == .color_film) "Filters in the light of an enlarger. They work as they do there: to take a colour away from a negative, add filter of that colour." else "The colour of the light that the picture was taken in.",
+        .film => if (medium == .color_film) return "Turns the film into a picture: takes away the orange mask of a negative, and sets black, white and balance by what is in it.",
+        else => {},
+    };
     if (!modes.of(medium).film) switch (s) {
         .film => return "Says how light the picture has to be to become white.",
         .lens => return "Corrects the lens the picture was taken with.",
@@ -46,7 +51,7 @@ pub fn reset(s: Section, medium: Medium) Tip {
     return .{
         .name = "Reset",
         .text = switch (s) {
-            .film => if (!modes.of(medium).film) "White is where the sensor is full again." else "Goes back to the film base and range measured when the picture was first opened.",
+            .film => if (medium == .color_film) "Goes back to what was measured in the whole scan." else if (!modes.of(medium).film) "White is where the sensor is full again." else "Goes back to the film base and range measured when the picture was first opened.",
             .frame => if (!modes.of(medium).film) "Back to the whole picture, not straightened. It stays the right way up." else "Back to the whole scan, not straightened. It stays the right way up.",
             .perspective => "Removes the perspective correction.",
             .grade => "Sets everything in Grade back. Film base, range and point curve stay.",
@@ -72,6 +77,8 @@ pub const top = [_]Tip{
     .{ .name = "Version", .text = "Switch between versions of this picture, or start a new one. Each has its own edits and undo history." },
     .{ .name = "Film", .text = "For film that was copied with a camera: it is inverted, and the lens that made the copy and the one that exposed the film are corrected on their own." },
     .{ .name = "Digital", .text = "For pictures taken with the camera itself. Nothing is inverted, and the lens in the file is the one to correct." },
+    .{ .name = "Monochrome", .text = "Makes a black-and-white picture of the RAW." },
+    .{ .name = "Color", .text = "Keeps the colours. Most tools are only there in monochrome so far; what was set in them is kept." },
     .{ .name = "Presets ▾", .text = "Apply saved settings, or save the current ones under a name." },
     .{ .name = "Metadata…", .text = "Camera, lens, film, date, place and caption, for exported files.", .keys = cap(.metadata) },
 };
@@ -109,6 +116,26 @@ pub const sheet = [_]Tip{
 };
 
 pub fn of(s: Section, medium: Medium) []const Tip {
+    if (medium == .color_film) switch (s) {
+        .source => return &.{
+            .{ .name = "Cyan", .text = "Cyan filter. For a negative, more of it takes away cyan and makes the picture redder. Usually left at 0." },
+            .{ .name = "Magenta", .text = "Magenta filter. For a negative, more of it takes away magenta and makes the picture greener. It starts at what was measured." },
+            .{ .name = "Yellow", .text = "Yellow filter. For a negative, more of it takes away yellow and makes the picture bluer. It starts at what was measured." },
+            .{ .name = "Density", .text = "Grey filter, which dims all of the light. For a negative, more of it makes the picture lighter. It starts at what the film was measured to need." },
+        },
+        .film => return &.{
+            .{ .name = "Negative", .text = "For film that shows light as dark.", .keys = cap(.invert) },
+            .{ .name = "Positive", .text = "For slides.", .keys = cap(.invert) },
+            .{ .name = "Auto", .text = "Measures black, white and colour balance inside the crop. Leave out everything but the picture.", .keys = cap(.auto) },
+        },
+        else => {},
+    };
+    if (medium == .color_digital and s == .source) return &.{
+        .{ .name = "Pick neutral", .text = "Click something that was grey to set the white balance." },
+        .{ .name = "As shot", .text = "White balance the camera has written into the file." },
+        .{ .name = "Temp", .text = "Colour of the light the picture was taken in, in kelvin. Higher makes the picture warmer." },
+        .{ .name = "Tint", .text = "How green that light was. Higher makes the picture more magenta, lower greener." },
+    };
     if (!modes.of(medium).film) switch (s) {
         .source => return &.{
             .{ .name = "Pick neutral", .text = "Click something that was grey to set the white balance." },

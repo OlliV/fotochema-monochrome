@@ -264,6 +264,7 @@ const keyboard = blk: {
 const panel = [_]Section{
     .{ .title = "Knobs · press to reset", .rows = &.{
         .{ "`Y Lift` `Gamma` `Gain`", "Lift, gamma, gain" },
+        .{ "  with color film", "Cyan, magenta, yellow" },
         .{ "`Contrast`", "Contrast" },
         .{ "`Pivot`", "Pivot" },
         .{ "`Mid Detail`", "Clarity" },

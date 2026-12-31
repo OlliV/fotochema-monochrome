@@ -560,6 +560,8 @@ test {
     _ = @import("tools/heal/spill.zig");
     _ = @import("tools/heal/stains.zig");
     _ = @import("modes.zig");
+    _ = @import("color.zig");
+    _ = @import("white.zig");
     _ = @import("tools/mottle.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");

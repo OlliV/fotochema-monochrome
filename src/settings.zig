@@ -95,6 +95,7 @@ pub const Part = enum {
     medium,
     method,
     white_balance,
+    filters,
     flat,
     polarity,
     levels,
@@ -151,12 +152,13 @@ pub const Part = enum {
         return switch (p) {
             // In the first section only for want of a better one: resetting or hiding
             // it leaves this alone, as it is compared with a picture of the same kind.
-            .medium => .{ .section = .source, .title = "Film or digital", .fields = &.{"medium"} },
+            .medium => .{ .section = .source, .title = "Mode", .fields = &.{"medium"} },
             .method => .{ .section = .source, .title = "Method and channel mix", .fields = &.{ "source.mode", "source.mix" } },
             .white_balance => .{ .section = .source, .title = "White balance", .fields = &.{ "source.wb_r", "source.wb_b" } },
+            .filters => .{ .section = .source, .title = "Color head", .fields = &.{"filtration"} },
             .flat => .{ .section = .flat, .title = "Flat field", .fields = &.{"flat"} },
             .polarity => .{ .section = .film, .title = "Negative or positive", .fields = &.{"tone.invert"} },
-            .levels => .{ .section = .film, .title = "Film base and range", .fields = &.{ "tone.base", "tone.range" }, .usual = false },
+            .levels => .{ .section = .film, .title = "Film base and range", .fields = &.{ "tone.base", "tone.range", "colors" }, .usual = false },
             .lens_profile => .{ .section = .lens, .title = "Profile and focus distance", .fields = &.{ "lens.enabled", "lens.path", "lens.name", "lens.distance", "lens.coefficients" } },
             .lens_strength => .{ .section = .lens, .title = "Amount of correction", .fields = &.{ "lens.distortion", "lens.vignetting", "lens.ca" } },
             .lens_edges => .{ .section = .lens, .title = "Vignetting by hand", .fields = &.{"lens.manual"} },
@@ -229,6 +231,7 @@ pub fn unfit(from: *const Edit, to: *const Edit, parts: Set) Set {
         const scan = from.source.sensor == .scan or to.source.sensor == .scan;
         out = if (scan) scan_bound else sensor_bound;
     }
+    if (to.source.sensor != .color and modes.of(from.medium).channels == .three) out.insert(.medium);
     // What was left over from another mode is nothing the user sees there.
     out.setUnion(modes.parts(from.medium).complement());
     // Unless it becomes one of the same kind.
@@ -363,6 +366,7 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
         .film => {
             e.tone.invert = false;
             e.tone.base = initial.tone.base;
+            e.colors.measured = false;
         },
         .frame => {
             // The whole scan, but still the right way up.
@@ -412,6 +416,8 @@ pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, wanted: S
         .white_balance => if (from.source.mode == .color) assign(&out, from, p),
         else => assign(&out, from, p),
     };
+    // The same numbers, though each picture was measured on its own.
+    if (parts.contains(.filters) and from.colors.measured and out.colors.measured) out.filtration = from.filtration.moved(from.colors.filters, out.colors.filters);
     out.geometry.take(from.geometry, .{
         .orientation = parts.contains(.orientation),
         .straighten = parts.contains(.straighten),
@@ -531,12 +537,13 @@ test "each part is copied on its own" {
     defer arena.deinit();
     const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
     const from = changed(initial);
-    // Whether it is of film decides what else can be copied, and film has no
-    // shifted lens, so they have a test of their own.
-    const elsewhere: Set = .initMany(&.{ .medium, .lens_center });
-    try std.testing.expectEqual(Set.full.differenceWith(elsewhere), differences(&initial, &from));
+    // Whether it is of film decides what else can be copied, so it has a test
+    // of its own. So have the filters, which are only for colour film, and the
+    // centre of a shifted lens, which film has none of.
+    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters });
+    try std.testing.expectEqual(Set.full.differenceWith(apart), differences(&initial, &from));
     for (std.enums.values(Part)) |p| {
-        if (elsewhere.contains(p)) continue;
+        if (apart.contains(p)) continue;
         var e = initial;
         try transfer(arena.allocator(), &e, &from, .initOne(p));
         var want: Set = .initOne(p);
@@ -575,8 +582,8 @@ test "what is made for a colour sensor stays away from a monochrome one" {
     const color = changed(.{ .geometry = .init(300, 200, 0) });
     var mono: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .mono } };
     const untouched = mono;
-    try std.testing.expectEqual(sensor_bound.unionWith(.initOne(.lens_center)), unfit(&color, &mono, .full));
-    try std.testing.expectEqual(Set.initOne(.lens_center), unfit(&color, &color, .full));
+    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters })), unfit(&color, &mono, .full));
+    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters }), unfit(&color, &color, .full));
     try transfer(arena.allocator(), &mono, &color, .full);
     try std.testing.expectEqual(untouched.source, mono.source);
     try std.testing.expectEqual(untouched.flat, mono.flat);
@@ -655,6 +662,24 @@ test "what is made for film stays away from other pictures, unless they become f
     var scan: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .scan } };
     try transfer(arena.allocator(), &scan, &untouched, .full);
     try std.testing.expect(scan.medium == .film and scan.tone.invert);
+}
+
+test "the filters go from one colour film to another, and stay out of the rest" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const from: Edit = .{ .medium = .color_film, .geometry = .init(300, 200, 0), .filtration = .{ .yellow = 20 } };
+    var to: Edit = .{ .medium = .color_film, .geometry = .init(300, 200, 0) };
+    try transfer(arena.allocator(), &to, &from, .initOne(.filters));
+    try std.testing.expectEqual(from.filtration, to.filtration);
+    // Once they are measured, the numbers on the dials are the same.
+    var known = from;
+    known.colors = .{ .measured = true, .filters = .{ .yellow = 50 } };
+    to.colors = .{ .measured = true, .filters = .{ .yellow = 60 } };
+    try transfer(arena.allocator(), &to, &known, .initOne(.filters));
+    try std.testing.expectEqual(10, to.filtration.yellow);
+    var grey: Edit = .{ .geometry = .init(300, 200, 0) };
+    try transfer(arena.allocator(), &grey, &from, .initOne(.filters));
+    try std.testing.expectEqual(Edit{ .geometry = .init(300, 200, 0) }, grey);
 }
 
 test "repairs and masks fit a scan of another size" {

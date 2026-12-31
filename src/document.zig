@@ -2,6 +2,7 @@
 const std = @import("std");
 const c = @import("c");
 const mono = @import("mono.zig");
+const color = @import("color.zig");
 const tone = @import("tone.zig");
 const geo = @import("tools/frame/geometry.zig");
 const analysis = @import("analysis.zig");
@@ -83,8 +84,8 @@ pub const Mending = struct {
 const Toning = @import("tools/toning.zig").Toning;
 
 /// What the camera took the picture of: film, to be turned into the picture on
-/// it, or the scene itself.
-pub const Medium = enum { film, digital };
+/// it, or the scene itself. The last two are in colour. The names are saved.
+pub const Medium = enum { film, digital, color_film, color_digital };
 
 pub const Edit = struct {
     /// Files from before there was a choice are all of film.
@@ -92,6 +93,10 @@ pub const Edit = struct {
     source: mono.Settings = .{},
     flat: flat.Settings = .{},
     tone: tone.Params = .{},
+    /// What was measured in colour film. Monochrome has `tone.base` and `tone.range`.
+    colors: color.Measured = .{},
+    /// How far the filters for colour film are from those in `colors`.
+    filtration: color.Filters = .{},
     geometry: geo.Geometry = .{},
     /// Of the lens that made the scan...
     lens: lens.Settings = .{},
@@ -127,7 +132,7 @@ pub const Edit = struct {
     }
 
     pub fn rendered(e: *const Edit) Rendered {
-        return .{ .source = e.source, .flat = e.flat.use(), .optics = e.optics(), .mottle = e.flecks(), .heal = e.heal };
+        return .{ .source = e.source, .flat = e.flat.use(), .optics = e.optics(), .mottle = e.flecks(), .heal = if (modes.of(e.medium).has(.heal)) e.heal else heal.none };
     }
 
     /// The mottle to take away.
@@ -190,6 +195,43 @@ pub const Change = struct {
     paper: ?Paper = null,
 };
 
+/// The picture in colour, next to `Document.pixels`, which stay monochrome for
+/// all that looks for film, lines and the like.
+const Colors = struct {
+    planes: color.Planes,
+    /// Of the planes, whatever is in them now.
+    small: [3]mono.Proxy,
+    /// How light the finished picture is, as `color.asLight` of its tones.
+    seen: mono.Proxy,
+    /// What the finished picture in `planes` was made for.
+    drawn: ?color.Key = null,
+    /// Only there while a control is dragged.
+    rough: ?color.Rough = null,
+
+    fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Colors {
+        // Straight from the system, as they are large.
+        const all = try std.heap.page_allocator.alloc(f16, w * h * 3);
+        errdefer std.heap.page_allocator.free(all);
+        var proxies: [4]mono.Proxy = undefined;
+        var n: usize = 0;
+        errdefer for (proxies[0..n]) |*p| p.deinit(gpa);
+        for (&proxies) |*p| {
+            p.* = try .init(gpa, w, h);
+            n += 1;
+        }
+        return .{ .planes = .{ all[0 .. w * h], all[w * h ..][0 .. w * h], all[2 * w * h ..] }, .small = proxies[0..3].*, .seen = proxies[3] };
+    }
+    fn deinit(s: *Colors, gpa: std.mem.Allocator) void {
+        std.heap.page_allocator.free(s.planes[0].ptr[0 .. s.planes[0].len * 3]);
+        for (&s.small) |*p| p.deinit(gpa);
+        s.seen.deinit(gpa);
+        if (s.rough) |*r| r.deinit(gpa);
+    }
+    fn shrink(s: *Colors, w: usize, h: usize) void {
+        for (&s.small, s.planes) |*p, plane| p.update(plane, w, 0, h);
+    }
+};
+
 pub const Document = struct {
     gpa: std.mem.Allocator,
     path: [:0]u8,
@@ -217,11 +259,16 @@ pub const Document = struct {
     /// The part of `pixels` that changed since `takeChanged`.
     changed: heal.Area = .{},
     proxy: mono.Proxy,
+    /// Only once it was looked at in colour.
+    colors: ?Colors = null,
     edit: Edit,
     /// The factory settings, with the measured film values, and those for a
     /// picture that isn't of film. Use `origin`.
     initial: Edit,
     digital: Edit,
+    /// The same in colour. The film is measured once it is needed.
+    color_film: Edit,
+    color_digital: Edit,
     /// `initial` with the user's default preset.
     start: Edit,
     start_info: Start.Applied = .{},
@@ -301,6 +348,8 @@ pub const Document = struct {
             .edit = start,
             .initial = start,
             .digital = start,
+            .color_film = start,
+            .color_digital = start,
             .start = start,
             .saved = start,
         };
@@ -309,6 +358,12 @@ pub const Document = struct {
         d.initial = d.edit;
         d.digital = digitalFrom(&d.initial, &d.source);
         if (first) |f| d.digital.lens = f.lenses.settingsFor(&d.source.info, .digital);
+        d.color_film = d.initial;
+        d.color_film.medium = .color_film;
+        d.color_film.source = d.digital.source;
+        d.color_digital = d.digital;
+        d.color_digital.medium = .color_digital;
+        errdefer if (d.colors) |*s| s.deinit(gpa);
         try d.findStart(first);
         errdefer d.freeVersions();
         var has_edits = false;
@@ -323,6 +378,11 @@ pub const Document = struct {
             .unreadable => d.foreign_sidecar = true,
         }
         if (d.versions.items.len == 0) try d.restore(.{});
+        // Those that were pasted without opening the picture lack it.
+        if (d.edit.medium == .color_film) {
+            try d.measureOrigin();
+            if (!d.edit.colors.measured) try d.measureColors(&d.edit);
+        }
         d.markSaved(has_edits);
         if (progress) |p| {
             while (!d.renderSome(d.edit.rendered(), .in(io, 30))) {
@@ -337,7 +397,7 @@ pub const Document = struct {
         d.start = d.initial;
         if (first) |f| {
             // A scanner only ever sees film.
-            if (d.source.sensor() != .scan) if (f.medium()) |m| {
+            if (f.medium()) |m| if (d.allows(m)) {
                 d.start = d.originFor(m).*;
             };
             d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source.info);
@@ -347,6 +407,7 @@ pub const Document = struct {
                 try d.relight(&d.start, new);
             }
             d.settleOriginal(f.io, &d.start, false);
+            if (d.start.medium == .color_film) try d.measureColors(&d.start);
         }
         // What the scanner was told about the film outweighs a default.
         filmFromFile(&d.start, d.source.info.polarity);
@@ -361,7 +422,15 @@ pub const Document = struct {
         return switch (m) {
             .film => &d.initial,
             .digital => &d.digital,
+            .color_film => &d.color_film,
+            .color_digital => &d.color_digital,
         };
+    }
+
+    /// Scanners only ever see film, and only colour filters tell colours apart.
+    pub fn allows(d: *const Document, m: Medium) bool {
+        const mode = modes.of(m);
+        return (mode.film or d.source.sensor() != .scan) and (mode.channels == .one or d.source.sensor() == .color);
     }
 
     /// Say whether `e` is of film. What depends on it starts anew: how it
@@ -370,9 +439,17 @@ pub const Document = struct {
     /// lens and which way round it is only start anew if they were not changed.
     /// The rest stays.
     pub fn setMedium(d: *Document, e: *Edit, to: Medium) void {
-        if (e.medium == to or to == .digital and d.source.sensor() == .scan) return;
+        if (e.medium == to or !d.allows(to)) return;
+        if (to == .color_film) d.measureOrigin() catch {};
         const from = d.originFor(e.medium);
         const new = d.originFor(to);
+        if (modes.of(e.medium).film == modes.of(to).film) {
+            // Only in colour or not. Each has levels of its own.
+            settings.keep(e, new, .initOne(.medium));
+            if (modes.of(to).film) settings.keep(e, new, .initMany(&.{ .method, .white_balance }));
+            if (to == .color_film and !e.colors.measured) d.measureColors(e) catch {};
+            return;
+        }
         const lens_changed = settings.differences(e, from).contains(.lens_profile);
         const as_it_was = e.geometry.mirror == from.geometry.mirror;
         settings.keep(e, new, .initMany(&.{ .medium, .method, .white_balance, .polarity, .levels }));
@@ -380,7 +457,7 @@ pub const Document = struct {
         if (!lens_changed or from_file) settings.keep(e, new, .initOne(.lens_profile));
         if (as_it_was and from.geometry.mirror != new.geometry.mirror) e.geometry.flipHorizontal();
         // The levels were measured without a flat field.
-        if (to == .film and e.isEven()) d.measureLevels(e) catch {};
+        if (modes.of(to).film and e.isEven()) d.measureLevels(e) catch {};
     }
 
     /// The edit with one tool set back.
@@ -417,6 +494,7 @@ pub const Document = struct {
         d.forgetUndone();
         d.undone.deinit(gpa);
         d.forgetMottle();
+        if (d.colors) |*s| s.deinit(gpa);
         d.arena.deinit();
         d.proxy.deinit(gpa);
         gpa.free(d.pixels);
@@ -460,6 +538,107 @@ pub const Document = struct {
         }
         d.proxy.update(d.pixels, d.source.info.width, d.changed.y0, d.changed.y1);
         return true;
+    }
+
+    /// Make the picture in colour, for an edit of such a mode. Returns whether it
+    /// is another one now.
+    pub fn drawColors(d: *Document, e: *const Edit) !bool {
+        const key: color.Key = .of(e);
+        if (d.colors) |*s| if (s.drawn) |now| if (std.meta.eql(now, key)) return false;
+        const s = try d.scanColors(e);
+        const w = d.source.info.width;
+        color.Finish.of(&d.source, e).run(f16, s.planes, w, 0, 0, s.planes, w);
+        s.shrink(w, d.source.info.height);
+        color.see(&s.small, &s.seen);
+        s.drawn = key;
+        if (s.rough) |*r| r.deinit(d.gpa);
+        s.rough = null;
+        return true;
+    }
+
+    /// The same in less detail, but quickly, to follow a control. `drawColors`
+    /// has to be called once it is let go.
+    pub fn sketchColors(d: *Document, e: *const Edit) !*const color.Rough {
+        const w = d.source.info.width;
+        const h = d.source.info.height;
+        const kept = if (d.colors) |*s| if (s.rough) |*r| r.fits(e) else false else false;
+        if (!kept) {
+            const s = try d.scanColors(e);
+            if (s.rough == null) s.rough = try .init(d.gpa, w, h);
+            s.rough.?.take(s.planes, w, e);
+        }
+        const s = &d.colors.?;
+        const r = &s.rough.?;
+        r.finish(&d.source, e);
+        const step = mono.Proxy.factor / color.Rough.factor;
+        for (&s.small, r.done) |*p, plane| for (0..p.h) |y| for (0..p.w) |x| {
+            var sum: f32 = 0;
+            for (0..step) |dy| for (0..step) |dx| {
+                sum += plane[@min(r.h - 1, y * step + dy) * r.w + @min(r.w - 1, x * step + dx)];
+            };
+            p.data[y * p.w + x] = sum / (step * step);
+        };
+        color.see(&s.small, &s.seen);
+        return r;
+    }
+
+    /// The planes with the scan as it is.
+    fn scanColors(d: *Document, e: *const Edit) !*Colors {
+        const w = d.source.info.width;
+        const h = d.source.info.height;
+        if (d.colors == null) d.colors = try .init(d.gpa, w, h);
+        const s = &d.colors.?;
+        s.drawn = null;
+        color.scan(d.gpa, d.evened(e.flat.use()), e, s.planes);
+        return s;
+    }
+
+    /// What the picture in colour looks like from afar, for scopes and
+    /// thumbnails: to be shown with `color.plain`. Null in monochrome.
+    pub fn seen(d: *const Document) ?*const mono.Proxy {
+        if (modes.of(d.edit.medium).channels == .one) return null;
+        return if (d.colors) |*s| &s.seen else null;
+    }
+
+    /// Do beforehand what takes long the first time in `setMedium`.
+    pub fn prepare(d: *Document, to: Medium) void {
+        if (to == .color_film and d.allows(to)) d.measureOrigin() catch {};
+    }
+
+    /// Whether the picture in colour is drawn as this edit has it.
+    pub fn showsColors(d: *const Document, e: *const Edit) bool {
+        return if (d.colors) |*s| std.meta.eql(s.drawn, @as(?color.Key, .of(e))) else false;
+    }
+
+    /// The finished picture in small, one copy for each colour. Null in
+    /// monochrome, or if it isn't drawn.
+    pub fn finished(d: *const Document) ?*const [3]mono.Proxy {
+        if (modes.of(d.edit.medium).channels == .one) return null;
+        return if (d.colors) |*s| if (s.drawn != null) &s.small else null else null;
+    }
+
+    fn measureOrigin(d: *Document) !void {
+        if (!d.color_film.colors.measured) try d.measureColors(&d.color_film);
+    }
+
+    /// The levels and balance of colour film, inside the crop.
+    fn measureColors(d: *Document, e: *Edit) !void {
+        // The start of a picture has often been measured just before.
+        const known = &d.color_film;
+        if (known.colors.measured and std.meta.eql(known.geometry, e.geometry) and std.meta.eql(known.rendered(), e.rendered())) {
+            var key: color.Key = .of(known);
+            key.measured = e.colors;
+            key.filters = e.filtration;
+            if (std.meta.eql(key, color.Key.of(e))) {
+                e.colors = known.colors;
+                return;
+            }
+        }
+        d.renderAs(e.rendered());
+        const there = try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return;
+        const s = try d.scanColors(e);
+        s.shrink(d.source.info.width, d.source.info.height);
+        e.colors = try color.measure(d.gpa, &d.source, &s.small, e.view(), there.frame, .{ e.source.wb_r, e.source.wb_b }, e.tone.invert) orelse return;
     }
 
     /// How much of `list` is made, while `renderSome` is not done.
@@ -756,6 +935,7 @@ pub const Document = struct {
     }
 
     fn measureLevels(d: *Document, e: *Edit) !void {
+        if (e.medium == .color_film) return d.measureColors(e);
         d.renderAs(e.rendered());
         const film = try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return;
         e.tone.base = film.base;
@@ -773,6 +953,10 @@ pub const Document = struct {
         if (!modes.of(e.medium).film) {
             e.flat = new;
             return;
+        }
+        if (e.medium == .color_film) {
+            e.flat = new;
+            return d.measureColors(e);
         }
         var then = e.*;
         var measured = then.tone.base == d.initial.tone.base and then.tone.range == d.initial.tone.range;
@@ -1082,6 +1266,30 @@ pub fn filmFromFile(e: *Edit, polarity: c_int) void {
         c.FC_POSITIVE => e.tone.invert = false,
         else => {},
     }
+}
+
+test "switching to colour and back changes nothing else" {
+    var d: Document = undefined;
+    d.source = .{ .info = std.mem.zeroes(c.FcRawInfo) };
+    d.source.info.as_shot = .{ 2, 1, 1.5 };
+    d.initial = .{ .geometry = .init(300, 200, 0) };
+    d.digital = digitalFrom(&d.initial, &d.source);
+    d.color_digital = d.digital;
+    d.color_digital.medium = .color_digital;
+    var e = d.digital;
+    e.tone.contrast = 0.3;
+    e.tone.base = -0.2;
+    e.source.wb_r = 1.8;
+    e.source.mix = .{ 1, 0, 0 };
+    const was = e;
+    d.setMedium(&e, .color_digital);
+    try std.testing.expect(e.medium == .color_digital and e.source.wb_r == 1.8 and e.tone.base == -0.2);
+    d.setMedium(&e, .digital);
+    try std.testing.expectEqual(was, e);
+    // Neither a scanner nor a monochrome sensor has colours to show.
+    d.source.info.mono = true;
+    d.setMedium(&e, .color_digital);
+    try std.testing.expectEqual(.digital, e.medium);
 }
 
 test "a picture that isn't of film starts anew where that matters" {

@@ -136,6 +136,7 @@ fn render(gpa: std.mem.Allocator, io: std.Io, first: ?*Start, w: *const Work) !R
 
 /// A copy small enough for the screen, averaging what each pixel covers.
 fn shrink(image: finish.Image, out: *thumbnail.Thumb) void {
+    out.colored = false;
     const side: f32 = thumbnail.side;
     const k = @min(1, side / @as(f32, @floatFromInt(@max(image.w, image.h))));
     out.w = @intFromFloat(std.math.clamp(@round(@as(f32, @floatFromInt(image.w)) * k), 1, side));

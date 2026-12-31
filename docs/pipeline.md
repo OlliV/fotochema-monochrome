@@ -4,6 +4,8 @@ How a scan becomes a picture, and what runs where. Blue is the CPU, orange the G
 
 The slow, rarely changing work is done on the CPU, over the whole scan. What the controls change most of the time is only a few numbers and small tables, which the GPU applies to every pixel each time it draws. Exports go through the same steps on the CPU alone, with the same tables.
 
+This is about monochrome. The modes in colour have a shorter pipeline beside it, in `src/color.zig`: the CPU makes finished tones of red, green, and blue in full size whenever something but the frame or the vignette changes, in a quarter of the size while a control is dragged, and the GPU only frames them.
+
 ## On the screen
 
 ```mermaid

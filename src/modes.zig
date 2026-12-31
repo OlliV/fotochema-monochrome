@@ -27,8 +27,9 @@ pub const Tool = union(enum) {
 };
 
 pub const Mode = struct {
-    /// On the button that chooses it.
-    title: []const u8,
+    /// How many colours the picture has from the RAW to the end: 1, or 3 for red,
+    /// green and blue. Those of 3 have a pipeline of their own, in `color.zig`.
+    channels: enum(u2) { one = 1, three = 3 },
     /// As in "only suits pictures of film".
     pictures: []const u8,
     tools: std.EnumArray(Section, Tool),
@@ -42,6 +43,9 @@ pub const Mode = struct {
     /// measures the same. Not that the picture is: a digital one is made
     /// monochrome from its colours.
     monochrome: bool,
+    /// How the colour of the light is set: by the strengths of red and blue, by
+    /// kelvin and tint, or by the filters of an enlarger.
+    light: enum { strengths, kelvin, filters },
     /// There is a piece of film in the scan: its base and frame can be found, it
     /// has a side with emulsion, and light may have leaked in at its edges.
     film: bool,
@@ -80,6 +84,10 @@ pub const Mode = struct {
         for (std.enums.values(settings.Part)) |p| if (m.has(p.info().section)) set.insert(p);
         if (!m.polarity) set.remove(.polarity);
         if (!m.shifts) set.remove(.lens_center);
+        // Nothing is mixed.
+        if (m.channels == .three) set.remove(.method);
+        // The light behind the film is what it is.
+        set.remove(if (m.light == .filters) .white_balance else .filters);
         return set;
     }
 };
@@ -88,19 +96,20 @@ const all_repairs: std.EnumArray(Repair, bool) = .initFill(true);
 
 const table: std.EnumArray(Medium, Mode) = .init(.{
     .film = .{
-        .title = "Film",
-        .pictures = "pictures of film",
+        .channels = .one,
+        .pictures = "monochrome pictures of film",
         .tools = .initFill(.usual),
         .repairs = all_repairs,
         .polarity = true,
         .monochrome = true,
+        .light = .strengths,
         .film = true,
         .shifts = false,
         .focus = .nearest,
     },
     .digital = .{
-        .title = "Digital",
-        .pictures = "digital pictures",
+        .channels = .one,
+        .pictures = "monochrome digital pictures",
         .tools = .init(.{
             .source = .usual,
             .flat = .usual,
@@ -125,11 +134,63 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .repairs = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = true, .rectangle = true }),
         .polarity = false,
         .monochrome = false,
+        .light = .strengths,
+        .film = false,
+        .shifts = true,
+        .focus = .farthest,
+    },
+    .color_film = .{
+        .channels = .three,
+        .pictures = "pictures of colour film",
+        .tools = colorTools("Color head", .usual, .{ .named = "Scanning lens" }, .usual),
+        .repairs = no_repairs,
+        .polarity = true,
+        .monochrome = false,
+        .light = .filters,
+        .film = true,
+        .shifts = false,
+        .focus = .nearest,
+    },
+    .color_digital = .{
+        .channels = .three,
+        .pictures = "digital pictures in colour",
+        .tools = colorTools("White balance", .{ .named = "White point" }, .{ .named = "Taking lens" }, .none),
+        .repairs = no_repairs,
+        .polarity = false,
+        .monochrome = false,
+        .light = .kelvin,
         .film = false,
         .shifts = true,
         .focus = .farthest,
     },
 });
+
+/// Until they exist for colour, most tools are left out.
+fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool) std.EnumArray(Section, Tool) {
+    return .init(.{
+        .source = .{ .named = source },
+        .flat = .usual,
+        .film = film,
+        .lens = lens,
+        .original = original,
+        .frame = .usual,
+        .perspective = .usual,
+        .grade = .none,
+        .curve = .none,
+        .toning = .none,
+        .presence = .none,
+        .detail = .none,
+        .vignette = .usual,
+        .hdr = .none,
+        .defects = .none,
+        .heal = .none,
+        .masks = .none,
+        .info = .usual,
+    });
+}
+
+/// The one for film stays, as the app falls back on it.
+const no_repairs: std.EnumArray(Repair, bool) = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = false, .rectangle = false });
 
 const parts_of: std.EnumArray(Medium, settings.Set) = blk: {
     @setEvalBranchQuota(100_000);
@@ -147,16 +208,15 @@ pub fn parts(medium: Medium) settings.Set {
     return parts_of.get(medium);
 }
 
-/// On the buttons, in the order of `Medium`.
-pub const titles: [std.enums.values(Medium).len][]const u8 = blk: {
-    var out: [std.enums.values(Medium).len][]const u8 = undefined;
-    for (std.enums.values(Medium), &out) |m, *t| t.* = table.get(m).title;
-    break :blk out;
-};
+/// The one for film or not, in colour or not.
+pub fn find(film: bool, in_color: bool) Medium {
+    for (std.enums.values(Medium)) |m| if (of(m).film == film and (of(m).channels == .three) == in_color) return m;
+    unreachable;
+}
 
 test "a mode without a tool has none of its settings, and its repairs go around" {
     const t = std.testing;
-    try t.expectEqual(settings.Set.full.differenceWith(.initOne(.lens_center)), parts(.film));
+    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters })), parts(.film));
     try t.expect(parts(.digital).contains(.lens_center));
     try t.expect(!parts(.digital).contains(.mottle) and !parts(.digital).contains(.original_profile) and !parts(.digital).contains(.polarity));
     try t.expect(parts(.digital).contains(.levels) and parts(.digital).contains(.heal));
@@ -170,6 +230,16 @@ test "a mode without a tool has none of its settings, and its repairs go around"
             if (of(m).has(o)) try t.expect(!std.mem.eql(u8, of(m).name(s), of(m).name(o)));
         };
     }
+}
+
+test "there is one mode of each kind" {
+    for ([_]bool{ false, true }) |film| for ([_]bool{ false, true }) |in_color| {
+        var n: usize = 0;
+        for (std.enums.values(Medium)) |m| n += @intFromBool(of(m).film == film and (of(m).channels == .three) == in_color);
+        try std.testing.expectEqual(1, n);
+    };
+    try std.testing.expectEqual(.film, find(true, false));
+    try std.testing.expect(!parts(.color_film).contains(.method) and parts(.color_film).contains(.medium));
 }
 
 test "modes can be used to compile code for each on its own" {

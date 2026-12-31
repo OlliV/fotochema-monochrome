@@ -1,38 +1,29 @@
 //! Colour film: from the light that comes through a negative or a slide to a
-//! finished picture in Fotochema Wide Gamut. Only the maths; nothing uses it yet.
+//! finished picture in Fotochema Wide Gamut.
 //!
 //! This is no model of the dyes. Each channel is stretched between the thinnest
 //! and the densest film in the picture, which takes away the orange mask and
 //! the different contrasts of the layers, and then goes through a curve of its
 //! own. No channel is mixed into another. All of that happens in codes: tones
-//! as they are stored, 0 to 1, in ProPhoto's primaries with the curve of sRGB.
+//! as they are stored, 0 to 1, in FWG's primaries with the curve of sRGB.
 //!
 //! In and out it is linear light in FWG. What comes in is relative to the white
 //! of the scan. What comes out is a finished picture, where 1 is the white of
 //! the output, so no tone mapping is to follow.
 const std = @import("std");
-const fwg = @import("fwg.zig");
 const srgb = @import("srgb.zig");
 const Curve = @import("tools/curve.zig").Curve;
 
 pub const Kind = enum { negative, positive };
 
-const working = fwg.prophoto;
 /// How much lighter the scan is made first. What is above white then is lost.
 const lift = 1.28;
 
 /// The codes of a scan's light.
 pub fn codesOf(scan: [3]f32) [3]f32 {
-    var out = fwg.times(comptime fwg.outOf(working), scan);
+    var out = scan;
     for (&out) |*v| v.* = srgb.toTone(unit(v.* * lift));
     return out;
-}
-
-/// The light of finished codes.
-fn lightOf(codes: [3]f32) [3]f32 {
-    var out = codes;
-    for (&out) |*v| v.* = srgb.toLight(v.*);
-    return fwg.times(comptime fwg.into(working), out);
 }
 
 // ---- measuring
@@ -130,7 +121,7 @@ pub const Balance = struct {
 
     /// What colour negatives need on average: green and blue get steeper
     /// towards the shadows than red. From eight pictures on several films.
-    const typical: Balance = .{ .green = 8, .blue = 20 };
+    const typical: Balance = .{ .green = 8, .blue = 18 };
 };
 
 /// How many pixels there are of each stretched colour, to find the balance that
@@ -223,6 +214,82 @@ pub const Measured = struct {
 
 // ---- developing
 
+/// The filters in the colour head of an enlarger, in hundredths of density. For a
+/// negative, filter makes the print have less of its own colour, and density
+/// makes it lighter; for a slide it is the other way round.
+pub const Filters = struct {
+    cyan: f32 = 0,
+    magenta: f32 = 0,
+    yellow: f32 = 0,
+    /// Of all light alike.
+    density: f32 = 0,
+
+    pub const most = 200;
+    /// How much the middle tones change for each density: about as if the light
+    /// were less for a negative that fills the whole range.
+    const steep = 1.4;
+
+    /// What a paper made for film with an orange mask would need for film as
+    /// clear as the scan is white. Chosen so that such film comes to about 50
+    /// magenta and 50 yellow, as is usual, with no cyan.
+    const masked: Filters = .{ .magenta = 75, .yellow = 112, .density = 100 };
+    /// The same for slides, which have no mask.
+    const plain: Filters = .{ .magenta = 50, .yellow = 50, .density = 100 };
+
+    /// What was measured, as the filters that an enlarger would need for the same
+    /// print. The denser the film is in a channel, the less filter. `white` is
+    /// what counts as white in the scan, in FWG, against the light behind
+    /// the film.
+    pub fn needed(m: *const Measured, kind: Kind, white: [3]f32) Filters {
+        var middle: [3]f32 = undefined;
+        for (&middle, m.levels.low, m.levels.high, white) |*d, low, high, w| {
+            d.* = (densityOf(low) + densityOf(high)) / 2 - 100 * std.math.log10(@max(w, 0.01));
+        }
+        const paper = if (kind == .negative) masked else plain;
+        return .{
+            .magenta = dial(paper.magenta - (middle[1] - middle[0]) + ofBalance(m.balance.green)),
+            .yellow = dial(paper.yellow - (middle[2] - middle[0]) + ofBalance(m.balance.blue)),
+            // From the thinnest film to the middle, however the scan was exposed.
+            .density = dial(paper.density - (densityOf(m.levels.low[0]) - densityOf(m.levels.high[0])) / 2),
+        };
+    }
+
+    fn densityOf(code: f32) f32 {
+        return -100 * std.math.log10(@max(srgb.toLight(code), 1e-4));
+    }
+
+    /// The filter that changes a middle grey as much as the balance does.
+    fn ofBalance(v: f32) f32 {
+        const u = std.math.pow(f32, 0.5, 1 / Balance.divisor(v));
+        return 100 * std.math.log10(u / (1 - u)) / steep;
+    }
+
+    fn dial(v: f32) f32 {
+        return @round(std.math.clamp(v, 0, most));
+    }
+
+    /// `f` as dials that were moved from `at`, for a picture that starts at `to`,
+    /// so that they show the same numbers.
+    pub fn moved(f: Filters, at: Filters, to: Filters) Filters {
+        var out: Filters = undefined;
+        inline for (comptime std.meta.fieldNames(Filters)) |name| {
+            @field(out, name) = @field(at, name) + @field(f, name) - @field(to, name);
+        }
+        return out;
+    }
+
+    /// By how much light and dark weigh differently in red, green and blue.
+    /// The paper's own white and black stay.
+    fn odds(f: Filters, kind: Kind) [3]f32 {
+        var out = [3]f32{ f.cyan, f.magenta, f.yellow };
+        for (&out) |*v| {
+            const less = steep * (v.* + f.density) / 100;
+            v.* = std.math.pow(f32, 10, if (kind == .negative) less else -less);
+        }
+        return out;
+    }
+};
+
 pub const Settings = struct {
     kind: Kind = .negative,
     balance: Balance = .{},
@@ -291,11 +358,13 @@ pub const Development = struct {
     levels: Levels,
     /// From stretched to finished codes.
     curves: [3]Curve,
+    /// Of `Filters`.
+    odds: [3]f32,
 
-    pub fn of(levels: Levels, s: *const Settings) Development {
+    pub fn of(levels: Levels, s: *const Settings, filters: Filters) Development {
         const l = if (s.kind == .positive) levels.softened(s.soft) else levels;
         const n = points(&l, s.kind);
-        var out: Development = .{ .kind = s.kind, .levels = l, .curves = @splat(.{ .len = n }) };
+        var out: Development = .{ .kind = s.kind, .levels = l, .curves = @splat(.{ .len = n }), .odds = filters.odds(s.kind) };
         for (&out.curves, 0..) |*curve, channel| for (curve.points[0..n], 0..) |*p, i| {
             const u = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n - 1));
             p.* = .{ u, s.shape(levels.mean, channel, u) };
@@ -315,13 +384,18 @@ pub const Development = struct {
     /// From codes of the scan to finished ones.
     pub fn finish(d: *const Development, codes: [3]f32) [3]f32 {
         var out = d.levels.stretch(d.kind, codes);
-        for (&out, &d.curves) |*v, *curve| v.* = unit(curve.eval(v.*));
+        for (&out, &d.curves, d.odds) |*v, *curve, k| {
+            const u = unit(curve.eval(v.*));
+            v.* = u * k / (1 + u * (k - 1));
+        }
         return out;
     }
 
-    /// Both are linear light in FWG.
+    /// Both are linear light in FWG. The channels don't mix.
     pub fn apply(d: *const Development, scan: [3]f32) [3]f32 {
-        return lightOf(d.finish(codesOf(scan)));
+        var out = d.finish(codesOf(scan));
+        for (&out) |*v| v.* = srgb.toLight(v.*);
+        return out;
     }
 };
 
@@ -404,7 +478,7 @@ test "levels" {
 }
 
 /// What a scan of a colour negative lets through, for light of the scene: an
-/// orange mask, and layers of different contrast. In the working primaries.
+/// orange mask, and layers of different contrast.
 fn negative(scene: [3]f32) [3]f32 {
     const base = [3]f32{ 0.05, 0.2, 0.35 };
     const steepness = [3]f32{ 0.55, 0.62, 0.7 };
@@ -412,7 +486,7 @@ fn negative(scene: [3]f32) [3]f32 {
     for (&out, scene, base, steepness) |*o, v, b, k| {
         o.* = 0.7 * std.math.pow(f32, 10, -b - k * @max(0, @log10(v / 0.004)));
     }
-    return fwg.times(comptime fwg.into(working), out);
+    return out;
 }
 
 test "a negative becomes a picture" {
@@ -428,7 +502,7 @@ test "a negative becomes a picture" {
     }
     const m = Measured.of(scan, w, .negative).?;
     const s: Settings = .of(.negative, &m);
-    const d: Development = .of(m.levels, &s);
+    const d: Development = .of(m.levels, &s, .{});
     var last: f32 = -1;
     for (10..90) |x| {
         const v = 0.004 * @exp2(9 * @as(f32, @floatFromInt(x)) / w);
@@ -445,7 +519,7 @@ test "a negative becomes a picture" {
 test "a positive is only stretched" {
     const levels: Levels = .{ .low = .{ 0.1, 0.15, 0.2 }, .high = .{ 0.9, 0.8, 0.7 }, .mean = 0.3 };
     const s: Settings = .of(.positive, &.{ .levels = levels });
-    const d: Development = .of(levels, &s);
+    const d: Development = .of(levels, &s, .{});
     for (0..11) |i| {
         const u = @as(f32, @floatFromInt(i)) / 10;
         var codes: [3]f32 = undefined;
@@ -461,10 +535,61 @@ test "what is no picture does no harm" {
     try expect(Measured.of(&@as([400][3]f32, @splat(@splat(0.5))), 20, .negative) == null);
     const levels: Levels = .{ .low = @splat(0.1), .high = @splat(0.9), .mean = 0 };
     const s: Settings = .{ .balance = .{ .green = 500, .blue = -500 }, .brightness = -100, .contrast = 100 };
-    const d: Development = .of(levels, &s);
+    const d: Development = .of(levels, &s, .{});
     const nan = std.math.nan(f32);
     const inf = std.math.inf(f32);
     for ([_][3]f32{ @splat(nan), .{ inf, -inf, 0 }, @splat(-5), @splat(1e30) }) |scan| {
         for (d.apply(scan)) |v| try expect(std.math.isFinite(v));
     }
+}
+
+test "the dials work as on an enlarger" {
+    const levels: Levels = .{ .low = @splat(0.2), .high = @splat(0.8), .mean = 0.5 };
+    const s: Settings = .{};
+    const grey = [3]f32{ 0.5, 0.5, 0.5 };
+    const plain = Development.of(levels, &s, .{}).finish(grey);
+    // More yellow filter: less light for the layer that makes yellow, so bluer.
+    const yellow = Development.of(levels, &s, .{ .yellow = 10 }).finish(grey);
+    try std.testing.expect(yellow[2] > plain[2] + 0.03 and yellow[2] < plain[2] + 0.15);
+    try std.testing.expect(yellow[0] == plain[0] and yellow[1] == plain[1]);
+    try std.testing.expect(Development.of(levels, &s, .{ .magenta = -10 }).finish(grey)[1] < plain[1]);
+    try std.testing.expect(Development.of(levels, &s, .{ .cyan = 10 }).finish(grey)[0] > plain[0]);
+    // All three are the same as density.
+    const three = Development.of(levels, &s, .{ .cyan = 20, .magenta = 20, .yellow = 20 }).finish(grey);
+    const density = Development.of(levels, &s, .{ .density = 20 }).finish(grey);
+    for (three, density) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-6);
+    // White paper and full black stay.
+    for ([_]f32{ 0.1, 0.9 }) |v| {
+        const a = Development.of(levels, &.{ .blacks = 0, .whites = 0 }, .{}).finish(@splat(v));
+        const b = Development.of(levels, &.{ .blacks = 0, .whites = 0 }, .{ .yellow = 40 }).finish(@splat(v));
+        try std.testing.expectApproxEqAbs(a[2], b[2], 1e-5);
+    }
+    // On paper for slides, yellow filter gives yellow.
+    const slide: Settings = .{ .kind = .positive, .auto_tone = false };
+    try std.testing.expect(Development.of(levels, &slide, .{ .yellow = 10 }).finish(grey)[2] < Development.of(levels, &slide, .{}).finish(grey)[2]);
+}
+
+test "the filters come from the density of the film" {
+    // Codes of film that lets a share of the light through.
+    const codes = struct {
+        fn of(light: [3]f32) [3]f32 {
+            var out = light;
+            for (&out) |*v| v.* = srgb.toTone(v.*);
+            return out;
+        }
+    };
+    // As it is for film with an orange mask: green 25 and blue 60 denser than red.
+    const g = std.math.pow(f32, 10, -0.25);
+    const b = std.math.pow(f32, 10, -0.6);
+    const m: Measured = .{ .levels = .{ .low = codes.of(.{ 0.08, 0.08 * g, 0.08 * b }), .high = codes.of(.{ 0.8, 0.8 * g, 0.8 * b }), .mean = 0.5 } };
+    const usual = Filters.needed(&m, .negative, @splat(1));
+    try std.testing.expectEqual(Filters{ .magenta = 50, .yellow = 52, .density = 50 }, usual);
+    // The same film, if the camera took its light for white.
+    const unseen: Measured = .{ .levels = .{ .low = codes.of(@splat(0.08)), .high = codes.of(@splat(0.8)), .mean = 0.5 } };
+    try std.testing.expectEqual(usual, Filters.needed(&unseen, .negative, .{ 1, g, b }));
+    // A slide without a cast.
+    try std.testing.expectEqual(Filters{ .magenta = 50, .yellow = 50, .density = 50 }, Filters.needed(&unseen, .positive, @splat(1)));
+    // Another picture gets the same numbers, not the same change.
+    const set: Filters = .{ .yellow = 10 };
+    try std.testing.expectEqual(Filters{ .yellow = 5 }, set.moved(.{ .yellow = 50 }, .{ .yellow = 55 }));
 }

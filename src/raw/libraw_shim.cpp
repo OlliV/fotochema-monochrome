@@ -351,6 +351,10 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     const float g = c.cam_mul[1] > 0 ? c.cam_mul[1] : 1.0f;
     for (int i = 0; i < 3; i++) info->as_shot[i] = !mono && c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;
 
+    for (int i = 0; i < 9; i++) info->to_srgb[i] = mono ? float(i % 4 == 0) : c.rgb_cam[i / 3][i % 3];
+
+    for (int i = 0; i < 9; i++) info->from_xyz[i] = mono ? 0 : c.cam_xyz[i / 3][i % 3];
+
     switch (d.sizes.flip) {
     case 3: info->orientation = 2; break;
     case 5: info->orientation = 3; break;

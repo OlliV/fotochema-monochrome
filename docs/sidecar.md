@@ -50,10 +50,12 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 
 | Field | What it holds | Defined in |
 |---|---|---|
-| `medium` | `film`, or `digital` for a picture that isn't of film. `film` if missing, as in all files from before there was a choice. With `digital`, `original` and `mottle` have no effect. Older apps ignore it and show the picture almost the same, but lose it when they save | `src/document.zig` |
+| `medium` | `film`, or `digital` for a picture that isn't of film. `film` if missing, as in all files from before there was a choice. With `digital`, `original` and `mottle` have no effect. Older apps ignore it and show the picture almost the same, but lose it when they save. `color_film` and `color_digital` are the same in colour, where the settings of tools that colour doesn't have are kept without effect; apps that know `medium` but not these refuse the file | `src/document.zig` |
 | `source` | RAW to monochrome. `sensor` is a fact about the RAW, not a setting: `color`, `mono`, or `scan`, and `color` if missing. Older apps refuse files with `scan` | `src/mono.zig` |
 | `flat` | Flat field, with the measured light itself | `src/tools/flat/flat.zig` |
 | `tone` | Film base and range, grade with the paper grade in `printing`, point curve | `src/tone.zig` |
+| `colors` | What was measured in colour film: how light the scan is, the levels of each channel, the balance, and the `filters` that an enlarger would need for it. Only used with `color_film` | `src/color.zig` |
+| `filtration` | How far the dials of the colour head are from `filters` in `colors`: `cyan`, `magenta`, `yellow` and `density`, in hundredths of density. Only used with `color_film`, where the white balance in `source` stays as shot. With `color_digital` that is shown as kelvin and tint, but saved as ever | `src/color_film.zig` |
 | `geometry` | Size of the RAW, orientation, perspective, straightening, crop. `crop` is the final one, with `punch` applied; `punch` only says how to get back | `src/tools/frame/geometry.zig` |
 | `lens` | Scanning lens, or the taking lens of a digital picture, with the coefficients from its profile. `offset` is how far it was shifted in mm, and `sensor` the diagonal that goes by; only used in digital pictures | `src/tools/lens/correction.zig` |
 | `original` | Taking lens, and where the exposed frame is | `src/tools/lens/original.zig` |
