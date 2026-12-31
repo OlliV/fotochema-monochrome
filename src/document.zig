@@ -22,6 +22,7 @@ const Start = @import("edits/start.zig").Start;
 const Original = @import("tools/lens/original.zig").Original;
 const Name = masks.Name;
 const Metadata = @import("metadata.zig").Metadata;
+const Filled = @import("metadata.zig").Filled;
 const Paper = @import("proof.zig").Paper;
 const hdr = @import("hdr.zig");
 
@@ -161,6 +162,8 @@ pub const Change = struct {
     /// Then settings of another picture, or of a preset.
     from: ?*const Edit = null,
     parts: settings.Set = .empty,
+    /// Then some of the metadata.
+    info: ?*const Filled = null,
     /// In a new version, rather than to the one being used.
     add: bool = false,
     name: Name = .{},
@@ -830,6 +833,11 @@ pub const Document = struct {
             // The profile is the same, but not necessarily the aperture.
             if (change.parts.contains(.lens_profile)) lens_default.refit(d.gpa, io, &e.lens, &d.source.info);
             d.settleOriginal(io, &e, false);
+        }
+        if (change.info) |filled| {
+            const old = e.info;
+            filled.put(&e.info);
+            if (e.info.setsLens(&old)) d.settleOriginal(io, &e, false);
         }
         if (change.add) {
             var number: u32 = 0;

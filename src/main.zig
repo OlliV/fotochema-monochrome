@@ -577,6 +577,7 @@ test {
     _ = @import("color_panel.zig");
     _ = @import("dials.zig");
     _ = @import("edits/presets.zig");
+    _ = @import("edits/paste.zig");
     _ = @import("metadata.zig");
     _ = @import("cameras.zig");
     _ = @import("tools/lens/original.zig");

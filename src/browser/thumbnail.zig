@@ -33,7 +33,7 @@ pub const Thumb = struct {
 pub const Stamp = extern struct {
     modified: i64 = 0,
     size: u64 = 0,
-    /// `sidecar.Summary.edits`.
+    /// `sidecar.Summary.look`.
     edits: u64 = 0,
 
     pub fn of(path: [:0]const u8, edits: u64) ?Stamp {

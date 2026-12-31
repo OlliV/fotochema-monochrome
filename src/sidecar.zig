@@ -95,6 +95,8 @@ pub const Summary = struct {
     rejected: bool = false,
     /// Changes whenever the edit being used does; 0 if there is none.
     edits: u64 = 0,
+    /// The same, but only for what shows in the picture, not its metadata.
+    look: u64 = 0,
     /// The same for all versions, and which of them is used.
     all: u64 = 0,
     versions: usize = 0,
@@ -113,6 +115,7 @@ pub fn summary(parent: std.mem.Allocator, io: std.Io, raw_path: []const u8) Summ
     // Not a hash of the file: that also changes with the rating.
     var out: Summary = .{ .exists = true, .rating = saved.rating, .rejected = saved.rejected, .versions = saved.versions.len, .current = saved.current };
     out.edits = hash(gpa, edit.*) catch return out;
+    out.look = hash(gpa, Look{ .edit = edit }) catch 0;
     out.all = hash(gpa, .{ saved.current, saved.versions }) catch 0;
     return out;
 }
@@ -120,6 +123,20 @@ pub fn summary(parent: std.mem.Allocator, io: std.Io, raw_path: []const u8) Summ
 fn hash(gpa: std.mem.Allocator, v: anytype) !u64 {
     return std.hash.Wyhash.hash(0, try std.json.Stringify.valueAlloc(gpa, v, .{})) | 1;
 }
+
+/// Writes an edit without its metadata.
+const Look = struct {
+    edit: *const Edit,
+
+    pub fn jsonStringify(l: Look, w: anytype) !void {
+        try w.beginObject();
+        inline for (comptime std.meta.fieldNames(Edit)) |name| if (comptime !std.mem.eql(u8, name, "info")) {
+            try w.objectField(name);
+            try w.write(@field(l.edit, name));
+        };
+        try w.endObject();
+    }
+};
 
 /// What is noted about a picture besides its edits.
 pub const Mark = union(enum) { rating: u8, rejected: bool };

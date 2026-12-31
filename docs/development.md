@@ -160,6 +160,8 @@ Rectangles go through the same steps, with the film laid out along each side (`S
 
 **Metadata.** The metadata is written as EXIF and XMP. EXIF has no field for the film, so it goes into `AnalogExif:Film`, as the AnalogExif program does it, and into the keywords, where Lightroom and others can search for it. Partial dates are only in XMP.
 
+For pictures selected in the grid the window works on what they have in common (`Common` in `src/metadata.zig`), and only the fields that were filled in (`Filled`) go into the `Change` that `Paste` makes. For a picture with saved edits only the sidecar is read and written (`Paste.withoutRaw`), as decoding the RAW takes most of the time. Thumbnails are filed under `Summary.look`, which leaves out the metadata, so that they aren't drawn again for a change that doesn't show.
+
 ## Adding a setting
 
 Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the reset button, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls; what it does to the picture goes in `src/tools/`. See also what has to stay in sync, below.

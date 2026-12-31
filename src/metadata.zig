@@ -82,6 +82,12 @@ pub const Metadata = struct {
         if (focal > 0 or other) m.focal = focal;
     }
 
+    /// Whether the lens was set to something else than in `old`, which its
+    /// profile depends on.
+    pub fn setsLens(m: *const Metadata, old: *const Metadata) bool {
+        return m.focal != old.focal or m.aperture != old.aperture;
+    }
+
     /// As shown to the user. Empty if unknown.
     pub fn get(m: *const Metadata, f: Field, buf: []u8) []const u8 {
         return switch (f) {
@@ -119,6 +125,39 @@ pub const Metadata = struct {
             },
         }
         return true;
+    }
+};
+
+/// Some of it, to be filled in for pictures that otherwise keep their own.
+pub const Filled = struct {
+    values: Metadata = .{},
+    fields: std.EnumSet(Field) = .empty,
+
+    pub fn put(f: *const Filled, m: *Metadata) void {
+        inline for (comptime std.enums.values(Field)) |field| if (f.fields.contains(field)) {
+            @field(m, @tagName(field)) = @field(f.values, @tagName(field));
+        };
+    }
+};
+
+/// What several pictures have in common.
+pub const Common = struct {
+    /// Empty where they differ.
+    values: Metadata,
+    mixed: std.EnumSet(Field) = .empty,
+
+    pub fn of(first: Metadata) Common {
+        return .{ .values = first };
+    }
+
+    pub fn add(s: *Common, m: *const Metadata) void {
+        inline for (comptime std.enums.values(Field)) |field| {
+            const name = @tagName(field);
+            if (!s.mixed.contains(field) and !std.meta.eql(@field(s.values, name), @field(m, name))) {
+                s.mixed.insert(field);
+                @field(s.values, name) = @field(Metadata{}, name);
+            }
+        }
     }
 };
 
@@ -635,4 +674,25 @@ test "what is left out of a file" {
     try std.testing.expect(mine.creator.len > 0 and mine.status == .copyrighted and mine.camera.len == 0 and !mine.location.known);
     const rest = m.only(.{ .copyright = false });
     try std.testing.expect(rest.copyright.len == 0 and rest.url.len == 0 and rest.film.len > 0 and rest.location.known);
+}
+
+test "what pictures have in common, and filling in some of it" {
+    var a: Metadata = .{ .iso = 400 };
+    try std.testing.expect(a.set(.film, "HP5") and a.set(.title, "One") and a.set(.camera, "M6"));
+    var b = a;
+    try std.testing.expect(b.set(.title, "Two") and b.set(.camera, ""));
+    var both: Common = .of(a);
+    both.add(&b);
+    both.add(&a);
+    try std.testing.expect(both.mixed.eql(.initMany(&.{ .title, .camera })));
+    try std.testing.expectEqualStrings("HP5", both.values.film.slice());
+    try std.testing.expectEqual(0, both.values.title.len + both.values.camera.len);
+
+    // Only what was filled in changes, and that can be with nothing.
+    var filled: Filled = .{ .fields = .initMany(&.{ .film, .camera }) };
+    try std.testing.expect(filled.values.set(.film, "Tri-X"));
+    filled.put(&a);
+    try std.testing.expectEqualStrings("Tri-X", a.film.slice());
+    try std.testing.expectEqualStrings("One", a.title.slice());
+    try std.testing.expect(a.camera.len == 0 and a.iso == 400);
 }

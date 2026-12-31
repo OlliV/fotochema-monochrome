@@ -248,6 +248,11 @@ pub const Call = struct {
                 if (cmd == c.FC_CMD_SAVE_PDF and std.mem.startsWith(u8, given, "menu")) return call.told("Step {d}: use cmd:save_pdf, so that the user chooses where", .{call.at + 1});
                 if (try call.settleRoll(cmd)) return true; // and this step after that
             }
+            // Only now is it known that the metadata will be changed.
+            if (s.app.fillsInSeveral() and std.mem.eql(u8, given, "infodone:ok")) {
+                if (!s.app.inGrid()) return call.told("Step {d}: the picture isn't open, so its edits could not be kept in a version of their own. Use infodone:cancel, then open it or select it in the grid", .{call.at + 1});
+                if (try call.settleSelected()) return true;
+            }
         } else for ([_][]const u8{ "open", "browse" }) |other| {
             // Those would not go through the copies.
             if (std.mem.eql(u8, verb, other)) return call.told("Step {d}: use the tool open instead", .{call.at + 1});
@@ -333,6 +338,10 @@ pub const Call = struct {
             c.FC_CMD_ROLL, c.FC_CMD_ROLL_SHARE, c.FC_CMD_BEND, c.FC_CMD_PASTE, c.FC_CMD_PRESET_APPLY => {},
             else => return false,
         }
+        return call.settleSelected();
+    }
+
+    fn settleSelected(call: *Call) !bool {
         const app = call.s.app;
         const b = &app.browser;
         const l = b.listing orelse return false;

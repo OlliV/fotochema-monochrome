@@ -20,12 +20,14 @@ static const CGFloat kControlWidth = 270;
 @property(nonatomic) NSMutableIndexSet *picks; // FC_FIELD_PICK: typing leaves the list alone
 @property(nonatomic) NSArray<NSButton *> *buttons; // for commands
 @property(nonatomic) NSButton *ok, *cancel;
+@property(nonatomic) NSMutableIndexSet *mixed;   // where several pictures differ
 @property(nonatomic) NSMutableIndexSet *refused; // what is in these makes no sense
 @property(nonatomic) BOOL open;
 @property(nonatomic) NSInteger typed; // the field that has been typed in, or -1
 @end
 
 static FieldsWindow *window;
+static NSString *const kMixed = @"Several values";
 
 @implementation FieldsWindow
 
@@ -45,6 +47,7 @@ static FieldsWindow *window;
     _typed = -1;
     _picks = [NSMutableIndexSet new];
     _refused = [NSMutableIndexSet new];
+    _mixed = [NSMutableIndexSet new];
 
     NSGridView *grid = [NSGridView gridViewWithNumberOfColumns:2 rows:0];
     grid.rowSpacing = 6;
@@ -145,6 +148,7 @@ static FieldsWindow *window;
 - (NSControl *)controlFor:(const FcField *)f {
     if (f->kind == FC_FIELD_CHOICE) {
         NSPopUpButton *choice = [NSPopUpButton new];
+        choice.autoenablesItems = NO;
         choice.target = self;
         choice.action = @selector(choose:);
         return choice;
@@ -173,8 +177,19 @@ static FieldsWindow *window;
 
 - (void)show:(NSInteger)i {
     NSControl *control = _controls[i];
-    if ([control isKindOfClass:NSPopUpButton.class]) [(NSPopUpButton *)control selectItemWithTitle:_values[i]];
+    if ([control isKindOfClass:NSPopUpButton.class]) [self showChoice:(NSPopUpButton *)control];
     else if (![control.stringValue isEqual:_values[i]]) control.stringValue = _values[i];
+}
+
+/// That they differ is not one of the choices, but stands above them while it is so.
+- (void)showChoice:(NSPopUpButton *)choice {
+    const BOOL mixed = [_mixed containsIndex:choice.tag];
+    const NSInteger at = [choice indexOfItemWithTitle:kMixed];
+    if (mixed && at < 0) {
+        [choice insertItemWithTitle:kMixed atIndex:0];
+        [choice itemAtIndex:0].enabled = NO;
+    } else if (!mixed && at >= 0) [choice removeItemAtIndex:at];
+    [choice selectItemWithTitle:mixed ? kMixed : _values[choice.tag]];
 }
 
 /// The app answers by showing the fields again.
@@ -330,6 +345,9 @@ void fc_show_fields(const char *title, const FcField *fields, size_t count, cons
     }
     for (size_t i = 0; i < MIN(count, window.controls.count); i++) {
         window.values[i] = @(fields[i].value) ?: @"";
+        if (fields[i].mixed) [window.mixed addIndex:i];
+        else [window.mixed removeIndex:i];
+        if ([window.controls[i] isKindOfClass:NSTextField.class]) ((NSTextField *)window.controls[i]).placeholderString = fields[i].mixed ? kMixed : @(fields[i].hint);
         if (window.typed == (NSInteger)i || [window.refused containsIndex:i]) continue;
         [window show:i];
         [window color:i];
@@ -359,7 +377,7 @@ void fc_suggest(size_t i, const char *const *values, size_t count) {
         NSPopUpButton *choice = (NSPopUpButton *)control;
         [choice removeAllItems];
         [choice addItemsWithTitles:list];
-        [choice selectItemWithTitle:window.values[i]];
+        [window showChoice:choice];
     } else if ([control isKindOfClass:NSComboBox.class]) {
         window.all[i] = list;
         if (window.typed != (NSInteger)i) window.matching[i] = list;

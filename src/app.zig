@@ -86,6 +86,15 @@ const long_press = 300;
 /// last two are the same view with and without the controls.
 pub const Page = enum { grid, loupe, edit, print };
 
+/// What the metadata window is for, if not for the open picture.
+const InfoFor = struct {
+    paths: [][:0]u8,
+    /// Where they differ, and nothing has been filled in yet.
+    mixed: std.EnumSet(metadata.Field),
+    /// What will be changed. The rest stays as each picture has it.
+    filled: std.EnumSet(metadata.Field) = .empty,
+};
+
 /// What is waiting for an answer.
 const Pending = struct {
     paths: [][:0]u8 = &.{},
@@ -523,6 +532,8 @@ pub const App = struct {
     /// What the metadata window says while it is open. Until then the picture
     /// stays the open one, and only looking at it is possible.
     info: ?Metadata = null,
+    /// The pictures it is for, if not the open one.
+    info_for: ?InfoFor = null,
     /// Whether to show where the film and its lens are.
     show_axis: bool = false,
     /// The same for automated checks.
@@ -1076,6 +1087,7 @@ pub const App = struct {
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5,
             c.FC_CMD_COPY,
             c.FC_CMD_PASTE,
+            c.FC_CMD_INFO,
             c.FC_CMD_ROLL,
             c.FC_CMD_DEVELOPMENT,
             c.FC_CMD_BEND,
@@ -1170,7 +1182,7 @@ pub const App = struct {
         a.updateThumb();
         // Edits that could not be saved would be filed under the wrong ones.
         if (d.needsSaving()) return;
-        const stamp = thumbnail.Stamp.of(d.path, sidecar.summary(a.gpa, a.io, d.path).edits) orelse return;
+        const stamp = thumbnail.Stamp.of(d.path, sidecar.summary(a.gpa, a.io, d.path).look) orelse return;
         thumbnail.store(a.gpa, a.io, a.browser.cache, d.path, a.browser.cacheStamp(stamp), &a.thumb) catch {}; // only a cache
     }
 
@@ -2058,6 +2070,48 @@ pub const App = struct {
         if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
         a.info = (a.doc orelse return).edit.info;
         a.showInfo();
+        a.suggestAll();
+    }
+
+    /// For what is selected in the grid, or the picture a command is aimed at.
+    fn openInfoFor(a: *App) void {
+        if (a.info != null) return c.fc_attend_fields();
+        if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
+        if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+        // What the files say is what is shown.
+        a.save();
+        const paths = a.targets() catch return a.notify("Not enough memory", .{});
+        if (paths.len == 0) return a.freePaths(paths);
+        var common: metadata.Common = .of(a.infoOf(paths[0]));
+        for (paths[1..]) |path| common.add(&a.infoOf(path));
+        a.info = common.values;
+        a.info_for = .{ .paths = paths, .mixed = common.mixed };
+        a.showInfo();
+        a.suggestAll();
+    }
+
+    /// The metadata of a picture that need not be open.
+    fn infoOf(a: *App, path: []const u8) Metadata {
+        if (a.doc) |d| if (std.mem.eql(u8, d.path, path)) return d.edit.info;
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        if (sidecar.peek(arena.allocator(), a.io, path)) |saved| if (saved.edit()) |e| return e.info;
+        // It starts with that of the default settings.
+        var filled: metadata.Filled = .{};
+        if (a.start.preset) |p| {
+            filled.values = p.edit.info;
+            for (std.enums.values(metadata.Field)) |f| if (settings.includes(p.parts, "info", @tagName(f))) filled.fields.insert(f);
+        }
+        var out: Metadata = .{};
+        filled.put(&out);
+        return out;
+    }
+
+    pub fn fillsInSeveral(a: *const App) bool {
+        return a.info_for != null;
+    }
+
+    fn suggestAll(a: *App) void {
         var arena: std.heap.ArenaAllocator = .init(a.gpa);
         defer arena.deinit();
         for (std.enums.values(metadata.Field)) |f| a.suggest(arena.allocator(), f) catch {};
@@ -2073,7 +2127,6 @@ pub const App = struct {
 
     /// Make the window say what is in `info`.
     fn showInfo(a: *App) void {
-        const d = a.doc orelse return;
         const now = a.info orelse return;
         var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
         defer arena_state.deinit();
@@ -2089,8 +2142,25 @@ pub const App = struct {
                 .group = if (i.group) |g| g.ptr else null,
                 .value = (arena.dupeSentinel(u8, now.get(f, &buf), 0) catch return).ptr,
                 .kind = @backingInt(i.kind),
+                .mixed = if (a.info_for) |s| s.mixed.contains(f) else false,
             };
+            // Unknown is a choice as well.
+            if (out.mixed) out.value = "";
         }
+        if (a.info_for) |s| {
+            const title = (if (s.paths.len == 1)
+                std.fmt.allocPrintSentinel(arena, "Metadata · {s}", .{std.fs.path.basename(s.paths[0])}, 0)
+            else
+                std.fmt.allocPrintSentinel(arena, "Metadata · {d} pictures", .{s.paths.len}, 0)) catch return;
+            const why = "Only for the open picture, in Loupe or Edit";
+            const off = [_]c.FcFieldsButton{
+                .{ .title = "Copy from RAW", .help = why, .command = c.FC_CMD_INFO_RAW, .enabled = false },
+                .{ .title = "Copy from Taking lens", .help = why, .command = c.FC_CMD_INFO_LENS, .enabled = false },
+            };
+            c.fc_show_fields(title.ptr, &list, list.len, &off, off.len);
+            return a.suggest(arena, .camera) catch {};
+        }
+        const d = a.doc orelse return;
         const title = std.fmt.allocPrintSentinel(arena, "Metadata · {s}", .{std.fs.path.basename(d.path)}, 0) catch return;
         const o = &d.edit.original;
         const lens = a.takingLens(d);
@@ -2184,6 +2254,10 @@ pub const App = struct {
         a.notice[0] = 0;
         const ok = a.info.?.set(f, text);
         if (!ok) a.notify("{s}: '{s}' is not understood{s}{s}", .{ f.info().label, text, if (f.info().hint.len > 0) ", try " else "", f.info().hint });
+        if (ok) if (a.info_for) |*s| {
+            s.filled.insert(f);
+            s.mixed.remove(f);
+        };
         if (at_once) a.finishInfo(ok) else a.showInfo();
         return ok;
     }
@@ -2192,18 +2266,36 @@ pub const App = struct {
     pub fn finishInfo(a: *App, ok: bool) void {
         const new = a.info orelse return;
         a.info = null;
+        if (a.info_for) |s| {
+            a.info_for = null;
+            defer a.freePaths(s.paths);
+            if (!ok or s.filled.count() == 0) return;
+            const filled: metadata.Filled = .{ .values = new, .fields = s.filled };
+            a.changeThese(s.paths, .{ .info = &filled }, "the metadata", false);
+            return a.keepRecent(&new, s.filled);
+        }
         const d = a.doc orelse return;
         if (!ok) return;
         a.notice[0] = 0;
         const old = d.edit.info;
         d.edit.info = new;
         // Profiles depend on what the lens was set to.
-        if (new.focal != old.focal or new.aperture != old.aperture) d.settleOriginal(a.io, &d.edit, false);
+        if (new.setsLens(&old)) d.settleOriginal(a.io, &d.edit, false);
         a.commit();
+        var changed: std.EnumSet(metadata.Field) = .empty;
         for (std.enums.values(metadata.Field)) |f| {
             var buf: [2][64]u8 = undefined;
-            const text = new.get(f, &buf[0]);
-            if (f.info().kind == .suggest and !std.mem.eql(u8, text, old.get(f, &buf[1]))) a.recent.add(f, text) catch return;
+            if (!std.mem.eql(u8, new.get(f, &buf[0]), old.get(f, &buf[1]))) changed.insert(f);
+        }
+        a.keepRecent(&new, changed);
+    }
+
+    /// Suggest what was filled in from now on.
+    fn keepRecent(a: *App, new: *const Metadata, fields: std.EnumSet(metadata.Field)) void {
+        var it = fields.iterator();
+        while (it.next()) |f| {
+            var buf: [64]u8 = undefined;
+            if (f.info().kind == .suggest) a.recent.add(f, new.get(f, &buf)) catch return;
         }
         const text = a.recent.format(a.gpa) catch return;
         defer a.gpa.free(text);
@@ -2230,6 +2322,10 @@ pub const App = struct {
         if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
         const paths = a.targets() catch return;
         defer a.freePaths(paths);
+        a.changeThese(paths, what, name, pasted);
+    }
+
+    fn changeThese(a: *App, paths: []const [:0]u8, what: Change, name: []const u8, pasted: bool) void {
         if (paths.len == 0) return;
         a.pasting = Paste.create(a.gpa, a.io, what, name, pasted, paths, &a.start) catch return a.notify("Not enough memory", .{});
         a.notice[0] = 0;
@@ -2331,6 +2427,7 @@ pub const App = struct {
         if (a.copied) |clip| clip.destroy();
         a.freePaths(a.pending.paths);
         a.freePaths(a.to_export);
+        if (a.info_for) |s| a.freePaths(s.paths);
         a.recent.deinit();
         a.finishMend();
         a.stopFog();
@@ -3443,6 +3540,8 @@ pub const App = struct {
             try m.add(try std.fmt.allocPrint(arena, "Find Distortion from {d} Pictures", .{many}), c.FC_CMD_BEND, path, null, false);
             m.disable(busy);
         }
+        try m.add(if (many > 1) try std.fmt.allocPrint(arena, "Metadata of {d} Pictures…", .{many}) else "Metadata…", c.FC_CMD_INFO, path, null, false);
+        m.disable(busy);
         try m.add("Judge Exposure and Development…", c.FC_CMD_DEVELOPMENT, path, null, false);
         m.disable(busy);
         try m.separator();
@@ -3508,6 +3607,7 @@ pub const App = struct {
             c.FC_CMD_DEFAULT_RESET => return a.start.preset != null,
             c.FC_CMD_COPY, c.FC_CMD_PRESET_SAVE, c.FC_CMD_DEFAULT_SAVE => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
             c.FC_CMD_VERSION_NEW => return if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
+            c.FC_CMD_INFO => if (a.inGrid()) return a.targetCount() > 0 and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_ROLL => return a.inGrid() and a.browser.picked() > 1 and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_DEVELOPMENT => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_BEND => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
@@ -3569,6 +3669,8 @@ pub const App = struct {
             c.FC_CMD_ROLL => return a.askRoll(),
             c.FC_CMD_DEVELOPMENT => return a.judgeDevelopment(),
             c.FC_CMD_BEND => return if (a.inGrid()) a.bendAll() else a.autoBend(),
+            c.FC_CMD_INFO => if (a.inGrid() or a.aim.len > 0) return a.openInfoFor(),
+            c.FC_CMD_INFO_RAW, c.FC_CMD_INFO_LENS => if (a.info_for != null) return,
             c.FC_CMD_VERSION_NEW => return a.change(.{ .add = true }, "", false),
             else => {},
         }
@@ -6545,6 +6647,7 @@ pub const App = struct {
             h.update(item.name);
             h.update(std.mem.asBytes(&item.rating));
             h.update(std.mem.asBytes(&item.stamp));
+            h.update(std.mem.asBytes(&item.edits));
             if (b.tiles[i].thumb != null) h.update("thumb");
         }
         h.update(std.mem.asBytes(&a.print.layout.look));

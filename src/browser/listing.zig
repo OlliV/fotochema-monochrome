@@ -11,6 +11,8 @@ pub const Item = struct {
     label: []const u8,
     folder: bool,
     stamp: thumbnail.Stamp = .{},
+    /// `sidecar.Summary.edits`.
+    edits: u64 = 0,
     rating: u8 = 0,
     /// Marked to be deleted.
     rejected: bool = false,
@@ -61,7 +63,8 @@ pub const Listing = struct {
                 item.sidecar = s.exists;
                 item.versions = s.versions;
                 item.version = s.current;
-                item.stamp = thumbnail.Stamp.of(full, s.edits) orelse continue;
+                item.stamp = thumbnail.Stamp.of(full, s.look) orelse continue;
+                item.edits = s.edits;
             }
             try items.append(arena, item);
         }

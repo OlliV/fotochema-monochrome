@@ -58,7 +58,7 @@ The panel on the left shows one folder: its subfolders, then its RAW files in nu
 
 ### Right-click menus
 
-Right-click a picture in the panel or the grid to show it in the Finder, copy its file name, rate or reject it, copy or paste settings, export it, or delete it or its edits. In the panel this works without opening the picture. In the grid, right-clicking one of several selected pictures applies to all of them. Folders can be shown in the Finder too.
+Right-click a picture in the panel or the grid to show it in the Finder, copy its file name, rate or reject it, copy or paste settings, fill in its metadata, export it, or delete it or its edits. In the panel this works without opening the picture. In the grid, right-clicking one of several selected pictures applies to all of them. Folders can be shown in the Finder too.
 
 ### Culling
 
@@ -386,6 +386,8 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 
 *Metadata…* (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd>) opens a small window for what a scan can't know: camera, lens, film, ISO, exposure, date, GPS location, caption, creator, and copyright. Exported files contain what is in this window and nothing about the camera that copied the negative. If the RAW is the original, *Copy from RAW* takes over what it says. *Copy from Taking lens* fills in the lens from the profile chosen there, with its maker and focal length if they are known; a zoom leaves the focal length to you. Makers of cameras and lenses are suggested, old ones too, and the models of the camera maker filled in, or of all of them if there is none. Lenses are suggested from the lens profiles, and everything typed before is suggested again, as is what your default settings and presets fill in, but any text will do. *Shutter speed* and *Aperture* have lists of the usual values to pick from, and any other can be typed. Nothing changes until *OK*, and *Cancel* (<kbd>Esc</kbd>) gives up all of it; until then the picture can be zoomed but not edited. Dates can be partial (`1998-10`), and locations can be pasted from a map as decimals or degrees, or picked with *Map…*. All of it belongs to the edit: it can be undone, copied, pasted, and saved in presets. *Save as Default…* with only *Creator and copyright* ticked puts your copyright on every picture without saved edits. The export dialog has checkboxes to leave out the camera and caption, the location, or the copyright. The film is also written as a keyword, so that Lightroom and others can search for it.
 
+To fill in several pictures at once, such as the film and camera of a whole roll, select them in the grid and choose *Metadata of … Pictures…* from the right-click menu, or press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd>. A field shows what they have in common, or *Several values* where they differ. Only the fields you fill in change, and they become the same in all of them; everything else stays as each picture has it. To empty a field with *Several values*, type something into it, press <kbd>Tab</kbd>, and delete it again. It goes into the version in use, and a picture without saved edits has them from then on. *Copy from RAW* and *Copy from Taking lens* are for the open picture only. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it all back, leaving out pictures edited since.
+
 *Map…* next to the location opens a map. Search for a place or an address, or move the map, then click where the picture was taken; the pin can be dragged. *Use Place* fills in the location. The map starts at the location the picture has, or else where you last picked one. It comes from Apple and needs an internet connection: Apple receives what you search for and which part of the map you look at, but nothing of your pictures. Nothing is sent before you open the map, and without a connection locations can still be typed or pasted.
 
 ![The Metadata window, with fields for the camera, lens, film, exposure, description, and copyright](images/metadata.jpg)
@@ -590,7 +592,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>Cmd</kbd>+<kbd>C</kbd>, <kbd>Cmd</kbd>+<kbd>V</kbd> | Copy settings, paste them |
 | <kbd>Cmd</kbd>+<kbd>'</kbd> | New version from the one in use, for all selected in the grid |
 | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | Save a preset |
-| <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> | Metadata |
+| <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> | Metadata, for all selected in the grid |
 | <kbd>Cmd</kbd>+<kbd>E</kbd> | Export |
 | <kbd>Cmd</kbd>+<kbd>P</kbd> | Print |
 | <kbd>←</kbd> <kbd>→</kbd> (Print page) | Turn the pages |

@@ -11,6 +11,8 @@ const std = @import("std");
 const c = @import("c");
 const settings = @import("../settings.zig");
 const sidecar = @import("../sidecar.zig");
+const lens_default = @import("../tools/lens/default.zig");
+const Filled = @import("../metadata.zig").Filled;
 const Start = @import("start.zig").Start;
 const Change = @import("../document.zig").Change;
 const Document = @import("../document.zig").Document;
@@ -119,6 +121,11 @@ pub const Paste = struct {
             const copy = try arena.create(@TypeOf(from.*));
             copy.* = try settings.dupe(arena, from.*);
             p.change.from = copy;
+        }
+        if (change.info) |filled| {
+            const copy = try arena.create(Filled);
+            copy.* = filled.*;
+            p.change.info = copy;
         }
         const list = try arena.alloc([:0]const u8, paths.len);
         for (list, paths) |*to, path| to.* = try arena.dupeSentinel(u8, path, 0);
@@ -339,6 +346,7 @@ pub const Paste = struct {
         const path = p.paths[p.at];
         const arena = p.arena.allocator();
         p.stamp = sidecar.summary(p.gpa, p.io, path).all;
+        if (p.rolling == null) if (try p.withoutRaw(arena, path)) |after| return after;
         var err: [256]u8 = undefined;
         const d = try Document.open(p.gpa, p.io, path, p.start, &err);
         defer d.close();
@@ -347,6 +355,30 @@ pub const Paste = struct {
         try d.apply(p.io, p.change);
         if (p.rolling) |*r| r.give(p.io, d, p.at);
         return settings.dupe(arena, try d.snapshot(arena));
+    }
+
+    /// Metadata alone can be changed without decoding the RAW, which takes most
+    /// of the time. Null if it is needed after all: for a picture without
+    /// edits, or to find the frame the lens exposed.
+    fn withoutRaw(p: *Paste, arena: std.mem.Allocator, path: []const u8) !?sidecar.Saved {
+        const filled = p.change.info orelse return null;
+        if (p.change.from != null or p.change.add or p.change.base != .current) return null;
+        const saved = sidecar.peek(arena, p.io, path) orelse return null;
+        const old = saved.edit() orelse return null;
+        var e = old.*;
+        filled.put(&e.info);
+        if (e.original.enabled and e.info.setsLens(&old.info)) {
+            if (!e.original.isPlaced()) return null;
+            lens_default.refitOriginal(p.gpa, p.io, &e.original, &e.info);
+        }
+        const versions = try arena.dupe(sidecar.Version, saved.versions);
+        for (versions) |*v| if (v.number == saved.current) {
+            v.edit = e;
+        };
+        p.before = saved;
+        var after = saved;
+        after.versions = versions;
+        return after;
     }
 
     fn countPartly(p: *Paste, e: *const @import("../document.zig").Edit) void {
@@ -401,3 +433,65 @@ pub const Paste = struct {
         if (doc) |d| d.markSaved(it.before.versions.len > 0);
     }
 };
+
+// ---------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+/// Do all of it, as the app does each time it is woken.
+fn finish(p: *Paste) !void {
+    while (!p.advance(null)) try testing.io.sleep(.fromMilliseconds(1), .awake);
+}
+
+test "metadata of several pictures changes without their RAWs, and can be undone" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var e: @import("../document.zig").Edit = .{ .geometry = .init(800, 600, 1) };
+    e.info.iso = 400;
+    try testing.expect(e.info.set(.title, "One"));
+    var other = e;
+    try testing.expect(other.info.set(.title, "Two"));
+    var paths: [3][:0]u8 = undefined;
+    for (&paths, 0..) |*path, i| path.* = try std.fmt.allocPrintSentinel(arena, ".zig-cache/tmp/{s}/{d}.3FR", .{ tmp.sub_path, i }, 0);
+    try sidecar.save(gpa, io, paths[0], .{ .rating = 3, .versions = &.{.{ .edit = e }} });
+    try sidecar.save(gpa, io, paths[1], .{ .rejected = true, .current = 2, .versions = &.{ .{ .edit = e }, .{ .number = 2, .edit = other } } });
+    // The third has no edits, so its RAW is needed, and isn't there.
+    const before = [_]sidecar.Summary{ sidecar.summary(gpa, io, paths[0]), sidecar.summary(gpa, io, paths[1]) };
+
+    var filled: Filled = .{ .fields = .initOne(.film) };
+    try testing.expect(filled.values.set(.film, "Ilford HP5 Plus 400"));
+    const p: *Paste = try .create(gpa, io, .{ .info = &filled }, "the metadata", false, &paths, null);
+    defer p.destroy();
+    try finish(p);
+    try testing.expectEqual(2, p.done.items.len);
+    try testing.expectEqual(1, p.failed);
+
+    const one = sidecar.peek(arena, io, paths[0]).?;
+    try testing.expectEqual(3, one.rating);
+    try testing.expectEqualStrings("Ilford HP5 Plus 400", one.edit().?.info.film.slice());
+    try testing.expectEqualStrings("One", one.edit().?.info.title.slice());
+    try testing.expectEqual(400, one.edit().?.info.iso);
+    const two = sidecar.peek(arena, io, paths[1]).?;
+    try testing.expect(two.rejected and two.versions[0].edit.info.film.len == 0);
+    try testing.expectEqualStrings("Ilford HP5 Plus 400", two.edit().?.info.film.slice());
+    try testing.expectEqualStrings("Two", two.edit().?.info.title.slice());
+    // It is saved, but nothing has to be drawn again.
+    for (before, paths[0..2]) |was, path| {
+        const now = sidecar.summary(gpa, io, path);
+        try testing.expectEqual(was.look, now.look);
+        try testing.expect(was.edits != now.edits and was.all != now.all);
+    }
+
+    // One that was changed since is left alone.
+    other.tone.shadows = -0.3;
+    try sidecar.setVersions(gpa, io, paths[1], .{ .versions = &.{.{ .edit = other }} });
+    try testing.expectEqual(1, p.undo(null));
+    try testing.expectEqual(before[0].all, sidecar.summary(gpa, io, paths[0]).all);
+    try testing.expectEqual(-0.3, sidecar.peek(arena, io, paths[1]).?.edit().?.tone.shadows);
+}
