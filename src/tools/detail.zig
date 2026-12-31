@@ -395,12 +395,7 @@ pub const Guide = struct {
     /// Takes over `plane`.
     fn finish(gpa: std.mem.Allocator, plane: Plane, factor: f32) !Guide {
         errdefer gpa.free(plane.data);
-        const buffer = try gpa.alloc(f32, 8 * plane.data.len);
-        defer gpa.free(buffer);
-        const t = Scratch.of(buffer);
-        const long: f32 = @floatFromInt(@max(plane.w, plane.h));
-        smooth(plane.data, plane.data, t, t.out, plane.w, plane.h, @max(1, @as(usize, @intFromFloat(@round(long * 0.003)))), 0.04);
-        @memcpy(plane.data, t.out);
+        try evenOut(gpa, plane.data, plane.w, plane.h, 0.04);
         return .{ .data = plane.data, .w = plane.w, .h = plane.h, .factor = factor };
     }
 
@@ -430,6 +425,17 @@ pub const Guide = struct {
         return std.math.lerp(upper, lower, y - @floor(y));
     }
 };
+
+/// Takes grain and fine detail off a small picture, but leaves contours. What
+/// varies by less than `eps`, squared, counts as detail.
+pub fn evenOut(gpa: std.mem.Allocator, data: []f32, w: usize, h: usize, eps: f32) !void {
+    const buffer = try gpa.alloc(f32, 8 * data.len);
+    defer gpa.free(buffer);
+    const t = Scratch.of(buffer);
+    const long: f32 = @floatFromInt(@max(w, h));
+    smooth(data, data, t, t.out, w, h, @max(1, @as(usize, @intFromFloat(@round(long * 0.003)))), eps);
+    @memcpy(data, t.out);
+}
 
 const darkest = 1e-7;
 /// Blurs with a larger radius than this are made from the reduced picture.

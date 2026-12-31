@@ -21,6 +21,7 @@ const panels = @import("panels.zig");
 const lens_default = @import("tools/lens/default.zig");
 const bypass = @import("bypass.zig");
 const masks = @import("tools/masks/masks.zig");
+const hues = @import("tools/masks/hues.zig");
 const heal = @import("tools/heal/heal.zig");
 const patching = @import("tools/heal/patch.zig");
 const dust = @import("tools/heal/dust.zig");
@@ -119,7 +120,7 @@ const Pending = struct {
     other: union(enum) { none, preset: masks.Name, default, version: u32 } = .none,
 };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb, chart, mask, pick_tone, heal, guide, strip };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, chart, mask, pick_tone, pick_color, heal, guide, strip };
 /// Drawn over the picture to read its tones by. The numbers are the shader's.
 const Marks = enum(u8) { none = 0, clipping = 1, zones = 2 };
 
@@ -285,6 +286,10 @@ pub const App = struct {
     layers_stale: bool = true,
     /// Whether what masks limited to some tones go by is out of date.
     guide_stale: bool = true,
+    /// What the colours that masks go by were read from.
+    hues_of: ?color.Origin = null,
+    /// Where picking a colour began on the screen, while dragging over more.
+    color_from: ?Vec = null,
     scopes: analysis.Scopes = .{},
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
@@ -2812,7 +2817,7 @@ pub const App = struct {
     /// The mask that the panel is for: the one being worked on. After Esc it is
     /// the picture again.
     fn panelMask(a: *const App) ?usize {
-        return if (a.tool == .mask or a.tool == .pick_tone) a.selectedMask() else null;
+        return if (a.onMask()) a.selectedMask() else null;
     }
 
     fn panelTarget(a: *App, dial: color_panel.Dial, shift: dials.Shift) dials.Target {
@@ -4103,7 +4108,7 @@ pub const App = struct {
             .pick_base, .pick_white => suits(d, .film) and d.edit.medium != .color_film,
             .pick_wb => suits(d, .source),
             .chart => d.edit.medium == .color_digital,
-            .mask, .pick_tone => suits(d, .masks),
+            .mask, .pick_tone, .pick_color => suits(d, .masks),
             .heal => suits(d, .heal),
             .guide => suits(d, .perspective),
             .strip => suits(d, .grade),
@@ -4132,7 +4137,7 @@ pub const App = struct {
                 a.chart_at = null;
                 a.chart_drag = null;
             },
-            .mask, .pick_tone => a.hide(.masks, false),
+            .mask, .pick_tone, .pick_color => a.hide(.masks, false),
             .heal => {
                 a.hide(.heal, false);
                 a.reveal(.heal);
@@ -4610,6 +4615,7 @@ pub const App = struct {
         // to know where they are.
         const placed: masks.List = if (inColor(d)) a.finishedLook(d).masks else local;
         if (!a.compare) a.refreshGuide(d, &placed, look.hdr.enabled and look.hdr.smooth > 0);
+        if (!a.compare) a.refreshHues(d, &placed);
         for (placed.slice(), 0..) |m, i| {
             const live: ?masks.Stroke = if (a.painting and a.mask == i) a.liveStroke() else null;
             if (!(a.raster.draw(i, m, live) catch continue)) continue;
@@ -4791,6 +4797,29 @@ pub const App = struct {
         defer a.gpa.free(small);
         for (small, g.data) |*o, v| o.* = @floatCast(v);
         a.sendLayer(c.FC_LAYER_GUIDE, small.ptr, true, true, g.w, g.h);
+    }
+
+    /// The colours that masks limited to some go by.
+    fn refreshHues(a: *App, d: *const Document, list: *const masks.List) void {
+        const r = &a.raster.reading;
+        if (!inColor(d) or !list.readsColors()) {
+            if (!r.hues.isEmpty()) r.setHues(a.gpa, .{});
+            a.hues_of = null;
+            return;
+        }
+        const s = if (d.colors) |*s| s else return;
+        const look = a.finishedLook(d);
+        const want: color.Origin = .of(&look, s.held orelse return);
+        if (!r.hues.isEmpty()) {
+            if (a.hues_of) |now| if (std.meta.eql(now, want)) return;
+            // As with tones, the last ones are good enough during a drag.
+            if (a.hues_of != null and (a.ui.down or a.panel_turn != null)) return;
+        }
+        a.hues_of = want;
+        r.setHues(a.gpa, d.huesOf(a.gpa, &look) catch blk: {
+            a.notify("Not enough memory to go by colors", .{});
+            break :blk .{};
+        });
     }
 
     /// While the amount of mottle to take away is being changed, the GPU does it,
@@ -5108,7 +5137,7 @@ pub const App = struct {
                 .crop, .guide => .frame,
                 .pick_base, .pick_white, .pick_wb, .chart => .film,
                 .heal => .heal,
-                .mask, .pick_tone => .masks,
+                .mask, .pick_tone, .pick_color => .masks,
                 .strip => .film,
             },
         });
@@ -5415,6 +5444,7 @@ pub const App = struct {
             .chart => if (a.chart_at == null) "Drag from one corner patch of the chart to the opposite one · `Esc` cancel" else "Drag the corners until each square lies inside its patch · `Enter` match · `Esc` cancel",
             .mask => a.maskHint(),
             .pick_tone => "Click the tone that the mask should keep to",
+            .pick_color => "Click the color that the mask should keep to, or drag over several · `Esc` cancel",
             .strip => switch (a.strip.tests) {
                 .exposure => "Click a step to use its exposure · drag across the picture from dark to light to lay the strip · " ++ finish,
                 .grade => "Click a step to use its paper grade · drag across the picture from soft to hard to lay the strip · " ++ finish,
@@ -5488,7 +5518,7 @@ pub const App = struct {
         } else if (picking) {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
-        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .chart) a.chartPane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else a.cropOverlay(who);
+        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .pick_color) a.colorPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .chart) a.chartPane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else a.cropOverlay(who);
         const levelling = if (a.panel_turn) |t| t.shift == .down and (t.dial == .middle_ring or t.dial == .middle_ball) else false;
         if (a.show_grid or levelling) a.drawGrid();
         if (a.pointer) |p| if (v.contains(p)) for ([_]Vec{ .{ .x = 1, .y = 0 }, .{ .x = -1, .y = 0 }, .{ .x = 0, .y = 1 }, .{ .x = 0, .y = -1 } }) |to| {
@@ -5507,6 +5537,59 @@ pub const App = struct {
         a.center.x = std.math.clamp(a.center.x - by.x * k, b.x0, b.x1);
         a.center.y = std.math.clamp(a.center.y - by.y * k, b.y0, b.y1);
         a.fit = false;
+    }
+
+    /// Keep the mask to the colours under the pointer, or in the box dragged so far.
+    fn colorPane(a: *App, v: Rect, who: ui_mod.Id) void {
+        const u = &a.ui;
+        if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
+        if (u.grab(v, who)) {
+            // Nothing happens outside the picture.
+            if (a.pickColors(u.mouse, u.mouse)) a.color_from = u.mouse;
+        } else if (a.color_from) |from| {
+            if (u.active != who) {
+                if (a.passive) return;
+                a.color_from = null;
+                if (a.selectedMask()) |i| a.selectMask(i);
+                return;
+            }
+            if (u.in.delta.x != 0 or u.in.delta.y != 0) _ = a.pickColors(from, u.mouse);
+            const p: Rect = .{ .x0 = @min(from.x, u.mouse.x), .y0 = @min(from.y, u.mouse.y), .x1 = @max(from.x, u.mouse.x), .y1 = @max(from.y, u.mouse.y) };
+            const corners = [_]Vec{ .{ .x = p.x0, .y = p.y0 }, .{ .x = p.x1, .y = p.y0 }, .{ .x = p.x1, .y = p.y1 }, .{ .x = p.x0, .y = p.y1 } };
+            for (corners, 0..) |corner, i| {
+                u.line(corner, corners[(i + 1) % 4], .{ 0, 0, 0, 0.6 }, 3);
+                u.line(corner, corners[(i + 1) % 4], grey(0.97), 1);
+            }
+        }
+    }
+
+    /// Returns whether there was anything to pick.
+    fn pickColors(a: *App, from: Vec, to: Vec) bool {
+        const d = a.doc.?;
+        const i = a.selectedMask() orelse {
+            a.setTool(.view);
+            return false;
+        };
+        if (a.raster.reading.hues.isEmpty()) a.refresh(); // clicked before anything was drawn
+        const guide = &a.raster.reading.hues;
+        if (guide.isEmpty()) return false;
+        const each = 24;
+        var found: [each * each]hues.Tint = undefined;
+        var n: usize = 0;
+        const view = a.shown(d).view();
+        const one = @abs(to.x - from.x) < 3 and @abs(to.y - from.y) < 3;
+        const steps: usize = if (one) 1 else each;
+        for (0..steps) |y| for (0..steps) |x| {
+            const s: Vec = if (one) from else .{ .x = std.math.lerp(from.x, to.x, @as(f32, @floatFromInt(x)) / (each - 1)), .y = std.math.lerp(from.y, to.y, @as(f32, @floatFromInt(y)) / (each - 1)) };
+            const p = view.toSource(a.toFrame(s));
+            if (d.proxy.sample(p.x, p.y) == null) continue;
+            found[n] = guide.at(p);
+            n += 1;
+        };
+        if (n == 0) return false;
+        const limit = &d.edit.masks.items[i].colors;
+        limit.* = limit.around(found[0..n]);
+        return true;
     }
 
     fn pick(a: *App, at: Vec) void {
@@ -6529,6 +6612,11 @@ pub const App = struct {
         u.box(rect(area.x0, area.y0 + row * @as(f32, @floatFromInt(gap)) - 1.5, area.width(), 3), theme.accent, 1.5);
     }
 
+    /// Whether one of the tools for a single mask is in use.
+    fn onMask(a: *const App) bool {
+        return a.tool == .mask or a.tool == .pick_tone or a.tool == .pick_color;
+    }
+
     /// The mask to show in red. That is also how one that does nothing yet can
     /// be seen at all.
     fn redMask(a: *const App, look: *const Edit) ?usize {
@@ -6539,7 +6627,7 @@ pub const App = struct {
         const list = if (inColor(d)) &d.edit.masks else &look.masks;
         if (i >= list.len) return null;
         if (a.hidden_masks.isSet(i)) return null;
-        const idle = (a.tool == .mask or a.tool == .pick_tone) and list.items[i].grade.isNeutral();
+        const idle = (a.onMask()) and list.items[i].grade.isNeutral();
         return if (a.mask_red or idle) i else null;
     }
 
@@ -6555,6 +6643,8 @@ pub const App = struct {
         a.placing = null;
         a.mask_handle = .none;
         a.raster.deinit();
+        a.hues_of = null;
+        a.color_from = null;
         a.layers.deinit();
     }
 
@@ -6574,6 +6664,15 @@ pub const App = struct {
         const d = a.doc orelse return;
         const i = d.edit.masks.append(.{ .invert = true, .tones = .{ .on = true, .from = 0.7 } }) orelse return;
         a.setTool(.pick_tone);
+        a.mask = i;
+        a.reveal(.masks);
+    }
+
+    /// The same for some of its colours.
+    fn newColors(a: *App) void {
+        const d = a.doc orelse return;
+        const i = d.edit.masks.append(.{ .invert = true, .colors = .{ .on = true, .hue = 250, .width = 60, .from = 0.25 } }) orelse return;
+        a.setTool(.pick_color);
         a.mask = i;
         a.reveal(.masks);
     }
@@ -6665,7 +6764,7 @@ pub const App = struct {
         a.mask = i;
         const m = &a.doc.?.edit.masks.items[i];
         // There is nothing to add to one that is everywhere.
-        a.mask_mode = if (hasHandles(m.shape)) .shape else if (m.onlyTones()) .erase else .paint;
+        a.mask_mode = if (hasHandles(m.shape)) .shape else if (m.onlyLimits()) .erase else .paint;
     }
 
     /// What a mask is called: by the user, or by its kind and number.
@@ -6681,7 +6780,7 @@ pub const App = struct {
         return switch (m.shape) {
             .linear => "Gradient",
             .radial => "Radial",
-            .brush => if (m.tones.on and m.invert) "Tones" else "Brush",
+            .brush => if (m.colors.on and m.invert) "Colors" else if (m.tones.on and m.invert) "Tones" else "Brush",
             .found => "Found",
         };
     }
@@ -7021,6 +7120,7 @@ pub const App = struct {
         const row_two = col.row(24);
         const more = Column.split(row_two, 0.33);
         if (u.button(if (film) more[0] else Column.cells(row_two, 3)[0], "+ Tones", .{ .on = a.tool == .pick_tone, .enabled = room })) a.newTones();
+        if (in_color and u.button(Column.cells(row_two, 3)[1], "+ Colors", .{ .on = a.tool == .pick_color, .enabled = room })) a.newColors();
         if (film and u.button(more[1], if (a.fogging != null) "Stop search" else "Find fog and bands", .{ .enabled = d.edit.tone.invert, .on = a.fogging != null })) {
             if (a.fogging != null) a.stopFog() else a.findFog();
         }
@@ -7098,11 +7198,18 @@ pub const App = struct {
             a.brushSliders(col);
         }
         const b = Column.cells(col.row(24), 3);
-        if (u.button(b[0], "Invert", .{ .on = m.invert and !m.onlyTones(), .enabled = !m.onlyTones() })) m.invert = !m.invert;
+        if (u.button(b[0], "Invert", .{ .on = m.invert and !m.onlyLimits(), .enabled = !m.onlyLimits() })) m.invert = !m.invert;
         if (u.button(b[1], "Show in red", .{ .on = a.mask_red })) a.mask_red = !a.mask_red;
         if (u.button(b[2], "Reset grade", .{ .enabled = !m.grade.isNeutral() })) m.grade = .{};
         col.y += 6;
         a.toneSliders(col, d, m);
+        if (in_color) {
+            a.hueSliders(col, m);
+        } else if (m.colors.on) {
+            // Or it would do nothing without a reason to be seen.
+            if (u.button(col.row(24), "Limit to colors", .{ .on = true })) m.colors.on = false;
+            u.label(col.row(20), "Limited to colors, so without effect here", .body, theme.dim, .left);
+        }
         col.y += 6;
         const g = &m.grade;
         // The salt keeps these apart from the same sliders under Grade.
@@ -7190,6 +7297,59 @@ pub const App = struct {
         if (u.slider(col.row(24), "Darkest", &t.from, part)) t.to = @max(t.to, t.from);
         if (u.slider(col.row(24), "Lightest", &t.to, to)) t.from = @min(t.from, t.to);
         _ = u.slider(col.row(24), "Fade", &t.soft, soft);
+    }
+
+    /// Which colours a mask keeps to.
+    fn hueSliders(a: *App, col: *Column, m: *masks.Mask) void {
+        const u = &a.ui;
+        const l = &m.colors;
+        const b = Column.split(col.row(24), 0.5);
+        if (u.button(b[0], "Limit to colors", .{ .on = l.on })) {
+            l.on = !l.on;
+            if (!l.on and a.tool == .pick_color) a.setTool(.view);
+        }
+        if (u.button(b[1], "Pick color", .{ .on = a.tool == .pick_color })) {
+            l.on = true;
+            a.setTool(if (a.tool == .pick_color) .view else .pick_color);
+        }
+        if (!l.on) return;
+        const strips = [_][]const u8{ "Hues", "Saturations" };
+        const part: Ui.Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0, .unit = "%" };
+        const turned: Ui.Slider = .{ .min = 0, .max = 360, .default = 0, .decimals = 0, .unit = "°" };
+        for (strips, 0..) |name, which| {
+            const strip = col.row(18);
+            u.explain(strip, name);
+            const n = 72;
+            for (0..n) |i| {
+                const x = (@as(f32, @floatFromInt(i)) + 0.5) / n;
+                const x0 = strip.x0 + @round(strip.width() / n * @as(f32, @floatFromInt(i)));
+                const w = strip.x0 + @round(strip.width() / n * @as(f32, @floatFromInt(i + 1))) - x0;
+                const rgb = if (which == 0) hues.sample(360 * x, 0.6) else hues.sample(l.hue, x);
+                u.box(rect(x0, strip.y0 + 3, w, 9), .{ rgb[0], rgb[1], rgb[2], 1 }, 0);
+                var red = theme.accent;
+                red[3] *= if (which == 0) l.coverHue(360 * x) else l.coverSaturation(x);
+                u.box(rect(x0, strip.y0 + 13, w, 3), red, 0);
+            }
+            if (which == 0) {
+                _ = u.slider(col.row(24), "Hue", &l.hue, turned);
+                var width = turned;
+                width.default = 360;
+                _ = u.slider(col.row(24), "Hue range", &l.width, width);
+                var soft = turned;
+                soft.max = 90;
+                soft.default = 15;
+                _ = u.slider(col.row(24), "Hue fade", &l.hue_soft, soft);
+            } else {
+                var to = part;
+                to.default = 1;
+                var soft = part;
+                soft.max = 0.5;
+                soft.default = 0.1;
+                if (u.slider(col.row(24), "Weakest", &l.from, part)) l.to = @max(l.to, l.from);
+                if (u.slider(col.row(24), "Strongest", &l.to, to)) l.from = @min(l.from, l.to);
+                _ = u.slider(col.row(24), "Color fade", &l.soft, soft);
+            }
+        }
     }
 
     fn chooseAspect(a: *App, index: usize) void {
@@ -7842,7 +8002,7 @@ pub const App = struct {
             .curve => a.curve_point = null,
             .heal => a.selectHeal(null),
             .masks => {
-                if (a.tool == .mask or a.tool == .pick_tone) a.setTool(.view);
+                if (a.onMask()) a.setTool(.view);
                 a.mask = null;
                 a.renaming = null;
             },

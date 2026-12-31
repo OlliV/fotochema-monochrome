@@ -257,6 +257,26 @@ pub const Key = struct {
     }
 };
 
+/// All that the colours before grading depend on, which masks may go by.
+pub const Origin = struct {
+    /// What the planes were made for, and what is wanted.
+    held: Scan,
+    scan: Scan,
+    process: camera_profile.Settings.Kind,
+    table: ?*const camera_profile.Table,
+    chart: ?*const camera_profile.Chart,
+    film: bool,
+    measured: Measured,
+    filters: film.Filters,
+    base: f32,
+    invert: bool,
+
+    pub fn of(e: *const Edit, held: Scan) Origin {
+        const k: Key = .of(e);
+        return .{ .held = held, .scan = k.scan, .process = k.process, .table = k.table, .chart = k.chart, .film = k.film, .measured = k.measured, .filters = k.filters, .base = e.tone.base, .invert = e.tone.invert };
+    }
+};
+
 /// The edit without the tools that colour doesn't have yet, whose settings
 /// are kept but do nothing, and without those that finished tones have in them.
 /// These pass through its tone unchanged, if they are given as `asLight`.
@@ -399,6 +419,17 @@ pub const Finish = struct {
             o.* += k * @min(v * by, f.full);
         };
         return if (f.look) |look| look.apply(out) else out;
+    }
+
+    /// The colours of the picture before grading, with film developed: what masks
+    /// may go by. Linear light in FWG.
+    pub fn ungraded(f: *const Finish, camera: [3]f32) [3]f32 {
+        var out = f.light(camera);
+        if (f.film) |*d| {
+            out = d.finish(film.codesOf(out));
+            for (&out) |*v| v.* = srgb.toLight(std.math.clamp(v.*, 0, 1));
+        }
+        return out;
     }
 
     /// Film, exposure, grade and curve, on each channel by itself, so that
@@ -1077,4 +1108,25 @@ test "a mask grades where it is, brings back what was clipped, and does nothing 
     const without = grey.pixel(red, &.{1});
     try testing.expectApproxEqAbs(without[0], without[1], 0.002);
     try testing.expect(grey.pixel(red, &.{0})[0] > without[0] + 0.05);
+}
+
+test "masks go by the colours of the finished picture without its grade" {
+    const source = testSource();
+    var random: std.Random.DefaultPrng = .init(3);
+    for ([_]usize{ 0, 2, 4 }) |which| {
+        var e = samples[which];
+        e.roll_off = 0;
+        const f: Finish = .of(&source, &e);
+        var graded_one = e;
+        graded_one.tone.exposure = 1;
+        graded_one.tone.lift = 0.4;
+        graded_one.wheels.gain.red = 0.8;
+        const other: Finish = .of(&source, &graded_one);
+        for (0..200) |i| {
+            const camera = sampleColor(random.random(), i);
+            const now = f.ungraded(camera);
+            try testing.expectEqual(now, other.ungraded(camera));
+            for (tonesOf(now), tonesOf(f.finished(f.light(camera)))) |a, b| try testing.expectApproxEqAbs(b, a, 0.003);
+        }
+    }
 }

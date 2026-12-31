@@ -34,7 +34,7 @@ flowchart TB
 
     subgraph cpu3["CPU, prepared from the edit"]
         curves["Tone tables<br/>inversion, paper grade,<br/>grade, curve,<br/>one for each mask"]
-        raster["Masks drawn<br/>at 1/4 size,<br/>limited to their tones"]
+        raster["Masks drawn<br/>at 1/4 size,<br/>limited to their<br/>tones and colours"]
         tint["Toning table,<br/>and one as in print"]
         view["Frame, zoom, vignette<br/>as a few numbers"]
     end
@@ -143,6 +143,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Grade, point curve, film base, and range | Tone tables, scopes | Tables of 4096 values |
 | Mask: its grade | Tone tables, scopes | The same |
 | Mask: its shape, strokes, or tones | That mask, scopes; tones without grain the first time | That mask |
+| White balance, filters, or process, with masks limited to some colours | Also those masks, on release | Also those masks |
 | Film base and range, with masks limited to some tones | Also those masks | Also those masks |
 | Texture, clarity, dehaze, sharpening, and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
 | Sharpening or blur radius | That layer, tone tables, scopes | That layer |

@@ -65,6 +65,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tools/heal/residue.zig` | Finding drying marks |
 | `src/tools/heal/stains.zig` | Finding spills and their edges |
 | `src/tools/masks/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
+| `src/tools/masks/hues.zig` | Keeping masks to some hues and saturations |
 | `src/tools/masks/fog.zig` | Fog and bands at the edges: finding them, and taking fog away |
 | `src/tools/frame/geometry.zig` | Orientation, straighten, crop, perspective transform |
 | `src/tools/frame/perspective.zig` | Finding the perspective from lines |
@@ -152,6 +153,8 @@ The colours are those of sRGB (BT.709) throughout, as toning fits them into it. 
 **Color panel.** `src/color_panel.zig` looks for panels once *Settings › Panels* has been opened or the panel is turned on there, and talks to one on a thread of its own, since an answer over Bluetooth can take a while. The main thread leaves what it wants in one atomic and reads the state from another. Every 20 seconds the lights are set again, and a panel that another program had is tried again. `fc_app_quit` waits up to a second for the lights to go out. Script runs may look for a panel, for `settingsshot`, but never use it. What is turned and pressed goes the other way through a queue, and `fc_wake` has the main thread take it out. `App.panelEvent` drops it unless the window is in front and free (`fc_window_listens`). `src/dials.zig` holds which slider each knob belongs to, and the limits for both. A turn is one step to undo: `App.panel_turn` holds `commit` back until the control has rested for half a second or something else is done.
 
 **Masks for some tones.** Where a mask applies is drawn on the CPU as one map, `Raster` in `src/tools/masks/masks.zig`, and its limit to some tones is worked into that. So the shader, scopes, thumbnails, and exports need to know nothing about it. The tones are read from a copy of the scan at 1/4 size, smoothed except along contours (`Guide` in `src/tools/detail.zig`). Going by single pixels would grade each grain on its own and change the contrast of the grain. They are counted before grading, from the film base and range alone.
+
+**Masks for some colours.** These are worked into the same map. `hues.Guide` has Oklab's a and b over its l, from `Finish.ungraded`: film developed, but nothing graded. It is made from an average of the scan in colour and smoothed as the tones are. What it depends on is `color.Origin`; add to that whatever `ungraded` starts to use. The app and exports make it at 1/4 size, `Document.colors` from its small copy. In monochrome there is none, and such masks cover nothing.
 
 **Geometry.** Orientation, straightening, and crop are a single transform applied when drawing. Pixels are resampled at most once.
 

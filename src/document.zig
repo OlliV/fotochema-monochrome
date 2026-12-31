@@ -12,6 +12,7 @@ const analysis = @import("analysis.zig");
 const sidecar = @import("sidecar.zig");
 const lens = @import("tools/lens/correction.zig");
 const masks = @import("tools/masks/masks.zig");
+const hues = @import("tools/masks/hues.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const patching = @import("tools/heal/patch.zig");
@@ -226,6 +227,7 @@ const Colors = struct {
     /// were read from.
     raster: masks.Raster,
     read: ?Rendered = null,
+    read_hues: ?color.Origin = null,
 
     fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Colors {
         // Straight from the system, as they are large.
@@ -588,6 +590,13 @@ pub const Document = struct {
             r.guide = try .fromSmall(d.gpa, d.proxy.data, d.proxy.w, @floatFromInt(d.source.info.width));
             s.read = d.rendered;
         }
+        if (e.masks.readsColors()) {
+            const from: color.Origin = .of(e, s.held.?);
+            if (s.read_hues == null or !std.meta.eql(s.read_hues.?, from)) {
+                s.raster.reading.setHues(d.gpa, try .of(d.gpa, &.from(&d.source, e, s.held.?.wb), f32, in, s.small[0].w, 1, mono.Proxy.factor));
+                s.read_hues = from;
+            }
+        }
         s.raster.reading.tone = e.tone;
         try s.raster.drawAll(&e.masks);
         const cover: color.Cover = .{ .raster = &s.raster, .step = mono.Proxy.factor };
@@ -609,6 +618,13 @@ pub const Document = struct {
         for (&s.small, s.planes) |*p, plane| p.update(plane, w, 0, h);
         s.held = want;
         return s;
+    }
+
+    /// The colours that masks go by, for an edit that was drawn.
+    pub fn huesOf(d: *const Document, gpa: std.mem.Allocator, e: *const Edit) !hues.Guide {
+        const s = &d.colors.?;
+        const step = masks.Raster.detail;
+        return .of(gpa, &.from(&d.source, e, s.held.?.wb), f16, .{ s.planes[0], s.planes[1], s.planes[2] }, d.source.info.width, step, 1);
     }
 
     /// The finished tone, as light as the colours are, at a place in the source,

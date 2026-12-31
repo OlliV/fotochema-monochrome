@@ -560,6 +560,7 @@ test {
     _ = @import("tools/masks/fog.zig");
     _ = @import("document.zig");
     _ = @import("tone.zig");
+    _ = @import("tools/masks/hues.zig");
     _ = @import("tools/masks/masks.zig");
     _ = @import("tools/heal/heal.zig");
     _ = @import("tools/heal/drying.zig");

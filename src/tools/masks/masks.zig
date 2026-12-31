@@ -10,6 +10,7 @@ const geo = @import("../frame/geometry.zig");
 const parallel = @import("../../parallel.zig");
 const local = @import("../detail.zig");
 const fog = @import("fog.zig");
+const hues = @import("hues.zig");
 const Field = @import("../vignette.zig").Field;
 const simd = @import("../../simd.zig");
 const color = @import("../../color.zig");
@@ -251,13 +252,26 @@ pub const Tones = struct {
     }
 };
 
-/// What tones there are where, for masks that are limited to some.
+/// What tones and colours there are where, for masks that are limited to some.
 pub const Reading = struct {
     /// Empty if none of the masks needs it. The raster frees it.
     guide: local.Guide = .{},
     tone: tone.Params = .{},
     /// Counts up whenever the guide changes.
     stamp: u32 = 0,
+    /// The same for colours. Always empty in monochrome.
+    hues: hues.Guide = .{},
+    hues_stamp: u32 = 0,
+
+    /// Takes over the guide.
+    pub fn setHues(r: *Reading, gpa: std.mem.Allocator, new: hues.Guide) void {
+        r.hues.deinit(gpa);
+        r.hues = new;
+        r.hues_stamp +%= 1;
+    }
+    fn huesKey(r: *const Reading) ?u32 {
+        return if (r.hues.isEmpty()) null else r.hues_stamp;
+    }
 
     fn at(r: *const Reading, p: Vec) f32 {
         return tone.ungraded(r.tone, r.guide.at(p));
@@ -278,16 +292,19 @@ pub const Mask = struct {
     /// Everything but what is covered.
     invert: bool = false,
     tones: Tones = .{},
+    /// Only in colour. In monochrome a mask limited to some covers nothing, as
+    /// it would be all over the picture without.
+    colors: hues.Limit = .{},
     grade: Grade = .{},
 
-    /// Whether it is nowhere but where the tones say.
-    pub fn onlyTones(m: *const Mask) bool {
-        return m.tones.on and m.invert and m.shape == .brush and m.strokes.len == 0;
+    /// Whether it is nowhere but where the tones or colours say.
+    pub fn onlyLimits(m: *const Mask) bool {
+        return (m.tones.on or m.colors.on) and m.invert and m.shape == .brush and m.strokes.len == 0;
     }
 
     /// Whether it covers the same places, whatever the grade.
     fn sameCover(a: Mask, b: Mask) bool {
-        return a.invert == b.invert and std.meta.eql(a.tones, b.tones) and std.meta.eql(a.shape, b.shape) and sameStrokes(a.strokes, b.strokes);
+        return a.invert == b.invert and std.meta.eql(a.tones, b.tones) and std.meta.eql(a.colors, b.colors) and std.meta.eql(a.shape, b.shape) and sameStrokes(a.strokes, b.strokes);
     }
 
     /// Whether the picture looks the same with either.
@@ -319,6 +336,10 @@ pub const List = struct {
     /// Whether any goes by the tones of the picture.
     pub fn readsTones(l: *const List) bool {
         for (l.slice()) |m| if (m.tones.on) return true;
+        return false;
+    }
+    pub fn readsColors(l: *const List) bool {
+        for (l.slice()) |m| if (m.colors.on) return true;
         return false;
     }
     pub fn sameLook(a: *const List, b: *const List) bool {
@@ -415,6 +436,7 @@ pub const Raster = struct {
         mask: ?Mask = null,
         /// What the tones were read from, if it goes by them.
         read: ?Reading.Key = null,
+        read_hues: ?u32 = null,
         live: bool = false,
         /// The strokes so far turn a coverage c into c * keep + add.
         keep: []f16 = &.{},
@@ -438,6 +460,7 @@ pub const Raster = struct {
 
     pub fn deinit(r: *Raster) void {
         r.reading.guide.deinit(r.gpa);
+        r.reading.hues.deinit(r.gpa);
         for (&r.layers) |*l| {
             r.gpa.free(l.cover);
             r.gpa.free(l.keep);
@@ -457,6 +480,7 @@ pub const Raster = struct {
         for (list.slice(), r.layers[0..list.len]) |m, l| {
             if (l.live or l.mask == null or !l.mask.?.sameCover(m)) return false;
             if (m.tones.on and !std.meta.eql(l.read, r.reading.key(p))) return false;
+            if (m.colors.on and l.read_hues != r.reading.huesKey()) return false;
         }
         return true;
     }
@@ -467,7 +491,8 @@ pub const Raster = struct {
         const l = &r.layers[index];
         const n = r.w * r.h;
         const read: ?Reading.Key = if (m.tones.on) r.reading.key(r.reading.tone) else null;
-        const same = l.mask != null and l.mask.?.sameCover(m) and std.meta.eql(l.read, read);
+        const read_hues: ?u32 = if (m.colors.on) r.reading.huesKey() else null;
+        const same = l.mask != null and l.mask.?.sameCover(m) and std.meta.eql(l.read, read) and l.read_hues == read_hues;
         if (same and !l.live and live == null) return false;
         if (same and l.live and live != null and l.drawn == live.?.points.xy.len) return false;
         l.mask = null; // in case this fails halfway
@@ -509,6 +534,7 @@ pub const Raster = struct {
         parallel.rows(r.h, Finish{ .r = r, .l = l, .m = m, .found = (if (m.shape == .found) m.shape.found else fog.Found{}).sampler(), .tip = if (live) |s| .of(r, s) else null, .erase = if (live) |s| s.erase else false }, Finish.run);
         l.mask = m;
         l.read = read;
+        l.read_hues = read_hues;
         return true;
     }
 
@@ -641,6 +667,7 @@ pub const Raster = struct {
                 }
                 if (j.m.invert) v = 1 - v;
                 if (j.m.tones.on and v > 0 and r.reading.guide.data.len > 0) v *= j.m.tones.cover(r.reading.at(r.position(x, y)));
+                if (j.m.colors.on and v > 0) v *= if (r.reading.hues.isEmpty()) 0 else j.m.colors.cover(r.reading.hues.at(r.position(x, y)));
                 j.l.cover[i] = @intFromFloat(std.math.clamp(v, 0, 1) * 65535 + 0.5);
             };
         }
@@ -1117,7 +1144,7 @@ test "a mask can be kept to some tones" {
     r.reading = .{ .guide = try .of(testing.allocator, pixels, w), .tone = .{ .base = -0.3, .range = 1.25 } };
     var list: List = .{};
     _ = list.append(.{ .invert = true, .tones = .{ .on = true, .from = 0.5 } });
-    try testing.expect(list.items[0].onlyTones());
+    try testing.expect(list.items[0].onlyLimits());
     _ = list.append(.{ .shape = .{ .linear = .{ .from = p2(0, 200), .to = p2(0, 400) } }, .tones = .{ .on = true, .to = 0.4 } });
     try r.drawAll(&list);
     // Grain leaves no holes, and the contour stays where it is.
@@ -1150,4 +1177,28 @@ test "tones are the same as those the picture is made from" {
         for ([_]f32{ 0.05, 0.1, 0.3, 0.6 }) |t| try testing.expectApproxEqAbs(tone.apply(p, t), tone.ungraded(p, @log2(t)), 1e-5);
         for ([_]f32{ 0.1, 0.5, 0.9 }) |x| try testing.expectApproxEqAbs(x, tone.ungraded(p, tone.lightOf(p, x)), 1e-5);
     }
+}
+
+test "a mask can be kept to some colours" {
+    var r: Raster = .init(testing.allocator, 64, 32, 4);
+    defer r.deinit();
+    var list: List = .{};
+    _ = list.append(.{ .invert = true, .colors = .{ .on = true, .hue = 90, .width = 40 } });
+    try testing.expect(list.items[0].onlyLimits() and list.readsColors());
+    // Without colours, as in monochrome, there is nothing in it.
+    try r.drawAll(&list);
+    try testing.expectEqual(0, r.sample(0, p2(10, 10)));
+    // Green on the right, and red on the left.
+    var guide: hues.Guide = .{ .w = 16, .h = 8, .factor = 4 };
+    for (&guide.data) |*plane| plane.* = try testing.allocator.alloc(f32, 16 * 8);
+    for (guide.data[0], guide.data[1], 0..) |*a, *b, i| {
+        a.* = if (i % 16 < 8) 0.1 else 0;
+        b.* = if (i % 16 < 8) 0 else 0.1;
+    }
+    r.reading.setHues(testing.allocator, guide);
+    try testing.expect(!r.shows(&list, .{}));
+    try r.drawAll(&list);
+    try testing.expect(r.shows(&list, .{}));
+    try testing.expectEqual(0, r.sample(0, p2(10, 10)));
+    try testing.expectApproxEqAbs(1, r.sample(0, p2(54, 10)), 1e-3);
 }

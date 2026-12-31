@@ -244,9 +244,11 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
             try lit.render(gpa, edit.source, edit.optics(), planes[0]);
             raster.reading = .{ .guide = try .of(gpa, planes[0], w), .tone = edit.tone };
         }
-        try raster.drawAll(&edit.masks);
         colors.scan(gpa, lit, &edit, planes);
-        try colors.Finish.of(source, &edit).run(gpa, f16, f32, planes, w, area.x0, area.y0, .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] }, area.w, .{ .raster = &raster });
+        const last: colors.Finish = .of(source, &edit);
+        if (edit.masks.readsColors()) raster.reading.setHues(gpa, try .of(gpa, &last, f16, .{ planes[0], planes[1], planes[2] }, w, masks.Raster.detail, 1));
+        try raster.drawAll(&edit.masks);
+        try last.run(gpa, f16, f32, planes, w, area.x0, area.y0, .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] }, area.w, .{ .raster = &raster });
     }
     var out: [3]Image = undefined;
     var made: usize = 0;
