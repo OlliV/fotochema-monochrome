@@ -1,6 +1,6 @@
 //! Fotochema Wide Gamut (FWG), the space that colour is worked out in: linear
-//! light, relative to white, with primaries wide enough for every space that
-//! photographs come in. `docs/fwg/spec.html` defines it, and
+//! light, relative to white, with primaries wide enough for the usual
+//! spaces of photographs. `docs/fwg/spec.html` defines it, and
 //! `docs/fwg/fwg_reference.json` has the numbers it is tested against.
 //!
 //! Nothing is limited to 0..1 in here. What is shown or written has to be
