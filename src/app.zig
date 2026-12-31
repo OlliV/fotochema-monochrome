@@ -1131,6 +1131,7 @@ pub const App = struct {
                 return (try al.dupeSentinel(u8, s, 0)).ptr;
             }
         }.z;
+        var buf: [256]u8 = undefined;
         const separator = std.mem.zeroes(c.FcMenuItem);
         const original = which == .original;
         const choose: c_int = if (original) c.FC_CMD_ORIGINAL_PROFILE else c.FC_CMD_LENS_PROFILE;
@@ -1138,7 +1139,7 @@ pub const App = struct {
         if (original) {
             try items.append(arena, .{ .title = "No Profile", .value = "", .command = choose, .checked = current.len == 0 });
             if (a.originalMatch(d)) |m| try items.append(arena, .{
-                .title = try z(arena, try std.fmt.allocPrint(arena, "Lens in the metadata: {s}", .{m.title()})),
+                .title = try z(arena, try std.fmt.allocPrint(arena, "Lens in the metadata: {s}", .{library.label(&buf, m.title())})),
                 .value = try z(arena, m.path),
                 .command = choose,
                 .checked = std.mem.eql(u8, m.path, current),
@@ -1146,7 +1147,7 @@ pub const App = struct {
             try items.append(arena, separator);
         } else if (a.lens_match) |m| {
             try items.append(arena, .{
-                .title = try z(arena, try std.fmt.allocPrint(arena, "Lens in the file: {s}", .{m.title()})),
+                .title = try z(arena, try std.fmt.allocPrint(arena, "Lens in the file: {s}", .{library.label(&buf, m.title())})),
                 .command = c.FC_CMD_LENS_AUTO,
                 .checked = std.mem.eql(u8, m.path, current),
             });
@@ -1156,7 +1157,7 @@ pub const App = struct {
         for ([_]library.Origin{ .custom, .user, .builtin }) |origin| for (l.items) |item| {
             if (item.origin != origin) continue;
             try items.append(arena, .{
-                .title = try z(arena, item.title()),
+                .title = try z(arena, library.label(&buf, item.title())),
                 .group = switch (origin) {
                     .custom => try z(arena, folder_name),
                     .user => "My Profiles",
@@ -7542,8 +7543,9 @@ pub const App = struct {
             else if (a.lens_match) |m| a.useProfile(m.path) //
             else a.showLensMenu(.scan, chooser);
         }
-        const name = if (s.path.len > 0) s.name.slice() //
-            else if (a.lens_match) |m| m.title() //
+        var label: [256]u8 = undefined;
+        const name = if (s.path.len > 0) library.label(&label, s.name.slice()) //
+            else if (a.lens_match) |m| library.label(&label, m.title()) //
             else if (a.scanner != null) "Looking for lens profiles…" //
             else "Choose a lens profile";
         var short: [256]u8 = undefined;
@@ -7615,7 +7617,8 @@ pub const App = struct {
         const chooser = col.row(24);
         var short: [256]u8 = undefined;
         var title: [264]u8 = undefined;
-        const name = if (o.path.len > 0) o.name.slice() else "No profile";
+        var label: [256]u8 = undefined;
+        const name = if (o.path.len > 0) library.label(&label, o.name.slice()) else "No profile";
         u.explain(chooser, "Profile");
         if (u.button(chooser, std.fmt.bufPrint(&title, "{s} ▾", .{u.shortened(&short, .body, name, chooser.width() - 34)}) catch "Choose ▾", .{ .enabled = a.library != null })) a.showLensMenu(.original, chooser);
         col.y += 6;

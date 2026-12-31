@@ -10,6 +10,7 @@ pub const Item = struct {
     origin: Origin,
     header: lcp.Header,
 
+    /// The profile's own name. For showing it, see `label`.
     pub fn title(i: *const Item) []const u8 {
         return if (i.header.name.len > 0) i.header.name else std.fs.path.stem(i.path);
     }
@@ -19,6 +20,22 @@ pub const Item = struct {
         return i.header.lensName();
     }
 };
+
+/// A profile's name as it is shown, with the lens first: "Adobe (XCD 45P) v2"
+/// becomes "XCD 45P v2 (Adobe)". Only for the makers that name them like that,
+/// as in a name that somebody typed the brackets can mean anything.
+pub fn label(buf: *[256]u8, name: []const u8) []const u8 {
+    for ([_][]const u8{ "Adobe", "Phocus" }) |source| {
+        if (!std.mem.startsWith(u8, name, source)) continue;
+        const rest = name[source.len..];
+        if (!std.mem.startsWith(u8, rest, " (")) continue;
+        // The lens can have brackets of its own.
+        const end = std.mem.findScalarLast(u8, rest, ')') orelse continue;
+        if (end <= 2) continue;
+        return std.fmt.bufPrint(buf, "{s}{s} ({s})", .{ rest[2..end], rest[end + 1 ..], source }) catch name;
+    }
+    return name;
+}
 
 const adobe = "/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0";
 /// Used when Camera Raw's shared folder is missing; it has the same contents.
@@ -176,6 +193,25 @@ test "spellings of a lens reduce to one" {
     }
     var b: [128]u8 = undefined;
     try std.testing.expect(!std.mem.eql(u8, key(&a, hb, "XCD 45P"), key(&b, hb, "XCD 45")));
+}
+
+test "labels start with the lens" {
+    const cases = [_][2][]const u8{
+        .{ "Adobe (Canon EF 35mm f/2 IS USM)", "Canon EF 35mm f/2 IS USM (Adobe)" },
+        .{ "Adobe (Hasselblad XCD 2,5/90V) v2", "Hasselblad XCD 2,5/90V v2 (Adobe)" },
+        .{ "Adobe (Apple iPad Pro (11-inch) (4th generation) back camera)", "Apple iPad Pro (11-inch) (4th generation) back camera (Adobe)" },
+        .{ "Phocus (CF 120) f8", "CF 120 f8 (Phocus)" },
+        .{ "HERO5 Black - Wide FOV", "HERO5 Black - Wide FOV" },
+        .{ "My lens (second try)", "My lens (second try)" },
+        .{ "Adobe ()", "Adobe ()" },
+        .{ "Adobe (", "Adobe (" },
+        .{ "", "" },
+    };
+    var buf: [256]u8 = undefined;
+    for (cases) |pair| try std.testing.expectEqualStrings(pair[1], label(&buf, pair[0]));
+    const lens: [300]u8 = @splat('x');
+    const long = "Adobe (" ++ lens ++ ")";
+    try std.testing.expectEqualStrings(long, label(&buf, long));
 }
 
 test "own profiles win, then the newest version" {
