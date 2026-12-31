@@ -43,6 +43,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tools/lens/bend.zig` | Finding the distortion of the taking lens from the picture |
 | `src/tone.zig` | Inversion and grading curve |
 | `src/tools/toning.zig` | Tints for shadows, midtones, and highlights |
+| `src/fwg.zig`, `docs/fwg/` | Fotochema Wide Gamut, the space colour is worked out in, and its specification |
 | `src/proof.zig` | Soft proofing: papers, and how they change each tone |
 | `src/hdr.zig` | Highlights brighter than white, on the screen and in JPEG files |
 | `src/tools/vignette.zig` | Vignette of the finished picture |

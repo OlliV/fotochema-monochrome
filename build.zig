@@ -37,6 +37,7 @@ pub fn build(b: *std.Build) void {
     });
     // Assistants look things up in it.
     root.addAnonymousImport("guide", .{ .root_source_file = b.path("docs/guide.md") });
+    root.addAnonymousImport("fwg_reference", .{ .root_source_file = b.path("docs/fwg/fwg_reference.json") }); // for tests
     root.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
     root.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
     root.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
