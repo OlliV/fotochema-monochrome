@@ -251,7 +251,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "↻ 90°", .text = "Turns the picture to the right.", .keys = cap(.turn_right) },
             .{ .name = "Crop", .text = "Drag the edges or corners to crop.", .keys = cap(.crop) },
             .{ .name = "Done", .text = done, .keys = cap(.done) },
-            .{ .name = "Crop to film", .text = "Straightens the picture by the film holder, finds the film in it and trims it to the nearest usual shape." },
+            .{ .name = "Crop to film", .text = "Straightens the picture by the film holder or the mount of a slide, finds the film in it and trims it to the nearest usual shape." },
             .{ .name = "Free", .text = "Crop to any shape." },
             .{ .name = "1:1", .text = "Crop to a square." },
             .{ .name = "4:5", .text = ratio },

@@ -1050,6 +1050,26 @@ pub const Document = struct {
         const film = try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return;
         e.tone.base = film.base;
         e.tone.range = film.range;
+        if (e.tone.invert or !modes.of(e.medium).film) return;
+        // The white of a slide in a mount is not the light that passes by it.
+        const mount = try analysis.Window.find(d.gpa, &d.proxy) orelse return;
+        mount.deinit();
+        var inside = e.view();
+        inside.geometry.crop = try analysis.slideFrame(d.gpa, &d.proxy, inside);
+        if (try analysis.brightest(d.gpa, &d.proxy, inside)) |top| e.tone.base = top;
+    }
+
+    /// Say whether the film is a negative. Levels that were measured are
+    /// measured again, but not those the user has set.
+    pub fn setInvert(d: *Document, invert: bool) !void {
+        const e = &d.edit;
+        if (e.tone.invert == invert) return;
+        var then = e.*;
+        if (e.medium == .film) d.measureLevels(&then) catch {};
+        const measured = e.medium == .color_film or then.tone.base == e.tone.base and then.tone.range == e.tone.range;
+        e.tone.invert = invert;
+        // In colour, a slide begins and ends elsewhere, and needs no balance.
+        if (measured) try d.measureLevels(e);
     }
 
     /// Change the light a picture is corrected for. Levels that were measured
@@ -1092,7 +1112,7 @@ pub const Document = struct {
         const tilted = view.geometry.perspective;
         view.geometry.tilt(.{});
         // A slide is in a mount, which is not to be taken for the film.
-        const mount = if (d.edit.medium == .color_film and !d.edit.tone.invert) try analysis.Window.find(d.gpa, &d.proxy) else null;
+        const mount = if (!d.edit.tone.invert) try analysis.Window.find(d.gpa, &d.proxy) else null;
         defer if (mount) |m| m.deinit();
         const turned = if (mount) |*m| try m.tilt(view.warp) else try analysis.holderTilt(d.gpa, &d.proxy, view.warp);
         if (turned) |tilt| view.geometry.turnAround(if (view.geometry.mirror) tilt else -tilt);

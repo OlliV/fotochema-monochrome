@@ -4262,10 +4262,7 @@ pub const App = struct {
     fn setInvert(a: *App, invert: bool) void {
         if (!modes.of(a.doc.?.edit.medium).polarity) return a.notify("Only pictures of film can be negatives", .{});
         const d = a.doc.?;
-        if (d.edit.tone.invert == invert) return;
-        d.edit.tone.invert = invert;
-        // A slide begins and ends elsewhere, and needs no balance.
-        if (d.edit.medium == .color_film) d.autoLevels() catch {};
+        d.setInvert(invert) catch {};
     }
 
     // ---- view transform ------------------------------------------------------
