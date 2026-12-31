@@ -5,6 +5,7 @@ const mono = @import("mono.zig");
 const color = @import("color.zig");
 const white = @import("white.zig");
 const camera_profile = @import("camera_profile.zig");
+const chart = @import("tools/chart.zig");
 const tone = @import("tone.zig");
 const geo = @import("tools/frame/geometry.zig");
 const analysis = @import("analysis.zig");
@@ -619,6 +620,14 @@ pub const Document = struct {
         var cover: [masks.max]f32 = undefined;
         for (cover[0..e.masks.len], 0..) |*v, m| v.* = s.raster.sample(m, .{ .x = x, .y = y });
         return color.greyOf(f.pixel(.{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] }, cover[0..e.masks.len]));
+    }
+
+    /// Find the white balance and the matrix with a chart that is in this place in the
+    /// source. Null while there is no scan in colour.
+    pub fn matchChart(d: *const Document, quad: chart.Quad) ?chart.Error!chart.Match {
+        const s = if (d.colors) |*s| s else return null;
+        const held = s.held orelse return null;
+        return chart.match(.{ s.planes[0], s.planes[1], s.planes[2] }, d.source.info.width, held.wb, quad);
     }
 
     /// What the picture in colour looks like from afar, for scopes and

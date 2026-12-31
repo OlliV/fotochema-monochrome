@@ -3,7 +3,8 @@
 //!
 //! A matrix does most of it: the one that comes with the RAW, or several that
 //! were measured for a camera, blended by the colour of the light. A table
-//! from a file can follow, for a look. All of them leave greys grey.
+//! from a file can follow, for a look. Or the matrix is one that was found with a
+//! picture of a colour chart, from a file as well. All of them leave greys grey.
 //!
 //! `docs/fwg/spec.html` has the rules for camera matrices.
 const std = @import("std");
@@ -66,9 +67,10 @@ fn measuredFor(info: *const c.FcRawInfo) ?*const Measured {
 }
 
 /// `gains` are the strengths of red and blue that the colours have by now.
-pub fn matrixFor(info: *const c.FcRawInfo, gains: [2]f32, kind: Settings.Kind) Matrix {
+pub fn matrixFor(info: *const c.FcRawInfo, gains: [2]f32, s: *const Settings) Matrix {
+    if (chartFor(s)) |chart| if (chart.suits(info)) return chart.matrix;
     const camera: white.Camera = .of(info);
-    if (kind == .film) if (measuredFor(info)) |m| return m.at(white.lightOf(&camera, gains).kelvin);
+    if (s.kind == .film) if (measuredFor(info)) |m| return m.at(white.lightOf(&camera, gains).kelvin);
     return embedded(&camera, gains);
 }
 
@@ -174,6 +176,44 @@ const aptus_ii_5: Measured = .{
         },
     },
 };
+
+// ---- charts
+
+/// What a picture of a colour chart told about a camera in one light. Saved as JSON.
+pub const Chart = struct {
+    version: u32 = 1,
+    make: []const u8,
+    model: []const u8,
+    /// The strengths of red and blue that make its greys grey.
+    white_balance: [2]f32,
+    /// The camera's colours, with that white balance, to linear light in FWG.
+    matrix: Matrix,
+    /// How far the patches are off on average, in CIEDE2000.
+    off: f32 = 0,
+
+    pub const extension = ".fcchart";
+
+    /// Each camera sees colours in its own way.
+    pub fn suits(chart: *const Chart, info: *const c.FcRawInfo) bool {
+        return std.mem.eql(u8, chart.make, std.mem.sliceTo(&info.make, 0)) and std.mem.eql(u8, chart.model, std.mem.sliceTo(&info.model, 0));
+    }
+
+    /// Whether greys stay grey and nothing is absurd.
+    fn isSound(chart: *const Chart) bool {
+        for (chart.white_balance) |v| if (!(v >= 0.05 and v <= 20)) return false;
+        for (chart.matrix) |row| {
+            for (row) |v| if (!(@abs(v) < 20)) return false;
+            if (@abs(row[0] + row[1] + row[2] - 1) > 1e-3) return false;
+        }
+        return true;
+    }
+};
+
+fn readChart(arena: std.mem.Allocator, bytes: []const u8) Error!Chart {
+    const chart = std.json.parseFromSliceLeaky(Chart, arena, bytes, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.Damaged;
+    if (chart.version != 1) return error.Unsupported;
+    return if (chart.isSound()) chart else error.Damaged;
+}
 
 // ---- tables
 
@@ -333,7 +373,10 @@ const most_steps = 129;
 
 /// Whether the app can use a file of this name.
 pub fn isProfile(name: []const u8) bool {
-    return isCube(name) or std.ascii.endsWithIgnoreCase(name, ".xmp");
+    return isCube(name) or isChart(name) or std.ascii.endsWithIgnoreCase(name, ".xmp");
+}
+fn isChart(name: []const u8) bool {
+    return std.ascii.endsWithIgnoreCase(name, Chart.extension);
 }
 fn isCube(name: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(name, ".cube");
@@ -526,7 +569,10 @@ pub const Library = struct {
     mutex: std.Io.Mutex = .init,
     /// Once read a table stays, as somebody may be using it. Null if it can't be
     /// read.
-    known: std.ArrayList(struct { name: []const u8, table: ?*const Tables }) = .empty,
+    known: std.ArrayList(Known) = .empty,
+
+    const Known = struct { name: []const u8, is: ?Is };
+    const Is = union(enum) { table: *const Tables, chart: *const std.json.Parsed(Chart) };
 
     /// One for each `Settings.Gamma`, of the same grid.
     const Tables = std.EnumArray(Settings.Gamma, Table);
@@ -535,46 +581,63 @@ pub const Library = struct {
 
     pub fn deinit(l: *Library) void {
         for (l.known.items) |k| {
-            if (k.table) |t| {
-                l.gpa.free(t.values[0].grid);
-                l.gpa.destroy(t);
-            }
+            if (k.is) |is| l.free(is);
             l.gpa.free(k.name);
         }
         l.known.deinit(l.gpa);
         l.gpa.free(l.folder);
     }
 
-    fn find(l: *Library, name: []const u8, gamma: Settings.Gamma) ?*const Table {
-        const tables = l.open(name) orelse return null;
-        return tables.getPtrConst(if (isCube(name)) gamma else .g2_4);
+    fn free(l: *Library, is: Is) void {
+        switch (is) {
+            .table => |t| {
+                l.gpa.free(t.values[0].grid);
+                l.gpa.destroy(t);
+            },
+            .chart => |chart| {
+                chart.deinit();
+                l.gpa.destroy(chart);
+            },
+        }
     }
 
-    fn open(l: *Library, name: []const u8) ?*const Tables {
+    fn find(l: *Library, name: []const u8, gamma: Settings.Gamma) ?*const Table {
+        const is = l.open(name) orelse return null;
+        return if (is == .table) is.table.getPtrConst(if (isCube(name)) gamma else .g2_4) else null;
+    }
+
+    fn open(l: *Library, name: []const u8) ?Is {
         if (l.folder.len == 0 or name.len == 0) return null;
         l.mutex.lockUncancelable(l.io);
         defer l.mutex.unlock(l.io);
-        for (l.known.items) |k| if (std.mem.eql(u8, k.name, name)) return k.table;
+        for (l.known.items) |k| if (std.mem.eql(u8, k.name, name)) return k.is;
         const key = l.gpa.dupe(u8, name) catch return null;
-        const table = l.load(name) catch null;
-        l.known.append(l.gpa, .{ .name = key, .table = table }) catch {
+        const is = l.load(name) catch null;
+        l.known.append(l.gpa, .{ .name = key, .is = is }) catch {
             l.gpa.free(key);
-            if (table) |t| {
-                l.gpa.free(t.values[0].grid);
-                l.gpa.destroy(t);
-            }
+            if (is) |x| l.free(x);
             return null;
         };
-        return table;
+        return is;
     }
 
-    fn load(l: *Library, name: []const u8) !*const Tables {
+    fn load(l: *Library, name: []const u8) !Is {
         // Out of a file somebody else may have made.
         if (std.mem.findAny(u8, name, "/\\") != null or !isProfile(name)) return error.Damaged;
         const path = try std.fs.path.join(l.gpa, &.{ l.folder, name });
         defer l.gpa.free(path);
         const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, l.gpa, .limited(max_size));
         defer l.gpa.free(bytes);
+        if (isChart(name)) {
+            const chart = try l.gpa.create(std.json.Parsed(Chart));
+            errdefer l.gpa.destroy(chart);
+            const arena = try l.gpa.create(std.heap.ArenaAllocator);
+            arena.* = .init(l.gpa);
+            chart.arena = arena;
+            errdefer chart.deinit();
+            chart.value = try readChart(arena.allocator(), bytes);
+            return .{ .chart = chart };
+        }
         const t = try l.gpa.create(Tables);
         errdefer l.gpa.destroy(t);
         const table = try read(l.gpa, name, bytes);
@@ -586,7 +649,7 @@ pub const Library = struct {
             to.encode = other.encode;
             to.decode = other.decode;
         }
-        return t;
+        return .{ .table = t };
     }
 
     /// Those that couldn't be read are tried again.
@@ -594,7 +657,7 @@ pub const Library = struct {
         l.mutex.lockUncancelable(l.io);
         defer l.mutex.unlock(l.io);
         var i: usize = 0;
-        while (i < l.known.items.len) if (l.known.items[i].table == null) {
+        while (i < l.known.items.len) if (l.known.items[i].is == null) {
             l.gpa.free(l.known.swapRemove(i).name);
         } else {
             i += 1;
@@ -627,11 +690,15 @@ pub const Library = struct {
         if (l.folder.len == 0) return error.NoFolder;
         if (!isProfile(path)) return error.NoTable;
         const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, arena, .limited(max_size));
-        const table = try read(l.gpa, path, bytes);
-        l.gpa.free(table.grid);
+        if (isChart(path)) {
+            _ = try readChart(arena, bytes);
+        } else {
+            const table = try read(l.gpa, path, bytes);
+            l.gpa.free(table.grid);
+        }
         var buf: [120]u8 = undefined;
         var stem: []const u8 = std.fs.path.stem(path);
-        if (!isCube(path)) if (nameIn(&buf, bytes)) |own| {
+        if (!isCube(path) and !isChart(path)) if (nameIn(&buf, bytes)) |own| {
             for (buf[0..own.len]) |*ch| if (ch.* == '/' or ch.* == ':' or ch.* == '\\' or ch.* < ' ') {
                 ch.* = '-';
             };
@@ -639,7 +706,17 @@ pub const Library = struct {
         };
         if (stem.len > 120) stem = path[0..0];
         if (stem.len == 0) stem = "Profile";
-        const extension: []const u8 = if (isCube(path)) ".cube" else ".xmp";
+        return l.keep(arena, stem, if (isCube(path)) ".cube" else if (isChart(path)) Chart.extension else ".xmp", bytes);
+    }
+
+    /// Save what was found with a chart. Returns what it is called in the folder.
+    pub fn keepChart(l: *Library, arena: std.mem.Allocator, stem: []const u8, chart: *const Chart) ![]const u8 {
+        if (l.folder.len == 0) return error.NoFolder;
+        if (!chart.isSound()) return error.Damaged;
+        return l.keep(arena, stem[0..@min(stem.len, 120)], Chart.extension, try std.json.Stringify.valueAlloc(arena, chart.*, .{ .whitespace = .indent_2 }));
+    }
+
+    fn keep(l: *Library, arena: std.mem.Allocator, stem: []const u8, extension: []const u8, bytes: []const u8) ![]const u8 {
         try std.Io.Dir.cwd().createDirPath(l.io, l.folder);
         for (1..1000) |i| {
             const name = if (i == 1) try std.mem.concat(arena, u8, &.{ stem, extension }) else try std.fmt.allocPrint(arena, "{s} {d}{s}", .{ stem, i, extension });
@@ -679,9 +756,16 @@ pub fn tableFor(s: *const Settings) ?*const Table {
     return (library() orelse return null).find(s.file.slice(), s.gamma);
 }
 
+/// The same for what was found with a chart, which may be for another camera.
+pub fn chartFor(s: *const Settings) ?*const Chart {
+    if (s.kind != .file or !isChart(s.file.slice())) return null;
+    const is = (library() orelse return null).open(s.file.slice()) orelse return null;
+    return if (is == .chart) &is.chart.value else null;
+}
+
 /// Whether the file is gone or can't be read.
 pub fn isMissing(s: *const Settings) bool {
-    return s.kind == .file and tableFor(s) == null;
+    return s.kind == .file and tableFor(s) == null and chartFor(s) == null;
 }
 
 // ---------------------------------------------------------------- tests
@@ -750,11 +834,11 @@ test "the measured matrices are met, blended by 1/T, and kept at the ends" {
 test "only the camera it was measured for has Film" {
     var info = std.mem.zeroes(c.FcRawInfo);
     info.from_xyz = @splat(.{ 1.0887, -0.6152, 0.1034, -0.3564, 1.2412, 0.4224, 0.0063, 0.0626, 1.0123 });
-    try testing.expectEqual(matrixFor(&info, .{ 2, 1.5 }, .embedded), matrixFor(&info, .{ 2, 1.5 }, .film));
+    try testing.expectEqual(matrixFor(&info, .{ 2, 1.5 }, &.{}), matrixFor(&info, .{ 2, 1.5 }, &.{ .kind = .film }));
     @memcpy(info.make[0..10], "Hasselblad");
     @memcpy(info.model[0..10], "X1D II 50C");
     try testing.expect(hasFilm(&info));
-    try testing.expect(!std.meta.eql(matrixFor(&info, .{ 2, 1.5 }, .embedded), matrixFor(&info, .{ 2, 1.5 }, .film)));
+    try testing.expect(!std.meta.eql(matrixFor(&info, .{ 2, 1.5 }, &.{}), matrixFor(&info, .{ 2, 1.5 }, &.{ .kind = .film })));
 }
 
 test "the matrix of the Aptus is that of the back and then the one for flash" {
@@ -772,7 +856,7 @@ test "the matrix of the Aptus is that of the back and then the one for flash" {
     var info = std.mem.zeroes(c.FcRawInfo);
     @memcpy(info.make[0..4], "Leaf");
     @memcpy(info.model[0..10], "Aptus-II 5");
-    try testing.expectEqual(aptus_ii_5.matrices[0], matrixFor(&info, .{ 1.2, 1.4 }, .film));
+    try testing.expectEqual(aptus_ii_5.matrices[0], matrixFor(&info, .{ 1.2, 1.4 }, &.{ .kind = .film }));
     info.model[9] = '6';
     try testing.expect(!hasFilm(&info));
 }
@@ -881,4 +965,42 @@ test "files are kept once, under a name of their own" {
     try testing.expect(l.find("../Look.cube", .g2_4) == null);
     try files.writeAtomic(testing.io, a, "nothing");
     try testing.expectError(error.NoTable, l.import(arena, a));
+}
+
+test "what a chart told is kept, and only counts for its camera" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var buf: [1024]u8 = undefined;
+    const root = buf[0..try tmp.dir.realPath(testing.io, &buf)];
+    const chart: Chart = .{ .make = "Leaf", .model = "Aptus-II 5", .white_balance = .{ 1.5, 1.25 }, .matrix = .{ .{ 0.9, 0.2, -0.1 }, .{ 0, 1.25, -0.25 }, .{ 0, -0.5, 1.5 } }, .off = 1.5 };
+    var info = std.mem.zeroes(c.FcRawInfo);
+    @memcpy(info.make[0..4], "Leaf");
+    @memcpy(info.model[0..10], "Aptus-II 5");
+
+    setFolder(testing.allocator, testing.io, root);
+    defer close();
+    const l = library().?;
+    try testing.expectEqualStrings("Studio chart.fcchart", try l.keepChart(arena, "Studio chart", &chart));
+    const s: Settings = .{ .kind = .file, .file = Text(160).from("Studio chart.fcchart").? };
+    try testing.expect(!isMissing(&s) and tableFor(&s) == null and !s.hasGamma());
+    try testing.expectEqual(chart.white_balance, chartFor(&s).?.white_balance);
+    try testing.expectEqual(chart.matrix, matrixFor(&info, .{ 1.5, 1.25 }, &s));
+    // Another camera is shown as with *Embedded*.
+    info.model[9] = '7';
+    try testing.expectEqual(matrixFor(&info, .{ 1.5, 1.25 }, &.{}), matrixFor(&info, .{ 1.5, 1.25 }, &s));
+
+    // Another one gets a name of its own.
+    var other = chart;
+    other.white_balance[0] = 1.6;
+    try testing.expectEqualStrings("Studio chart 2.fcchart", try l.keepChart(arena, "Studio chart", &other));
+    // One that turns greys into something else is of no use.
+    other.matrix[0][0] = 2;
+    try testing.expectError(error.Damaged, l.keepChart(arena, "Studio chart", &other));
+    const broken = try std.fs.path.join(arena, &.{ root, "Broken.fcchart" });
+    try files.writeAtomic(testing.io, broken, "{\"version\": 1");
+    try testing.expectError(error.Damaged, l.import(arena, broken));
+    try testing.expect(isMissing(&.{ .kind = .file, .file = Text(160).from("Broken.fcchart").? }));
 }

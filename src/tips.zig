@@ -131,9 +131,12 @@ pub fn of(s: Section, medium: Medium) []const Tip {
         else => {},
     };
     if (medium == .color_digital and s == .source) return &.{
-        .{ .name = "Process", .text = "How what the camera saw becomes colours. Embedded goes by the data in the RAW file. Some cameras have more, and you can import .cube tables and Lightroom profiles." },
+        .{ .name = "Process", .text = "How what the camera saw becomes colours. Embedded goes by the data in the RAW file. Some cameras have more, and you can import .cube tables and Lightroom profiles, or match a color chart." },
         .{ .name = "Gamma 2.4", .text = "The imported .cube table is made for video graded on a display with a gamma of 2.4, in and out. Try the other one if the picture is too dark or its colors look off." },
         .{ .name = "Rec. 709", .text = "The imported .cube table is made for the camera curve of Rec. 709, in and out. Try the other one if the picture looks wrong." },
+        .{ .name = "Match color chart", .text = "Finds the white balance and the colours of your camera with a picture of a ColorChecker or SpyderCheckr with 24 patches, and saves them as a process for other pictures taken in the same light." },
+        .{ .name = "Match", .text = "Goes by the patches inside the squares.", .keys = "`Enter`" },
+        .{ .name = "Cancel", .text = "Leaves the colours as they are.", .keys = "`Esc`" },
         .{ .name = "Pick neutral", .text = "Click something that was grey to set the white balance." },
         .{ .name = "As shot", .text = "White balance the camera has written into the file." },
         .{ .name = "Daylight", .text = "White balance for daylight. This camera always writes the same one into its files, whatever the light, so there is none as shot." },

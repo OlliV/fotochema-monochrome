@@ -239,6 +239,7 @@ pub const Key = struct {
     process: camera_profile.Settings.Kind,
     /// By where it is, as it stays there. Null as well if its file is missing.
     table: ?*const camera_profile.Table,
+    chart: ?*const camera_profile.Chart,
     film: bool,
     measured: Measured,
     filters: film.Filters,
@@ -252,7 +253,7 @@ pub const Key = struct {
         var local = e.masks;
         for (local.items[0..local.len]) |*m| m.name = .{};
         const process: camera_profile.Settings = if (modes.of(e.medium).film) .{} else e.camera_profile;
-        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .chroma = e.chroma, .roll_off = e.roll_off, .masks = local };
+        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .chroma = e.chroma, .roll_off = e.roll_off, .masks = local };
     }
 };
 
@@ -322,7 +323,7 @@ pub const Finish = struct {
         var out: Finish = .{
             // More than half floats can hold.
             .full = if (is_film) 1e6 else @min(1, e.source.wb_r, e.source.wb_b),
-            .matrix = if (is_film) toWide(source.info.to_srgb) else camera_profile.matrixFor(&source.info, .{ e.source.wb_r, e.source.wb_b }, e.camera_profile.kind),
+            .matrix = if (is_film) toWide(source.info.to_srgb) else camera_profile.matrixFor(&source.info, .{ e.source.wb_r, e.source.wb_b }, &e.camera_profile),
             .film = null,
             .look = if (is_film) null else camera_profile.tableFor(&e.camera_profile),
             .grade = gradeOf(e),

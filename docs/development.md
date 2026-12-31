@@ -45,7 +45,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tools/toning.zig` | Tints for shadows, midtones, and highlights |
 | `src/fwg.zig`, `docs/fwg/` | Fotochema Wide Gamut, the space colour is worked out in, and its specification |
 | `src/color_film.zig` | Colour negatives and slides: from the light of a scan to a finished picture in the wide space |
-| `src/camera_profile.zig` | The process: matrices of cameras, and tables from `.cube` files and Lightroom profiles |
+| `src/camera_profile.zig` | The process: matrices of cameras, tables from `.cube` files and Lightroom profiles, and what was found with colour charts |
 | `src/white.zig` | White balance as kelvin and tint, by the colours of the camera |
 | `src/color.zig` | The pipeline of the modes in colour, from the planes of the RAW to finished tones |
 | `src/proof.zig` | Soft proofing: papers, and how they change each tone |
@@ -59,6 +59,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tools/heal/spill.zig` | Finding drops and smears of any shape under the brush, and evening out the density inside |
 | `src/tools/heal/edge.zig` | Finding the edge of a large spill along a stroke, and taking its step away |
 | `src/tools/heal/patch.zig` | Finding the edge of a round or rectangular patch, and evening out the density inside |
+| `src/tools/chart.zig` | Finding the white balance and the matrix of a camera with a picture of a colour chart |
 | `src/tools/mottle.zig` | Evening out mottle, for *Film defects* |
 | `src/tools/heal/dust.zig` | Finding dust, hairs, and scratches |
 | `src/tools/heal/residue.zig` | Finding drying marks |
@@ -185,6 +186,31 @@ Rectangles go through the same steps, with the film laid out along each side (`S
 **Metadata.** The metadata is written as EXIF and XMP. EXIF has no field for the film, so it goes into `AnalogExif:Film`, as the AnalogExif program does it, and into the keywords, where Lightroom and others can search for it. The frame, developer, and development are in its `ExposureNumber`, `Developer`, and `DevelopProcess`; its `DevelopTime` isn't used, as ours is any text. Partial dates are only in XMP.
 
 For pictures selected in the grid the window works on what they have in common (`Common` in `src/metadata.zig`), and only the fields that were filled in (`Filled`) go into the `Change` that `Paste` makes. For a picture with saved edits only the sidecar is read and written (`Paste.withoutRaw`), as decoding the RAW takes most of the time. Thumbnails are filed under `Summary.look`, which leaves out the metadata, so that they aren't drawn again for a change that doesn't show.
+
+## Matching a colour chart
+
+`src/tools/chart.zig` reads the middle of each patch from the scan, before exposure and grade. The grey patches give the white balance. Then it looks for the matrix to the wide space that brings all patches nearest to their published colours, with rows that add up to 1, so greys stay grey. Lightness counts for half, because a chart is hardly ever lit evenly. It tries each chart it knows each way up, and keeps the best. To add a chart with 24 patches, add its colours to `charts`.
+
+The result is a `.fcchart` file in the folder for processes: JSON with the camera, the white balance, and the matrix. `matrixFor` uses that matrix in place of the camera's own.
+
+The colours of a SpyderCheckr's greys are a little warm as published. They are taken as neutral, since that is what people expect of them.
+
+## Measuring light: ideas
+
+The notes come from comparing the app with [Open Light Master](https://github.com/OlliV/open-light-master) at `f0f525e`, an app for a light meter. It is under GPL 3 as well, so code can be shared, but its tint table and its spline are under the MIT licence, whose notices have to stay.
+
+**What agrees.** *Tint* has the same scale and sign in both: 3000 to the unit of the CIE 1960 chart, plus for a greener light. `src/white.zig` uses Krystek's formula, and `lib/tint.ts` there the table that Adobe and GoPro use. From 2000 to 10,000 K they differ by up to 0.5 in tint and about 0.5% in kelvin, so that table would do for an independent test of ours.
+
+**What could be better with a meter or its data**, the most useful first:
+
+- **More lights for the Leaf Aptus-II 5.** Its *Temp* and *Tint* rest on one flash, which was taken to be 5800 K without a tint, not measured. A grey card under a steady lamp that is metered, best a warm one, would give a second matrix to blend with. The meter app has no mode for flash.
+- **The light panel.** `Filters.needed` in `src/color_film.zig` gets the white of the scan against a panel of 5000 K without a tint (`againstPanel` in `src/white.zig`). For one of 6500 K the filters that colour film starts with are off by about 3 magenta and 11 yellow. Only the numbers on the dials are, not the picture. A setting for the kelvin and tint of the panel would do.
+
+**To keep in mind**
+
+- Daylight isn't at tint 0, but at about +10 between 5000 and 6500 K. `startOf` starts the Aptus at 5500 K and 0. If the flash it was set by is near +10 too, the two errors about cancel out, so don't change one without the other, nor before a light was measured.
+- Equal steps in mired, a million divided by kelvin, look about equal. *Temp* moves in kelvin.
+- That meter has six colour channels, and its spectra are drawn through those. They can't be trusted for lights of narrow bands, such as RGB panels.
 
 ## Adding a setting
 

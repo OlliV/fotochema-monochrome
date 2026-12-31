@@ -62,6 +62,7 @@ const Batch = batch.Batch;
 const clipboard = @import("edits/clipboard.zig");
 const modes = @import("modes.zig");
 const camera_profile = @import("camera_profile.zig");
+const chart = @import("tools/chart.zig");
 const color = @import("color.zig");
 const kelvins = @import("white.zig");
 const Paste = @import("edits/paste.zig").Paste;
@@ -118,7 +119,7 @@ const Pending = struct {
     other: union(enum) { none, preset: masks.Name, default, version: u32 } = .none,
 };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb, mask, pick_tone, heal, guide, strip };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, chart, mask, pick_tone, heal, guide, strip };
 /// Drawn over the picture to read its tones by. The numbers are the shader's.
 const Marks = enum(u8) { none = 0, clipping = 1, zones = 2 };
 
@@ -376,6 +377,10 @@ pub const App = struct {
     guide_count: usize = 0,
     /// The one being drawn, or an end of one being moved.
     guide_drag: ?struct { line: usize, second: bool } = null,
+    /// Where the colour chart is in the source, and what of that is being dragged: a
+    /// corner, or all of it from where the pointer was.
+    chart_at: ?chart.Quad = null,
+    chart_drag: ?union(enum) { corner: usize, all: Vec, new: Vec } = null,
     /// The test strip, kept while the app runs.
     strip: Strip = .{},
     /// Where the pointer went down on the picture with the test strip, and
@@ -1144,6 +1149,40 @@ pub const App = struct {
             .{ .kind = .file, .file = correction.Text(160).from(value) orelse return, .gamma = d.edit.camera_profile.gamma }
         else
             .{ .kind = std.meta.stringToEnum(Settings.Kind, value) orelse return };
+        // It was found in one light, and is for pictures in the same.
+        if (camera_profile.chartFor(&d.edit.camera_profile)) |of| if (of.suits(&d.source.info)) {
+            d.edit.source.wb_r, d.edit.source.wb_b = of.white_balance;
+            a.notify("The white balance is that of the chart too", .{});
+        };
+    }
+
+    /// Find how the camera saw the chart, and keep that as a process.
+    fn matchChart(a: *App) void {
+        const d = a.doc orelse return;
+        const quad = a.chart_at orelse return a.notify("Drag across the chart first, from corner to corner", .{});
+        if (!quad.isSound()) return a.notify("The corners are crossed", .{});
+        const found = d.matchChart(quad) orelse return;
+        const m = found catch |e| return switch (e) {
+            error.Outside => a.notify("Part of the chart is outside the picture", .{}),
+            error.TooLight => a.notify("The chart is overexposed. Take the picture again with less light", .{}),
+            error.TooDark => a.notify("The chart is too dark to go by", .{}),
+            error.NoChart => a.notify("These don’t look like the patches of a chart. Drag the corners onto its corner patches", .{}),
+        };
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        const info = &d.source.info;
+        const l = camera_profile.library() orelse return a.notify("There is no folder to keep processes in", .{});
+        const stem = std.fmt.allocPrint(arena.allocator(), "{s} chart", .{std.fs.path.stem(d.path)}) catch return;
+        const kept = l.keepChart(arena.allocator(), stem, &.{
+            .make = std.mem.sliceTo(&info.make, 0),
+            .model = std.mem.sliceTo(&info.model, 0),
+            .white_balance = m.gains,
+            .matrix = m.matrix,
+            .off = m.off,
+        }) catch |e| return a.notify("The process could not be saved ({s})", .{@errorName(e)});
+        a.useProcess(kept);
+        a.setTool(.view);
+        a.notify("Saved as {s} · patches off by {d:.1} on average, {d:.1} at most (CIEDE2000)", .{ std.fs.path.stem(kept), m.off, m.furthest });
     }
 
     fn importProcess(a: *App, path: []const u8) void {
@@ -1210,6 +1249,7 @@ pub const App = struct {
         if (u.button(at, name, .{})) a.showProcessMenu(d, at);
         const problem: []const u8 = if (camera_profile.isMissing(now)) "Its file is gone or can’t be read" //
             else if (now.kind == .film and !camera_profile.hasFilm(&d.source.info)) "Not made for this camera" //
+            else if (camera_profile.chartFor(now)) |of| (if (of.suits(&d.source.info)) "" else "The chart was taken with another camera") //
             else "";
         if (problem.len > 0) u.label(col.row(20), problem, .body, theme.accent, .left);
         if (now.hasGamma() and problem.len == 0) {
@@ -1218,6 +1258,12 @@ pub const App = struct {
             u.label(line, "Made for", .body, theme.dim, .left);
             if (u.segmented(rect(line.x0 + 60, line.y0, line.width() - 60, 24), &.{ "Gamma 2.4", "Rec. 709" }, @backingInt(now.gamma))) |i| now.gamma = @fromBackingInt(@intCast(i));
         }
+        col.y += 4;
+        if (a.tool == .chart) {
+            const b = Column.cells(col.row(24), 2);
+            if (u.button(b[0], "Match", .{ .enabled = a.chart_at != null })) a.matchChart();
+            if (u.button(b[1], "Cancel", .{})) a.setTool(.view);
+        } else if (u.button(col.row(24), "Match color chart", .{})) a.setTool(.chart);
         col.y += 6;
     }
 
@@ -3561,7 +3607,7 @@ pub const App = struct {
                     a.level_from = null;
                     a.leveling = false;
                     a.drag_cancelled = true;
-                } else if (a.held_section != null) a.held_section = null else if (a.solo or a.bare and a.tool == .view) a.setSolo(false) else a.setTool(.view);
+                } else if (a.held_section != null) a.held_section = null else if (a.solo or a.bare and a.tool == .view) a.setSolo(false) else if (a.tool == .chart and a.chart_at != null and k == c.FC_KEY_ENTER) a.matchChart() else a.setTool(.view);
             },
             else => {},
         }
@@ -4056,6 +4102,7 @@ pub const App = struct {
             // The levels of colour film are one for each channel.
             .pick_base, .pick_white => suits(d, .film) and d.edit.medium != .color_film,
             .pick_wb => suits(d, .source),
+            .chart => d.edit.medium == .color_digital,
             .mask, .pick_tone => suits(d, .masks),
             .heal => suits(d, .heal),
             .guide => suits(d, .perspective),
@@ -4080,6 +4127,11 @@ pub const App = struct {
             .crop => a.hide(.frame, false),
             .pick_base, .pick_white => a.hide(.film, false),
             .pick_wb => a.hide(.source, false),
+            .chart => {
+                a.hide(.source, false);
+                a.chart_at = null;
+                a.chart_drag = null;
+            },
             .mask, .pick_tone => a.hide(.masks, false),
             .heal => {
                 a.hide(.heal, false);
@@ -5054,7 +5106,7 @@ pub const App = struct {
             .edit => switch (a.tool) {
                 .view => null,
                 .crop, .guide => .frame,
-                .pick_base, .pick_white, .pick_wb => .film,
+                .pick_base, .pick_white, .pick_wb, .chart => .film,
                 .heal => .heal,
                 .mask, .pick_tone => .masks,
                 .strip => .film,
@@ -5360,6 +5412,7 @@ pub const App = struct {
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
             .pick_white => "Click the densest highlight",
             .pick_wb => "Click something that should be neutral",
+            .chart => if (a.chart_at == null) "Drag from one corner patch of the chart to the opposite one · `Esc` cancel" else "Drag the corners until each square lies inside its patch · `Enter` match · `Esc` cancel",
             .mask => a.maskHint(),
             .pick_tone => "Click the tone that the mask should keep to",
             .strip => switch (a.strip.tests) {
@@ -5435,7 +5488,7 @@ pub const App = struct {
         } else if (picking) {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
-        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else a.cropOverlay(who);
+        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .chart) a.chartPane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else a.cropOverlay(who);
         const levelling = if (a.panel_turn) |t| t.shift == .down and (t.dial == .middle_ring or t.dial == .middle_ball) else false;
         if (a.show_grid or levelling) a.drawGrid();
         if (a.pointer) |p| if (v.contains(p)) for ([_]Vec{ .{ .x = 1, .y = 0 }, .{ .x = -1, .y = 0 }, .{ .x = 0, .y = 1 }, .{ .x = 0, .y = -1 } }) |to| {
@@ -5718,6 +5771,53 @@ pub const App = struct {
             outline(u, p, q, 1, pale);
             for ([_]Vec{ p, q }) |e| drawPin(u, e, false);
         }
+    }
+
+    /// Drag across the chart, then its corners into place.
+    fn chartPane(a: *App, v: Rect, who: ui_mod.Id) void {
+        const u = &a.ui;
+        const d = a.doc.?;
+        if (!hasTool(d, .chart)) return a.setTool(.view);
+        const view = a.shown(d).view();
+        const here = view.toSource(a.toFrame(u.mouse));
+        var near: ?usize = null;
+        if (a.chart_at) |q| for (q.corners, 0..) |p, i| {
+            if (masks.length(masks.sub(a.toScreen(view.toFrame(p)), u.mouse)) < 11) near = i;
+        };
+        const inside = if (a.chart_at) |q| q.contains(here) else false;
+        if (u.hot(v, who)) u.cursor = if (near != null or inside) c.FC_CURSOR_HAND else c.FC_CURSOR_CROSSHAIR;
+        if (u.grab(v, who)) {
+            a.chart_drag = if (near) |i| .{ .corner = i } else if (inside) .{ .all = here } else .{ .new = u.mouse };
+        } else if (u.active == who) if (a.chart_drag) |*drag| {
+            switch (drag.*) {
+                .corner => |i| a.chart_at.?.corners[i] = here,
+                .all => |*from| {
+                    const by = masks.sub(here, from.*);
+                    for (&a.chart_at.?.corners) |*p| p.* = add(p.*, by);
+                    from.* = here;
+                },
+                // A click draws nothing.
+                .new => |from| if (@min(@abs(u.mouse.x - from.x), @abs(u.mouse.y - from.y)) > 10) {
+                    const to = u.mouse;
+                    var q: chart.Quad = undefined;
+                    for (&q.corners, [4]Vec{ from, .{ .x = to.x, .y = from.y }, to, .{ .x = from.x, .y = to.y } }) |*o, p| o.* = view.toSource(a.toFrame(p));
+                    a.chart_at = q;
+                },
+            }
+            if (u.in.released) a.chart_drag = null;
+        };
+        const q = a.chart_at orelse return;
+        const sound = q.isSound();
+        const on: ui_mod.Color = if (sound) pale else theme.accent;
+        var corners: [4]Vec = undefined;
+        for (&corners, q.corners) |*o, p| o.* = a.toScreen(view.toFrame(p));
+        for (corners, 0..) |p, i| outline(u, p, corners[(i + 1) % 4], 1, on);
+        if (sound) for (0..chart.count) |patch| {
+            var square = q.along().middle(patch);
+            for (&square) |*p| p.* = a.toScreen(view.toFrame(p.*));
+            for (square, 0..) |p, i| outline(u, p, square[(i + 1) % 4], 0.8, on);
+        };
+        for (corners) |p| drawPin(u, p, false);
     }
 
     /// Drag to lay the test strip, click a band to use its exposure or grade.
@@ -7652,7 +7752,7 @@ pub const App = struct {
         if (d.edit.medium == to) return;
         // Tools that are going away, or mean something else.
         switch (a.tool) {
-            .pick_base, .pick_white, .pick_wb => a.setTool(.view),
+            .pick_base, .pick_white, .pick_wb, .chart => a.setTool(.view),
             else => {},
         }
         if (modes.of(to).channels == .three) {
@@ -7738,7 +7838,7 @@ pub const App = struct {
                 a.guide_count = 0;
                 return a.setTilt(.{});
             },
-            .source => if (a.tool == .pick_wb) a.setTool(.view),
+            .source => if (a.tool == .pick_wb or a.tool == .chart) a.setTool(.view),
             .curve => a.curve_point = null,
             .heal => a.selectHeal(null),
             .masks => {

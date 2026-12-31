@@ -137,12 +137,28 @@ Every camera sees colours in its own way, and *Process* is how they are turned i
 
 - *Embedded* goes by the colour data that comes with the RAW file. It is there for every camera, and what pictures start with.
 - *Film* is only offered for select cameras.
+- *Match color chart* makes one for your camera and your light, with a picture of a chart.
 - *Import…* adds a 3D LUT (`.cube`) or a Lightroom profile (`.xmp`) and uses it. It works on top of *Embedded*, after *White point*. Highlights brighter than white pass through a table as they are.
 
 The app keeps a copy of what you import in `~/Library/Application Support/Fotochema Monochrome/Processes`, so the original can go. *Show in Finder* opens the folder: delete a file there to remove it, or put more in. A picture only remembers the name of the file. If it is gone, the picture is shown with *Embedded* and says so.
 
 - A `.cube` file doesn't say what it is made for, so choose it under *Process*: *Gamma 2.4*, as video is graded for, or *Rec. 709*, the curve of video cameras. Both take the colours to be those of Rec. 709, in and out. The choice is saved with the picture. Tables that expect log footage come out wrong.
 - Of a Lightroom profile only the table of colours is used. Sliders and curves in it are left out, and a profile without a table can't be imported.
+
+#### Matching a color chart
+
+For pictures taken in a studio, or anywhere the light stays the same. You need a chart with 24 patches: a Calibrite or X-Rite ColorChecker, or a Datacolor SpyderCheckr 24.
+
+1. Take a picture of the chart where your subject will be, evenly lit, without glare, and with no patch overexposed.
+2. Open it, choose *Digital* and *Color*, and press *Match color chart* in *White balance*.
+3. Drag from one corner patch of the chart to the opposite one, then drag the corners until each square lies inside its patch. It doesn't matter which way up the chart is. Drag inside to move it all.
+4. Press *Match* or `Enter`.
+
+The app sets the white balance by the grey patches, finds the colours by the others, and saves both as a process named after the picture. It says how far the patches are still off in CIEDE2000, where 1 is a difference you can just see side by side. About 2 to 4 is usual. If it is much more, look for glare, uneven light, or a square that isn't inside its patch.
+
+In the other pictures from the studio, choose it under *Process*. That sets the white balance too, and you can still change it. For many pictures at once, copy the process and the white balance from one and paste them to the others. Exposure isn't matched.
+
+It only works for pictures from the same camera. With another one the picture is shown with *Embedded*, and the app says so. Take a new picture of the chart when the light changes.
 
 ### RAW to monochrome
 
