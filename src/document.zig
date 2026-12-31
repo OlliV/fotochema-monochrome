@@ -742,9 +742,9 @@ pub const Document = struct {
             }
         }
         d.renderAs(e.rendered());
-        const there = try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return;
+        const frame = if (e.tone.invert) (try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return).frame else try analysis.slideFrame(d.gpa, &d.proxy, e.view());
         const s = try d.scanColors(e, false);
-        e.colors = try color.measure(d.gpa, &d.source, &s.small, e.view(), there.frame, .{ e.source.wb_r, e.source.wb_b }, e.tone.invert) orelse return;
+        e.colors = try color.measure(d.gpa, &d.source, &s.small, e.view(), frame, .{ e.source.wb_r, e.source.wb_b }, e.tone.invert) orelse return;
     }
 
     /// How much of `list` is made, while `renderSome` is not done.
@@ -1043,6 +1043,10 @@ pub const Document = struct {
     fn measureLevels(d: *Document, e: *Edit) !void {
         if (e.medium == .color_film) return d.measureColors(e);
         d.renderAs(e.rendered());
+        if (e.medium == .color_digital) {
+            e.tone.base = try analysis.brightest(d.gpa, &d.proxy, e.view()) orelse return;
+            return;
+        }
         const film = try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return;
         e.tone.base = film.base;
         e.tone.range = film.range;
@@ -1079,22 +1083,26 @@ pub const Document = struct {
         d.renderSource();
     }
 
-    /// Straighten by the edges of the film holder, if there is any to be seen,
-    /// and crop to the film, trimmed to the listed ratio it comes closest to.
+    /// Straighten by the edges of the film holder or the mount of a slide, if
+    /// there is any to be seen, and crop to the film, trimmed to the listed ratio it comes closest to.
     pub fn cropToFilm(d: *Document) !void {
         d.renderSource();
         // Its edges are straight where the lens of the camera has no part in it.
         var view = d.edit.scanView();
         const tilted = view.geometry.perspective;
         view.geometry.tilt(.{});
-        if (try analysis.holderTilt(d.gpa, &d.proxy, view.warp)) |tilt| view.geometry.turnAround(if (view.geometry.mirror) tilt else -tilt);
-        const film = try analysis.measureFilm(d.gpa, &d.proxy, view) orelse return;
-        if (film.frame.width() <= 64 or film.frame.height() <= 64) return;
+        // A slide is in a mount, which is not to be taken for the film.
+        const mount = if (d.edit.medium == .color_film and !d.edit.tone.invert) try analysis.Window.find(d.gpa, &d.proxy) else null;
+        defer if (mount) |m| m.deinit();
+        const turned = if (mount) |*m| try m.tilt(view.warp) else try analysis.holderTilt(d.gpa, &d.proxy, view.warp);
+        if (turned) |tilt| view.geometry.turnAround(if (view.geometry.mirror) tilt else -tilt);
+        const frame = if (mount) |*m| try m.frame(view) else (try analysis.measureFilm(d.gpa, &d.proxy, view) orelse return).frame;
+        if (frame.width() <= 64 or frame.height() <= 64) return;
         const g = &d.edit.geometry;
         g.perspective = .{};
         g.punch = 1;
-        const aspect = geo.nearestAspect(film.frame);
-        g.straighten(view.geometry.angle, film.frame);
+        const aspect = geo.nearestAspect(frame);
+        g.straighten(view.geometry.angle, frame);
         if (geo.aspects[aspect].ratio) |r| g.setAspect(if (g.crop.width() >= g.crop.height()) r else 1 / r);
         g.tilt(tilted);
     }

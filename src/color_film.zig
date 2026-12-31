@@ -240,8 +240,9 @@ pub const Filters = struct {
     /// clear as the scan is white. Chosen so that such film comes to about 50
     /// magenta and 50 yellow, as is usual, with no cyan.
     const masked: Filters = .{ .magenta = 75, .yellow = 112, .density = 100 };
-    /// The same for slides, which have no mask.
-    const plain: Filters = .{ .magenta = 50, .yellow = 50, .density = 100 };
+    /// The same for slides, which have no mask, but reach densities of 3 to 4.
+    /// The dial starts well above 0, as only less density makes them lighter.
+    const plain: Filters = .{ .magenta = 50, .yellow = 50, .density = 225 };
 
     /// What was measured, as the filters that an enlarger would need for the same
     /// print. The denser the film is in a channel, the less filter. `white` is
@@ -594,8 +595,9 @@ test "the filters come from the density of the film" {
     // The same film, if the camera took its light for white.
     const unseen: Measured = .{ .levels = .{ .low = codes.of(@splat(0.08)), .high = codes.of(@splat(0.8)), .mean = 0.5 } };
     try std.testing.expectEqual(usual, Filters.needed(&unseen, .negative, .{ 1, g, b }));
-    // A slide without a cast.
-    try std.testing.expectEqual(Filters{ .magenta = 50, .yellow = 50, .density = 50 }, Filters.needed(&unseen, .positive, @splat(1)));
+    // A slide without a cast, from clear film to a density of 3.5.
+    const slide: Measured = .{ .levels = .{ .low = codes.of(@splat(0.8 * std.math.pow(f32, 10, -3.5))), .high = codes.of(@splat(0.8)), .mean = 0.5 } };
+    try std.testing.expectEqual(Filters{ .magenta = 50, .yellow = 50, .density = 50 }, Filters.needed(&slide, .positive, @splat(1)));
     // Another picture gets the same numbers, not the same change.
     const set: Filters = .{ .yellow = 10 };
     try std.testing.expectEqual(Filters{ .yellow = 5 }, set.moved(.{ .yellow = 50 }, .{ .yellow = 55 }));
