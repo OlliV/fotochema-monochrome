@@ -4,12 +4,48 @@
 #include "libraw/libraw.h"
 
 #include <atomic>
+#include <math.h>
 #include <memory>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+
+// In millimetres, 0 if unknown.
+static float sensor_diagonal(const libraw_data_t &d) {
+    // Digital backs go on many cameras, whose format says nothing about them.
+    // As published by Leaf. Not known for the Valeo 6 and 11, and the AFi.
+    static const struct { const char *model; float w, h; } leaf[] = {
+        {"Valeo 17", 43.2f, 31.7f},     {"Valeo 22", 48, 36},
+        {"Aptus 17", 43.2f, 31.7f},     {"Aptus 22", 48, 36},
+        {"Aptus 54S", 48, 36},          {"Aptus 65", 44, 33},
+        {"Aptus 65S", 44, 33},          {"Aptus 75", 48, 36},
+        {"Aptus 75S", 48, 36},          {"Aptus-II 5", 48, 36},
+        {"Aptus-II 6", 44, 33},         {"Aptus-II 7", 48, 36},
+        {"Aptus-II 8", 44, 33},         {"Aptus-II 10", 56, 36},
+        {"Aptus-II 10R", 56, 36},       {"Aptus-II 12", 53.7f, 40.3f},
+        {"Aptus-II 12R", 53.7f, 40.3f}, {"Credo 40", 43.9f, 32.9f},
+        {"Credo 50", 43.9f, 32.9f},     {"Credo 60", 53.9f, 40.4f},
+        {"Credo 80", 53.7f, 40.3f},
+    };
+    if (!strcmp(d.idata.make, "Leaf"))
+        for (const auto &back : leaf)
+            if (!strcmp(d.idata.model, back.model)) return hypotf(back.w, back.h);
+    switch (d.lens.makernotes.CameraFormat) {
+    case LIBRAW_FORMAT_FF: return 43.27f;
+    case LIBRAW_FORMAT_CROP645: return 54.78f; // 43.8 x 32.9, as in the Hasselblad X and 907X
+    case LIBRAW_FORMAT_645: return 66.72f;     // 53.4 x 40.0
+    case LIBRAW_FORMAT_LeicaS: return 54.08f;  // 45 x 30
+    case LIBRAW_FORMAT_FT: return 21.64f;
+    }
+    // The backs of that system on another camera: CFV II 50C and CFV 100C.
+    if (!strcmp(d.idata.make, "Hasselblad")) {
+        const int sensor = d.makernotes.hasselblad.SensorCode;
+        if (sensor == 15 || sensor == 20) return 54.78f;
+    }
+    return 0;
+}
 
 // The file in memory, as LibRaw reads some kinds a few bytes at a time, where
 // each call to read a file would take longer than decoding what it returns.
@@ -320,13 +356,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->shutter = d.other.shutter;
     info->aperture = d.other.aperture;
     info->focal = d.other.focal_len;
-    switch (d.lens.makernotes.CameraFormat) {
-    case LIBRAW_FORMAT_FF: info->sensor_diagonal = 43.27f; break;
-    case LIBRAW_FORMAT_CROP645: info->sensor_diagonal = 54.78f; break; // 43.8 x 32.9
-    case LIBRAW_FORMAT_645: info->sensor_diagonal = 66.72f; break;     // 53.4 x 40.0
-    case LIBRAW_FORMAT_LeicaS: info->sensor_diagonal = 54.08f; break;  // 45 x 30
-    case LIBRAW_FORMAT_FT: info->sensor_diagonal = 21.64f; break;
-    }
+    info->sensor_diagonal = sensor_diagonal(d);
     snprintf(info->make, sizeof info->make, "%s", d.idata.make);
     snprintf(info->camera, sizeof info->camera, "%s %s", d.idata.make, d.idata.model);
     snprintf(info->lens, sizeof info->lens, "%s", d.lens.Lens);
