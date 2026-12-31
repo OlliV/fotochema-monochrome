@@ -7210,12 +7210,24 @@ pub const App = struct {
             if (u.button(col.row(24), "Limit to colors", .{ .on = true })) m.colors.on = false;
             u.label(col.row(20), "Limited to colors, so without effect here", .body, theme.dim, .left);
         }
+        col.y += 10;
+        // A frame around what the mask does, apart from where it is. It reaches
+        // into the margins, so that the sliders line up with those above.
+        const first = col.y;
         col.y += 6;
+        a.maskGrade(col, d, m);
+        col.y += 6;
+        u.border(.{ .x0 = col.x - 8, .y0 = first, .x1 = col.x + col.w + 8, .y1 = col.y }, theme.control_hot, 6, 1);
+    }
+
+    /// The controls for the grade of a mask.
+    fn maskGrade(a: *App, col: *Column, d: *const Document, m: *masks.Mask) void {
+        const u = &a.ui;
         const g = &m.grade;
         // The salt keeps these apart from the same sliders under Grade.
         const part = dials.salted(dials.part, dials.mask_salt);
         _ = u.slider(col.row(24), "Exposure", &g.exposure, dials.salted(dials.exposure, dials.mask_salt));
-        if (in_color) {
+        if (inColor(d)) {
             _ = u.slider(col.row(24), "Contrast", &g.contrast, part);
             col.y += 6;
             a.colorSliders(col, g, &g.wheels, &g.chroma, dials.mask_salt);
