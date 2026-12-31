@@ -132,6 +132,8 @@ pub fn of(s: Section, medium: Medium) []const Tip {
     };
     if (medium == .color_digital and s == .source) return &.{
         .{ .name = "Process", .text = "How what the camera saw becomes colours. Embedded goes by the data in the RAW file. Some cameras have more, and you can import .cube tables and Lightroom profiles." },
+        .{ .name = "Gamma 2.4", .text = "The imported .cube table is made for video graded on a display with a gamma of 2.4, in and out. Try the other one if the picture is too dark or its colors look off." },
+        .{ .name = "Rec. 709", .text = "The imported .cube table is made for the camera curve of Rec. 709, in and out. Try the other one if the picture looks wrong." },
         .{ .name = "Pick neutral", .text = "Click something that was grey to set the white balance." },
         .{ .name = "As shot", .text = "White balance the camera has written into the file." },
         .{ .name = "Temp", .text = "Colour of the light the picture was taken in, in kelvin. Higher makes the picture warmer." },

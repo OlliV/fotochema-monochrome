@@ -22,8 +22,21 @@ pub const Settings = struct {
     kind: Kind = .embedded,
     /// Name of the file in the app's folder, for `file`.
     file: Text(160) = .{},
+    /// What a `.cube` file is made for, as it doesn't say so itself.
+    gamma: Gamma = .g2_4,
 
     pub const Kind = enum { embedded, film, file };
+    pub const Gamma = enum {
+        /// What grading for video is watched with.
+        g2_4,
+        /// The curve of video cameras.
+        rec709,
+    };
+
+    /// Whether `gamma` matters.
+    pub fn hasGamma(s: *const Settings) bool {
+        return s.kind == .file and isCube(s.file.slice());
+    }
 
     /// What it is called in the app.
     pub fn title(s: *const Settings) []const u8 {
@@ -39,29 +52,52 @@ pub const Settings = struct {
 
 /// Whether there is a `film` for this camera.
 pub fn hasFilm(info: *const c.FcRawInfo) bool {
-    return std.mem.eql(u8, std.mem.sliceTo(&info.model, 0), "X1D II 50C") and std.ascii.startsWithIgnoreCase(std.mem.sliceTo(&info.make, 0), "Hasselblad");
+    return measuredFor(info) != null;
+}
+
+fn measuredFor(info: *const c.FcRawInfo) ?*const Measured {
+    const make = std.mem.sliceTo(&info.make, 0);
+    const model = std.mem.sliceTo(&info.model, 0);
+    for ([_]struct { []const u8, []const u8, *const Measured }{
+        .{ "Hasselblad", "X1D II 50C", &x1d2 },
+        .{ "Leaf", "Aptus-II 5", &aptus_ii_5 },
+    }) |known| if (std.ascii.startsWithIgnoreCase(make, known[0]) and std.mem.eql(u8, model, known[1])) return known[2];
+    return null;
 }
 
 /// `gains` are the strengths of red and blue that the colours have by now.
 pub fn matrixFor(info: *const c.FcRawInfo, gains: [2]f32, kind: Settings.Kind) Matrix {
-    if (kind == .film and hasFilm(info)) return x1d2.at(white.lightOf(info.from_xyz, gains).kelvin);
-    return embedded(info.from_xyz, gains);
+    const camera: white.Camera = .of(info);
+    if (kind == .film) if (measuredFor(info)) |m| return m.at(white.lightOf(&camera, gains).kelvin);
+    return embedded(&camera, gains);
 }
 
-/// By the matrix from XYZ to the camera, which is `ColorMatrix1` of a DNG: what
-/// the camera saw goes back to XYZ, and from the white of that light to D50.
-fn embedded(from_xyz: [9]f32, gains: [2]f32) Matrix {
+/// By what the file says, or else LibRaw. A DNG can have a matrix straight to XYZ
+/// in D50, which its maker prefers. Otherwise it is the one from XYZ to the camera,
+/// `ColorMatrix1`: what the camera saw goes back to XYZ, and from the white of that
+/// light to D50. Of two they are blended for the light.
+fn embedded(camera: *const white.Camera, gains: [2]f32) Matrix {
     const to_wide = comptime fwg.inverse(fwg.to_xyz_d50);
-    const to_xyz = fwg.inverse(white.cameraOf(from_xyz));
-    // What the camera saw of a grey, before white balance.
-    var neutral = [3]f64{ 1 / @as(f64, @max(gains[0], 1e-3)), 1, 1 / @as(f64, @max(gains[1], 1e-3)) };
+    const kelvin = white.lightOf(camera, gains).kelvin;
+    if (camera.to_xyz) |*pair| {
+        var m = camera.blend(pair, kelvin);
+        // They are rounded, and greys should be grey.
+        for (&m, fwg.d50) |*row, w| {
+            const sum = row[0] + row[1] + row[2];
+            for (row) |*v| v.* *= if (sum > 0.01) w / sum else 1;
+        }
+        return Table.small(fwg.product(to_wide, m));
+    }
+    const from_xyz = camera.blend(&camera.from_xyz, kelvin);
+    const to_xyz = fwg.inverse(from_xyz);
+    var neutral = white.neutralOf(gains);
     var light = fwg.column(to_xyz, neutral);
     // Strange white balances ask for light that can't be. Greys stay grey all the
     // same, with the colours as in usual light.
     const least = 0.05;
     if (@min(light[0], light[2]) < least * light[1] or light[1] <= 0) {
         light = fwg.d50;
-        neutral = fwg.column(white.cameraOf(from_xyz), light);
+        neutral = fwg.column(from_xyz, light);
     }
     const y = light[1];
     for (&light) |*v| v.* /= y;
@@ -118,6 +154,24 @@ const x1d2: Measured = .{
             .{ 1.030455340, 0.059257813, -0.089713153 },
             .{ 0.119901411, 1.124140626, -0.244042037 },
             .{ 0.119215082, -0.112698684, 0.993483602 },
+        },
+    },
+};
+
+/// Leaf Aptus-II 5. Only measured with flash, a Godox AD200 Pro II of about
+/// 5800 K, so it is the same in any light.
+/// To add one, put its kelvin and matrix in order beside this.
+///
+/// The matrix the back writes for D55, `ForwardMatrix2` of its DNGs, and then
+/// what a colour chart was matched with; a test has both. MOS files have no
+/// matrix, but the sensor is the same.
+const aptus_ii_5: Measured = .{
+    .kelvins = &.{5800},
+    .matrices = &.{
+        .{
+            .{ 1.003967771, 0.060704397, -0.064672168 },
+            .{ 0.075750308, 1.159000845, -0.234751152 },
+            .{ 0.135511358, -0.748953950, 1.613442592 },
         },
     },
 };
@@ -291,7 +345,8 @@ fn read(gpa: std.mem.Allocator, name: []const u8, bytes: []const u8) Error!Table
 }
 
 /// As Resolve and others write them. The file doesn't say what colours they are
-/// for: it is taken to be Rec.709 as it is graded for video, in and out.
+/// for: they are taken to be those of Rec.709, in and out. `Settings.gamma` has
+/// the curve.
 fn readCube(gpa: std.mem.Allocator, bytes: []const u8) Error!Table {
     var n: usize = 0;
     var low: [3]f32 = @splat(0);
@@ -472,14 +527,17 @@ pub const Library = struct {
     mutex: std.Io.Mutex = .init,
     /// Once read a table stays, as somebody may be using it. Null if it can't be
     /// read.
-    known: std.ArrayList(struct { name: []const u8, table: ?*const Table }) = .empty,
+    known: std.ArrayList(struct { name: []const u8, table: ?*const Tables }) = .empty,
+
+    /// One for each `Settings.Gamma`, of the same grid.
+    const Tables = std.EnumArray(Settings.Gamma, Table);
 
     const max_size = 128 << 20;
 
     pub fn deinit(l: *Library) void {
         for (l.known.items) |k| {
             if (k.table) |t| {
-                l.gpa.free(t.grid);
+                l.gpa.free(t.values[0].grid);
                 l.gpa.destroy(t);
             }
             l.gpa.free(k.name);
@@ -488,7 +546,12 @@ pub const Library = struct {
         l.gpa.free(l.folder);
     }
 
-    fn find(l: *Library, name: []const u8) ?*const Table {
+    fn find(l: *Library, name: []const u8, gamma: Settings.Gamma) ?*const Table {
+        const tables = l.open(name) orelse return null;
+        return tables.getPtrConst(if (isCube(name)) gamma else .g2_4);
+    }
+
+    fn open(l: *Library, name: []const u8) ?*const Tables {
         if (l.folder.len == 0 or name.len == 0) return null;
         l.mutex.lockUncancelable(l.io);
         defer l.mutex.unlock(l.io);
@@ -498,7 +561,7 @@ pub const Library = struct {
         l.known.append(l.gpa, .{ .name = key, .table = table }) catch {
             l.gpa.free(key);
             if (table) |t| {
-                l.gpa.free(t.grid);
+                l.gpa.free(t.values[0].grid);
                 l.gpa.destroy(t);
             }
             return null;
@@ -506,16 +569,24 @@ pub const Library = struct {
         return table;
     }
 
-    fn load(l: *Library, name: []const u8) !*const Table {
+    fn load(l: *Library, name: []const u8) !*const Tables {
         // Out of a file somebody else may have made.
         if (std.mem.findAny(u8, name, "/\\") != null or !isProfile(name)) return error.Damaged;
         const path = try std.fs.path.join(l.gpa, &.{ l.folder, name });
         defer l.gpa.free(path);
         const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, l.gpa, .limited(max_size));
         defer l.gpa.free(bytes);
-        const t = try l.gpa.create(Table);
+        const t = try l.gpa.create(Tables);
         errdefer l.gpa.destroy(t);
-        t.* = try read(l.gpa, name, bytes);
+        const table = try read(l.gpa, name, bytes);
+        t.* = .initFill(table);
+        if (isCube(name)) {
+            // The curve of Rec.2020 is that of Rec.709, with more digits.
+            const other: Table = .init(table.grid, table.n, .srgb, .rec2020);
+            const to = t.getPtr(.rec709);
+            to.encode = other.encode;
+            to.decode = other.decode;
+        }
         return t;
     }
 
@@ -606,7 +677,7 @@ pub fn library() ?*Library {
 /// The table that `s` needs, or null if it needs none or there is none.
 pub fn tableFor(s: *const Settings) ?*const Table {
     if (s.kind != .file) return null;
-    return (library() orelse return null).find(s.file.slice());
+    return (library() orelse return null).find(s.file.slice(), s.gamma);
 }
 
 /// Whether the file is gone or can't be read.
@@ -624,19 +695,44 @@ fn expectNear(want: [3]f32, got: [3]f32, by: f32) !void {
 
 test "the matrix of the RAW takes its white to grey, and other light to D50" {
     // Of an X1D II, as it stands in its files.
-    const from_xyz = [9]f32{ 1.0887, -0.6152, 0.1034, -0.3564, 1.2412, 0.4224, 0.0063, 0.0626, 1.0123 };
+    const from_xyz: fwg.Matrix = .{ .{ 1.0887, -0.6152, 0.1034 }, .{ -0.3564, 1.2412, 0.4224 }, .{ 0.0063, 0.0626, 1.0123 } };
+    const hasselblad: white.Camera = .one(from_xyz);
     for ([_][2]f32{ .{ 1, 1 }, .{ 1.713, 2.206 }, .{ 2.9, 1.25 }, .{ 0.3, 6 }, .{ 6, 0.3 } }) |gains| {
-        try expectNear(@splat(1), times(&embedded(from_xyz, gains), @splat(1)), 1e-5);
+        try expectNear(@splat(1), times(&embedded(&hasselblad, gains), @splat(1)), 1e-5);
     }
     // In D50 nothing has to be adapted, so a colour is just what the camera saw.
     const xyz = [3]f64{ 0.3, 0.2, 0.1 };
-    const camera = white.cameraOf(from_xyz);
-    const grey = fwg.column(camera, fwg.d50);
-    const seen = fwg.column(camera, xyz);
+    const grey = fwg.column(from_xyz, fwg.d50);
+    const seen = fwg.column(from_xyz, xyz);
     const gains = [2]f32{ @floatCast(grey[1] / grey[0]), @floatCast(grey[1] / grey[2]) };
-    const got = times(&embedded(from_xyz, gains), .{ @floatCast(seen[0] / grey[0]), @floatCast(seen[1] / grey[1]), @floatCast(seen[2] / grey[2]) });
+    const got = times(&embedded(&hasselblad, gains), .{ @floatCast(seen[0] / grey[0]), @floatCast(seen[1] / grey[1]), @floatCast(seen[2] / grey[2]) });
     const want = fwg.column(comptime fwg.inverse(fwg.to_xyz_d50), xyz);
     try expectNear(.{ @floatCast(want[0]), @floatCast(want[1]), @floatCast(want[2]) }, got, 1e-4);
+}
+
+test "two matrices of a file are blended for the light, and greys stay grey" {
+    const warm: fwg.Matrix = .{ .{ 1.4033, -0.9005, 0.4615 }, .{ 0.7955, 0.4964, -0.2919 }, .{ -0.1645, -0.7104, 1.7 } };
+    const cool: fwg.Matrix = .{ .{ 0.8667, -0.0909, 0.1885 }, .{ 0.3786, 0.7354, -0.114 }, .{ 0.0082, -0.4355, 1.2524 } };
+    var leaf: white.Camera = .{
+        .kelvins = .{ 2850, 5500 },
+        .from_xyz = .{
+            .{ .{ 0.3941, 0.2002, 0.192 }, .{ -0.2742, 0.6674, 0.7236 }, .{ -0.051, 0.1923, 0.83 } },
+            .{ .{ 0.2046, 0.8818, -0.1354 }, .{ -1.2994, 1.9563, 0.3596 }, .{ -0.2984, 0.4897, 0.753 } },
+        },
+        .to_xyz = .{ warm, cool },
+    };
+    const lights = [_]f32{ 2400, 2850, 4000, 5500, 9000 };
+    for (lights) |t| {
+        const gains = white.gainsOf(&leaf, .{ .kelvin = t, .tint = 0 });
+        const m = embedded(&leaf, gains);
+        try expectNear(@splat(1), times(&m, @splat(1)), 1e-5);
+        const back = fwg.column(fwg.to_xyz_d50, .{ m[0][0], m[1][0], m[2][0] });
+        if (t <= 2850) try testing.expectApproxEqAbs(warm[0][0], back[0], 2e-3);
+        if (t >= 5500) try testing.expectApproxEqAbs(cool[0][0], back[0], 2e-3);
+        if (t == 4000) try testing.expect(back[0] < warm[0][0] - 0.1 and back[0] > cool[0][0] + 0.1);
+    }
+    leaf.to_xyz = null;
+    for (lights) |t| try expectNear(@splat(1), times(&embedded(&leaf, white.gainsOf(&leaf, .{ .kelvin = t, .tint = 0 })), @splat(1)), 1e-5);
 }
 
 test "the measured matrices are met, blended by 1/T, and kept at the ends" {
@@ -654,12 +750,32 @@ test "the measured matrices are met, blended by 1/T, and kept at the ends" {
 
 test "only the camera it was measured for has Film" {
     var info = std.mem.zeroes(c.FcRawInfo);
-    info.from_xyz = .{ 1.0887, -0.6152, 0.1034, -0.3564, 1.2412, 0.4224, 0.0063, 0.0626, 1.0123 };
+    info.from_xyz = @splat(.{ 1.0887, -0.6152, 0.1034, -0.3564, 1.2412, 0.4224, 0.0063, 0.0626, 1.0123 });
     try testing.expectEqual(matrixFor(&info, .{ 2, 1.5 }, .embedded), matrixFor(&info, .{ 2, 1.5 }, .film));
     @memcpy(info.make[0..10], "Hasselblad");
     @memcpy(info.model[0..10], "X1D II 50C");
     try testing.expect(hasFilm(&info));
     try testing.expect(!std.meta.eql(matrixFor(&info, .{ 2, 1.5 }, .embedded), matrixFor(&info, .{ 2, 1.5 }, .film)));
+}
+
+test "the matrix of the Aptus is that of the back and then the one for flash" {
+    // What a colour chart was matched with in Resolve is a matrix of linear light
+    // in Rec. 709. It made greys warmer and lighter as well, for the white balance
+    // and exposure of that one picture, which is left out here.
+    const aptus_flash: fwg.Matrix = .{ .{ 1.062313, 0.116835, -0.179148 }, .{ -0.012168, 1.147161, -0.134993 }, .{ 0.016843, -0.202061, 1.185218 } };
+    const forward: fwg.Matrix = .{ .{ 0.8667, -0.0909, 0.1885 }, .{ 0.3786, 0.7354, -0.114 }, .{ 0.0082, -0.4355, 1.2524 } };
+    const to_srgb = fwg.product(fwg.outOf(fwg.srgb), fwg.product(fwg.inverse(fwg.to_xyz_d50), forward));
+    const want = fwg.product(fwg.into(fwg.srgb), fwg.product(aptus_flash, to_srgb));
+    for (want, aptus_ii_5.matrices[0]) |a, b| for (a, b) |x, y| try testing.expectApproxEqAbs(x, y, 5e-4);
+    // Greys stay grey, in any light.
+    for ([_]f32{ 2000, 5500, 9000 }) |t| try expectNear(@splat(1), times(&aptus_ii_5.at(t), @splat(1)), 1e-6);
+
+    var info = std.mem.zeroes(c.FcRawInfo);
+    @memcpy(info.make[0..4], "Leaf");
+    @memcpy(info.model[0..10], "Aptus-II 5");
+    try testing.expectEqual(aptus_ii_5.matrices[0], matrixFor(&info, .{ 1.2, 1.4 }, .film));
+    info.model[9] = '6';
+    try testing.expect(!hasFilm(&info));
 }
 
 test "a table that changes nothing changes nothing, and highlights pass it" {
@@ -751,14 +867,19 @@ test "files are kept once, under a name of their own" {
     try files.writeAtomic(testing.io, a, cube);
     var l: Library = .{ .gpa = testing.allocator, .io = testing.io, .folder = try std.fs.path.join(testing.allocator, &.{ root, "Processes" }) };
     defer l.deinit();
-    try testing.expect(l.find("Look.cube") == null);
+    try testing.expect(l.find("Look.cube", .g2_4) == null);
     try testing.expectEqualStrings("Look.cube", try l.import(arena, a));
     try testing.expectEqualStrings("Look.cube", try l.import(arena, a));
-    try testing.expect(l.find("Look.cube") != null);
+    try testing.expect(l.find("Look.cube", .g2_4) != null);
+    const two = [_]*const Table{ l.find("Look.cube", .g2_4).?, l.find("Look.cube", .rec709).? };
+    try testing.expect(two[0] != two[1] and two[0].grid.ptr == two[1].grid.ptr);
+    // Halfway in light is 0.749 by 2.4 and 0.705 by Rec.709.
+    try testing.expectApproxEqAbs(0.7492, two[0].encode[@round(Table.steps * 0.70710678)], 1e-3);
+    try testing.expectApproxEqAbs(0.7055, two[1].encode[@round(Table.steps * 0.70710678)], 1e-3);
     try files.writeAtomic(testing.io, a, cube ++ "# other\n");
     try testing.expectEqualStrings("Look 2.cube", try l.import(arena, a));
     try testing.expectEqual(2, (try l.list(arena)).len);
-    try testing.expect(l.find("../Look.cube") == null);
+    try testing.expect(l.find("../Look.cube", .g2_4) == null);
     try files.writeAtomic(testing.io, a, "nothing");
     try testing.expectError(error.NoTable, l.import(arena, a));
 }

@@ -138,7 +138,7 @@ Every camera sees colours in its own way, and *Process* is how they are turned i
 
 The app keeps a copy of what you import in `~/Library/Application Support/Fotochema Monochrome/Processes`, so the original can go. *Show in Finder* opens the folder: delete a file there to remove it, or put more in. A picture only remembers the name of the file. If it is gone, the picture is shown with *Embedded* and says so.
 
-- A `.cube` file doesn't say which colours it is for. It is taken to be made for video, Rec. 709 with a gamma of 2.4, in and out. Tables that expect log footage come out wrong.
+- A `.cube` file doesn't say what it is made for, so choose it under *Process*: *Gamma 2.4*, as video is graded for, or *Rec. 709*, the curve of video cameras. Both take the colours to be those of Rec. 709, in and out. The choice is saved with the picture. Tables that expect log footage come out wrong.
 - Of a Lightroom profile only the table of colours is used. Sliders and curves in it are left out, and a profile without a table can't be imported.
 
 ### RAW to monochrome

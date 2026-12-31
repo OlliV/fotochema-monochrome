@@ -26,7 +26,11 @@ typedef struct {
     float white;             // saturation level, same scale as data
     float as_shot[3];        // camera white balance multipliers, G = 1
     float to_srgb[9];        // from its colours, white balanced, to linear sRGB; row by row
-    float from_xyz[9];       // from XYZ to its colours as they are; all 0 if unknown
+    // What is known of its colours in two kinds of light, the warmer one first; both
+    // are the same if there is only one. From a DNG that has it, or else LibRaw's own.
+    float light[2];          // kelvin
+    float from_xyz[2][9];    // from XYZ to its colours as they are; all 0 if unknown
+    float to_xyz[2][9];      // from its colours, white balanced, to XYZ in D50; all 0 if not in the file
     int32_t orientation;     // clockwise quarter turns needed to display upright
     float iso, shutter, aperture, focal;
     float sensor_diagonal;   // mm, 0 if unknown

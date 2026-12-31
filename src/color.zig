@@ -486,7 +486,7 @@ pub fn measure(gpa: std.mem.Allocator, source: *const mono.Source, small: *const
     };
     const kind: film.Kind = if (invert) .negative else .positive;
     const m = film.Measured.of(colors, n, kind) orelse return null;
-    return .{ .measured = true, .gain = gain, .levels = m.levels, .balance = m.balance, .filters = .needed(&m, kind, white.againstPanel(source.info.from_xyz, wb)) };
+    return .{ .measured = true, .gain = gain, .levels = m.levels, .balance = m.balance, .filters = .needed(&m, kind, white.againstPanel(&.of(&source.info), wb)) };
 }
 
 // ---------------------------------------------------------------- tests
@@ -546,7 +546,9 @@ fn testSource() mono.Source {
     // The same camera, the other way.
     const to_srgb: fwg.Matrix = .{ .{ 1.6, -0.5, -0.1 }, .{ -0.2, 1.5, -0.3 }, .{ 0, -0.6, 1.6 } };
     const from_xyz = fwg.product(fwg.inverse(to_srgb), fwg.product(fwg.outOf(fwg.srgb), fwg.inverse(fwg.to_xyz_d65)));
-    for (&info.from_xyz, 0..) |*v, i| v.* = @floatCast(from_xyz[i / 3][i % 3]);
+    for (&info.from_xyz) |*m| for (m, 0..) |*v, i| {
+        v.* = @floatCast(from_xyz[i / 3][i % 3]);
+    };
     return .{ .info = info };
 }
 

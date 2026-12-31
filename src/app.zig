@@ -293,6 +293,8 @@ pub const App = struct {
     shown_finish: ?ShownFinish = null,
     /// The table of the process that the GPU has, which may be none.
     shown_look: ??*const camera_profile.Table = null,
+    /// The light set last with Temp and Tint, and what became of it.
+    dialled: ?struct { gains: [2]f32, camera: kelvins.Camera, light: kelvins.Light } = null,
     /// The mode the picture is being switched to, which takes several redraws,
     /// so that the progress is seen.
     switching: ?struct { to: document.Medium, prepared: ?bool = null } = null,
@@ -1139,7 +1141,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         const Settings = camera_profile.Settings;
         d.edit.camera_profile = if (camera_profile.isProfile(value))
-            .{ .kind = .file, .file = correction.Text(160).from(value) orelse return }
+            .{ .kind = .file, .file = correction.Text(160).from(value) orelse return, .gamma = d.edit.camera_profile.gamma }
         else
             .{ .kind = std.meta.stringToEnum(Settings.Kind, value) orelse return };
     }
@@ -1195,7 +1197,7 @@ pub const App = struct {
         m.show(at);
     }
 
-    fn processRow(a: *App, col: *Column, d: *const Document) void {
+    fn processRow(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const now = &d.edit.camera_profile;
         const row = col.row(24);
@@ -1210,6 +1212,12 @@ pub const App = struct {
             else if (now.kind == .film and !camera_profile.hasFilm(&d.source.info)) "Not made for this camera" //
             else "";
         if (problem.len > 0) u.label(col.row(20), problem, .body, theme.accent, .left);
+        if (now.hasGamma() and problem.len == 0) {
+            col.y += 4;
+            const line = col.row(24);
+            u.label(line, "Made for", .body, theme.dim, .left);
+            if (u.segmented(rect(line.x0 + 60, line.y0, line.width() - 60, 24), &.{ "Gamma 2.4", "Rec. 709" }, @backingInt(now.gamma))) |i| now.gamma = @fromBackingInt(@intCast(i));
+        }
         col.y += 6;
     }
 
@@ -7836,15 +7844,19 @@ pub const App = struct {
     fn kelvin(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.source;
-        const camera = d.source.info.from_xyz;
+        const camera: kelvins.Camera = .of(&d.source.info);
         const first = d.origin().source;
-        const start = kelvins.lightOf(camera, .{ first.wb_r, first.wb_b });
-        var now = kelvins.lightOf(camera, .{ s.wb_r, s.wb_b });
+        const start = kelvins.lightOf(&camera, .{ first.wb_r, first.wb_b });
+        // Some strong tints look like another light. While one is dialled in, what was
+        // dialled counts, or the sliders would jump.
+        const gains = [2]f32{ s.wb_r, s.wb_b };
+        var now = if (a.dialled) |x| (if (std.meta.eql(x.gains, gains) and std.meta.eql(x.camera, camera)) x.light else kelvins.lightOf(&camera, gains)) else kelvins.lightOf(&camera, gains);
         const warmer = u.slider(col.row(24), "Temp", &now.kelvin, .{ .min = 2000, .max = 12000, .default = start.kelvin, .decimals = 0, .unit = " K" });
         const pinker = u.slider(col.row(24), "Tint", &now.tint, .{ .min = -150, .max = 150, .default = start.tint, .decimals = 0, .signed = true });
         if (!warmer and !pinker) return;
         // Exactly, or there would still be something to reset.
-        s.wb_r, s.wb_b = if (std.meta.eql(now, start)) .{ first.wb_r, first.wb_b } else kelvins.gainsOf(camera, now);
+        s.wb_r, s.wb_b = if (std.meta.eql(now, start)) .{ first.wb_r, first.wb_b } else kelvins.gainsOf(&camera, now);
+        a.dialled = .{ .gains = .{ s.wb_r, s.wb_b }, .camera = camera, .light = now };
     }
 
     fn flatSection(a: *App, col: *Column, d: *Document) void {

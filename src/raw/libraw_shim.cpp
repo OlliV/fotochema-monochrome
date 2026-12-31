@@ -282,6 +282,66 @@ static bool make_cosines() {
     return made != nullptr;
 }
 
+// Kelvin of a light source as EXIF numbers it, as in Adobe's DNG SDK. 0 if unknown.
+static float kelvin_of(int source) {
+    switch (source) {
+    case 3: case 17: return 2850;                             // tungsten, A
+    case 24: return 3200;                                     // tungsten of studios
+    case 23: return 5000;                                     // D50
+    case 1: case 4: case 9: case 18: case 20: return 5500;    // daylight, flash, fine weather, B, D55
+    case 10: case 19: case 21: return 6500;                   // cloudy, C, D65
+    case 11: case 22: return 7500;                            // shade, D75
+    case 12: return 6400;                                     // fluorescent, from here on
+    case 13: return 5050;
+    case 2: case 14: return 4150;
+    case 15: return 3525;
+    case 16: return 2925;
+    default: return 0;
+    }
+}
+
+// The matrices a DNG has for its camera. LibRaw prefers a table of its own for
+// cameras it knows. Leaves `info` as it is if there are none.
+static void own_colors(const libraw_colordata_t &c, FcRawInfo *info) {
+    int found[2], n = 0;
+    bool forward = true;
+    float from[2][9], to[2][9];
+    for (int k = 0; k < 2; k++) {
+        const libraw_dng_color_t &m = c.dng_color[k];
+        bool any = false, any_forward = false, turned = false, calibrated = false;
+        for (int i = 0; i < 9; i++) {
+            any |= m.colormatrix[i / 3][i % 3] != 0;
+            any_forward |= m.forwardmatrix[i / 3][i % 3] != 0;
+            calibrated |= m.calibration[i / 3][i % 3] != 0;
+            turned |= i / 3 != i % 3 && m.calibration[i / 3][i % 3] != 0;
+        }
+        if (!any) continue;
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
+            float sum = 0;
+            for (int x = 0; x < 3; x++) sum += (calibrated ? m.calibration[i][x] : float(i == x)) * m.colormatrix[x][j];
+            const float balance = c.dng_levels.analogbalance[i];
+            from[n][i * 3 + j] = sum * (balance > 0 ? balance : 1);
+            to[n][i * 3 + j] = m.forwardmatrix[i][j];
+        }
+        // One that mixes the channels would have to be undone before it.
+        forward &= any_forward && !turned;
+        found[n++] = k;
+    }
+    if (n == 0) return;
+    float light[2] = {};
+    for (int k = 0; k < n; k++) light[k] = kelvin_of(c.dng_color[found[k]].illuminant);
+    // Without knowing for which light they are, the second is usually for daylight.
+    int first = 0, second = n - 1;
+    if (n == 2 && (light[0] == 0 || light[1] == 0 || light[0] == light[1])) first = second;
+    else if (light[first] > light[second]) std::swap(first, second);
+    const int which[2] = {first, second};
+    for (int k = 0; k < 2; k++) {
+        info->light[k] = light[which[k]] > 0 ? light[which[k]] : 5500;
+        memcpy(info->from_xyz[k], from[which[k]], sizeof from[0]);
+        if (forward) memcpy(info->to_xyz[k], to[which[k]], sizeof to[0]);
+    }
+}
+
 static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
     snprintf(err, n, "%s", msg);
     delete raw;
@@ -353,7 +413,11 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
 
     for (int i = 0; i < 9; i++) info->to_srgb[i] = mono ? float(i % 4 == 0) : c.rgb_cam[i / 3][i % 3];
 
-    for (int i = 0; i < 9; i++) info->from_xyz[i] = mono ? 0 : c.cam_xyz[i / 3][i % 3];
+    for (int k = 0; k < 2; k++) {
+        info->light[k] = 5500;
+        for (int i = 0; i < 9; i++) info->from_xyz[k][i] = mono ? 0 : c.cam_xyz[i / 3][i % 3];
+    }
+    if (!mono && d.idata.dng_version) own_colors(d.color, info);
 
     switch (d.sizes.flip) {
     case 3: info->orientation = 2; break;
