@@ -314,9 +314,12 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Gain green", .text = "Gain of green alone, on top of the gain of all three." },
             .{ .name = "Gain blue", .text = "Gain of blue alone, on top of the gain of all three." },
             .{ .name = "Reset gain", .text = "Set gain and its colour back." },
+            .{ .name = "Saturation", .text = "How strong all colours are. −100 leaves only greys, +100 makes them twice as strong." },
+            .{ .name = "Color boost", .text = "Makes weak colours stronger, and leaves strong ones nearly as they are. To the left it fades the weak ones first." },
             .{ .name = "Shadows", .text = "Opens up or deepens the dark parts only." },
             .{ .name = "Highlights", .text = "Brightens the light parts only, or brings them down." },
             .{ .name = "Toe", .text = "How gently the darkest tones run into black. 0 cuts them off." },
+            .{ .name = "Roll-off", .text = "How gently what is above white runs into it, as on film. Further to the right it begins at darker tones. It also keeps a high lift from turning all of the picture white. 0 cuts everything off." },
             .{ .name = "Shoulder", .text = "How gently the lightest tones run into white. 0 cuts them off." },
         },
         .curve => &.{

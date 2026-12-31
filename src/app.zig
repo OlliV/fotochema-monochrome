@@ -3211,7 +3211,7 @@ pub const App = struct {
         }
         if (target == .wheel) {
             a.bypassed = false;
-            target.wheel.of.push(by);
+            target.wheel.of.push(by, target.wheel.most);
             return a.panelSays(target);
         }
         if (frames) return a.panelFrame(turn, by);
@@ -8287,6 +8287,9 @@ pub const App = struct {
             a.colorWheel(cells[0], size, &t.lift, &w.lift, .{ "Lift", "Lift colour", "Lift wheel", "Lift red", "Lift green", "Lift blue", "Reset lift" });
             a.colorWheel(cells[1], size, &t.gamma, &w.gamma, .{ "Gamma", "Gamma colour", "Gamma wheel", "Gamma red", "Gamma green", "Gamma blue", "Reset gamma" });
             a.colorWheel(cells[2], size, &t.gain, &w.gain, .{ "Gain", "Gain colour", "Gain wheel", "Gain red", "Gain green", "Gain blue", "Reset gain" });
+            col.y += 6;
+            _ = u.slider(col.row(24), "Saturation", &d.edit.chroma.saturation, pct);
+            _ = u.slider(col.row(24), "Color boost", &d.edit.chroma.boost, pct);
         } else {
             _ = u.slider(col.row(24), "Lift", &t.lift, pct);
             _ = u.slider(col.row(24), "Gamma", &t.gamma, pct);
@@ -8297,13 +8300,16 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Highlights", &t.highlights, pct);
         const ends = dials.softEnd(d.edit.medium);
         _ = u.slider(col.row(24), "Toe", &t.toe, ends);
-        _ = u.slider(col.row(24), "Shoulder", &t.shoulder, ends);
+        if (modes.of(d.edit.medium).channels == .three) {
+            _ = u.slider(col.row(24), "Roll-off", &d.edit.roll_off, dials.roll_off);
+        } else _ = u.slider(col.row(24), "Shoulder", &t.shoulder, ends);
     }
 
     /// As in Resolve: the colour on the wheel, the level on the ring under it,
     /// and their numbers.
     fn colorWheel(a: *App, cell: Rect, size: f32, level: *f32, w: *color.Wheel, names: [7][]const u8) void {
         const u = &a.ui;
+        const limits = dials.wheel;
         const r = rect(@round(cell.center().x - size / 2), cell.y0, size, cell.height());
         const can = level.* != 0 or !std.meta.eql(w.*, .{});
         if (a.wheelTitle(r, names[0], names[6], can, can)) {
@@ -8317,7 +8323,7 @@ pub const App = struct {
             w.* = .{};
         } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) {
             const k: f32 = if (u.in.shift) 0.001 else 0.01;
-            w.push(.{ u.in.delta.x * k, -u.in.delta.y * k });
+            w.push(.{ u.in.delta.x * k, -u.in.delta.y * k }, limits.max);
         }
         if (u.hot(plate, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
         const at = w.place();
@@ -8327,15 +8333,16 @@ pub const App = struct {
         u.wheel(plate, .{ .x = at[0] / far, .y = at[1] / far }, rolled or u.active == who);
 
         const turned = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[0])) != null;
-        u.jog(rect(r.x0, plate.y1 + 8, size, 16), names[2], level, dials.part, turned);
+        u.jog(rect(r.x0, plate.y1 + 8, size, 16), names[2], level, limits, turned);
         const y = plate.y1 + 30;
-        _ = u.number(rect(r.x0, y, size, 24), names[0], level, dials.part, theme.dim);
+        const reach = 75 * (limits.max - limits.min);
+        _ = u.number(rect(r.x0, y, size, 24), names[0], level, limits, reach, theme.dim);
         const colours = [_]f32{ 25, 145, 265 };
         // Close together, for -100 to fit.
         const each = (size - 4) / 3;
         for (0.., [_]*f32{ &w.red, &w.green, &w.blue }, names[3..6], colours) |i, v, name, hue| {
             const box = rect(r.x0 + @as(f32, @floatFromInt(i)) * (each + 2), y + 26, each, 24);
-            _ = u.number(box, name, v, dials.part, toning.swatch(hue));
+            _ = u.number(box, name, v, limits, reach, toning.swatch(hue));
         }
     }
 
@@ -8439,8 +8446,8 @@ pub const App = struct {
         var around = dials.hue;
         around.default = usual.hue;
         // Without an amount choosing a colour would show nothing.
-        if (u.number(numbers[0], names[2], &t.hue, around, toning.swatch(t.hue)) and t.amount == 0 and u.in.clicks != 2) t.amount = 0.25;
-        _ = u.number(numbers[1], names[3], &t.amount, dials.amount, theme.faint);
+        if (u.number(numbers[0], names[2], &t.hue, around, 150, toning.swatch(t.hue)) and t.amount == 0 and u.in.clicks != 2) t.amount = 0.25;
+        _ = u.number(numbers[1], names[3], &t.amount, dials.amount, 150, theme.faint);
     }
 
     fn presenceSection(a: *App, col: *Column, d: *Document) void {

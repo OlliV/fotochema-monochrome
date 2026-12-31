@@ -94,7 +94,7 @@ pub const Mode = struct {
         if (!m.shifts) set.remove(.lens_center);
         if (!m.grades) set.remove(.printing);
         // Nothing is mixed.
-        if (m.channels == .three) set.remove(.method) else set.remove(.wheels);
+        if (m.channels == .three) set.remove(.method) else set = set.differenceWith(.initMany(&.{ .wheels, .chroma, .roll_off }));
         // Film has colours of its own, which the matrices of cameras are not made for.
         if (m.light != .kelvin) set.remove(.process);
         // The light behind the film is what it is.
@@ -231,7 +231,7 @@ pub fn find(film: bool, in_color: bool) Medium {
 
 test "a mode without a tool has none of its settings, and its repairs go around" {
     const t = std.testing;
-    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .process, .wheels })), parts(.film));
+    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .process, .wheels, .chroma, .roll_off })), parts(.film));
     try t.expect(parts(.color_digital).contains(.process) and !parts(.color_film).contains(.process) and !parts(.digital).contains(.process));
     try t.expect(parts(.digital).contains(.lens_center));
     try t.expect(!parts(.digital).contains(.mottle) and !parts(.digital).contains(.original_profile) and !parts(.digital).contains(.polarity));

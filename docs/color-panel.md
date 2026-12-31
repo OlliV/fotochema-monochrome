@@ -103,7 +103,7 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | MID DETAIL | Clarity | Texture | Sharpening |
 | COLOR BOOST | Balance of the toning | Blending of its shadows and highlights | With *Tritone* that of its midtones |
 | SHADOWS | Shadows | Toe | – |
-| HIGHLIGHTS | Highlights | Shoulder | – |
+| HIGHLIGHTS | Highlights | Shoulder, or Roll-off in colour | – |
 | SATURATION | Amounts of the toning, with *Tritone* of the midtones too if they have one | – | – |
 | HUE | All hues of the toning | – | – |
 | LUM MIX | Exposure | – | – |
@@ -111,7 +111,7 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | Middle ball | Those of the shadows and highlights together, or with *Tritone* of the midtones | Proportions of the mask | – |
 | Right ball | Hue and amount of the highlight toning | Place of the mask | – |
 
-For colour film Y LIFT, Y GAMMA and Y GAIN are the cyan, magenta and yellow filters of the *Color head*, in that order. The rings and the other knobs of the grade work in colour as well, while MID DETAIL, COLOR BOOST, SATURATION and HUE do nothing there yet, nor does CONTRAST with SHIFT UP, as colour paper has no grades. The balls move the wheels of Lift, Gamma and Gain (`color.Wheel.push`), whose colours lie as on those of the toning. With OFFSET on, the balls do nothing, and the left and middle rings do nothing for colour film, which has a base and a range for each colour.
+For colour film Y LIFT, Y GAMMA and Y GAIN are the cyan, magenta and yellow filters of the *Color head*, in that order. The rings and the other knobs of the grade work in colour as well, and COLOR BOOST and SATURATION are the sliders of those names, while MID DETAIL and HUE do nothing there yet, nor does CONTRAST with SHIFT UP, as colour paper has no grades. The balls move the wheels of Lift, Gamma and Gain (`color.Wheel.push`), whose colours lie as on those of the toning. With OFFSET on, the balls do nothing, and the left and middle rings do nothing for colour film, which has a base and a range for each colour.
 
 With OFFSET on, the left ring is the film base, the middle one the range, and the right one Exposure, and the right ball moves the tints of the shadows and highlights, which is all of the picture alike. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop, and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
 

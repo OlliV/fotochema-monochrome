@@ -223,7 +223,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in colour -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend; };
+struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -272,6 +272,20 @@ static float3 color_look(device const float *data, float3 wide) {
     return float3(dot(t.out[0].xyz, done), dot(t.out[1].xyz, done), dot(t.out[2].xyz, done));
 }
 
+static float3 by_rows(constant float4 *m, float3 v) { return float3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v)); }
+
+// Must match Chroma.apply in color.zig.
+static float3 color_chroma(constant ColorFinish &f, float3 wide) {
+    if (f.chroma.x == 0 && f.chroma.y == 0) return wide;
+    float3 cones = by_rows(f.to_cones, wide);
+    float3 roots = sign(cones) * pow(abs(cones), 1 / 3.0);
+    float3 lab = by_rows(f.oklab, roots);
+    float far = dot(lab.yz, lab.yz) / (f.chroma.z * f.chroma.z);
+    float by = (1 + f.chroma.x) * (1 + f.chroma.y / (1 + far));
+    roots = lab.x + by * (roots - lab.x);
+    return by_rows(f.of_cones, roots * roots * roots);
+}
+
 // From the colours of the camera to finished tones. Must match color.Finish.pixel
 // in color.zig, whose tests run this and compare. `curves` has a table of
 // `color_size` + 1 for each channel.
@@ -285,7 +299,7 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, de
         constant float *table = curves + k * (color_size + 1);
         wide[k] = mix(table[i[k]], table[i[k] + 1], at[k] - i[k]);
     }
-    float3 rgb = float3(dot(f.screen[0].xyz, wide), dot(f.screen[1].xyz, wide), dot(f.screen[2].xyz, wide));
+    float3 rgb = by_rows(f.screen, color_chroma(f, wide));
     // Colours that sRGB doesn't have are eased into it. Must match fwg.Compressor.
     float top = max3(rgb.r, rgb.g, rgb.b);
     if (top > 0) {

@@ -103,6 +103,11 @@ pub const Edit = struct {
     filtration: color.Filters = .{},
     /// On top of `tone.lift`, `gamma` and `gain`, for each colour. Only in colour.
     wheels: color.Wheels = .{},
+    /// How strong the colours are. Only in colour.
+    chroma: color.Chroma = .{},
+    /// How gently what the grade pushes above white runs into it, 0..1. Only in
+    /// colour, in place of `tone.shoulder`.
+    roll_off: f32 = 0.5,
     geometry: geo.Geometry = .{},
     /// Of the lens that made the scan...
     lens: lens.Settings = .{},

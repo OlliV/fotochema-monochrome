@@ -121,8 +121,10 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 - With *Digital*, *White point* says how light the picture is. *Auto* there makes its lightest part white.
 - *White balance* has *Temp* in kelvin and *Tint* for digital pictures. A higher temperature makes the picture warmer, and a higher tint more magenta. Other programs may give slightly different numbers for the same light.
 - *Process* above them says how what the camera saw becomes colours, for digital pictures. See [below](#process).
-- *Lift*, *Gamma*, and *Gain* in *Grade* are colour wheels, as in DaVinci Resolve. Drag on a wheel towards a colour to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colours up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome.
-- The rest of *Grade* and *Point curve* work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* and *Shoulder* start at 0. There are no paper grades, as colour paper has none.
+- *Lift*, *Gamma*, and *Gain* in *Grade* are colour wheels, as in DaVinci Resolve. Drag on a wheel towards a colour to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colours up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome. All of them go to 200, twice as far as in monochrome.
+- *Saturation* makes all colours stronger or weaker, down to greys at −100. *Color boost* does it mostly to weak colours, so it can liven up a dull picture without making strong ones garish. Both leave how light a colour is.
+- *Roll-off* is there instead of *Shoulder*. When the *White point*, *Exposure*, *Contrast*, or the wheels put something above white, it eases that back, as the shoulder of film does, so bright parts keep their detail and bright colours run gently into white. Higher values begin at darker tones, and 0 cuts everything above white off. It also slows *Lift* down above 100, so that some of the picture is left even at 200. Otherwise it changes nothing as long as nothing is above white.
+- The rest of *Grade* and *Point curve* work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as colour paper has none.
 - The histogram shows only how light the colours are. Exported files and pages from *Print* are in colour, unless the export options say greyscale.
 - *Compare*, *Proof*, and showing clipping or zones are only there in monochrome.
 
@@ -517,12 +519,12 @@ Turn a knob to change what is printed on it, and press it to go back to where it
 | *Mid Detail* | *Clarity*; *Sharpening* with *Shift Down* | *Texture* |
 | *Color Boost* | *Balance* of the [toning](#toning); *Mid blending* with *Shift Down*, in *Tritone* | *Blending* |
 | *Shadows* | *Shadows* | *Toe* |
-| *Highlights* | *Highlights* | *Shoulder* |
+| *Highlights* | *Highlights* | *Shoulder*, or *Roll-off* in color |
 | *Saturation* | How strong the toning is, in the shadows and highlights together, and with *Tritone* in the midtones if they have a tint | |
 | *Hue* | The colour of the toning, in all of them together | |
 | *Lum Mix* | *Exposure* | |
 
-In [color](#monochrome-or-color), *Y Lift*, *Y Gamma*, and *Y Gain* are *Cyan*, *Magenta*, and *Yellow* of the *Color head* for film. The rings are *Lift*, *Gamma*, and *Gain* as ever, and the other knobs for *Grade* work too. The trackballs move the dots on the wheels of *Lift*, *Gamma*, and *Gain*, and the *Reset* key above each resets its wheel. *Mid Detail*, *Color Boost*, *Saturation*, and *Hue* do nothing in color yet.
+In [color](#monochrome-or-color), *Y Lift*, *Y Gamma*, and *Y Gain* are *Cyan*, *Magenta*, and *Yellow* of the *Color head* for film. The rings are *Lift*, *Gamma*, and *Gain* as ever, and the other knobs for *Grade* work too. The trackballs move the dots on the wheels of *Lift*, *Gamma*, and *Gain*, and the *Reset* key above each resets its wheel. *Color Boost* and *Saturation* are the sliders of the same names. *Mid Detail* and *Hue* do nothing in color yet.
 
 In monochrome, the trackballs tone the picture: the left one to the shadows, the right one to the highlights, and the middle one to both, or with *Tritone* to the midtones. Roll towards a colour on the wheels of *Toning* to push the tint that way; they come into view when you begin. The further you roll, the stronger the tint, and rolling back takes it away. A light touch does nothing to a picture without toning.
 

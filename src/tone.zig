@@ -21,7 +21,7 @@ pub const Params = struct {
     exposure: f32 = 0, // stops
     contrast: f32 = 0, // -1..1
     pivot: f32 = 0.5,
-    lift: f32 = 0, // -1..1
+    lift: f32 = 0, // -1..1, and twice that in colour, as gamma and gain
     gamma: f32 = 0,
     gain: f32 = 0,
     shadows: f32 = 0,
@@ -211,10 +211,11 @@ pub fn lightOf(p: Params, x: f32) f32 {
 fn grade(p: Params, in: f32) f32 {
     var x = in;
     if (!p.printing.isNeutral()) x = p.printing.print(x);
-    const black = p.lift * 0.5;
-    const white = 1 + p.gain * 0.5;
+    // A picture that was in colour may have more of these.
+    const black = std.math.clamp(p.lift, -1, 1) * 0.5;
+    const white = 1 + std.math.clamp(p.gain, -1, 1) * 0.5;
     x = black + x * (white - black);
-    if (x > 0) x = std.math.pow(f32, x, @exp2(-p.gamma));
+    if (x > 0) x = std.math.pow(f32, x, @exp2(-std.math.clamp(p.gamma, -1, 1)));
     x = p.pivot + (x - p.pivot) * @exp2(p.contrast * 1.5);
     return shape(p, x);
 }

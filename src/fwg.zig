@@ -74,7 +74,6 @@ const srgb_of_cones: Matrix = .{
 
 /// FWG of a colour in Oklab.
 pub fn fromOklab(l: f32, a: f32, b: f32) [3]f32 {
-    const of_cones = comptime product(into(srgb), srgb_of_cones);
     return times(of_cones, .{
         cube(l + 0.3963377774 * a + 0.2158037573 * b),
         cube(l - 0.1055613458 * a - 0.0638541728 * b),
@@ -82,17 +81,24 @@ pub fn fromOklab(l: f32, a: f32, b: f32) [3]f32 {
     });
 }
 
+/// FWG to cone responses, whose cube roots `oklab_of_roots` makes Oklab of.
+pub const to_cones = inverse(product(into(srgb), srgb_of_cones));
+pub const of_cones = product(into(srgb), srgb_of_cones);
+pub const oklab_of_roots: Matrix = .{
+    .{ 0.2104542553, 0.7936177850, -0.0040720468 },
+    .{ 1.9779984951, -2.4285922050, 0.4505937099 },
+    .{ 0.0259040371, 0.7827717662, -0.8086757660 },
+};
+
 /// The strength of a colour in Oklab.
 pub fn chroma(rgb: [3]f32) f32 {
-    const to_cones = comptime inverse(product(into(srgb), srgb_of_cones));
     var m = times(to_cones, rgb);
     for (&m) |*x| x.* = std.math.cbrt(x.*);
-    const a = 1.9779984951 * m[0] - 2.4285922050 * m[1] + 0.4505937099 * m[2];
-    const b = 0.0259040371 * m[0] + 0.7827717662 * m[1] - 0.8086757660 * m[2];
-    return @sqrt(a * a + b * b);
+    const lab = times(oklab_of_roots, m);
+    return @sqrt(lab[1] * lab[1] + lab[2] * lab[2]);
 }
 
-fn cube(v: f32) f32 {
+pub fn cube(v: f32) f32 {
     return v * v * v;
 }
 

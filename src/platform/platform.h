@@ -62,6 +62,10 @@ typedef struct {
     float scale[4];     // of the channels, for another white balance than the scan has; the most light that still has colour
     float knee[4];      // fitting colours into sRGB: how slowly each channel gets there; the number of bands there are tables for
     float bend[4];      // where that begins, its power, and the root of the brightest light in the tables
+    float to_cones[3][4]; // Oklab: from Fotochema Wide Gamut to the cones, back, and from the cube roots of the cones
+    float of_cones[3][4];
+    float oklab[3][4];
+    float chroma[4];    // saturation, colour boost, and how strong a colour is that gets half of the boost
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.

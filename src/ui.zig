@@ -561,7 +561,7 @@ pub const Ui = struct {
     /// The edge of a wheel that is turned sideways, as below the colour wheels of
     /// Resolve. Its ridges move with the value.
     pub fn jog(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider, lit: bool) void {
-        const reach = 300;
+        const reach = 150 * (s.max - s.min); // as fast for any limits
         u.explain(r, name);
         const who = id(name) +% s.salt;
         u.pull(r, who, v, s, reach);
@@ -585,9 +585,9 @@ pub const Ui = struct {
     }
 
     /// A number in a box, to drag sideways like a slider, over a line in
-    /// `mark`. The name is for tooltips and scripts.
-    pub fn number(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider, mark: Color) bool {
-        const reach = 150;
+    /// `mark`. The name is for tooltips and scripts. `reach` is how far it is
+    /// from one end to the other.
+    pub fn number(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider, reach: f32, mark: Color) bool {
         u.explain(r, name);
         const who = id(name) +% s.salt;
         const before = v.*;

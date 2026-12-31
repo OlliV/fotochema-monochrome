@@ -116,6 +116,8 @@ pub const Part = enum {
     printing,
     lift_gamma_gain,
     wheels,
+    chroma,
+    roll_off,
     shadows_highlights,
     toe_shoulder,
     curve,
@@ -178,6 +180,8 @@ pub const Part = enum {
             .printing => .{ .section = .grade, .title = "Paper grade", .fields = &.{"tone.printing"} },
             .lift_gamma_gain => .{ .section = .grade, .title = "Lift, gamma and gain", .fields = &.{ "tone.lift", "tone.gamma", "tone.gain" } },
             .wheels => .{ .section = .grade, .title = "Colors of lift, gamma and gain", .fields = &.{"wheels"} },
+            .chroma => .{ .section = .grade, .title = "Saturation and color boost", .fields = &.{"chroma"} },
+            .roll_off => .{ .section = .grade, .title = "Roll-off", .fields = &.{"roll_off"} },
             .shadows_highlights => .{ .section = .grade, .title = "Shadows and highlights", .fields = &.{ "tone.shadows", "tone.highlights" } },
             .toe_shoulder => .{ .section = .grade, .title = "Toe and shoulder", .fields = &.{ "tone.toe", "tone.shoulder" } },
             .curve => .{ .section = .curve, .title = "Point curve", .fields = &.{"tone.curve"} },
@@ -543,9 +547,9 @@ test "each part is copied on its own" {
     const from = changed(initial);
     // Whether it is of film decides what else can be copied, so it has a test
     // of its own. The filters are only for colour film, the process only for
-    // digital pictures in colour, the wheels only for colour, and the centre of a
+    // digital pictures in colour, the wheels and saturation only for colour, and the centre of a
     // shifted lens is nothing that film has.
-    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .process, .wheels });
+    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .process, .wheels, .chroma, .roll_off });
     try std.testing.expectEqual(Set.full.differenceWith(apart), differences(&initial, &from));
     for (std.enums.values(Part)) |p| {
         if (apart.contains(p)) continue;
@@ -587,8 +591,8 @@ test "what is made for a colour sensor stays away from a monochrome one" {
     const color = changed(.{ .geometry = .init(300, 200, 0) });
     var mono: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .mono } };
     const untouched = mono;
-    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters, .wheels })), unfit(&color, &mono, .full));
-    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .process, .wheels }), unfit(&color, &color, .full));
+    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters, .wheels, .chroma, .roll_off })), unfit(&color, &mono, .full));
+    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .process, .wheels, .chroma, .roll_off }), unfit(&color, &color, .full));
     try transfer(arena.allocator(), &mono, &color, .full);
     try std.testing.expectEqual(untouched.source, mono.source);
     try std.testing.expectEqual(untouched.flat, mono.flat);
@@ -608,7 +612,7 @@ test "the light and the lens of a camera stay away from a scan, but not those of
     mono.source.sensor = .mono;
     var scan: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .scan } };
     const untouched = scan;
-    const unfitting = scan_bound.unionWith(.initOne(.wheels));
+    const unfitting = scan_bound.unionWith(.initMany(&.{ .wheels, .chroma, .roll_off }));
     try std.testing.expectEqual(unfitting, unfit(&mono, &scan, .full));
     try std.testing.expectEqual(unfitting, unfit(&scan, &mono, .full));
     try std.testing.expect(scan_bound.contains(.lens_profile) and !scan_bound.contains(.original_profile));

@@ -15,6 +15,8 @@ const geo = @import("tools/frame/geometry.zig");
 // ---- the limits
 
 pub const part: Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true };
+/// Of *Lift*, *Gamma* and *Gain* in colour, together and for each colour.
+pub const wheel: Slider = .{ .min = -2, .max = 2, .default = 0, .scale = 100, .decimals = 0, .signed = true };
 pub const exposure: Slider = .{ .min = -3, .max = 3, .default = 0, .signed = true };
 pub const pivot: Slider = .{ .min = 0.1, .max = 0.9, .default = 0.5, .scale = 100, .decimals = 0, .unit = "%" };
 pub const soft_end: Slider = .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 };
@@ -24,6 +26,8 @@ pub fn softEnd(medium: Medium) Slider {
     if (modes.of(medium).channels == .three) out.default = color.soft_end;
     return out;
 }
+/// In colour, in place of *Shoulder*.
+pub const roll_off: Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100, .decimals = 0 };
 pub const sharpening: Slider = .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 };
 pub const amount: Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 };
 pub const blending: Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100, .decimals = 0 };
@@ -85,7 +89,7 @@ pub const Target = union(enum) {
     toning_hue: *toning.Toning,
     tints: struct { of: *toning.Toning, part: Part },
     /// Of the grade in colour. The name is that of its ring.
-    wheel: struct { name: []const u8, of: *color.Wheel },
+    wheel: struct { name: []const u8, of: *color.Wheel, most: f32 = wheel.max },
     /// Why nothing happens, for the status bar.
     nothing: []const u8,
 };
@@ -137,9 +141,18 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
                 else => .{ .name = "Gain", .of = &w.gain },
             } };
         },
-        .mid_detail, .color_boost, .saturation, .hue => return .{ .nothing = "Does nothing in color yet" },
+        // As fast as in monochrome, though it goes further.
+        .y_lift => return ofWheel(shift, "Lift", &e.tone.lift),
+        .y_gamma => return ofWheel(shift, "Gamma", &e.tone.gamma),
+        .y_gain => return ofWheel(shift, "Gain", &e.tone.gain),
+        .left_ring => if (offset == null) return ofWheel(shift, "Lift", &e.tone.lift) else if (mode.film) return .{ .nothing = no_base },
+        .middle_ring => if (offset == null) return ofWheel(shift, "Gamma", &e.tone.gamma) else if (mode.film) return .{ .nothing = no_base },
+        .right_ring => if (offset == null) return ofWheel(shift, "Gain", &e.tone.gain),
+        .color_boost => return plain(shift, "Color boost", &e.chroma.boost, part),
+        .saturation => return plain(shift, "Saturation", &e.chroma.saturation, part),
+        .highlights => if (shift == .up) return slider("Roll-off", &e.roll_off, roll_off),
+        .mid_detail, .hue => return .{ .nothing = "Does nothing in color yet" },
         .contrast => if (shift == .up) return .{ .nothing = "Colour paper has no grades" },
-        .left_ring, .middle_ring => if (offset != null and mode.film) return .{ .nothing = "Colour film has a base and a range for each colour" },
         else => {},
     };
     if (offset) |initial| if (ofOffset(dial, e, mask, initial)) |found| return if (shift == .none) found else none;
@@ -230,10 +243,14 @@ fn ofMask(dial: Dial, shift: Shift, g: *masks.Grade) Target {
     };
 }
 
+const no_base = "Colour film has a base and a range for each colour";
 const none: Target = .{ .nothing = "Does nothing together with Shift" };
 
 fn slider(name: []const u8, value: *f32, limits: Slider) Target {
     return .{ .slider = .{ .name = name, .value = value, .limits = limits } };
+}
+fn ofWheel(shift: Shift, name: []const u8, value: *f32) Target {
+    return if (shift == .none) .{ .slider = .{ .name = name, .value = value, .limits = wheel, .span = part.max - part.min } } else none;
 }
 fn plain(shift: Shift, name: []const u8, value: *f32, limits: Slider) Target {
     return if (shift == .none) slider(name, value, limits) else none;
@@ -427,9 +444,17 @@ test "the three knobs on the left are the filters for colour film" {
     try std.testing.expectEqual(&e.tone.lift, target(.left_ring, .none, &e, null, null).slider.value);
     try std.testing.expectEqual(0, target(.shadows, .up, &e, null, null).slider.limits.default);
     // Nothing is changed unseen.
-    for ([_]Dial{ .mid_detail, .saturation }) |d| try std.testing.expect(target(d, .none, &e, null, null) == .nothing);
+    for ([_]Dial{ .mid_detail, .hue }) |d| try std.testing.expect(target(d, .none, &e, null, null) == .nothing);
     for ([_]Dial{ .left_ring, .middle_ring }) |d| try std.testing.expect(target(d, .none, &e, null, &e) == .nothing);
     try std.testing.expect(target(.contrast, .up, &e, null, null) == .nothing);
+    try std.testing.expectEqual(&e.chroma.saturation, target(.saturation, .none, &e, null, null).slider.value);
+    try std.testing.expectEqual(&e.chroma.boost, target(.color_boost, .none, &e, null, null).slider.value);
+    for ([_]Dial{ .left_ring, .middle_ring, .right_ring }) |d| {
+        const found = target(d, .none, &e, null, null).slider;
+        try std.testing.expectEqual(2, found.reach());
+        try std.testing.expectEqual(2, found.limits.max);
+    }
+    try std.testing.expectEqual(&e.roll_off, target(.highlights, .up, &e, null, null).slider.value);
     // The balls have the colour of what their rings have the level of.
     try std.testing.expectEqual(&e.wheels.gamma, target(.middle_ball, .none, &e, null, null).wheel.of);
     try std.testing.expect(target(.middle_ball, .none, &e, null, &e) == .nothing);
