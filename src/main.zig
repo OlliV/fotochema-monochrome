@@ -573,6 +573,7 @@ test {
     _ = @import("tools/toning.zig");
     _ = @import("srgb.zig");
     _ = @import("fwg.zig");
+    _ = @import("color_film.zig");
     _ = @import("proof.zig");
     _ = @import("hdr.zig");
     _ = @import("export/icc.zig");
