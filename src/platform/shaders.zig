@@ -132,6 +132,18 @@ test "the shaders agree on the numbers they share" {
     inline for (kinds) |k| try std.testing.expectEqual(@as(f64, k[1]), try constant(k[0]));
 }
 
+test "finished colours are turned into those of the window or of video last" {
+    const start = std.mem.indexOf(u8, source, "fragment float4 color_fragment(") orelse return error.NotFound;
+    const body = source[start..][0 .. std.mem.indexOf(u8, source[start..], "\n}") orelse return error.NotFound];
+    var returns = std.mem.splitSequence(u8, body, "return ");
+    _ = returns.first();
+    var n: usize = 0;
+    while (returns.next()) |what| : (n += 1) try std.testing.expect(std.mem.startsWith(u8, what, "color_out(finish, "));
+    try std.testing.expect(n > 0);
+    const turned = std.mem.indexOf(u8, body, "if (finish.bend.w") orelse return error.NotFound;
+    try std.testing.expect((std.mem.lastIndexOf(u8, body, "vignette(") orelse return error.NotFound) < turned);
+}
+
 test "the layers are the textures the shader reads them from" {
     // `src/platform/macos.m` binds layer i to texture 3 + i.
     const layers = .{ .{ "bands", c.FC_LAYER_BANDS }, .{ "fine", c.FC_LAYER_FINE }, .{ "soft", c.FC_LAYER_SOFT }, .{ "mottle", c.FC_LAYER_MOTTLE }, .{ "guide", c.FC_LAYER_GUIDE } };

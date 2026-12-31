@@ -405,6 +405,9 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
     float3 value = color_finished(finish, curves + band * (count + 1) * 3 * (color_size + 1), look, scan, cover);
     value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
+    // Steps on the finished picture go above this, where the values are those that exports
+    // have. Below it only what is drawn over the picture, for the window. Every return
+    // goes through `color_out`, or video gets tones for light.
     if (finish.bend.w > 0.5 && finish.bend.w < 1.5) {
         // The window is in sRGB, where what only Display P3 has is below 0 or above 1.
         float3 light = by_rows(finish.window, srgb_light(value));
