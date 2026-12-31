@@ -7,6 +7,7 @@ const settings = @import("../settings.zig");
 const lens_default = @import("../tools/lens/default.zig");
 const Clip = @import("clipboard.zig").Clip;
 const Edit = @import("../document.zig").Edit;
+const Medium = @import("../document.zig").Medium;
 
 pub const Start = struct {
     gpa: std.mem.Allocator,
@@ -34,6 +35,14 @@ pub const Start = struct {
         if (s.preset) |old| old.destroy();
         s.preset = preset;
         s.version = if (preset == null) 0 else version | 1;
+    }
+
+    /// Whether pictures start as film, if the preset says so.
+    pub fn medium(s: *Start) ?Medium {
+        s.mutex.lockUncancelable(s.io);
+        defer s.mutex.unlock(s.io);
+        const p = s.preset orelse return null;
+        return if (p.parts.contains(.medium)) p.edit.medium else null;
     }
 
     pub const Applied = struct { parts: settings.Set = .empty, version: u64 = 0 };

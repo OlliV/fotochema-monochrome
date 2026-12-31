@@ -12,6 +12,7 @@ const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const patching = @import("tools/heal/patch.zig");
 const mottle = @import("tools/mottle.zig");
+const modes = @import("modes.zig");
 const flat = @import("tools/flat/flat.zig");
 const perspective = @import("tools/frame/perspective.zig");
 const bend = @import("tools/lens/bend.zig");
@@ -81,7 +82,13 @@ pub const Mending = struct {
 /// the brush strokes and repairs are elsewhere, where they stay as long as the document.
 const Toning = @import("tools/toning.zig").Toning;
 
+/// What the camera took the picture of: film, to be turned into the picture on
+/// it, or the scene itself.
+pub const Medium = enum { film, digital };
+
 pub const Edit = struct {
+    /// Files from before there was a choice are all of film.
+    medium: Medium = .film,
     source: mono.Settings = .{},
     flat: flat.Settings = .{},
     tone: tone.Params = .{},
@@ -109,7 +116,7 @@ pub const Edit = struct {
         // The same lens made the picture of the light.
         if (e.isEven()) o.vignetting = 0;
         e.lens.manual.addTo(&o, e.tone.invert);
-        o.film = e.original.light(e.geometry.src_w, e.geometry.src_h, e.tone.invert);
+        if (modes.of(e.medium).has(.original)) o.film = e.original.light(e.geometry.src_w, e.geometry.src_h, e.tone.invert);
         return o;
     }
 
@@ -119,7 +126,12 @@ pub const Edit = struct {
     }
 
     pub fn rendered(e: *const Edit) Rendered {
-        return .{ .source = e.source, .flat = e.flat.use(), .optics = e.optics(), .mottle = .of(e.mottle, e.tone.invert), .heal = e.heal };
+        return .{ .source = e.source, .flat = e.flat.use(), .optics = e.optics(), .mottle = e.flecks(), .heal = e.heal };
+    }
+
+    /// The mottle to take away.
+    pub fn flecks(e: *const Edit) mottle.Use {
+        return if (modes.of(e.medium).has(.defects)) .of(e.mottle, e.tone.invert) else .{};
     }
 
     /// Which layers it takes to show this.
@@ -132,7 +144,7 @@ pub const Edit = struct {
 
     pub fn view(e: *const Edit) geo.View {
         var v = e.scanView();
-        v.film = e.original.warp(v.warp, e.geometry.src_w, e.geometry.src_h);
+        if (modes.of(e.medium).has(.original)) v.film = e.original.warp(v.warp, e.geometry.src_w, e.geometry.src_h);
         return v;
     }
 
@@ -198,8 +210,10 @@ pub const Document = struct {
     changed: heal.Area = .{},
     proxy: mono.Proxy,
     edit: Edit,
-    /// The factory settings, with the measured film values.
+    /// The factory settings, with the measured film values, and those for a
+    /// picture that isn't of film. Use `origin`.
     initial: Edit,
+    digital: Edit,
     /// `initial` with the user's default preset.
     start: Edit,
     start_info: Start.Applied = .{},
@@ -262,7 +276,7 @@ pub const Document = struct {
         var start: Edit = .{
             .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b },
             .geometry = geometry,
-            .lens = if (first) |f| f.lenses.settingsFor(&source.info) else .{},
+            .lens = if (first) |f| f.lenses.settingsFor(&source.info, .film) else .{},
         };
         filmFromFile(&start, info.polarity);
         const d = try gpa.create(Document);
@@ -278,12 +292,15 @@ pub const Document = struct {
             .proxy = proxy,
             .edit = start,
             .initial = start,
+            .digital = start,
             .start = start,
             .saved = start,
         };
         d.renderSource();
         try d.autoLevels();
         d.initial = d.edit;
+        d.digital = digitalFrom(&d.initial, &d.source);
+        if (first) |f| d.digital.lens = f.lenses.settingsFor(&d.source.info, .digital);
         try d.findStart(first);
         errdefer d.freeVersions();
         var has_edits = false;
@@ -311,6 +328,10 @@ pub const Document = struct {
     fn findStart(d: *Document, first: ?*Start) !void {
         d.start = d.initial;
         if (first) |f| {
+            // A scanner only ever sees film.
+            if (d.source.sensor() != .scan) if (f.medium()) |m| {
+                d.start = d.originFor(m).*;
+            };
             d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source.info);
             if (d.start_info.parts.contains(.flat) and !d.start_info.parts.contains(.levels)) {
                 const new = d.start.flat;
@@ -323,10 +344,41 @@ pub const Document = struct {
         filmFromFile(&d.start, d.source.info.polarity);
     }
 
+    /// The untouched starting point of the picture as it is being used now, as
+    /// film or not.
+    pub fn origin(d: *const Document) *const Edit {
+        return d.originFor(d.edit.medium);
+    }
+    pub fn originFor(d: *const Document, m: Medium) *const Edit {
+        return switch (m) {
+            .film => &d.initial,
+            .digital => &d.digital,
+        };
+    }
+
+    /// Say whether `e` is of film. What depends on it starts anew: how it
+    /// becomes grey, polarity, and levels. Without film the lens is another one, so
+    /// it starts as the file says, if there is a profile for it. Otherwise the
+    /// lens and which way round it is only start anew if they were not changed.
+    /// The rest stays.
+    pub fn setMedium(d: *Document, e: *Edit, to: Medium) void {
+        if (e.medium == to or to == .digital and d.source.sensor() == .scan) return;
+        const from = d.originFor(e.medium);
+        const new = d.originFor(to);
+        const lens_changed = settings.differences(e, from).contains(.lens_profile);
+        const as_it_was = e.geometry.mirror == from.geometry.mirror;
+        settings.keep(e, new, .initMany(&.{ .medium, .method, .white_balance, .polarity, .levels }));
+        const from_file = !modes.of(to).has(.original) and new.lens.path.len > 0;
+        if (!lens_changed or from_file) settings.keep(e, new, .initOne(.lens_profile));
+        if (as_it_was and from.geometry.mirror != new.geometry.mirror) e.geometry.flipHorizontal();
+        // The levels were measured without a flat field.
+        if (to == .film and e.isEven()) d.measureLevels(e) catch {};
+    }
+
     /// The edit with one tool set back.
     pub fn withReset(d: *const Document, s: settings.Section) Edit {
         var e = d.edit;
-        settings.reset(&e, &d.initial, s);
+        settings.reset(&e, d.origin(), s);
         // What the scanner was told about the film is not the user's doing.
         if (s == .film) filmFromFile(&e, d.source.info.polarity);
         return e;
@@ -709,6 +761,11 @@ pub const Document = struct {
             e.flat = new;
             return;
         }
+        // White is what the sensor makes of it, whatever the light.
+        if (!modes.of(e.medium).film) {
+            e.flat = new;
+            return;
+        }
         var then = e.*;
         var measured = then.tone.base == d.initial.tone.base and then.tone.range == d.initial.tone.range;
         if (!measured) {
@@ -748,6 +805,11 @@ pub const Document = struct {
     /// the scan. Null unless the metadata tell.
     pub fn filmFocal(d: *const Document) ?f32 {
         const mm = d.edit.info.focal;
+        if (!modes.of(d.edit.medium).film) {
+            const focal = if (mm > 0) mm else d.source.info.focal;
+            const diagonal = d.source.info.sensor_diagonal;
+            return if (focal > 0 and diagonal > 0) focal / diagonal else null;
+        }
         // That of the lens the scan was made with is of no use.
         if (mm <= 0 or @abs(mm - d.source.info.focal) < 0.5) return null;
         var o = d.edit.original;
@@ -791,7 +853,7 @@ pub const Document = struct {
     /// other settings for it. Looks for the film again only if told to.
     pub fn settleOriginal(d: *const Document, io: std.Io, e: *Edit, again: bool) void {
         const o = &e.original;
-        if (!o.enabled) return;
+        if (!o.enabled or !modes.of(e.medium).has(.original)) return;
         const g = e.geometry;
         if (again or !o.isPlaced()) o.film = (analysis.findFrame(d.gpa, &d.proxy, e.scanView()) catch null) orelse .whole(g.src_w, g.src_h);
         lens_default.refitOriginal(d.gpa, io, o, &e.info);
@@ -820,9 +882,11 @@ pub const Document = struct {
         var e = d.edit;
         if (change.base == .fresh) {
             e = d.start;
+            d.setMedium(&e, d.edit.medium);
             settings.keep(&e, &d.edit, settings.film.differenceWith(d.start_info.parts));
         }
         if (change.from) |from| {
+            if (change.parts.contains(.medium)) d.setMedium(&e, from.medium);
             const light = e.flat;
             try settings.transfer(d.arena.allocator(), &e, from, change.parts);
             if (!change.parts.contains(.levels)) {
@@ -985,6 +1049,23 @@ pub const Document = struct {
     }
 };
 
+/// How a picture that isn't of film starts: in the colours the camera saw, the
+/// right way round, and white where the sensor is full.
+fn digitalFrom(film: *const Edit, source: *const mono.Source) Edit {
+    var e = film.*;
+    e.medium = .digital;
+    // Photosites of different colours only agree on film without any.
+    e.source.mode = .color;
+    e.source.wb_r = source.info.as_shot[0];
+    e.source.wb_b = source.info.as_shot[2];
+    const usual: tone.Params = .{};
+    e.tone.invert = false;
+    e.tone.base = usual.base;
+    e.tone.range = usual.range;
+    e.geometry.mirror = false;
+    return e;
+}
+
 /// Whether the film is a negative, if the scanner that made the file says so.
 pub fn filmFromFile(e: *Edit, polarity: c_int) void {
     switch (polarity) {
@@ -992,6 +1073,57 @@ pub fn filmFromFile(e: *Edit, polarity: c_int) void {
         c.FC_POSITIVE => e.tone.invert = false,
         else => {},
     }
+}
+
+test "a picture that isn't of film starts anew where that matters" {
+    // Only what `setMedium` needs.
+    var d: Document = undefined;
+    d.source = .{ .info = std.mem.zeroes(c.FcRawInfo) };
+    d.source.info.as_shot = .{ 2, 1, 1.5 };
+    d.initial = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4, .range = 1.2 }, .source = .{ .wb_r = 1.1 } };
+    d.initial.geometry.mirror = true;
+    d.digital = digitalFrom(&d.initial, &d.source);
+    d.digital.lens.distance = 100;
+
+    var e = d.initial;
+    e.tone.exposure = 1;
+    e.original = .{ .enabled = true, .edges = 1, .bend = 0.05, .film = .whole(300, 200) };
+    e.mottle.amount = 0.5;
+    try std.testing.expect(e.optics().film.active and e.view().film.active and e.rendered().mottle.amount == 0.5);
+    const film = e;
+    d.setMedium(&e, .digital);
+    try std.testing.expect(e.medium == .digital and !e.tone.invert and !e.geometry.mirror and e.source.mode == .color);
+    try std.testing.expectEqual(@as(f32, 2), e.source.wb_r);
+    try std.testing.expectEqual(@as(f32, 0), e.tone.base);
+    try std.testing.expectEqual(@as(f32, 100), e.lens.distance);
+    try std.testing.expectEqual(@as(f32, 1), e.tone.exposure);
+    // Kept, but of no effect.
+    try std.testing.expect(e.original.enabled and !e.optics().film.active and !e.view().film.active);
+    try std.testing.expect(e.mottle.amount == 0.5 and e.rendered().mottle.amount == 0);
+    d.setMedium(&e, .film);
+    try std.testing.expectEqual(film, e);
+
+    // What the user chose for the frame stays, and for the lens if the file
+    // doesn't say.
+    e.lens.distance = 2;
+    e.geometry.flipHorizontal();
+    d.setMedium(&e, .digital);
+    try std.testing.expectEqual(@as(f32, 2), e.lens.distance);
+    try std.testing.expect(!e.geometry.mirror);
+
+    // The lens of the scan is not the one in the camera.
+    d.digital.lens.path = @TypeOf(e.lens.path).from("file.lcp").?;
+    d.digital.lens.enabled = true;
+    e = d.initial;
+    e.lens.path = @TypeOf(e.lens.path).from("chosen.lcp").?;
+    d.setMedium(&e, .digital);
+    try std.testing.expect(e.lens.enabled);
+    try std.testing.expectEqualStrings("file.lcp", e.lens.path.slice());
+
+    d.source.info.scanner = true;
+    var scan = d.initial;
+    d.setMedium(&scan, .digital);
+    try std.testing.expectEqual(.film, scan.medium);
 }
 
 test "repairs shown again are the ones that were hidden" {

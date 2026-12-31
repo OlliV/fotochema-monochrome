@@ -71,6 +71,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/document.zig` | Open file, current edit, undo history |
 | `src/app.zig`, `src/ui.zig` | Editor and its widgets |
 | `src/settings.zig` | The tools and their parts: which settings belong together |
+| `src/modes.zig` | Film or digital: which tools each has, and what they are called |
 | `src/edits/clipboard.zig`, `src/edits/paste.zig` | Copy dialog, and changing several pictures at once |
 | `src/roll/roll.zig` | Measuring frames as one roll: film base and range, allowing for the exposure of each scan |
 | `src/roll/development.zig` | Judging how a roll was exposed and developed, from the density of its deep shadows and its range, and the report in words |
@@ -94,6 +95,10 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 ## How some of it works
 
 **Monochrome.** For *Every photosite*, the gains of the channels are measured from the scan as a coarse grid, to absorb the colour cast of the lens and the panel. A monochrome sensor needs none of that: its photosites count as green and are used as they are. Files with red, green, and blue at every pixel, such as those of film scanners, are averaged into one plane in `src/raw/libraw_shim.cpp` and then count as monochrome. RAWs with any other pattern, such as X-Trans, are refused when loading. Whether a scanner made a file is guessed there from its software, maker, and model, but never for a file with colour filters. Scans are a sensor kind of their own, `scan`, for which the lens section is bound as well (`scan_bound`), and whose flat field and scanning lens aren't drawn. A new scan isn't mirrored, and starts with the polarity the scanner software recorded, if any: `General_NegativeMode` in SilverFast's XMP, or a padded `POSITIVE` or `NEGATIVE` in Nikon Scan's maker note, found by looking through the start of the file. `fc_raw_scanned` reads only that, for thumbnails. Parts of an edit that only mean something for one kind of sensor are listed as `sensor_bound` in `src/settings.zig`, and are never copied to the other.
+
+**Modes.** `Edit.medium` says whether the picture is of film, and `src/modes.zig` what that means: which tools there are, what they are called, which repairs *Heal* offers, and a few traits such as whether there can be a negative. The table is known when compiling and has no defaults, so a new mode, tool, kind of repair, or trait doesn't compile until every mode says what it does with it. Ask `modes.of(medium)` for what a mode has, not for which one it is. The panel, the copy dialog, pasting, and tooltips go by it. A tool that is not there must not have an effect either: `Edit.optics`, `Edit.view`, and `Edit.flecks`, which the screen, exports, and thumbnails go through, see to that. Since the table is a constant, code that needs it can be compiled for each mode on its own, by an `inline else` over the medium outside its loops; so far nothing does, as the modes differ in what they do once per picture and not in the work on pixels.
+
+The mode also picks where the edit starts: `Document.origin` is the untouched picture of the same kind, which resets, eyes, dots, and *before* all compare with, so use that rather than `initial`. `Document.setMedium` switches an edit over. Parts that mean something else in every mode are `medium_bound` in `src/settings.zig`, and are never copied between two.
 
 **Flat field.** The picture of the light isn't just blurred and divided by, as that lets the dark holder bleed into the edges and leaves shadows of dust where they were. Instead, the slow changes are fitted for red, green, and blue separately, only where there is light, and smaller shadows are kept where they stand out from the noise. The correction happens on the RAW data before anything else.
 
@@ -169,7 +174,7 @@ For pictures selected in the grid the window works on what they have in common (
 
 ## Adding a setting
 
-Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the reset button, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, with a function in `src/app.zig` that draws its controls; what it does to the picture goes in `src/tools/`. See also what has to stay in sync, below.
+Add the field to `Edit` (`src/document.zig`) or one of the structs in it, with a default so that older sidecars still load. It won't compile until a part in `src/settings.zig` claims it; that also takes care of the eye, the reset button, the red dot, and copy and paste. Give its control a tooltip in `src/tips.zig`; the script step `tips:1` prints controls that have none. A new tool is a new `Section` there, which every mode in `src/modes.zig` has to say something about, with a function in `src/app.zig` that draws its controls; what it does to the picture goes in `src/tools/`. See also what has to stay in sync, below.
 
 ## What has to stay in sync
 

@@ -5,6 +5,7 @@ const c = @import("c");
 const App = @import("app.zig").App;
 const Section = @import("settings.zig").Section;
 const tips = @import("tips.zig");
+const Medium = @import("document.zig").Medium;
 const Control = @import("ui.zig").Control;
 
 /// `crop` for `FC_CMD_CROP`, or its number.
@@ -174,14 +175,14 @@ pub fn list(app: *App, size: [3]f32, section: []const u8) void {
         if (k.on) std.debug.print(" [on]", .{});
         if (!k.enabled) std.debug.print(" [disabled]", .{});
         if (k.inView()) std.debug.print(" @{d:.0},{d:.0}", .{ k.at.center().x, k.at.center().y });
-        if (section.len > 0) if (tipFor(k)) |tip| std.debug.print(" · {s}", .{tip});
+        if (section.len > 0) if (tipFor(k, if (app.doc) |d| d.edit.medium else .film)) |tip| std.debug.print(" · {s}", .{tip});
         std.debug.print("\n", .{});
     }
     if (!any) std.debug.print("Nothing is called {s}. Sections are only there on the Edit page, with a picture open\n", .{section});
 }
 
-fn tipFor(k: *const Control) ?[]const u8 {
-    for (Section.tools) |s| if (same(k.group, s.title())) for (tips.of(s)) |t| if (std.mem.eql(u8, t.name, k.name)) return t.text;
+fn tipFor(k: *const Control, medium: Medium) ?[]const u8 {
+    for (Section.tools) |s| if (s.suits(medium) and same(k.group, s.titleFor(medium))) for (tips.of(s, medium)) |t| if (std.mem.eql(u8, t.name, k.name)) return t.text;
     return null;
 }
 

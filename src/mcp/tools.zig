@@ -6,6 +6,8 @@ const c = @import("c");
 const App = @import("../app.zig").App;
 const Document = @import("../document.zig").Document;
 const Edit = @import("../document.zig").Edit;
+const Medium = @import("../document.zig").Medium;
+const modes = @import("../modes.zig");
 const settings = @import("../settings.zig");
 const sidecar = @import("../sidecar.zig");
 const analysis = @import("../analysis.zig");
@@ -520,11 +522,11 @@ pub const Call = struct {
         if (app.doc) |d| {
             const g = d.edit.geometry;
             try out.print(a, "\nPicture: {s}{s}\n  {d:.0} × {d:.0} of {d:.0} × {d:.0} pixels, {s}, {d} stars, version {d} of {d}", .{
-                d.path,                                             if (call.s.originals and !call.s.live) " (the user's own file)" else "",
-                g.crop.width(),                                     g.crop.height(),
-                g.src_w,                                            g.src_h,
-                if (d.edit.tone.invert) "negative" else "positive", d.rating,
-                d.current + 1,                                      d.versions.items.len,
+                d.path,                                                                                                                 if (call.s.originals and !call.s.live) " (the user's own file)" else "",
+                g.crop.width(),                                                                                                         g.crop.height(),
+                g.src_w,                                                                                                                g.src_h,
+                if (!modes.of(d.edit.medium).polarity) @tagName(d.edit.medium) else if (d.edit.tone.invert) "negative" else "positive", d.rating,
+                d.current + 1,                                                                                                          d.versions.items.len,
             });
             if (d.needsSaving()) try out.appendSlice(a, ", not saved");
             if (d.canUndo()) try out.appendSlice(a, ", can undo");
@@ -589,7 +591,7 @@ pub const Call = struct {
             var it = std.mem.tokenizeScalar(u8, path, '.');
             while (it.next()) |name| shown = patch.at(shown, name) orelse return call.told("There is no {s} in {s}", .{ name, path });
         } else {
-            shown = try patch.changes(call.arena, try patch.valueOf(call.arena, d.initial), now) orelse .{ .object = .empty };
+            shown = try patch.changes(call.arena, try patch.valueOf(call.arena, d.origin().*), now) orelse .{ .object = .empty };
             try call.say("What differs from a fresh picture. The parts are: {s}", .{comptime blk: {
                 var names: []const u8 = "";
                 for (std.meta.fieldNames(Edit)) |n| names = names ++ (if (names.len > 0) ", " else "") ++ n;
@@ -608,6 +610,11 @@ pub const Call = struct {
         var problem: []const u8 = "";
         var e = d.edit;
         // Strokes and repairs stay as long as the document.
+        // The rest that comes with it first, so that what is asked for wins.
+        if (set == .object) if (set.object.get("medium")) |m| if (m == .string) if (std.meta.stringToEnum(Medium, m.string)) |to| {
+            if (to == .digital and d.source.sensor() == .scan) return call.told("Nothing was changed. This is a file from a film scanner", .{});
+            d.setMedium(&e, to);
+        };
         patch.apply(call.arena, d.arena.allocator(), &e, set, &problem) catch |err| return call.told("Nothing was changed. {s}: {s}", .{ @errorName(err), problem });
         if (!sidecar.usable(&e)) return call.told("Nothing was changed. The app could not work with these values", .{});
         if (s.live) {

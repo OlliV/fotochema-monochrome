@@ -6,6 +6,8 @@
 //! field in `Edit` that no part claims does not compile.
 const std = @import("std");
 const Edit = @import("document.zig").Edit;
+const Medium = @import("document.zig").Medium;
+const modes = @import("modes.zig");
 const geo = @import("tools/frame/geometry.zig");
 const masks = @import("tools/masks/masks.zig");
 const heal = @import("tools/heal/heal.zig");
@@ -61,6 +63,17 @@ pub const Section = enum {
         };
     }
 
+    /// As in the side panel, where some tools are for something else if the
+    /// picture isn't of film.
+    pub fn titleFor(s: Section, medium: Medium) []const u8 {
+        return modes.of(medium).name(s);
+    }
+
+    /// Whether the tool does anything to such a picture.
+    pub fn suits(s: Section, medium: Medium) bool {
+        return modes.of(medium).has(s);
+    }
+
     pub fn parts(s: Section) Set {
         var set: Set = .empty;
         for (std.enums.values(Part)) |p| if (p.info().section == s) set.insert(p);
@@ -79,6 +92,7 @@ pub fn includes(parts: Set, comptime of: []const u8, field: []const u8) bool {
 
 /// What can be copied on its own. The names are saved in the app's settings.
 pub const Part = enum {
+    medium,
     method,
     white_balance,
     flat,
@@ -134,6 +148,9 @@ pub const Part = enum {
 
     pub fn info(p: Part) Info {
         return switch (p) {
+            // In the first section only for want of a better one: resetting or hiding
+            // it leaves this alone, as it is compared with a picture of the same kind.
+            .medium => .{ .section = .source, .title = "Film or digital", .fields = &.{"medium"} },
             .method => .{ .section = .source, .title = "Method and channel mix", .fields = &.{ "source.mode", "source.mix" } },
             .white_balance => .{ .section = .source, .title = "White balance", .fields = &.{ "source.wb_r", "source.wb_b" } },
             .flat => .{ .section = .flat, .title = "Flat field", .fields = &.{"flat"} },
@@ -193,31 +210,45 @@ pub const usual: Set = blk: {
 
 /// What only means something for the kind of sensor it was made for: colour, or
 /// monochrome.
-pub const sensor_bound: Set = Section.parts(.source).unionWith(Section.parts(.flat));
+pub const sensor_bound: Set = Section.parts(.source).differenceWith(.initOne(.medium)).unionWith(Section.parts(.flat));
 
 /// What only means something for a camera, or only for a scanner. A scanner
 /// evens out its own light, and its lens has no profile.
-pub const scan_bound: Set = sensor_bound.unionWith(Section.parts(.lens));
+pub const scan_bound: Set = sensor_bound.unionWith(Section.parts(.lens)).unionWith(.initOne(.medium));
+
+/// What means something else in every mode. The settings of tools that one of
+/// them doesn't have come on top.
+pub const medium_bound: Set = Section.parts(.film).unionWith(Section.parts(.lens)).unionWith(.initMany(&.{ .method, .white_balance }));
 
 /// Those of `parts` that can't go from one picture to the other.
 pub fn unfit(from: *const Edit, to: *const Edit, parts: Set) Set {
-    if (from.source.sensor == to.source.sensor) return .empty;
-    const scan = from.source.sensor == .scan or to.source.sensor == .scan;
-    return parts.intersectWith(if (scan) scan_bound else sensor_bound);
+    var out: Set = .empty;
+    if (from.source.sensor != to.source.sensor) {
+        const scan = from.source.sensor == .scan or to.source.sensor == .scan;
+        out = if (scan) scan_bound else sensor_bound;
+    }
+    // What was left over from another mode is nothing the user sees there.
+    out.setUnion(modes.parts(from.medium).complement());
+    // Unless it becomes one of the same kind.
+    if (from.medium != to.medium and !parts.differenceWith(out).contains(.medium)) {
+        out.setUnion(medium_bound);
+        out.setUnion(modes.parts(to.medium).complement());
+    }
+    return parts.intersectWith(out);
 }
 
 /// What a preset is made of unless the user says otherwise. The lens profile
 /// is found by itself, the light has to do with how it was scanned, and mottle
 /// with the film.
-pub const look = usual.differenceWith(.initMany(&.{ .lens_profile, .lens_edges, .flat, .mottle }));
+pub const look = usual.differenceWith(.initMany(&.{ .medium, .lens_profile, .lens_edges, .flat, .mottle }));
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
-pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .flat, .levels, .orientation, .straighten, .crop, .perspective, .mottle, .heal }));
+pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .medium, .flat, .levels, .orientation, .straighten, .crop, .perspective, .mottle, .heal }));
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
-const common: Set = .initMany(&.{ .flat, .polarity, .lens_profile, .lens_strength, .lens_edges, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
+const common: Set = .initMany(&.{ .medium, .flat, .polarity, .lens_profile, .lens_strength, .lens_edges, .original_profile, .original_strength, .original_center, .orientation, .straighten, .crop, .perspective });
 
 /// `e` before anything was done to it but turning it into a picture.
 /// `initial` is the untouched starting point of the same picture.
@@ -498,8 +529,11 @@ test "each part is copied on its own" {
     defer arena.deinit();
     const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
     const from = changed(initial);
-    try std.testing.expectEqual(Set.full, differences(&initial, &from));
+    // Whether it is of film decides what else can be copied, so it has a test
+    // of its own.
+    try std.testing.expectEqual(Set.full.differenceWith(.initOne(.medium)), differences(&initial, &from));
     for (std.enums.values(Part)) |p| {
+        if (p == .medium) continue;
         var e = initial;
         try transfer(arena.allocator(), &e, &from, .initOne(p));
         var want: Set = .initOne(p);
@@ -567,6 +601,32 @@ test "the light and the lens of a camera stay away from a scan, but not those of
     try std.testing.expectEqual(untouched.lens, scan.lens);
     try std.testing.expectEqual(mono.original, scan.original);
     try std.testing.expectEqual(mono.tone.exposure, scan.tone.exposure);
+}
+
+test "what is made for film stays away from other pictures, unless they become film" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const of_film = changed(.{ .geometry = .init(300, 200, 0) });
+    var digital: Edit = .{ .medium = .digital, .geometry = .init(300, 200, 0), .tone = .{ .invert = false } };
+    const untouched = digital;
+    const rest = Set.full.differenceWith(.initOne(.medium));
+    const unlike = medium_bound.unionWith(modes.parts(.digital).complement());
+    try std.testing.expectEqual(unlike, unfit(&of_film, &digital, rest));
+    try std.testing.expectEqual(unlike, unfit(&digital, &of_film, rest));
+    try std.testing.expectEqual(modes.parts(.digital).complement(), unfit(&digital, &digital, .full));
+    try std.testing.expectEqual(Set.empty, unfit(&of_film, &digital, .full));
+    try transfer(arena.allocator(), &digital, &of_film, rest);
+    try std.testing.expectEqual(.digital, digital.medium);
+    try std.testing.expect(!digital.tone.invert);
+    try std.testing.expectEqual(untouched.tone.base, digital.tone.base);
+    try std.testing.expectEqual(untouched.source, digital.source);
+    try std.testing.expectEqual(untouched.lens, digital.lens);
+    try std.testing.expectEqual(untouched.mottle, digital.mottle);
+    try std.testing.expectEqual(of_film.tone.exposure, digital.tone.exposure);
+    // A scan never becomes digital.
+    var scan: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .scan } };
+    try transfer(arena.allocator(), &scan, &untouched, .full);
+    try std.testing.expect(scan.medium == .film and scan.tone.invert);
 }
 
 test "repairs and masks fit a scan of another size" {

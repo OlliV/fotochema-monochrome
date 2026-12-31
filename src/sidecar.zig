@@ -374,6 +374,13 @@ test "older files load and unusable ones are refused" {
     ).?.edit().?;
     try std.testing.expectEqual(@as(f32, 0.25), old.tone.contrast);
     try std.testing.expect(old.tone.invert);
+    // From before there was a choice.
+    try std.testing.expectEqual(.film, old.medium);
+    const digital = parse(gpa,
+        \\{"version":1,"edit":{"medium":"digital","tone":{"invert":false},"geometry":{"src_w":10,"src_h":10,"crop":{"x0":-5,"y0":-5,"x1":5,"y1":5}}}}
+    ).?;
+    try std.testing.expectEqual(.digital, digital.edit().?.medium);
+    try std.testing.expectEqual(.digital, parse(gpa, try serialize(gpa, digital)).?.edit().?.medium);
     try std.testing.expectEqual(null, parse(gpa, "{\"version\":3,\"edit\":{}}"));
     try std.testing.expectEqual(null, parse(gpa, "not json"));
 }

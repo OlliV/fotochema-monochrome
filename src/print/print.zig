@@ -121,7 +121,7 @@ fn render(gpa: std.mem.Allocator, io: std.Io, first: ?*Start, w: *const Work) !R
     defer d.close();
     // Better to leave it out than to show it without its edits.
     if (d.foreign_sidecar) return error.UnreadableSidecar;
-    const edit = if (w.look == .straight) settings.proof(&d.edit, &d.initial) else d.edit;
+    const edit = if (w.look == .straight) settings.proof(&d.edit, d.origin()) else d.edit;
     var image = try exporter.render(gpa, &d.source, edit);
     errdefer gpa.free(image.data);
     try finish.scale(gpa, &image, finish.target(image.w, image.h, .long_edge, @floatFromInt(w.px), false));

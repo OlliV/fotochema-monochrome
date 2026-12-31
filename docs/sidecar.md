@@ -50,6 +50,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 
 | Field | What it holds | Defined in |
 |---|---|---|
+| `medium` | `film`, or `digital` for a picture that isn't of film. `film` if missing, as in all files from before there was a choice. With `digital`, `original` and `mottle` have no effect. Older apps ignore it and show the picture almost the same, but lose it when they save | `src/document.zig` |
 | `source` | RAW to monochrome. `sensor` is a fact about the RAW, not a setting: `color`, `mono`, or `scan`, and `color` if missing. Older apps refuse files with `scan` | `src/mono.zig` |
 | `flat` | Flat field, with the measured light itself | `src/tools/flat/flat.zig` |
 | `tone` | Film base and range, grade with the paper grade in `printing`, point curve | `src/tone.zig` |

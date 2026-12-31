@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("c");
 const Name = @import("../tools/masks/masks.zig").Name;
 const settings = @import("../settings.zig");
+const modes = @import("../modes.zig");
 const Edit = @import("../document.zig").Edit;
 const geo = @import("../tools/frame/geometry.zig");
 const ui_mod = @import("../ui.zig");
@@ -35,6 +36,11 @@ pub const Clip = struct {
         clip.parts = parts;
         clip.changed = changed;
         return clip;
+    }
+
+    /// What there is to choose from: only the tools that the picture has.
+    pub fn offered(clip: *const Clip) settings.Set {
+        return modes.parts(clip.edit.medium);
     }
 
     pub fn destroy(clip: *Clip) void {
@@ -79,9 +85,16 @@ pub const Form = struct {
 /// settings.zig only as far as their titles go, so new ones just appear.
 pub fn dialog(u: *Ui, size: geo.Vec, form: *Form) ?Answer {
     const clip = form.clip;
-    const sections = std.enums.values(settings.Section);
+    const offered = clip.offered();
+    var there: [std.enums.values(settings.Section).len]settings.Section = undefined;
+    var many: usize = 0;
+    for (std.enums.values(settings.Section)) |s| if (s.parts().intersectWith(offered).count() > 0) {
+        there[many] = s;
+        many += 1;
+    };
+    const sections = there[0..many];
     var rows: usize = 0;
-    for (sections) |s| rows += height(s);
+    for (sections) |s| rows += height(s, offered);
     // The columns start with these sections.
     var longest: f32 = 0;
     var y: f32 = 0;
@@ -95,8 +108,8 @@ pub fn dialog(u: *Ui, size: geo.Vec, form: *Form) ?Answer {
             filled += 1;
             y = 0;
         }
-        so_far += height(s);
-        y += row_h * @as(f32, @floatFromInt(height(s))) + 8;
+        so_far += height(s, offered);
+        y += row_h * @as(f32, @floatFromInt(height(s, offered))) + 8;
         longest = @max(longest, y);
     }
 
@@ -142,14 +155,15 @@ pub fn dialog(u: *Ui, size: geo.Vec, form: *Form) ?Answer {
             x += column + pad;
             y = card.y0 + head;
         }
-        const all = s.parts();
+        const all = s.parts().intersectWith(offered);
+        const title_of = s.titleFor(clip.edit.medium);
         const ticked = all.intersectWith(clip.parts).count();
         const state: Ui.Tick = if (ticked == 0) .off else if (ticked == all.count()) .on else .some;
         const single = all.count() == 1;
-        if (u.tick(rect(x, y, column, row_h), s.title(), state, .strong, ui_mod.id("copy section"))) {
+        if (u.tick(rect(x, y, column, row_h), title_of, state, .strong, ui_mod.id("copy section"))) {
             if (state == .on) clip.parts = clip.parts.differenceWith(all) else clip.parts.setUnion(all);
         }
-        if (single and isChanged(clip, all)) dot(u, x + 22 + u.textWidth(.strong, s.title()), y);
+        if (single and isChanged(clip, all)) dot(u, x + 22 + u.textWidth(.strong, title_of), y);
         y += row_h;
         if (!single) for (std.enums.values(settings.Part)) |p| if (all.contains(p)) {
             const r = rect(x + 22, y, column - 22, row_h);
@@ -169,7 +183,7 @@ pub fn dialog(u: *Ui, size: geo.Vec, form: *Form) ?Answer {
         else "Pictures keep their edits if the preset is changed later.",
     }, .body, theme.dim, .left);
     const by = card.y1 - pad - 26;
-    if (u.button(rect(line.x0, by, 56, 26), "All", .{})) clip.parts = .full;
+    if (u.button(rect(line.x0, by, 56, 26), "All", .{})) clip.parts = offered;
     if (u.button(rect(line.x0 + 62, by, 56, 26), "None", .{})) clip.parts = .empty;
     if (u.button(rect(line.x0 + 124, by, 76, 26), "Changed", .{ .enabled = clip.changed != null })) clip.parts = clip.changed.?;
     if (u.button(rect(line.x1 - 178, by, 86, 26), "Cancel", .{})) return .cancel;
@@ -180,8 +194,8 @@ pub fn dialog(u: *Ui, size: geo.Vec, form: *Form) ?Answer {
 }
 
 /// In rows. A tool with a single part is only a heading.
-fn height(s: settings.Section) usize {
-    const n = s.parts().count();
+fn height(s: settings.Section, offered: settings.Set) usize {
+    const n = s.parts().intersectWith(offered).count();
     return if (n == 1) 1 else n + 1;
 }
 

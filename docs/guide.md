@@ -100,6 +100,18 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 
 ## From scan to positive
 
+### Film or digital
+
+*Film* and *Digital*, above the tools, say what the camera took the picture of. *Film* is for negatives and slides copied with a camera, and is what everything starts as. *Digital* is for pictures taken with the camera itself:
+
+- Nothing is inverted or mirrored, and *Film* becomes *White point*, which starts where the sensor is full.
+- *RAW to monochrome* always mixes the picture from red, green, and blue, with the white balance of the camera. More red darkens a blue sky, as a red filter does.
+- There is only one lens, so *Scanning lens* becomes *Taking lens*. Its profile is found by the lens named in the RAW, and starts at the farthest focus distance it was measured at. It replaces the one chosen for *Scanning lens*, unless there is none for the lens in the RAW.
+- What is only for film isn't there: *Film defects*, *Drying marks* and *Spills* in *Heal*, *Find fog and bands* in *Masks*, *Crop to film*, and *Emulsion side faces the camera*.
+- Below the picture, the light under the pointer is given in stops below white rather than as density.
+
+Switching keeps the rest of the edit, but sets the conversion, polarity, and white point or film base to where the other kind starts. What was set for the lens that exposed the film, and for mottle, is kept without effect until you switch back. Repairs of drying marks and spills stay as they are, and can be removed in either. The choice is saved with each version. To switch many pictures, copy *Film or digital* from one and paste it to the others, or make it part of your default. Files from film scanners are always *Film*.
+
 ### RAW to monochrome
 
 Silver film on a light panel has no colour, so red, green, and blue photosites all measure the same density apart from a channel gain. *Every photosite* measures those gains from the scan and uses each photosite directly: no demosaic, and no white balance to set. *Channel mix* does a normal demosaic with white balance and a mixer, for stained or tinted film. With a monochrome camera there is nothing to convert, so neither is offered.
@@ -331,7 +343,7 @@ Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) 
 
 ### Copy and paste
 
-*Copy…* lists every tool and its parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs, and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. Between a colour and a monochrome camera, *RAW to monochrome* and *Flat field* are left out, as they only suit the sensor they were made for; the same goes for presets. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
+*Copy…* lists the tools of the picture and their parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs, and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. Between a colour and a monochrome camera, *RAW to monochrome* and *Flat field* are left out, as they only suit the sensor they were made for; the same goes for presets. Between film and digital pictures, the conversion, *Film*, and both lenses are left out, unless *Film or digital* is ticked and the picture becomes the same kind. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
 
 ### Measuring a roll
 
@@ -360,6 +372,7 @@ A picture can have several numbered versions, each a complete edit of its own wi
 
 | Section | Kept from the version in use |
 |---|:---:|
+| Film or digital | ✓ |
 | *RAW to monochrome* | |
 | *Flat field* | ✓ |
 | *Film*: film base and range | ✓ |

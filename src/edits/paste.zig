@@ -10,6 +10,7 @@
 const std = @import("std");
 const c = @import("c");
 const settings = @import("../settings.zig");
+const modes = @import("../modes.zig");
 const sidecar = @import("../sidecar.zig");
 const lens_default = @import("../tools/lens/default.zig");
 const Filled = @import("../metadata.zig").Filled;
@@ -333,6 +334,7 @@ pub const Paste = struct {
         var err: [256]u8 = undefined;
         const d = try Document.open(p.gpa, p.io, p.paths[p.at], p.start, &err);
         defer d.close();
+        if (!modes.of(d.edit.medium).has(.original)) return error.NotFilm;
         d.edit.original.enabled = true;
         d.settleOriginal(p.io, &d.edit, false);
         const bows = try d.measureBend();
@@ -379,7 +381,7 @@ pub const Paste = struct {
         const old = saved.edit() orelse return null;
         var e = old.*;
         filled.put(&e.info);
-        if (e.original.enabled and e.info.setsLens(&old.info)) {
+        if (modes.of(e.medium).has(.original) and e.original.enabled and e.info.setsLens(&old.info)) {
             if (!e.original.isPlaced()) return null;
             lens_default.refitOriginal(p.gpa, p.io, &e.original, &e.info);
         }

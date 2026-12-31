@@ -126,6 +126,11 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
     if (saved.edit()) |e| {
         edit = e.*;
     } else {
+        if (first) |f| if (!scanner and f.medium() == .digital) {
+            edit.medium = .digital;
+            edit.tone.invert = false;
+            edit.geometry.mirror = false;
+        };
         if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
         document.filmFromFile(&edit, polarity);
     }

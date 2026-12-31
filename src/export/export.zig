@@ -197,7 +197,7 @@ fn renderBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, wa
         const even = try source.flatten(gpa, edit.flat.use());
         defer if (even) |f| f.deinit();
         try (if (even) |*f| &f.source else source).render(gpa, edit.source, edit.optics(), pixels);
-        const flecks: mottle.Use = .of(edit.mottle, edit.tone.invert);
+        const flecks: mottle.Use = edit.flecks();
         if (flecks.amount > 0) {
             const found = try mottle.find(gpa, pixels, src_w, flecks.negative);
             defer found.deinit(gpa);

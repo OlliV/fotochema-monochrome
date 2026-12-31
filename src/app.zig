@@ -60,6 +60,7 @@ const batch = @import("export/batch.zig");
 const naming = @import("export/naming.zig");
 const Batch = batch.Batch;
 const clipboard = @import("edits/clipboard.zig");
+const modes = @import("modes.zig");
 const Paste = @import("edits/paste.zig").Paste;
 const development = @import("roll/development.zig");
 const preferences = @import("preferences.zig");
@@ -807,7 +808,7 @@ pub const App = struct {
     fn useProfile(a: *App, path: []const u8) void {
         const d = a.doc orelse return;
         const p = a.profileAt(.scan, path) orelse return a.notify("{s} can’t be used as a lens profile", .{std.fs.path.basename(path)});
-        const new = lens_default.settings(p, path, &d.source.info) orelse return;
+        const new = lens_default.settings(p, path, &d.source.info, d.edit.medium) orelse return;
         const s = &d.edit.lens;
         s.enabled = true;
         s.path = new.path;
@@ -1748,6 +1749,8 @@ pub const App = struct {
             error.NoEdits => a.notify("{s} has no saved edits to take settings from", .{std.fs.path.basename(if (a.aim.len > 0) a.aim else a.browser.selected)}),
             error.OutOfMemory => a.notify("Not enough memory", .{}),
         };
+        clip.parts = clip.parts.intersectWith(clip.offered());
+        if (clip.changed) |*set| set.* = set.intersectWith(clip.offered());
         a.form = .{ .clip = clip, .purpose = purpose, .name = .of(preset), .taken = preset.len > 0 and old != null, .typing = purpose == .preset and preset.len == 0 };
     }
 
@@ -1757,7 +1760,7 @@ pub const App = struct {
         const path: ?[]const u8 = if (a.aim.len > 0) a.aim else if (!a.inGrid()) null else if (b.current()) |i| b.pathOf(i, &buf) else return error.NoEdits;
         if (path == null and a.loader != null) return error.Opening;
         if (a.doc) |d| if (path == null or std.mem.eql(u8, path.?, d.path)) {
-            return clipboard.Clip.create(a.gpa, &d.edit, std.fs.path.basename(d.path), parts, settings.differences(&d.edit, &d.initial));
+            return clipboard.Clip.create(a.gpa, &d.edit, std.fs.path.basename(d.path), parts, settings.differences(&d.edit, d.origin()));
         };
         var arena: std.heap.ArenaAllocator = .init(a.gpa);
         defer arena.deinit();
@@ -1780,9 +1783,10 @@ pub const App = struct {
             .copy => {
                 if (a.copied) |old| old.destroy();
                 a.copied = clip;
-                a.copy_parts = clip.parts;
+                // Ticks that couldn't be seen are for other pictures.
+                a.copy_parts = clip.parts.unionWith(a.copy_parts.differenceWith(clip.offered()));
                 var text: [1024]u8 = undefined;
-                c.fc_set_setting("copy", settings.format(clip.parts, &text).ptr);
+                c.fc_set_setting("copy", settings.format(a.copy_parts, &text).ptr);
                 a.notify("Copied from {s} · Cmd V to paste", .{clip.name});
             },
             .preset => {
@@ -1902,7 +1906,8 @@ pub const App = struct {
             a.other_paper = false;
             a.notify("This is version {d} now", .{d.version().number});
         } else if (unfit.count() > 0) {
-            const kind = switch (what.from.?.source.sensor) {
+            const from = what.from.?;
+            const kind = if (from.medium != d.edit.medium) modes.of(from.medium).pictures else switch (from.source.sensor) {
                 .color => "a colour sensor",
                 .mono => "a monochrome sensor",
                 .scan => "a scanner",
@@ -2181,11 +2186,11 @@ pub const App = struct {
         }
         const d = a.doc orelse return;
         const title = std.fmt.allocPrintSentinel(arena, "Metadata · {s}", .{std.fs.path.basename(d.path)}, 0) catch return;
-        const o = &d.edit.original;
+        const chosen = if (modes.of(d.edit.medium).has(.original)) d.edit.original.path.len else d.edit.lens.path.len;
         const lens = a.takingLens(d);
         const about_lens = if (lens) |p|
             std.fmt.allocPrintSentinel(arena, "Fills in the lens, and its maker and focal length if known: {s}", .{p.header.lensName()}, 0) catch return
-        else if (o.path.len > 0) "The file of the profile in Taking lens was not found" else "Choose a lens profile in Taking lens first";
+        else if (chosen > 0) "The file of the profile in Taking lens was not found" else "Choose a lens profile in Taking lens first";
         const buttons = [_]c.FcFieldsButton{
             .{ .title = "Copy from RAW", .help = "Fills in what the camera wrote into the file, if it isn’t a copy of film", .command = c.FC_CMD_INFO_RAW, .enabled = true },
             .{ .title = "Copy from Taking lens", .help = about_lens.ptr, .command = c.FC_CMD_INFO_LENS, .enabled = lens != null },
@@ -2194,12 +2199,13 @@ pub const App = struct {
         a.suggest(arena, .camera) catch {}; // they depend on the maker
     }
 
-    /// The profile chosen for the lens that exposed the film, if it is still there
+    /// The profile chosen for the lens that took the picture, if it is still there
     /// and says what lens that is.
     fn takingLens(a: *App, d: *const Document) ?*const lcp.Profile {
-        const path = d.edit.original.path.slice();
+        const film = modes.of(d.edit.medium).has(.original);
+        const path = if (film) d.edit.original.path.slice() else d.edit.lens.path.slice();
         if (path.len == 0) return null;
-        const p = a.profileAt(.original, path) orelse return null;
+        const p = a.profileAt(if (film) .original else .scan, path) orelse return null;
         return if (p.header.lensName().len > 0) p else null;
     }
 
@@ -2648,7 +2654,7 @@ pub const App = struct {
 
     fn panelTarget(a: *App, dial: color_panel.Dial, shift: dials.Shift) dials.Target {
         const e = &a.doc.?.edit;
-        return dials.target(dial, shift, e, if (a.panelMask()) |i| &e.masks.items[i].grade else null, if (a.offset) &a.doc.?.initial else null);
+        return dials.target(dial, shift, e, if (a.panelMask()) |i| &e.masks.items[i].grade else null, if (a.offset) a.doc.?.origin() else null);
     }
 
     fn panelPress(a: *App, b: color_panel.Button) void {
@@ -2703,7 +2709,7 @@ pub const App = struct {
                 var buf: [80]u8 = undefined;
                 const name = switch (eye) {
                     .mask => |m| maskName(&a.doc.?.edit.masks, m, &buf),
-                    .section => |s| s.title(),
+                    .section => |s| s.titleFor(a.doc.?.edit.medium),
                 };
                 a.notify("{s} {s}", .{ name, if (off) "hidden · exports still use it" else "shown" });
             },
@@ -2928,7 +2934,7 @@ pub const App = struct {
                 // Not all masks because of one.
                 if (s == .masks and a.panelMask() != null) return a.panelResetTools(.none);
                 a.resetTool(s);
-                a.notify("{s} reset", .{s.title()});
+                a.notify("{s} reset", .{s.titleFor(d.edit.medium)});
             },
             // The film and its framing and repairs stay.
             .down => {
@@ -3381,14 +3387,7 @@ pub const App = struct {
             'h' => a.command(c.FC_CMD_HEAL),
             't' => a.cycleStrip(),
             'a' => if (a.tool == .heal and a.canFind()) a.toggleDust(),
-            'l' => if (a.tool == .heal) a.setHealing(switch (a.healing) {
-                .film => .drying,
-                .drying => .spill,
-                .spill => .edge,
-                .edge => .patch,
-                .patch => .rectangle,
-                .rectangle => .film,
-            }),
+            'l' => if (a.tool == .heal) if (a.doc) |d| a.setHealing(modes.of(d.edit.medium).repairAfter(a.healing)),
             'o' => if (a.tool == .heal) {
                 a.heal_outlines = !a.heal_outlines;
             } else {
@@ -3753,7 +3752,7 @@ pub const App = struct {
             c.FC_CMD_INFO => if (a.inGrid()) return a.targetCount() > 0 and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_ROLL => return a.inGrid() and a.browser.picked() > 1 and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_DEVELOPMENT => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
-            c.FC_CMD_BEND => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
+            c.FC_CMD_BEND => return (if (a.inGrid()) a.targetCount() > 0 else if (a.doc) |d| modes.of(d.edit.medium).has(.original) else false) and a.pasting == null and a.batch == null and a.exporting == null,
             c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
             c.FC_CMD_TRASH_REJECTED => return a.anyRejects(),
@@ -3769,6 +3768,7 @@ pub const App = struct {
             c.FC_CMD_UNDO => d.canUndo(),
             c.FC_CMD_REDO => d.canRedo(),
             c.FC_CMD_VERSION_DELETE => d.versions.items.len > 1,
+            c.FC_CMD_INVERT => modes.of(d.edit.medium).polarity,
             c.FC_CMD_EXPORT => a.exporting == null and a.batch == null,
             else => true,
         };
@@ -4026,6 +4026,7 @@ pub const App = struct {
     }
 
     fn setInvert(a: *App, invert: bool) void {
+        if (!modes.of(a.doc.?.edit.medium).polarity) return a.notify("Only pictures of film can be negatives", .{});
         a.doc.?.edit.tone.invert = invert;
     }
 
@@ -4286,6 +4287,8 @@ pub const App = struct {
     fn refreshSome(a: *App, until: ?document.Until) void {
         a.remade = null;
         const d = a.doc orelse return;
+        // The brush may have been used on a picture in another mode.
+        if (!modes.of(d.edit.medium).repairs.get(a.healing)) a.setHealing(.film);
         a.stepMend(until);
         if (a.seen_edit) |seen| {
             // Using a hidden tool brings it back, or nothing would happen.
@@ -4509,7 +4512,7 @@ pub const App = struct {
 
     /// Whether "before" differs in more than tone.
     fn ownBefore(a: *const App, look: *const Edit) bool {
-        return !std.meta.eql(settings.before(look, &a.doc.?.initial).rendered(), look.rendered());
+        return !std.meta.eql(settings.before(look, a.doc.?.origin()).rendered(), look.rendered());
     }
 
     /// Have the GPU hold the picture before editing as well, while it is wanted.
@@ -4519,7 +4522,7 @@ pub const App = struct {
             a.shown_before = null;
             return;
         }
-        const b = settings.before(look, &d.initial);
+        const b = settings.before(look, d.origin());
         if (a.before_tone == null or !std.meta.eql(a.before_tone.?, b.tone)) {
             a.before_curve.bake(b.tone, .{}, .{}, &.{});
             c.fc_upload_before_curve(&a.before_curve.tables[0].data, tone.Lut.size);
@@ -4613,8 +4616,8 @@ pub const App = struct {
     /// The edit as it is on the screen, without the tools that are hidden.
     fn shown(a: *const App, d: *const Document) Edit {
         if (a.page != .edit) return d.edit;
-        if (a.bypassed) return settings.before(&d.edit, &d.initial);
-        var e = bypass.without(d.edit, &d.initial, a.hidden);
+        if (a.bypassed) return settings.before(&d.edit, d.origin());
+        var e = bypass.without(d.edit, d.origin(), a.hidden);
         bypass.withoutMasks(&e.masks, a.hidden_masks);
         return e;
     }
@@ -5024,7 +5027,13 @@ pub const App = struct {
         var in_print: [32]u8 = undefined;
         const print = if (a.printed()) |p| std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{p.lightOf(value) * 100}) catch "" else "";
         if (a.marks == .zones) a.pointer_zone = @round(curve.zone(value));
-        const s = std.fmt.bufPrint(&buf, "Density {d:.2} above base   Tone {d:.0}%   Zone {s}{s}", .{ density, value * 100, curve.zoneName(value), print }) catch return;
+        // Film adds density to its base; a sensor is full at white.
+        var in_light: [48]u8 = undefined;
+        const light = if (modes.of(d.edit.medium).film)
+            std.fmt.bufPrint(&in_light, "Density {d:.2} above base", .{density}) catch ""
+        else
+            std.fmt.bufPrint(&in_light, "{d:.1} stops {s} white", .{ @abs(density) / @log10(2.0), if (density < 0) "above" else "below" }) catch "";
+        const s = std.fmt.bufPrint(&buf, "{s}   Tone {d:.0}%   Zone {s}{s}", .{ light, value * 100, curve.zoneName(value), print }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
     }
 
@@ -5084,10 +5093,12 @@ pub const App = struct {
                 "Paint over spills and some of the film around them, one or many at once · " ++ cap(.find_dust) ++ " find them · " ++ sizes ++ cap(.drying) ++ " their edges · " ++ finish ++ " · click an outline to select it"
             else if (a.healing == .edge and a.selectedHeal() == null)
                 "Paint along the edge of a spill too large to paint over · " ++ cap(.find_dust) ++ " find them · " ++ sizes ++ cap(.drying) ++ " patches · " ++ finish ++ " · click an outline to select it"
+            else if (a.selectedHeal() == null and !modes.of(d.edit.medium).repairs.get(.drying))
+                "Click a speck or paint along a hair · " ++ cap(.find_dust) ++ " find dust · " ++ cap(.drying) ++ " patches · " ++ sizes ++ finish ++ " · click a repair to select it"
             else if (a.selectedHeal() == null)
                 "Click a speck or paint along a hair · " ++ cap(.find_dust) ++ " find dust · " ++ cap(.drying) ++ " drying marks · " ++ sizes ++ finish ++ " · click a repair to select it"
             else
-                "Drag the outline to copy from elsewhere · " ++ sizes ++ cap(.other_film) ++ " other film · " ++ cap(.heal_remove) ++ " remove · " ++ finish,
+                "Drag the outline to copy from elsewhere · " ++ sizes ++ cap(.other_film) ++ " another place · " ++ cap(.heal_remove) ++ " remove · " ++ finish,
         };
     }
 
@@ -5980,13 +5991,20 @@ pub const App = struct {
         if (u.button(b[0], if (on) "Done" else "Heal", .{ .on = on })) a.command(c.FC_CMD_HEAL);
         if (u.button(b[1], "Show repairs", .{ .on = on and a.heal_outlines, .enabled = on })) a.heal_outlines = !a.heal_outlines;
         col.y += 4;
-        if (u.segmented(col.row(26), &.{ "Dust", "Drying marks", "Spills", "Patches" }, switch (a.healing) {
-            .film => 0,
-            .drying => 1,
-            .spill, .edge => 2,
-            .patch, .rectangle => 3,
-        })) |i| {
-            a.setHealing(([_]heal.Spot.Kind{ .film, .drying, .spill, .patch })[i]);
+        const mode = modes.of(d.edit.medium);
+        var names: [4][]const u8 = undefined;
+        var kinds: [4]heal.Spot.Kind = undefined;
+        var many: usize = 0;
+        var chosen: usize = 0;
+        for ([_][]const u8{ "Dust", "Drying marks", "Spills", "Patches" }, [_]heal.Spot.Kind{ .film, .drying, .spill, .patch }) |name, kind| {
+            if (!mode.repairs.get(kind)) continue;
+            if (a.healing == kind or a.healing.isSpill() and kind.isSpill() or a.healing.isPatch() and kind.isPatch()) chosen = many;
+            names[many] = name;
+            kinds[many] = kind;
+            many += 1;
+        }
+        if (u.segmented(col.row(26), names[0..many], chosen)) |i| {
+            a.setHealing(kinds[i]);
             if (!on) a.command(c.FC_CMD_HEAL);
         }
         if (a.healing.isSpill()) {
@@ -6013,7 +6031,7 @@ pub const App = struct {
         }, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * a.healRadius()}) catch "" });
         const picked = on and a.selectedHeal() != null;
         const e = Column.cells(col.row(24), 3);
-        if (u.button(e[0], "Other film", .{ .enabled = on and a.selectedCopy() != null })) a.healAgain();
+        if (u.button(e[0], if (mode.film) "Other film" else "Other place", .{ .enabled = on and a.selectedCopy() != null })) a.healAgain();
         if (u.button(e[1], "Remove", .{ .enabled = picked })) a.removeHeal();
         if (u.button(e[2], "Remove all", .{ .enabled = count > 0 })) {
             d.edit.heal = heal.none;
@@ -6598,9 +6616,11 @@ pub const App = struct {
             if (u.button(r, name, .{ .on = a.tool == .mask and a.placing == kind, .enabled = room })) a.newMask(kind);
         }
         col.y += 6;
-        const more = Column.split(col.row(24), 0.33);
-        if (u.button(more[0], "+ Tones", .{ .on = a.tool == .pick_tone, .enabled = room })) a.newTones();
-        if (u.button(more[1], if (a.fogging != null) "Stop search" else "Find fog and bands", .{ .enabled = d.edit.tone.invert, .on = a.fogging != null })) {
+        const film = modes.of(d.edit.medium).film;
+        const row_two = col.row(24);
+        const more = Column.split(row_two, 0.33);
+        if (u.button(if (film) more[0] else Column.cells(row_two, 3)[0], "+ Tones", .{ .on = a.tool == .pick_tone, .enabled = room })) a.newTones();
+        if (film and u.button(more[1], if (a.fogging != null) "Stop search" else "Find fog and bands", .{ .enabled = d.edit.tone.invert, .on = a.fogging != null })) {
             if (a.fogging != null) a.stopFog() else a.findFog();
         }
         col.y += 6;
@@ -7157,6 +7177,11 @@ pub const App = struct {
         }
         a.versionButtons(top.row(24));
         top.y += 8;
+        // Scanners only ever see film.
+        if (d.source.sensor() != .scan) {
+            if (u.segmented(top.row(26), &modes.titles, @backingInt(d.edit.medium))) |i| a.setMedium(@fromBackingInt(@intCast(i)));
+            top.y += 8;
+        }
         u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
         // The scopes stay put; the controls scroll if the window is short.
         const body: Rect = .{ .x0 = x, .y0 = top.y + 1, .x1 = a.size.x, .y1 = a.size.y };
@@ -7170,8 +7195,9 @@ pub const App = struct {
             gap.* = col.y;
             // A scanner evens out its own light, and its lens has no profile.
             if (d.source.sensor() == .scan and (s == .flat or s == .lens)) continue;
-            u.tips = tips.of(s);
-            u.inGroup(s.title());
+            if (!s.suits(d.edit.medium)) continue;
+            u.tips = tips.of(s, d.edit.medium);
+            u.inGroup(s.titleFor(d.edit.medium));
             const open_before = !a.panels.collapsed.contains(s);
             a.heading(&col, s, d);
             if (open_before) {
@@ -7261,6 +7287,19 @@ pub const App = struct {
     const heading_h = 36;
 
     /// Click to collapse or expand, drag to reorder.
+    fn setMedium(a: *App, to: document.Medium) void {
+        const d = a.doc orelse return;
+        if (d.edit.medium == to) return;
+        // Tools that are going away, or mean something else.
+        switch (a.tool) {
+            .pick_base, .pick_white, .pick_wb => a.setTool(.view),
+            else => {},
+        }
+        const frame = d.edit.geometry;
+        d.setMedium(&d.edit, to);
+        a.afterReplacing(frame);
+    }
+
     fn heading(a: *App, col: *Column, s: Section, d: *Document) void {
         const u = &a.ui;
         const r = col.row(heading_h);
@@ -7272,8 +7311,8 @@ pub const App = struct {
         const reset = rect(eye.x0 - 24, eye.y0, 24, 22);
         if (a.resetButton(reset, s, d)) a.resetTool(s);
         handle.x1 = reset.x0 - 4;
-        u.tell(handle, tips.about(s), "");
-        u.note(.{ .kind = .section, .name = s.title(), .at = handle, .on = is_open });
+        u.tell(handle, tips.about(s, d.edit.medium), "");
+        u.note(.{ .kind = .section, .name = s.titleFor(d.edit.medium), .at = handle, .on = is_open });
         const who = ui_mod.id("section") +% @as(u64, @backingInt(s));
         if (u.grab(handle, who)) {
             a.held_section = s;
@@ -7304,16 +7343,16 @@ pub const App = struct {
         }
         var label = r;
         label.x0 += 16;
-        u.label(label, s.title(), .strong, if (a.hidden.contains(s)) theme.faint else name_color, .left);
+        u.label(label, s.titleFor(d.edit.medium), .strong, if (a.hidden.contains(s)) theme.faint else name_color, .left);
         // A collapsed section still says that it changes the picture.
-        if (!is_open and settings.differs(s, &d.edit, &d.initial)) u.box(rect(reset.x0 - 12, y - 3, 6, 6), theme.accent, 3);
+        if (!is_open and settings.differs(s, &d.edit, d.origin())) u.box(rect(reset.x0 - 12, y - 3, 6, 6), theme.accent, 3);
     }
 
     /// Faint while there is nothing to set back.
     fn resetButton(a: *App, r: Rect, s: Section, d: *const Document) bool {
         const u = &a.ui;
         const enabled = settings.differs(s, &d.edit, &d.withReset(s));
-        const tip = tips.reset(s);
+        const tip = tips.reset(s, d.edit.medium);
         u.tell(r, tip.text, tip.keys);
         u.note(.{ .kind = .button, .name = tip.name, .at = r, .enabled = enabled });
         const who = ui_mod.id("reset") +% @as(u64, @backingInt(s));
@@ -7329,7 +7368,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         switch (s) {
             // Levels that were measured in this light are measured again.
-            .flat => return a.useFlat(d.initial.flat),
+            .flat => return a.useFlat(d.origin().flat),
             .perspective => {
                 a.guide_count = 0;
                 return a.setTilt(.{});
@@ -7407,7 +7446,7 @@ pub const App = struct {
         u.box(rect(body.x0 + 8, y - 1, body.width() - 16, 3), theme.accent, 1.5);
         const tag = rect(body.x0 + 14, u.mouse.y - 14, body.width() - 28, 28);
         u.box(tag, theme.control_hot, 5);
-        u.label(.{ .x0 = tag.x0 + 16, .y0 = tag.y0, .x1 = tag.x1, .y1 = tag.y1 }, s.title(), .strong, theme.text, .left);
+        u.label(.{ .x0 = tag.x0 + 16, .y0 = tag.y0, .x1 = tag.x1, .y1 = tag.y1 }, s.titleFor(if (a.doc) |d| d.edit.medium else .film), .strong, theme.text, .left);
     }
 
     fn savePanels(a: *App) void {
@@ -7419,11 +7458,12 @@ pub const App = struct {
         const u = &a.ui;
         const s = &d.edit.source;
         if (d.source.info.mono) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in colour. The colours are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
-        if (u.segmented(col.row(26), &.{ "Every photosite", "Channel mix" }, @backingInt(s.mode))) |i| {
+        const monochrome = modes.of(d.edit.medium).monochrome;
+        if (monochrome) if (u.segmented(col.row(26), &.{ "Every photosite", "Channel mix" }, @backingInt(s.mode))) |i| {
             s.mode = @fromBackingInt(@intCast(i));
             if (s.mode == .neutral and a.tool == .pick_wb) a.tool = .view;
-        }
-        col.y += 6;
+        };
+        if (monochrome) col.y += 6;
         if (s.mode == .neutral) {
             var buf: [96]u8 = undefined;
             const t = std.fmt.bufPrint(&buf, "No demosaic. Measured gain: R ×{d:.2}, B ×{d:.2}", .{ d.source.gain_r, d.source.gain_b }) catch "";
@@ -7431,17 +7471,18 @@ pub const App = struct {
         } else {
             const b = Column.cells(col.row(24), 3);
             if (u.button(b[0], "Pick neutral", .{ .on = a.tool == .pick_wb })) a.setTool(.pick_wb);
-            if (u.button(b[1], "Measured", .{})) {
+            // Of film, which has no colours of its own.
+            if (monochrome and u.button(b[1], "Measured", .{})) {
                 s.wb_r = d.source.gain_r;
                 s.wb_b = d.source.gain_b;
             }
-            if (u.button(b[2], "As shot", .{})) {
+            if (u.button(b[if (monochrome) 2 else 1], "As shot", .{})) {
                 s.wb_r = d.source.info.as_shot[0];
                 s.wb_b = d.source.info.as_shot[2];
             }
             col.y += 4;
-            _ = u.slider(col.row(24), "WB red", &s.wb_r, .{ .min = 0.3, .max = 6, .default = d.source.gain_r });
-            _ = u.slider(col.row(24), "WB blue", &s.wb_b, .{ .min = 0.3, .max = 6, .default = d.source.gain_b });
+            _ = u.slider(col.row(24), "WB red", &s.wb_r, .{ .min = 0.3, .max = 6, .default = d.origin().source.wb_r });
+            _ = u.slider(col.row(24), "WB blue", &s.wb_b, .{ .min = 0.3, .max = 6, .default = d.origin().source.wb_b });
             const defaults: mono.Settings = .{};
             inline for (.{ "Red mix", "Green mix", "Blue mix" }, 0..) |name, i| {
                 _ = u.slider(col.row(24), name, &s.mix[i], .{ .min = 0, .max = 1, .default = defaults.mix[i], .scale = 100, .decimals = 0, .unit = "%" });
@@ -7531,7 +7572,7 @@ pub const App = struct {
                     var power = if (s.distance > 0) 1 / s.distance else 0;
                     var buf: [32]u8 = undefined;
                     const text = if (power < 0.01) "∞" else std.fmt.bufPrint(&buf, "{d:.2} m", .{1 / power}) catch "";
-                    if (u.slider(col.row(24), "Focused at", &power, .{ .min = 1 / range[1], .max = 1 / range[0], .default = 1 / range[0], .text = text })) {
+                    if (u.slider(col.row(24), "Focused at", &power, .{ .min = 1 / range[1], .max = 1 / range[0], .default = 1 / (if (modes.of(d.edit.medium).focus == .nearest) range[0] else range[1]), .text = text })) {
                         s.distance = if (power < 0.01) 0 else 1 / power;
                         s.coefficients = lens_default.resolve(p, &d.source.info, s.distance);
                     }
@@ -7709,14 +7750,16 @@ pub const App = struct {
     fn filmSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const t = &d.edit.tone;
-        if (u.segmented(col.row(26), &.{ "Negative", "Positive" }, if (t.invert) 0 else 1)) |i| a.setInvert(i == 0);
-        col.y += 8;
+        if (modes.of(d.edit.medium).polarity) {
+            if (u.segmented(col.row(26), &.{ "Negative", "Positive" }, if (t.invert) 0 else 1)) |i| a.setInvert(i == 0);
+            col.y += 8;
+        }
         const b = Column.cells(col.row(24), 3);
         if (u.button(b[0], "Auto", .{})) d.autoLevels() catch {};
         if (u.button(b[1], if (t.invert) "Pick base" else "Pick white", .{ .on = a.tool == .pick_base })) a.setTool(.pick_base);
         if (t.invert and u.button(b[2], "Pick highlight", .{ .on = a.tool == .pick_white })) a.setTool(.pick_white);
         col.y += 4;
-        const start = d.initial.tone;
+        const start = d.origin().tone;
         // Shown as density, so a larger number is darker film.
         var density = -t.base;
         if (u.slider(col.row(24), if (t.invert) "Film base" else "White point", &density, dials.density(start.base))) t.base = -density;
@@ -7726,8 +7769,11 @@ pub const App = struct {
     fn frameSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const g = &d.edit.geometry;
-        if (u.checkbox(col.row(22), "Emulsion side faces the camera", g.mirror)) g.flipHorizontal();
-        col.y += 6;
+        const film = modes.of(d.edit.medium).film;
+        if (film) {
+            if (u.checkbox(col.row(22), "Emulsion side faces the camera", g.mirror)) g.flipHorizontal();
+            col.y += 6;
+        }
         const b = Column.cells(col.row(24), 4);
         if (u.button(b[0], "Flip H", .{})) g.flipHorizontal();
         if (u.button(b[1], "Flip V", .{})) g.flipVertical();
@@ -7736,7 +7782,7 @@ pub const App = struct {
         col.y += 6;
         const e = Column.cells(col.row(24), 2);
         if (u.button(e[0], if (a.tool == .crop) "Done" else "Crop", .{ .on = a.tool == .crop })) a.command(c.FC_CMD_CROP);
-        if (u.button(e[1], "Crop to film", .{})) {
+        if (film and u.button(e[1], "Crop to film", .{})) {
             d.cropToFilm() catch {};
             a.aspect_of = null; // select its ratio, even if nothing moved
         }
@@ -7767,8 +7813,8 @@ pub const App = struct {
 
     fn perspectiveSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
-        const modes = [_]struct { []const u8, perspective.Mode }{ .{ "Auto", .auto }, .{ "Level", .level }, .{ "Vertical", .vertical }, .{ "Full", .full } };
-        for (Column.cells(col.row(24), modes.len), modes) |r, m| if (u.button(r, m[0], .{})) a.autoTilt(m[1]);
+        const choices = [_]struct { []const u8, perspective.Mode }{ .{ "Auto", .auto }, .{ "Level", .level }, .{ "Vertical", .vertical }, .{ "Full", .full } };
+        for (Column.cells(col.row(24), choices.len), choices) |r, m| if (u.button(r, m[0], .{})) a.autoTilt(m[1]);
         col.y += 6;
         if (u.button(col.row(24), if (a.tool == .guide) "Done" else "Guided", .{ .on = a.tool == .guide })) a.setTool(if (a.tool == .guide) .view else .guide);
         col.y += 4;

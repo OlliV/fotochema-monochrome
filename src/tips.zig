@@ -3,11 +3,20 @@
 const std = @import("std");
 const ui = @import("ui.zig");
 const Section = @import("settings.zig").Section;
+const Medium = @import("document.zig").Medium;
+const modes = @import("modes.zig");
 const Tip = ui.Tip;
 const cap = @import("keys.zig").cap;
 
 /// For the heading of a section.
-pub fn about(s: Section) []const u8 {
+pub fn about(s: Section, medium: Medium) []const u8 {
+    if (!modes.of(medium).film) switch (s) {
+        .film => return "Says how light the picture has to be to become white.",
+        .lens => return "Corrects the lens the picture was taken with.",
+        .heal => return "Replaces dust with what is nearby, and evens out patches. The RAW itself is not touched.",
+        .flat => return "Evens out the falloff and colour cast of the lens and shadows of dust, by a picture of an even white surface.",
+        else => {},
+    };
     return switch (s) {
         .source => "How the colour photosites of the camera become one black-and-white picture.",
         .flat => "Evens out the light panel, the falloff of the lens and shadows of dust, by a picture of the light alone.",
@@ -33,12 +42,12 @@ pub fn about(s: Section) []const u8 {
 pub const eye = "Click to see the picture without this, or hold for a moment. Exports still use it.";
 
 /// The button next to the eye.
-pub fn reset(s: Section) Tip {
+pub fn reset(s: Section, medium: Medium) Tip {
     return .{
         .name = "Reset",
         .text = switch (s) {
-            .film => "Goes back to the film base and range measured when the picture was first opened.",
-            .frame => "Back to the whole scan, not straightened. It stays the right way up.",
+            .film => if (!modes.of(medium).film) "White is where the sensor is full again." else "Goes back to the film base and range measured when the picture was first opened.",
+            .frame => if (!modes.of(medium).film) "Back to the whole picture, not straightened. It stays the right way up." else "Back to the whole scan, not straightened. It stays the right way up.",
             .perspective => "Removes the perspective correction.",
             .grade => "Sets everything in Grade back. Film base, range and point curve stay.",
             .curve => "Removes all points.",
@@ -61,6 +70,8 @@ pub const top = [_]Tip{
     .{ .name = "Warnings", .text = "Marks shadows in red that differ in the picture but will look the same as black in print." },
     .{ .name = "New version for this paper", .text = "Starts a version named after the paper, to edit for it. It shows on this paper again whenever you go back to it." },
     .{ .name = "Version", .text = "Switch between versions of this picture, or start a new one. Each has its own edits and undo history." },
+    .{ .name = "Film", .text = "For film that was copied with a camera: it is inverted, and the lens that made the copy and the one that exposed the film are corrected on their own." },
+    .{ .name = "Digital", .text = "For pictures taken with the camera itself. Nothing is inverted, and the lens in the file is the one to correct." },
     .{ .name = "Presets ▾", .text = "Apply saved settings, or save the current ones under a name." },
     .{ .name = "Metadata…", .text = "Camera, lens, film, date, place and caption, for exported files.", .keys = cap(.metadata) },
 };
@@ -97,7 +108,52 @@ pub const sheet = [_]Tip{
     .{ .name = "Print…", .text = "Opens the print dialog for every page. Choose the same paper size there.", .keys = "`⌘` `P`" },
 };
 
-pub fn of(s: Section) []const Tip {
+pub fn of(s: Section, medium: Medium) []const Tip {
+    if (!modes.of(medium).film) switch (s) {
+        .source => return &.{
+            .{ .name = "Pick neutral", .text = "Click something that was grey to set the white balance." },
+            .{ .name = "As shot", .text = "White balance the camera has written into the file." },
+            .{ .name = "WB red", .text = "Strength of red relative to green, before mixing." },
+            .{ .name = "WB blue", .text = "Strength of blue relative to green, before mixing." },
+            .{ .name = "Red mix", .text = "How much red counts, as with a red filter in front of the lens. Only the proportion to green and blue matters." },
+            .{ .name = "Green mix", .text = "How much green counts. Only the proportion to red and blue matters. It usually has the least noise." },
+            .{ .name = "Blue mix", .text = "How much blue counts. Only the proportion to red and green matters. It usually has the most noise." },
+        },
+        .film => return &.{
+            .{ .name = "Auto", .text = "Makes the lightest part inside the crop white.", .keys = cap(.auto) },
+            .{ .name = "Pick white", .text = "Click what should be white.", .keys = cap(.pick_base) },
+            .{ .name = "White point", .text = "What becomes white. At 0 it is where the sensor is full. Higher makes the picture brighter." },
+        },
+        .lens => return &.{
+            .{ .name = "Use a lens profile", .text = "Corrects distortion, vignetting and colour fringes with an Adobe lens profile." },
+            .{ .name = "Profile", .text = "Choose the profile. The lens named in the file comes first, if there is a profile for it." },
+            .{ .name = "Profile shape", .text = "How much of the distortion in the profile to correct. 100% is as measured." },
+            .{ .name = "Profile light", .text = "How much of the light falloff in the profile to correct. 100% is as measured." },
+            .{ .name = "Vignetting", .text = "Evens out the edges by hand, for a lens without a profile. Plus makes them lighter. Adds to the profile." },
+            .{ .name = "Midpoint", .text = "How far from the middle the correction by hand begins." },
+            .{ .name = "Focused at", .text = "Distance the lens was focused at. It starts at the farthest the profile knows, as files rarely say." },
+            .{ .name = "Align red and blue photosites", .text = "Corrects lateral colour fringes, which blur the corners in black and white." },
+        },
+        .heal => return &.{
+            .{ .name = "Heal", .text = "Click a speck, or paint along a hair.", .keys = cap(.heal) },
+            .{ .name = "Done", .text = done, .keys = cap(.done) },
+            .{ .name = "Dust", .text = "The brush replaces the shadows of dust on the sensor, and other specks and hairs, with what is nearby.", .keys = cap(.drying) },
+            .{ .name = "Patches", .text = "For whole areas that came out lighter or darker. Only the light that was added or taken is evened out, so what is in the picture stays.", .keys = cap(.drying) },
+            .{ .name = "Round", .text = "Drag from the middle of the patch to its edge. It needn’t be exact.", .keys = cap(.drying) },
+            .{ .name = "Rectangle", .text = "Drag along one side, from corner to corner, at any angle. Then move to the opposite side and click. Hold Shift for a square.", .keys = cap(.drying) },
+            .{ .name = "Show repairs", .text = "Shows outlines, to select and change repairs. Without them a click always makes a new one.", .keys = cap(.outlines) },
+            .{ .name = "Size", .text = "Width of the repair, in pixels of the RAW. A little wider than the speck is best.", .keys = sizes },
+            .{ .name = "Other place", .text = "Tries another place to copy from for the selected repair.", .keys = cap(.other_film) },
+            .{ .name = "Remove", .text = "Removes the selected repair.", .keys = cap(.heal_remove) },
+            .{ .name = "Remove all", .text = "Removes every repair in this picture." },
+            .{ .name = "Find", .text = "Looks for specks and hairs and outlines them. Nothing is repaired until you say so.", .keys = cap(.find_dust) },
+            .{ .name = "Stop", .text = "Ends the search without outlining anything." },
+            .{ .name = "Forget", .text = "Takes the outlines of what was found away without repairing anything.", .keys = cap(.find_dust) },
+            .{ .name = "Repair", .text = "Repairs everything outlined in red. Click an outline in the picture first to leave that one alone.", .keys = cap(.repair_dust) },
+            .{ .name = "Sensitivity", .text = "How faint a speck may be. Higher finds more, but also more of the picture's own detail." },
+        },
+        else => {},
+    };
     return switch (s) {
         .source => &.{
             .{ .name = "Every photosite", .text = "Uses each photosite as it is, for full resolution without demosaicing. Best for ordinary silver film, which has no colour." },
@@ -342,16 +398,17 @@ pub fn of(s: Section) []const Tip {
 }
 
 test "tips are short, can be drawn and are found by one name" {
-    for (std.enums.values(Section)) |s| {
-        for (of(s), 0..) |t, i| {
+    for (std.enums.values(Medium)) |medium| for (std.enums.values(Section)) |s| {
+        const all = of(s, medium);
+        for (all, 0..) |t, i| {
             try check(t.text);
             try drawable(t.keys);
-            for (of(s)[0..i]) |other| try std.testing.expect(!std.mem.eql(u8, t.name, other.name));
+            for (all[0..i]) |other| try std.testing.expect(!std.mem.eql(u8, t.name, other.name));
         }
-        if (s != .info) try check(about(s));
-        try check(reset(s).text);
-        try drawable(reset(s).keys);
-    }
+        if (s != .info) try check(about(s, medium));
+        try check(reset(s, medium).text);
+        try drawable(reset(s, medium).keys);
+    };
     for (top) |t| {
         try check(t.text);
         try drawable(t.keys);

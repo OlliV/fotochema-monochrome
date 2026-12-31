@@ -8,6 +8,8 @@ const lcp = @import("lcp.zig");
 const library = @import("library.zig");
 const correction = @import("correction.zig");
 const Original = @import("original.zig").Original;
+const Medium = @import("../../document.zig").Medium;
+const modes = @import("../../modes.zig");
 const Metadata = @import("../../metadata.zig").Metadata;
 
 pub const Defaults = struct {
@@ -72,7 +74,7 @@ pub const Defaults = struct {
     }
 
     /// Correction for the lens in `info`, or none if no profile matches.
-    pub fn settingsFor(d: *Defaults, info: *const c.FcRawInfo) correction.Settings {
+    pub fn settingsFor(d: *Defaults, info: *const c.FcRawInfo, medium: Medium) correction.Settings {
         d.wait();
         defer d.mutex.unlock(d.io);
         const l = d.library orelse return .{};
@@ -84,15 +86,20 @@ pub const Defaults = struct {
             d.profile = lcp.Profile.parse(d.gpa, bytes) catch null;
             d.item = item;
         }
-        return settings(if (d.profile) |*p| p else return .{}, item.path, info) orelse .{};
+        return settings(if (d.profile) |*p| p else return .{}, item.path, info, medium) orelse .{};
     }
 };
 
 /// Full correction with a profile.
-pub fn settings(p: *const lcp.Profile, path: []const u8, info: *const c.FcRawInfo) ?correction.Settings {
-    // Cameras rarely record the distance, but a negative is always close.
-    const nearest = p.distances()[0];
-    const distance = if (std.math.isInf(nearest)) 0 else nearest;
+pub fn settings(p: *const lcp.Profile, path: []const u8, info: *const c.FcRawInfo, medium: Medium) ?correction.Settings {
+    // Cameras rarely record the distance, but a negative is always close, and
+    // most of the world far away.
+    const range = p.distances();
+    const usual = switch (modes.of(medium).focus) {
+        .nearest => range[0],
+        .farthest => range[1],
+    };
+    const distance = if (std.math.isInf(usual)) 0 else usual;
     const name = if (p.header.name.len > 0) p.header.name else std.fs.path.stem(path);
     return .{
         .enabled = true,
