@@ -183,6 +183,8 @@ size_t fc_installed_papers(FcPaper *out, size_t max);
 bool fc_paper_name(const char *path, char *name, size_t size);
 // Asks for one; leads to fc_app_menu(command, path).
 void fc_choose_paper(int command, const char *message);
+// The same for a table of colours: .cube, or a profile of Lightroom.
+void fc_choose_process(int command, const char *message);
 // What `count` colours look like in print, with the paper as white. Both are
 // display-encoded sRGB, three numbers each, and may be the same memory. `white`
 // becomes the XYZ of the paper. Any thread. False if the profile can't be used.
@@ -339,9 +341,12 @@ bool fc_upload_colors(const void *red, const void *green, const void *blue, uint
 // How to finish it. `tables` are color.Curves in src/color.zig, one for each band
 // of the test strip, or just one. `count` floats.
 void fc_upload_color_finish(const FcColorFinish *finish, const float *tables, size_t count);
+// The table of a process, as Table.forShader in src/camera_profile.zig writes it, or
+// Table.none. Must come before the first picture in colour.
+void fc_upload_color_look(const float *values, size_t count);
 // For tests: what the shader makes of `n` colours of the camera, four floats
 // each. 0 if it worked, 1 without a GPU, 2 if the shader failed.
-int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float *tables, size_t count, const float *in, float *out, size_t n);
+int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *in, float *out, size_t n);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 // Tables of the same size one after the other: the picture, then each mask. For
@@ -387,8 +392,9 @@ void fc_display_name(const char *name, char *out, size_t size);
 void fc_watch_folder(const char *path);
 // The app's own folder for files that can be made again, or "".
 void fc_cache_folder(char *out, size_t size);
-// Where the user's presets are kept, or "".
-void fc_preset_folder(char *out, size_t size);
+// A folder of the app for the user's own files, such as "Presets", or "". It may
+// not be there yet.
+void fc_support_folder(const char *name, char *out, size_t size);
 
 void fc_upload_waveform(const uint8_t *values, uint32_t width, uint32_t height);
 
@@ -457,6 +463,10 @@ enum {
     FC_CMD_SEARCH,         // type what to search for in the library
     FC_CMD_LIBRARY_ADD,    // the value is a folder, or empty to ask for one
     FC_CMD_LIBRARY_REMOVE, // the value is one of its folders
+    FC_CMD_PROCESS,        // the value is "embedded", "film", or the name of an imported file
+    FC_CMD_PROCESS_FILE,   // import one; the value is its path, or empty to ask for one
+    FC_CMD_PROCESS_FOLDER, // show the imported ones in the Finder
+    FC_CMD_LENS_OWN,       // show the app's folder for lens profiles in the Finder
 };
 
 // A text field over the interface, for as long as it is asked for: the first

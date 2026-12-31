@@ -189,7 +189,7 @@ fn toXyz(space: Space) Matrix {
 }
 
 /// What takes XYZ relative to one white to that relative to another.
-fn adaptation(from: [3]f64, to: [3]f64) Matrix {
+pub fn adaptation(from: [3]f64, to: [3]f64) Matrix {
     var scale: [3]f64 = undefined;
     for (&scale, column(bradford, from), column(bradford, to)) |*s, a, b| s.* = b / a;
     return product(inverse(bradford), product(diagonal(scale), bradford));

@@ -41,6 +41,9 @@ const adobe = "/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0";
 /// Used when Camera Raw's shared folder is missing; it has the same contents.
 const lightroom = "/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app/Contents/Resources/LensProfiles/1.0";
 
+/// Where the user can put profiles for this app alone.
+pub const own = "/Library/Application Support/Fotochema Monochrome/Lens Profiles";
+
 pub const Library = struct {
     arena: std.heap.ArenaAllocator,
     items: []Item = &.{},
@@ -56,6 +59,7 @@ pub const Library = struct {
         var items: std.ArrayList(Item) = .empty;
         if (custom.len > 0) l.custom_missing = !try addFolder(arena, io, &items, custom, .custom);
         _ = try addFolder(arena, io, &items, try std.mem.concat(arena, u8, &.{ home, adobe }), .user);
+        _ = try addFolder(arena, io, &items, try std.mem.concat(arena, u8, &.{ home, own }), .user);
         if (!try addFolder(arena, io, &items, adobe, .builtin)) _ = try addFolder(arena, io, &items, lightroom, .builtin);
         std.mem.sort(Item, items.items, {}, before);
         l.items = items.items;

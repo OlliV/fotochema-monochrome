@@ -131,6 +131,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
         else => {},
     };
     if (medium == .color_digital and s == .source) return &.{
+        .{ .name = "Process", .text = "How what the camera saw becomes colours. Embedded goes by the data in the RAW file. Some cameras have more, and you can import .cube tables and Lightroom profiles." },
         .{ .name = "Pick neutral", .text = "Click something that was grey to set the white balance." },
         .{ .name = "As shot", .text = "White balance the camera has written into the file." },
         .{ .name = "Temp", .text = "Colour of the light the picture was taken in, in kelvin. Higher makes the picture warmer." },

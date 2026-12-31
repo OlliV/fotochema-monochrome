@@ -61,6 +61,7 @@ const naming = @import("export/naming.zig");
 const Batch = batch.Batch;
 const clipboard = @import("edits/clipboard.zig");
 const modes = @import("modes.zig");
+const camera_profile = @import("camera_profile.zig");
 const color = @import("color.zig");
 const kelvins = @import("white.zig");
 const Paste = @import("edits/paste.zig").Paste;
@@ -290,6 +291,8 @@ pub const App = struct {
     shown_colors: ?color.Scan = null,
     /// How the GPU finishes it.
     shown_finish: ?ShownFinish = null,
+    /// The table of the process that the GPU has, which may be none.
+    shown_look: ??*const camera_profile.Table = null,
     /// The mode the picture is being switched to, which takes several redraws,
     /// so that the progress is seen.
     switching: ?struct { to: document.Medium, prepared: ?bool = null } = null,
@@ -1096,6 +1099,10 @@ pub const App = struct {
             c.FC_CMD_SAVE_PDF => return if (value.len > 0) a.output(.{ .pdf = a.gpa.dupeSentinel(u8, value, 0) catch return }) else a.askPdf(),
             c.FC_CMD_ROLL_SHARE => return a.measureRoll(std.mem.eql(u8, value, "both")),
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
+            c.FC_CMD_PROCESS => a.useProcess(value),
+            c.FC_CMD_PROCESS_FILE => if (value.len > 0) a.importProcess(value) else c.fc_choose_process(c.FC_CMD_PROCESS_FILE, "Choose a 3D LUT (.cube) or a Lightroom profile (.xmp). The app keeps a copy."),
+            c.FC_CMD_PROCESS_FOLDER => return if (camera_profile.library()) |l| a.showFolder(l.folder),
+            c.FC_CMD_LENS_OWN => return a.showLensProfiles(),
             c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
             c.FC_CMD_LENS_RELOAD => a.setLensFolder(a.lens_folder),
             c.FC_CMD_PRESET_APPLY => a.applyPreset(value, false),
@@ -1124,6 +1131,86 @@ pub const App = struct {
             else => {},
         }
         a.commit();
+    }
+
+    // ---- processes
+
+    fn useProcess(a: *App, value: []const u8) void {
+        const d = a.doc orelse return;
+        const Settings = camera_profile.Settings;
+        d.edit.camera_profile = if (camera_profile.isProfile(value))
+            .{ .kind = .file, .file = correction.Text(160).from(value) orelse return }
+        else
+            .{ .kind = std.meta.stringToEnum(Settings.Kind, value) orelse return };
+    }
+
+    fn importProcess(a: *App, path: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        const name = std.fs.path.basename(path);
+        const l = camera_profile.library() orelse return a.notify("There is no folder to keep processes in", .{});
+        const kept = l.import(arena.allocator(), path) catch |e| return switch (e) {
+            error.NoTable => a.notify("{s} has no table of colours, so there is nothing to import", .{name}),
+            error.Damaged => a.notify("{s} is damaged or incomplete", .{name}),
+            error.Unsupported => a.notify("{s} has a kind of table that isn’t supported", .{name}),
+            else => a.notify("{s} could not be imported ({s})", .{ name, @errorName(e) }),
+        };
+        a.useProcess(kept);
+        a.notify("Imported {s}", .{std.fs.path.stem(kept)});
+    }
+
+    fn showFolder(a: *App, folder: []const u8) void {
+        if (folder.len == 0) return;
+        std.Io.Dir.cwd().createDirPath(a.io, folder) catch return a.notify("{s} can’t be made", .{folder});
+        const z = a.gpa.dupeSentinel(u8, folder, 0) catch return;
+        defer a.gpa.free(z);
+        c.fc_show_in_finder(&[_][*c]const u8{z.ptr}, 1);
+    }
+
+    fn showLensProfiles(a: *App) void {
+        const home = std.c.getenv("HOME") orelse return;
+        const folder = std.mem.concat(a.gpa, u8, &.{ std.mem.span(home), library.own }) catch return;
+        defer a.gpa.free(folder);
+        a.showFolder(folder);
+    }
+
+    fn showProcessMenu(a: *App, d: *const Document, at: Rect) void {
+        var arena: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena.deinit();
+        buildProcessMenu(arena.allocator(), d, at) catch a.notify("Not enough memory for the menu", .{});
+    }
+
+    fn buildProcessMenu(arena: std.mem.Allocator, d: *const Document, at: Rect) !void {
+        var m: Menu = .{ .arena = arena };
+        const now = &d.edit.camera_profile;
+        try m.add("Embedded", c.FC_CMD_PROCESS, "embedded", null, now.kind == .embedded);
+        if (camera_profile.hasFilm(&d.source.info)) try m.add("Film", c.FC_CMD_PROCESS, "film", null, now.kind == .film);
+        const l = camera_profile.library();
+        const names: []const []const u8 = if (l) |x| try x.list(arena) else &.{};
+        if (names.len > 0) try m.separator();
+        for (names) |name| try m.add(std.fs.path.stem(name), c.FC_CMD_PROCESS, name, null, now.kind == .file and std.mem.eql(u8, name, now.file.slice()));
+        try m.separator();
+        try m.add("Import…", c.FC_CMD_PROCESS_FILE, "", null, false);
+        if (names.len > 0) try m.add("Show in Finder", c.FC_CMD_PROCESS_FOLDER, "", null, false);
+        m.show(at);
+    }
+
+    fn processRow(a: *App, col: *Column, d: *const Document) void {
+        const u = &a.ui;
+        const now = &d.edit.camera_profile;
+        const row = col.row(24);
+        u.label(row, "Process", .body, theme.dim, .left);
+        const at = rect(row.x0 + 60, row.y0, row.width() - 60, 24);
+        var short: [256]u8 = undefined;
+        var buf: [300]u8 = undefined;
+        const name = std.fmt.bufPrint(&buf, "{s} ▾", .{u.shortened(&short, .body, now.title(), at.width() - 34)}) catch "Process ▾";
+        u.explain(at, "Process");
+        if (u.button(at, name, .{})) a.showProcessMenu(d, at);
+        const problem: []const u8 = if (camera_profile.isMissing(now)) "Its file is gone or can’t be read" //
+            else if (now.kind == .film and !camera_profile.hasFilm(&d.source.info)) "Not made for this camera" //
+            else "";
+        if (problem.len > 0) u.label(col.row(20), problem, .body, theme.accent, .left);
+        col.y += 6;
     }
 
     fn showLensMenu(a: *App, which: Which, at: Rect) void {
@@ -1185,6 +1272,7 @@ pub const App = struct {
             .title = try z(arena, try std.fmt.allocPrint(arena, "Stop Using {s}", .{a.lens_folder})),
             .command = c.FC_CMD_LENS_NO_FOLDER,
         });
+        try items.append(arena, .{ .title = "Show My Profiles in Finder", .command = c.FC_CMD_LENS_OWN });
         try items.append(arena, .{ .title = "Reload Profiles", .command = c.FC_CMD_LENS_RELOAD });
         c.fc_popup_menu(items.items.ptr, items.items.len, at.x0, at.y1 + 4);
     }
@@ -2521,6 +2609,7 @@ pub const App = struct {
         a.stroke.deinit(a.gpa);
         a.stroke_levels.deinit(a.gpa);
         if (a.doc) |d| d.close();
+        camera_profile.close();
         a.ui.deinit();
     }
 
@@ -4496,7 +4585,20 @@ pub const App = struct {
         };
         defer a.gpa.free(curves);
         parallel.rows(curves.len, ColorBands{ .curves = curves, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
-        const finish = color.Finish.from(&d.source, &look, s.held.?.wb).forShader(curves.len);
+        const finished = color.Finish.from(&d.source, &look, s.held.?.wb);
+        // A table is large, and stays while the sliders move.
+        if (a.shown_look == null or a.shown_look.? != finished.look) {
+            if (finished.look) |t| {
+                const values = t.forShader(a.gpa) catch {
+                    a.notify("Not enough memory for colour", .{});
+                    return changed;
+                };
+                defer a.gpa.free(values);
+                c.fc_upload_color_look(values.ptr, values.len);
+            } else c.fc_upload_color_look(&camera_profile.Table.none, camera_profile.Table.none.len);
+            a.shown_look = finished.look;
+        }
+        const finish = finished.forShader(curves.len);
         c.fc_upload_color_finish(&finish, @ptrCast(curves.ptr), curves.len * color.Curves.floats);
         a.shown_finish = wanted;
         return true;
@@ -7688,6 +7790,7 @@ pub const App = struct {
         if (d.source.info.mono) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in colour. The colours are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
         const mode = modes.of(d.edit.medium);
         const monochrome = mode.monochrome;
+        if (mode.light == .kelvin) a.processRow(col, d);
         if (mode.light == .filters) {
             const f = &d.edit.filtration;
             const start = d.edit.colors.filters;

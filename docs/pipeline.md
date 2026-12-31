@@ -4,7 +4,7 @@ How a scan becomes a picture, and what runs where. Blue is the CPU, orange the G
 
 The slow, rarely changing work is done on the CPU, over the whole scan. What the controls change most of the time is only a few numbers and small tables, which the GPU applies to every pixel each time it draws. Exports go through the same steps on the CPU alone, with the same tables.
 
-This is about monochrome. The modes in colour have a shorter pipeline beside it, in `src/color.zig`: the CPU makes the scan in red, green, and blue whenever the light, the flat field, or a lens changes. The GPU does the rest, by one table for each colour, which holds film, exposure, grade, and curve and is made again when one of these changes. While the white balance is dragged, the GPU scales the scan it has.
+This is about monochrome. The modes in colour have a shorter pipeline beside it, in `src/color.zig`: the CPU makes the scan in red, green, and blue whenever the light, the flat field, or a lens changes. The GPU does the rest: the process of a digital picture (`src/camera_profile.zig`), then one table for each colour, which holds film, exposure, grade, and curve and is made again when one of these changes. While the white balance is dragged, the GPU scales the scan it has.
 
 ## On the screen
 

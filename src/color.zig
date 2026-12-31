@@ -6,11 +6,12 @@
 //! that reason.
 //!
 //! The steps: demosaic and white balance (`mono.Source.renderColors`), the
-//! camera's colours to Fotochema Wide Gamut, then `color_film` for film, or
-//! only the white point for a digital picture, then the grade and the curve on
-//! each channel of that, and last sRGB. The planes hold the scan, up to the
-//! white balance. The rest is `Finish`: on the GPU for the screen, and here for
-//! exports and small copies. Both go by the same tables.
+//! camera's colours to Fotochema Wide Gamut (by `camera_profile` for a digital
+//! picture), then `color_film` for film, or the white point and a table if there
+//! is one for a digital picture, then the grade and the curve on each channel of
+//! that, and last sRGB. The planes hold the scan, up to the white balance. The
+//! rest is `Finish`: on the GPU for the screen, and here for exports and small
+//! copies. Both go by the same tables.
 const std = @import("std");
 const c = @import("c");
 const mono = @import("mono.zig");
@@ -20,6 +21,7 @@ const srgb = @import("srgb.zig");
 const grading = @import("tone.zig");
 const film = @import("color_film.zig");
 const white = @import("white.zig");
+const camera_profile = @import("camera_profile.zig");
 const flat = @import("tools/flat/flat.zig");
 const lens = @import("tools/lens/correction.zig");
 const heal = @import("tools/heal/heal.zig");
@@ -154,6 +156,9 @@ pub const Scan = struct {
 /// All that finished colours depend on.
 pub const Key = struct {
     scan: Scan,
+    process: camera_profile.Settings.Kind,
+    /// By where it is, as it stays there. Null as well if its file is missing.
+    table: ?*const camera_profile.Table,
     film: bool,
     measured: Measured,
     filters: film.Filters,
@@ -161,7 +166,8 @@ pub const Key = struct {
     wheels: Wheels,
 
     pub fn of(e: *const Edit) Key {
-        return .{ .scan = .of(e), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels };
+        const process: camera_profile.Settings = if (modes.of(e.medium).film) .{} else e.camera_profile;
+        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels };
     }
 };
 
@@ -212,6 +218,8 @@ pub const Finish = struct {
     /// Camera to FWG, relative to white.
     matrix: [3][3]f32,
     film: ?film.Development,
+    /// For digital pictures only.
+    look: ?*const camera_profile.Table,
     grade: grading.Params,
     wheels: Wheels,
 
@@ -221,8 +229,9 @@ pub const Finish = struct {
         var out: Finish = .{
             // More than half floats can hold.
             .full = if (is_film) 1e6 else @min(1, e.source.wb_r, e.source.wb_b),
-            .matrix = toWide(source.info.to_srgb),
+            .matrix = if (is_film) toWide(source.info.to_srgb) else camera_profile.matrixFor(&source.info, .{ e.source.wb_r, e.source.wb_b }, e.camera_profile.kind),
             .film = null,
+            .look = if (is_film) null else camera_profile.tableFor(&e.camera_profile),
             .grade = gradeOf(e),
             .wheels = e.wheels,
         };
@@ -248,13 +257,13 @@ pub const Finish = struct {
         return out;
     }
 
-    /// Linear light in FWG, relative to white.
+    /// Linear light in FWG, relative to white, with the table of the process.
     fn light(f: *const Finish, camera: [3]f32) [3]f32 {
         var out: [3]f32 = @splat(0);
         for (&out, f.matrix) |*o, row| for (row, camera, f.scale) |k, v, by| {
             o.* += k * @min(v * by, f.full);
         };
-        return out;
+        return if (f.look) |look| look.apply(out) else out;
     }
 
     /// Film, exposure, grade and curve, on each channel by itself, so that
@@ -534,6 +543,10 @@ test "a wheel moves its dot and keeps the level" {
 fn testSource() mono.Source {
     var info = std.mem.zeroes(@FieldType(mono.Source, "info"));
     info.to_srgb = .{ 1.6, -0.5, -0.1, -0.2, 1.5, -0.3, 0, -0.6, 1.6 };
+    // The same camera, the other way.
+    const to_srgb: fwg.Matrix = .{ .{ 1.6, -0.5, -0.1 }, .{ -0.2, 1.5, -0.3 }, .{ 0, -0.6, 1.6 } };
+    const from_xyz = fwg.product(fwg.inverse(to_srgb), fwg.product(fwg.outOf(fwg.srgb), fwg.inverse(fwg.to_xyz_d65)));
+    for (&info.from_xyz, 0..) |*v, i| v.* = @floatCast(from_xyz[i / 3][i % 3]);
     return .{ .info = info };
 }
 
@@ -605,13 +618,30 @@ test "the shader gives the colours of the exact maths" {
     const out = try gpa.alloc([4]f32, n);
     defer gpa.free(out);
     var random: std.Random.DefaultPrng = .init(2);
-    for (samples) |e| {
+    // A process whose table mixes the colours, on a grid that isn't the whole range.
+    const grid = try gpa.alloc([3]f32, 9 * 9 * 9);
+    defer gpa.free(grid);
+    for (grid, 0..) |*rgb, i| {
+        const r = @as(f32, @floatFromInt(i / 81)) / 8;
+        const g = @as(f32, @floatFromInt(i / 9 % 9)) / 8;
+        const b = @as(f32, @floatFromInt(i % 9)) / 8;
+        rgb.* = .{ r * 0.8 + g * g * 0.2, @sqrt(g) * 0.7 + b * 0.3, b * (1 - 0.4 * r) + 0.05 };
+    }
+    var table: camera_profile.Table = .init(grid, 9, .adobe, .g2_2);
+    table.high = .{ 0.9, 1, 1 };
+    const packed_table = try table.forShader(gpa);
+    defer gpa.free(packed_table);
+    for (0..samples.len + 2) |s| {
+        const with_table = s >= samples.len;
+        const e = samples[if (with_table) s - samples.len else s];
         // As while the white balance is dragged.
-        const f: Finish = .from(&source, &e, .{ e.source.wb_r * 1.1, e.source.wb_b * 0.8 });
+        var f: Finish = .from(&source, &e, .{ e.source.wb_r * 1.1, e.source.wb_b * 0.8 });
+        if (with_table) f.look = &table;
+        const look: []const f32 = if (with_table) packed_table else &camera_profile.Table.none;
         curves.bake(&f);
         for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{0};
         const finish = f.forShader(1);
-        switch (c.fc_test_colors(@import("platform/shaders.zig").source, &finish, &curves.channels[0], Curves.floats, &in[0], &out[0], n)) {
+        switch (c.fc_test_colors(@import("platform/shaders.zig").source, &finish, &curves.channels[0], Curves.floats, look.ptr, look.len, &in[0], &out[0], n)) {
             0 => {},
             // Where tests run without a GPU.
             1 => return error.SkipZigTest,

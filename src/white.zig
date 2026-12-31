@@ -18,7 +18,7 @@ const tint_scale = 3000.0;
 
 /// From XYZ to the camera's own colours. One that LibRaw doesn't know counts as
 /// one that sees sRGB.
-fn cameraOf(from_xyz: [9]f32) fwg.Matrix {
+pub fn cameraOf(from_xyz: [9]f32) fwg.Matrix {
     if (std.mem.allEqual(f32, &from_xyz, 0)) return .{ .{ 3.2406, -1.5372, -0.4986 }, .{ -0.9689, 1.8758, 0.0415 }, .{ 0.0557, -0.2040, 1.0570 } };
     var out: fwg.Matrix = undefined;
     for (&out, 0..) |*row, i| for (row, 0..) |*v, k| {

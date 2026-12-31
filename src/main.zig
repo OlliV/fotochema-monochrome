@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const App = @import("app.zig").App;
 const settings = @import("settings.zig");
+const camera_profile = @import("camera_profile.zig");
 const preferences = @import("preferences.zig");
 const color_panel = @import("color_panel.zig");
 const exporter = @import("export/export.zig");
@@ -168,8 +169,11 @@ pub fn main(init: std.process.Init) !void {
     app.loadPapers();
     app.print.load();
     var presets: [4096]u8 = @splat(0);
-    c.fc_preset_folder(&presets, presets.len);
+    c.fc_support_folder("Presets", &presets, presets.len);
     app.setPresetFolder(std.mem.sliceTo(&presets, 0));
+    var processes: [4096]u8 = @splat(0);
+    c.fc_support_folder("Processes", &processes, processes.len);
+    camera_profile.setFolder(app.gpa, init.io, std.mem.sliceTo(&processes, 0));
     var cache: [4096]u8 = @splat(0);
     c.fc_cache_folder(&cache, cache.len);
     app.browser.cache = std.mem.sliceTo(&cache, 0);
@@ -246,7 +250,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
     var n: [7]f32 = @splat(0);
-    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
+    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.startsWith(u8, verb, "process") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
     }
@@ -277,6 +281,10 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         while (app.browser.busy()) if (!try wait(io)) break;
     } else if (std.mem.eql(u8, verb, "presets")) { // presets:folder to keep presets in
         app.setPresetFolder(arg);
+    } else if (std.mem.eql(u8, verb, "processes")) { // processes:folder to keep imported processes in; before opening anything
+        camera_profile.setFolder(app.gpa, io, arg);
+    } else if (std.mem.eql(u8, verb, "process")) { // process:look.cube imports a process and uses it
+        app.menu(c.FC_CMD_PROCESS_FILE, arg);
     } else if (std.mem.eql(u8, verb, "menu")) { // menu:command,value as if chosen from a popup menu
         const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
         app.menu(by_name.command(arg[0..comma]) orelse return error.NoSuchCommand, arg[@min(comma + 1, arg.len)..]);
@@ -562,6 +570,7 @@ test {
     _ = @import("modes.zig");
     _ = @import("color.zig");
     _ = @import("white.zig");
+    _ = @import("camera_profile.zig");
     _ = @import("tools/mottle.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");

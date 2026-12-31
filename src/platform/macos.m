@@ -30,6 +30,7 @@ static id<MTLTexture> layerTextures[FC_LAYERS];
 static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer;
 static id<MTLBuffer> colorCurves; // for pictures in colour, with
 static FcColorFinish colorFinish;
+static id<MTLBuffer> colorLook; // and the table of the process
 
 // State of the frame being drawn; set only while fc_app_render runs.
 static id<MTLRenderCommandEncoder> encoder;
@@ -108,7 +109,7 @@ static void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, bool 
 
 void fc_submit(const FcFrame *f) {
     if (!encoder) return;
-    if (f->has_image && imageTexture && greenTexture && blueTexture && colorCurves) {
+    if (f->has_image && imageTexture && greenTexture && blueTexture && colorCurves && colorLook) {
         [encoder setRenderPipelineState:colorPipeline];
         [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
@@ -118,6 +119,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentTexture:blueTexture atIndex:2];
         [encoder setFragmentBytes:&colorFinish length:sizeof colorFinish atIndex:1];
         [encoder setFragmentBuffer:colorCurves offset:0 atIndex:2];
+        [encoder setFragmentBuffer:colorLook offset:0 atIndex:3];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     } else if (f->has_image && imageTexture && !greenTexture && curveBuffer) {
         [encoder setRenderPipelineState:imagePipeline];
@@ -357,7 +359,12 @@ void fc_upload_color_finish(const FcColorFinish *finish, const float *tables, si
     colorCurves = [device newBufferWithBytes:tables length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
-int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float *tables, size_t count, const float *in, float *out, size_t n) {
+void fc_upload_color_look(const float *values, size_t count) {
+    uploads++;
+    colorLook = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *in, float *out, size_t n) {
     @autoreleasepool {
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
         if (!gpu) return 1;
@@ -377,6 +384,7 @@ int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float
         [compute setBuffer:[gpu newBufferWithBytes:tables length:count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:1];
         [compute setBuffer:[gpu newBufferWithBytes:in length:n * 16 options:MTLResourceStorageModeShared] offset:0 atIndex:2];
         [compute setBuffer:results offset:0 atIndex:3];
+        [compute setBuffer:[gpu newBufferWithBytes:look length:look_count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:4];
         [compute dispatchThreads:MTLSizeMake(n, 1, 1) threadsPerThreadgroup:MTLSizeMake(MIN(n, pipeline.maxTotalThreadsPerThreadgroup), 1, 1)];
         [compute endEncoding];
         [commands commit];
@@ -984,9 +992,9 @@ void fc_cache_folder(char *out, size_t size) {
     if (![[caches URLByAppendingPathComponent:[app stringByAppendingPathComponent:@"thumbnails"]] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
 }
 
-void fc_preset_folder(char *out, size_t size) {
+void fc_support_folder(const char *name, char *out, size_t size) {
     NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    if (![[support URLByAppendingPathComponent:@"Fotochema Monochrome/Presets"] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
+    if (![[[support URLByAppendingPathComponent:@"Fotochema Monochrome"] URLByAppendingPathComponent:@(name)] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
 }
 
 // ---- printer profiles
@@ -1040,13 +1048,13 @@ bool fc_paper_name(const char *path, char *name, size_t size) {
     }
 }
 
-void fc_choose_paper(int command, const char *message) {
+static void choose_file(int command, const char *message, NSArray<NSString *> *extensions) {
     if (!view) return;
     NSString *text = @(message);
     dispatch_async(dispatch_get_main_queue(), ^{
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         NSMutableArray<UTType *> *types = [NSMutableArray new];
-        for (NSString *ext in @[ @"icc", @"icm" ]) {
+        for (NSString *ext in extensions) {
             UTType *t = [UTType typeWithFilenameExtension:ext];
             if (t) [types addObject:t];
         }
@@ -1059,6 +1067,9 @@ void fc_choose_paper(int command, const char *message) {
         }];
     });
 }
+
+void fc_choose_paper(int command, const char *message) { choose_file(command, message, @[ @"icc", @"icm" ]); }
+void fc_choose_process(int command, const char *message) { choose_file(command, message, @[ @"cube", @"xmp" ]); }
 
 static NSDictionary *step(ColorSyncProfileRef profile, CFStringRef intent, CFStringRef way) {
     return @{

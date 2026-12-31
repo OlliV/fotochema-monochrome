@@ -120,12 +120,26 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 - *Color head* has the dials of an enlarger for film: *Cyan*, *Magenta*, *Yellow*, and *Density*, in hundredths of density. They work as in the darkroom. For a negative, adding a filter takes its own colour away from the picture, and adding density makes it lighter; for a slide it is the other way round. They start at what the film was measured to need, on the scale of real enlargers: about 50 magenta and 50 yellow for film with an orange mask, and more for film without one. No paper or enlarger is quite like another, so take the numbers as a guide. *Density* is lower for thick negatives, which need more light. If you copy the *Color head* to another picture, it gets the same numbers. Change magenta and yellow first, and leave cyan at 0.
 - With *Digital*, *White point* says how light the picture is. *Auto* there makes its lightest part white.
 - *White balance* has *Temp* in kelvin and *Tint* for digital pictures. A higher temperature makes the picture warmer, and a higher tint more magenta. Other programs may give slightly different numbers for the same light.
+- *Process* above them says how what the camera saw becomes colours, for digital pictures. See [below](#process).
 - *Lift*, *Gamma*, and *Gain* in *Grade* are colour wheels, as in DaVinci Resolve. Drag on a wheel towards a colour to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colours up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome.
 - The rest of *Grade* and *Point curve* work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* and *Shoulder* start at 0. There are no paper grades, as colour paper has none.
 - The histogram shows only how light the colours are. Exported files and pages from *Print* are in colour, unless the export options say greyscale.
 - *Compare*, *Proof*, and showing clipping or zones are only there in monochrome.
 
 What was set in the missing tools is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
+
+### Process
+
+Every camera sees colours in its own way, and *Process* is how they are turned into real ones. It is in *White balance* of digital pictures in color.
+
+- *Embedded* goes by the colour data that comes with the RAW file. It is there for every camera, and what pictures start with.
+- *Film* is only offered for select cameras.
+- *Import…* adds a 3D LUT (`.cube`) or a Lightroom profile (`.xmp`) and uses it. It works on top of *Embedded*, after *White point*. Highlights brighter than white pass through a table as they are.
+
+The app keeps a copy of what you import in `~/Library/Application Support/Fotochema Monochrome/Processes`, so the original can go. *Show in Finder* opens the folder: delete a file there to remove it, or put more in. A picture only remembers the name of the file. If it is gone, the picture is shown with *Embedded* and says so.
+
+- A `.cube` file doesn't say which colours it is for. It is taken to be made for video, Rec. 709 with a gamma of 2.4, in and out. Tables that expect log footage come out wrong.
+- Of a Lightroom profile only the table of colours is used. Sliders and curves in it are left out, and a profile without a table can't be imported.
 
 ### RAW to monochrome
 
@@ -141,7 +155,7 @@ Evens out the light panel and the falloff of the lens with a picture of the ligh
 
 ### Lens profiles
 
-Reads Adobe's `.lcp` files: the ones installed with Lightroom or Camera Raw, your own in `~/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0`, and those in one extra folder, chosen in *Settings* or from the lens tool’s menu. The lens named in the RAW is matched automatically; any other is picked by hand. Correction is on from the start when a profile matches. Pictures that already have saved edits stay as they were saved. The focus distance starts at the closest the profile was measured at, since negatives are copied close up. The correction is stored with the edit, so it looks the same if the profile later disappears. Fisheye profiles, and those made for JPEGs, are left out.
+Reads Adobe's `.lcp` files: the ones installed with Lightroom or Camera Raw, your own in `~/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0` or in `~/Library/Application Support/Fotochema Monochrome/Lens Profiles`, which *Show My Profiles in Finder* in the lens tool’s menu opens, and those in one extra folder, chosen in *Settings* or from the lens tool’s menu. The lens named in the RAW is matched automatically; any other is picked by hand. Correction is on from the start when a profile matches. Pictures that already have saved edits stay as they were saved. The focus distance starts at the closest the profile was measured at, since negatives are copied close up. The correction is stored with the edit, so it looks the same if the profile later disappears. Fisheye profiles, and those made for JPEGs, are left out.
 
 For a technical camera, *Centre X* and *Centre Y* of the *Taking lens* in *Digital* say how far the lens was shifted, in millimetres on the sensor, as on the scales of the camera. The profile, the colour fringes, and *Vignetting* then go around that point, and a cross shows it while you drag. The sliders are there once a profile or *Vignetting* is in use. The picture on the sensor is upside down, so a lens raised by 10 mm has its centre 10 mm below the middle of the picture, and one moved to the right, as seen from behind the camera, has it to the left. A back that was moved goes the other way: lowering it is like raising the lens. In a stitched panorama every frame has a centre of its own.
 

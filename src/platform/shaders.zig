@@ -118,6 +118,7 @@ test "the shaders agree on the numbers they share" {
     try std.testing.expectEqual(@as(f64, tone.Lut.min_log2), try constant("lut_min"));
     try std.testing.expectEqual(@as(f64, tone.Lut.max_log2), try constant("lut_max"));
     try std.testing.expectEqual(@as(f64, color.Curves.size), try constant("color_size"));
+    try std.testing.expectEqual(@as(f64, @import("../camera_profile.zig").Table.steps), try constant("look_steps"));
     try std.testing.expectEqual(@as(f64, c.FC_WHITE_NITS), try constant("white_nits"));
     const kinds = .{
         .{ "kind_box", c.FC_KIND_BOX },

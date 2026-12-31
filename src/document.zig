@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const mono = @import("mono.zig");
 const color = @import("color.zig");
+const camera_profile = @import("camera_profile.zig");
 const tone = @import("tone.zig");
 const geo = @import("tools/frame/geometry.zig");
 const analysis = @import("analysis.zig");
@@ -91,6 +92,9 @@ pub const Edit = struct {
     /// Files from before there was a choice are all of film.
     medium: Medium = .film,
     source: mono.Settings = .{},
+    /// What makes colours of what the camera saw, in digital pictures in colour. The
+    /// app calls it the process.
+    camera_profile: camera_profile.Settings = .{},
     flat: flat.Settings = .{},
     tone: tone.Params = .{},
     /// What was measured in colour film. Monochrome has `tone.base` and `tone.range`.

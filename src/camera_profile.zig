@@ -1,0 +1,764 @@
+//! How the camera's colours become those of Fotochema Wide Gamut: what the app
+//! calls the process of a digital picture in colour.
+//!
+//! A matrix does most of it: the one that comes with the RAW, or several that
+//! were measured for a camera, blended by the colour of the light. A table
+//! from a file can follow, for a look. All of them leave greys grey.
+//!
+//! `docs/fwg/spec.html` has the rules for camera matrices.
+const std = @import("std");
+const c = @import("c");
+const fwg = @import("fwg.zig");
+const srgb = @import("srgb.zig");
+const white = @import("white.zig");
+const files = @import("files.zig");
+const natural = @import("natural.zig");
+const Text = @import("tools/lens/correction.zig").Text;
+
+/// Row by row, for camera colours with white balance.
+pub const Matrix = [3][3]f32;
+
+pub const Settings = struct {
+    kind: Kind = .embedded,
+    /// Name of the file in the app's folder, for `file`.
+    file: Text(160) = .{},
+
+    pub const Kind = enum { embedded, film, file };
+
+    /// What it is called in the app.
+    pub fn title(s: *const Settings) []const u8 {
+        return switch (s.kind) {
+            .embedded => "Embedded",
+            .film => "Film",
+            .file => std.fs.path.stem(s.file.slice()),
+        };
+    }
+};
+
+// ---- matrices
+
+/// Whether there is a `film` for this camera.
+pub fn hasFilm(info: *const c.FcRawInfo) bool {
+    return std.mem.eql(u8, std.mem.sliceTo(&info.model, 0), "X1D II 50C") and std.ascii.startsWithIgnoreCase(std.mem.sliceTo(&info.make, 0), "Hasselblad");
+}
+
+/// `gains` are the strengths of red and blue that the colours have by now.
+pub fn matrixFor(info: *const c.FcRawInfo, gains: [2]f32, kind: Settings.Kind) Matrix {
+    if (kind == .film and hasFilm(info)) return x1d2.at(white.lightOf(info.from_xyz, gains).kelvin);
+    return embedded(info.from_xyz, gains);
+}
+
+/// By the matrix from XYZ to the camera, which is `ColorMatrix1` of a DNG: what
+/// the camera saw goes back to XYZ, and from the white of that light to D50.
+fn embedded(from_xyz: [9]f32, gains: [2]f32) Matrix {
+    const to_wide = comptime fwg.inverse(fwg.to_xyz_d50);
+    const to_xyz = fwg.inverse(white.cameraOf(from_xyz));
+    // What the camera saw of a grey, before white balance.
+    var neutral = [3]f64{ 1 / @as(f64, @max(gains[0], 1e-3)), 1, 1 / @as(f64, @max(gains[1], 1e-3)) };
+    var light = fwg.column(to_xyz, neutral);
+    // Strange white balances ask for light that can't be. Greys stay grey all the
+    // same, with the colours as in usual light.
+    const least = 0.05;
+    if (@min(light[0], light[2]) < least * light[1] or light[1] <= 0) {
+        light = fwg.d50;
+        neutral = fwg.column(white.cameraOf(from_xyz), light);
+    }
+    const y = light[1];
+    for (&light) |*v| v.* /= y;
+    const m = fwg.product(to_wide, fwg.product(fwg.adaptation(light, fwg.d50), to_xyz));
+    var out: Matrix = undefined;
+    for (m, &out) |row, *to| for (row, neutral, to) |v, n, *o| {
+        o.* = @floatCast(v * n / y);
+    };
+    return out;
+}
+
+/// Matrices of one camera, each measured in light of another kelvin.
+const Measured = struct {
+    kelvins: []const f32,
+    matrices: []const Matrix,
+
+    /// Blended by 1/T, as the spec says, and the nearest one outside.
+    fn at(m: *const Measured, kelvin: f32) Matrix {
+        const last = m.kelvins.len - 1;
+        if (!(kelvin > m.kelvins[0])) return m.matrices[0];
+        for (m.kelvins[0..last], m.kelvins[1..], m.matrices[0..last], m.matrices[1..]) |t1, t2, a, b| {
+            if (kelvin > t2) continue;
+            const w = (1 / t1 - 1 / kelvin) / (1 / t1 - 1 / t2);
+            var out: Matrix = undefined;
+            for (&out, a, b) |*row, ra, rb| for (row, ra, rb) |*v, x, y| {
+                v.* = (1 - w) * x + w * y;
+            };
+            return out;
+        }
+        return m.matrices[last];
+    }
+};
+
+/// Hasselblad X1D II 50C
+const x1d2: Measured = .{
+    .kelvins = &.{ 2100, 2950, 5650, 9200 },
+    .matrices = &.{
+        .{
+            .{ 0.641526372, 0.334590284, 0.023883344 },
+            .{ -0.115969737, 0.964887331, 0.151082406 },
+            .{ 0.163547846, -0.598560668, 1.435012822 },
+        },
+        .{
+            .{ 0.761397514, 0.249371878, -0.010769393 },
+            .{ -0.040629070, 1.038083270, 0.002545800 },
+            .{ 0.157164796, -0.409715839, 1.252551043 },
+        },
+        .{
+            .{ 0.966659225, 0.152521991, -0.119181216 },
+            .{ 0.050303694, 1.171713178, -0.222016872 },
+            .{ 0.129274431, -0.216777706, 1.087503275 },
+        },
+        .{
+            .{ 1.030455340, 0.059257813, -0.089713153 },
+            .{ 0.119901411, 1.124140626, -0.244042037 },
+            .{ 0.119215082, -0.112698684, 0.993483602 },
+        },
+    },
+};
+
+// ---- tables
+
+/// A three-dimensional table of colours, from a file.
+pub const Table = struct {
+    /// Colours at even steps, blue the fastest and red the slowest.
+    grid: []const [3]f32,
+    n: usize,
+    /// What the ends of the table stand for.
+    low: [3]f32 = @splat(0),
+    high: [3]f32 = @splat(1),
+    /// FWG to the space the table is made in, and back.
+    in: Matrix,
+    out: Matrix,
+    /// By the root of the light, and by the code.
+    encode: Curve,
+    decode: Curve,
+
+    pub const steps = 2048;
+    const Curve = [steps + 1]f32;
+
+    /// In the order they are counted in Adobe's tables.
+    pub const Primaries = enum(u32) { srgb, adobe, prophoto, p3, rec2020 };
+    pub const Gamma = enum(u32) {
+        linear,
+        srgb,
+        g1_8,
+        g2_2,
+        rec2020,
+        /// Not one of Adobe's: what grading for video is watched with.
+        video,
+
+        fn toCode(g: Gamma, v: f32) f32 {
+            return switch (g) {
+                .linear => v,
+                .srgb => srgb.toTone(v),
+                .g1_8 => std.math.pow(f32, v, 1.0 / 1.8),
+                .g2_2 => std.math.pow(f32, v, 256.0 / 563.0),
+                .rec2020 => if (v < 0.018054) 4.5 * v else 1.099297 * std.math.pow(f32, v, 0.45) - 0.099297,
+                .video => std.math.pow(f32, v, 1.0 / 2.4),
+            };
+        }
+        fn toLight(g: Gamma, v: f32) f32 {
+            return switch (g) {
+                .linear => v,
+                .srgb => srgb.toLight(v),
+                .g1_8 => std.math.pow(f32, v, 1.8),
+                .g2_2 => std.math.pow(f32, v, 563.0 / 256.0),
+                .rec2020 => if (v < 0.081243) v / 4.5 else std.math.pow(f32, (v + 0.099297) / 1.099297, 1.0 / 0.45),
+                .video => std.math.pow(f32, v, 2.4),
+            };
+        }
+    };
+
+    pub fn init(grid: []const [3]f32, n: usize, primaries: Primaries, gamma: Gamma) Table {
+        const space = switch (primaries) {
+            .srgb => fwg.srgb,
+            .adobe => fwg.adobe_rgb,
+            .prophoto => fwg.prophoto,
+            .p3 => fwg.display_p3,
+            .rec2020 => fwg.rec2020,
+        };
+        var t: Table = .{ .grid = grid, .n = n, .in = small(fwg.outOf(space)), .out = small(fwg.into(space)), .encode = undefined, .decode = undefined };
+        for (&t.encode, &t.decode, 0..) |*e, *d, i| {
+            const v = @as(f32, @floatFromInt(i)) / steps;
+            e.* = gamma.toCode(v * v);
+            d.* = gamma.toLight(v);
+        }
+        return t;
+    }
+
+    /// As `ColorLook` in the shader has it: the numbers, both curves, and the grid.
+    pub fn forShader(t: *const Table, gpa: std.mem.Allocator) ![]f32 {
+        const out = try gpa.alloc(f32, shader_head + 2 * (steps + 1) + 3 * t.grid.len);
+        for (0..3) |i| {
+            out[i * 4 ..][0..4].* = t.in[i] ++ .{0};
+            out[12 + i * 4 ..][0..4].* = t.out[i] ++ .{0};
+        }
+        out[24..28].* = t.low ++ .{@as(f32, @floatFromInt(t.n))};
+        out[28..32].* = t.high ++ .{0};
+        @memcpy(out[shader_head..][0 .. steps + 1], &t.encode);
+        @memcpy(out[shader_head + steps + 1 ..][0 .. steps + 1], &t.decode);
+        @memcpy(out[shader_head + 2 * (steps + 1) ..], @as([]const f32, @ptrCast(t.grid)));
+        return out;
+    }
+    pub const shader_head = 32;
+    /// What the shader gets for no table: one of no steps.
+    pub const none: [shader_head]f32 = @splat(0);
+
+    fn small(m: fwg.Matrix) Matrix {
+        var out: Matrix = undefined;
+        for (&out, m) |*row, from| for (row, from) |*v, x| {
+            v.* = @floatCast(x);
+        };
+        return out;
+    }
+
+    /// Linear light in FWG. What the table has no room for, such as highlights
+    /// above white, keeps its distance from what it has.
+    pub fn apply(t: *const Table, wide: [3]f32) [3]f32 {
+        const light = times(&t.in, wide);
+        var inside: [3]f32 = undefined;
+        var codes: [3]f32 = undefined;
+        for (&inside, &codes, light) |*i, *code, v| {
+            i.* = @min(1, @max(0, v));
+            code.* = at(&t.encode, @sqrt(i.*));
+        }
+        var done = t.look(codes);
+        for (&done, light, inside) |*v, l, i| v.* = at(&t.decode, @min(1, @max(0, v.*))) + l - i;
+        return times(&t.out, done);
+    }
+
+    fn at(curve: *const Curve, v: f32) f32 {
+        const x = v * steps;
+        const i: usize = @min(steps - 1, @as(usize, @intFromFloat(x)));
+        return curve[i] + (x - @as(f32, @floatFromInt(i))) * (curve[i + 1] - curve[i]);
+    }
+
+    /// Between the four corners of a tetrahedron, one edge of which is where
+    /// greys are, so that they stay as the table has them.
+    fn look(t: *const Table, codes: [3]f32) [3]f32 {
+        const strides = [3]usize{ t.n * t.n, t.n, 1 };
+        var corner: usize = 0;
+        var part: [3]f32 = undefined;
+        for (&part, codes, t.low, t.high, strides) |*p, v, low, high, stride| {
+            const x = @min(1, @max(0, (v - low) / (high - low))) * @as(f32, @floatFromInt(t.n - 1));
+            const i: usize = @min(t.n - 2, @as(usize, @intFromFloat(x)));
+            p.* = x - @as(f32, @floatFromInt(i));
+            corner += i * stride;
+        }
+        // From the channel that is furthest on to the one that is least.
+        var order = [3]usize{ 0, 1, 2 };
+        if (part[order[0]] < part[order[1]]) std.mem.swap(usize, &order[0], &order[1]);
+        if (part[order[1]] < part[order[2]]) std.mem.swap(usize, &order[1], &order[2]);
+        if (part[order[0]] < part[order[1]]) std.mem.swap(usize, &order[0], &order[1]);
+        var out = t.grid[corner];
+        for (order) |k| {
+            const next = corner + strides[k];
+            for (&out, t.grid[corner], t.grid[next]) |*o, a, b| o.* += part[k] * (b - a);
+            corner = next;
+        }
+        return out;
+    }
+};
+
+pub fn times(m: *const Matrix, v: [3]f32) [3]f32 {
+    var out: [3]f32 = undefined;
+    for (&out, m) |*o, r| o.* = r[0] * v[0] + r[1] * v[1] + r[2] * v[2];
+    return out;
+}
+
+// ---- files
+
+pub const Error = error{ NoTable, Damaged, Unsupported, OutOfMemory };
+/// Steps each way. Adobe's go up to 32, others to 65 and rarely more.
+const most_steps = 129;
+
+/// Whether the app can use a file of this name.
+pub fn isProfile(name: []const u8) bool {
+    return isCube(name) or std.ascii.endsWithIgnoreCase(name, ".xmp");
+}
+fn isCube(name: []const u8) bool {
+    return std.ascii.endsWithIgnoreCase(name, ".cube");
+}
+
+fn read(gpa: std.mem.Allocator, name: []const u8, bytes: []const u8) Error!Table {
+    return if (isCube(name)) readCube(gpa, bytes) else readXmp(gpa, bytes);
+}
+
+/// As Resolve and others write them. The file doesn't say what colours they are
+/// for: it is taken to be Rec.709 as it is graded for video, in and out.
+fn readCube(gpa: std.mem.Allocator, bytes: []const u8) Error!Table {
+    var n: usize = 0;
+    var low: [3]f32 = @splat(0);
+    var high: [3]f32 = @splat(1);
+    var grid: []([3]f32) = &.{};
+    errdefer gpa.free(grid);
+    var count: usize = 0;
+    var lines = std.mem.tokenizeAny(u8, bytes, "\r\n");
+    while (lines.next()) |line| {
+        var words = std.mem.tokenizeAny(u8, line, " \t");
+        const word = words.next() orelse continue;
+        if (word[0] == '#' or std.mem.eql(u8, word, "TITLE")) continue;
+        if (std.mem.eql(u8, word, "LUT_3D_SIZE")) {
+            if (n > 0) return error.Damaged;
+            n = std.fmt.parseInt(usize, words.next() orelse "", 10) catch return error.Damaged;
+            if (n < 2 or n > most_steps) return error.Unsupported;
+            grid = try gpa.alloc([3]f32, n * n * n);
+        } else if (std.mem.eql(u8, word, "DOMAIN_MIN")) {
+            low = try three(words.next() orelse "", &words);
+        } else if (std.mem.eql(u8, word, "DOMAIN_MAX")) {
+            high = try three(words.next() orelse "", &words);
+        } else if (std.mem.eql(u8, word, "LUT_3D_INPUT_RANGE")) {
+            low = @splat(try number(words.next() orelse ""));
+            high = @splat(try number(words.next() orelse ""));
+        } else if (std.mem.startsWith(u8, word, "LUT_1D")) {
+            return error.Unsupported;
+        } else if (std.ascii.isAlphabetic(word[0]) and !std.ascii.eqlIgnoreCase(word, "nan") and !std.ascii.eqlIgnoreCase(word, "inf")) {
+            continue; // some program's own
+        } else {
+            if (count >= grid.len) return if (n == 0) error.NoTable else error.Damaged;
+            // Red is the fastest there.
+            const i = (count % n) * n * n + (count / n % n) * n + count / (n * n);
+            grid[i] = try three(word, &words);
+            count += 1;
+        }
+    }
+    if (n == 0) return error.NoTable;
+    if (count != grid.len) return error.Damaged;
+    for (low, high) |a, b| if (!(b > a)) return error.Damaged;
+    var out: Table = .init(grid, n, .srgb, .video);
+    out.low = low;
+    out.high = high;
+    return out;
+}
+
+fn number(word: []const u8) Error!f32 {
+    const v = std.fmt.parseFloat(f32, word) catch return error.Damaged;
+    return if (std.math.isFinite(v)) v else error.Damaged;
+}
+fn three(first: []const u8, rest: anytype) Error![3]f32 {
+    var out = [3]f32{ try number(first), 0, 0 };
+    for (out[1..]) |*v| v.* = try number(rest.next() orelse return error.Damaged);
+    return out;
+}
+
+/// A profile of Lightroom and Camera Raw. Only its table of colours is used: the
+/// app has no counterpart for sliders that a profile may move as well.
+fn readXmp(gpa: std.mem.Allocator, bytes: []const u8) Error!Table {
+    const id = property(bytes, "crs:RGBTable") orelse return error.NoTable;
+    var name: [128]u8 = undefined;
+    const text = property(bytes, std.fmt.bufPrint(&name, "crs:Table_{s}", .{id}) catch return error.Damaged) orelse return error.NoTable;
+    const packed_ = try fromBase85(gpa, text);
+    defer gpa.free(packed_);
+    if (packed_.len < 8) return error.Damaged;
+    const size = std.mem.readInt(u32, packed_[0..4], .little);
+    if (size > 16 + 6 * most_steps * most_steps * most_steps + 64) return error.Unsupported;
+    const raw = try gpa.alloc(u8, size);
+    defer gpa.free(raw);
+    var from: std.Io.Reader = .fixed(packed_[4..]);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var inflate: std.compress.flate.Decompress = .init(&from, .zlib, &window);
+    inflate.reader.readSliceAll(raw) catch return error.Damaged;
+    return readTable(gpa, raw);
+}
+
+/// `dng_rgb_table` of Adobe's DNG SDK.
+fn readTable(gpa: std.mem.Allocator, raw: []const u8) Error!Table {
+    var r: std.Io.Reader = .fixed(raw);
+    const kind = r.takeInt(u32, .little) catch return error.Damaged;
+    const version = r.takeInt(u32, .little) catch return error.Damaged;
+    const dimensions = r.takeInt(u32, .little) catch return error.Damaged;
+    const n: usize = r.takeInt(u32, .little) catch return error.Damaged;
+    if (kind != 1) return error.Damaged;
+    if (version != 1 or dimensions != 3 or n < 2 or n > most_steps) return error.Unsupported;
+    const grid = try gpa.alloc([3]f32, n * n * n);
+    errdefer gpa.free(grid);
+    for (grid, 0..) |*rgb, i| for (rgb, [3]usize{ i / (n * n), i / n % n, i % n }) |*v, at| {
+        // Kept as the difference to a table that changes nothing.
+        const same: u16 = @truncate((at * 0xffff + n / 2) / (n - 1));
+        const more = r.takeInt(u16, .little) catch return error.Damaged;
+        v.* = @as(f32, @floatFromInt(same +% more)) / 0xffff;
+    };
+    const primaries = r.takeInt(u32, .little) catch return error.Damaged;
+    const gamma = r.takeInt(u32, .little) catch return error.Damaged;
+    if (gamma > @backingInt(Table.Gamma.rec2020)) return error.Unsupported;
+    return .init(grid, n, std.enums.fromInt(Table.Primaries, primaries) orelse return error.Unsupported, std.enums.fromInt(Table.Gamma, gamma).?);
+}
+
+/// The value of an attribute, or of an element, which XMP may use as well.
+fn property(xml: []const u8, name: []const u8) ?[]const u8 {
+    var from: usize = 0;
+    while (std.mem.findPos(u8, xml, from, name)) |at| {
+        from = at + name.len;
+        if (at == 0 or from >= xml.len) continue;
+        const rest = std.mem.trimStart(u8, xml[from..], " \t\r\n");
+        if (rest.len > 0 and rest[0] == '=' and std.ascii.isWhitespace(xml[at - 1])) {
+            const value = std.mem.trimStart(u8, rest[1..], " \t\r\n");
+            if (value.len == 0 or (value[0] != '"' and value[0] != '\'')) continue;
+            return value[1..][0 .. std.mem.findScalar(u8, value[1..], value[0]) orelse continue];
+        }
+        if (rest.len > 0 and rest[0] == '>' and xml[at - 1] == '<') {
+            return std.mem.trim(u8, rest[1..][0 .. std.mem.findScalar(u8, rest[1..], '<') orelse continue], " \t\r\n");
+        }
+    }
+    return null;
+}
+
+/// Adobe's own: five characters for four bytes, the lowest first.
+fn fromBase85(gpa: std.mem.Allocator, text: []const u8) Error![]u8 {
+    const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?`'|()[]{}@%$#";
+    const values = comptime blk: {
+        var v: [256]u8 = @splat(0xff);
+        for (alphabet, 0..) |ch, i| v[ch] = i;
+        break :blk v;
+    };
+    var out: std.ArrayList(u8) = try .initCapacity(gpa, text.len / 5 * 4 + 4);
+    errdefer out.deinit(gpa);
+    var sum: u64 = 0;
+    var by: u64 = 1;
+    var n: usize = 0;
+    for (text) |ch| {
+        if (std.ascii.isWhitespace(ch)) continue;
+        if (values[ch] == 0xff) return error.Damaged;
+        sum += by * values[ch];
+        by *= 85;
+        n += 1;
+        if (n < 5) continue;
+        if (sum > 0xffff_ffff) return error.Damaged;
+        out.appendSliceAssumeCapacity(&std.mem.toBytes(std.mem.nativeToLittle(u32, @intCast(sum))));
+        sum = 0;
+        by = 1;
+        n = 0;
+    }
+    if (n > 1) out.appendSliceAssumeCapacity(std.mem.toBytes(std.mem.nativeToLittle(u32, @truncate(sum)))[0 .. n - 1]);
+    return out.toOwnedSlice(gpa);
+}
+
+/// What a profile calls itself, with the entities of XML turned back.
+fn nameIn(buf: []u8, xml: []const u8) ?[]const u8 {
+    const start = std.mem.find(u8, xml, "<crs:Name>") orelse return null;
+    const end = std.mem.findPos(u8, xml, start, "</crs:Name>") orelse return null;
+    const text = property(xml[start..end], "rdf:li xml:lang=\"x-default\"") orelse return null;
+    var w: std.Io.Writer = .fixed(buf);
+    var i: usize = 0;
+    while (i < text.len) {
+        for ([_]struct { []const u8, u8 }{ .{ "&amp;", '&' }, .{ "&lt;", '<' }, .{ "&gt;", '>' }, .{ "&quot;", '"' }, .{ "&apos;", '\'' } }) |e| {
+            if (!std.mem.startsWith(u8, text[i..], e[0])) continue;
+            w.writeByte(e[1]) catch return null;
+            i += e[0].len;
+            break;
+        } else {
+            w.writeByte(text[i]) catch return null;
+            i += 1;
+        }
+    }
+    return if (w.end == 0) null else w.buffered();
+}
+
+// ---- the user's own
+
+/// The files in the app's folder. Pictures are made on several threads, which all
+/// need them, so there is one of these for the whole app.
+pub const Library = struct {
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    /// Empty to have none.
+    folder: []const u8,
+    mutex: std.Io.Mutex = .init,
+    /// Once read a table stays, as somebody may be using it. Null if it can't be
+    /// read.
+    known: std.ArrayList(struct { name: []const u8, table: ?*const Table }) = .empty,
+
+    const max_size = 128 << 20;
+
+    pub fn deinit(l: *Library) void {
+        for (l.known.items) |k| {
+            if (k.table) |t| {
+                l.gpa.free(t.grid);
+                l.gpa.destroy(t);
+            }
+            l.gpa.free(k.name);
+        }
+        l.known.deinit(l.gpa);
+        l.gpa.free(l.folder);
+    }
+
+    fn find(l: *Library, name: []const u8) ?*const Table {
+        if (l.folder.len == 0 or name.len == 0) return null;
+        l.mutex.lockUncancelable(l.io);
+        defer l.mutex.unlock(l.io);
+        for (l.known.items) |k| if (std.mem.eql(u8, k.name, name)) return k.table;
+        const key = l.gpa.dupe(u8, name) catch return null;
+        const table = l.load(name) catch null;
+        l.known.append(l.gpa, .{ .name = key, .table = table }) catch {
+            l.gpa.free(key);
+            if (table) |t| {
+                l.gpa.free(t.grid);
+                l.gpa.destroy(t);
+            }
+            return null;
+        };
+        return table;
+    }
+
+    fn load(l: *Library, name: []const u8) !*const Table {
+        // Out of a file somebody else may have made.
+        if (std.mem.findAny(u8, name, "/\\") != null or !isProfile(name)) return error.Damaged;
+        const path = try std.fs.path.join(l.gpa, &.{ l.folder, name });
+        defer l.gpa.free(path);
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, l.gpa, .limited(max_size));
+        defer l.gpa.free(bytes);
+        const t = try l.gpa.create(Table);
+        errdefer l.gpa.destroy(t);
+        t.* = try read(l.gpa, name, bytes);
+        return t;
+    }
+
+    /// Those that couldn't be read are tried again.
+    fn forgetMissing(l: *Library) void {
+        l.mutex.lockUncancelable(l.io);
+        defer l.mutex.unlock(l.io);
+        var i: usize = 0;
+        while (i < l.known.items.len) if (l.known.items[i].table == null) {
+            l.gpa.free(l.known.swapRemove(i).name);
+        } else {
+            i += 1;
+        };
+    }
+
+    /// The names of all files, sorted.
+    pub fn list(l: *Library, arena: std.mem.Allocator) ![]const []const u8 {
+        l.forgetMissing();
+        var out: std.ArrayList([]const u8) = .empty;
+        if (l.folder.len == 0) return out.items;
+        var dir = std.Io.Dir.cwd().openDir(l.io, l.folder, .{ .iterate = true }) catch return out.items;
+        defer dir.close(l.io);
+        var it = dir.iterate();
+        while (it.next(l.io) catch null) |entry| {
+            if (entry.name[0] == '.' or !isProfile(entry.name) or Text(160).from(entry.name) == null) continue;
+            try out.append(arena, try arena.dupe(u8, entry.name));
+        }
+        std.mem.sort([]const u8, out.items, {}, struct {
+            fn before(_: void, a: []const u8, b: []const u8) bool {
+                return natural.less(a, b);
+            }
+        }.before);
+        return out.items;
+    }
+
+    /// Copy a file into the folder, if it is of any use. Returns what it is called
+    /// there. The same file again stays the one it is.
+    pub fn import(l: *Library, arena: std.mem.Allocator, path: []const u8) ![]const u8 {
+        if (l.folder.len == 0) return error.NoFolder;
+        if (!isProfile(path)) return error.NoTable;
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, arena, .limited(max_size));
+        const table = try read(l.gpa, path, bytes);
+        l.gpa.free(table.grid);
+        var buf: [120]u8 = undefined;
+        var stem: []const u8 = std.fs.path.stem(path);
+        if (!isCube(path)) if (nameIn(&buf, bytes)) |own| {
+            for (buf[0..own.len]) |*ch| if (ch.* == '/' or ch.* == ':' or ch.* == '\\' or ch.* < ' ') {
+                ch.* = '-';
+            };
+            if (own[0] != '.') stem = own;
+        };
+        if (stem.len > 120) stem = path[0..0];
+        if (stem.len == 0) stem = "Profile";
+        const extension: []const u8 = if (isCube(path)) ".cube" else ".xmp";
+        try std.Io.Dir.cwd().createDirPath(l.io, l.folder);
+        for (1..1000) |i| {
+            const name = if (i == 1) try std.mem.concat(arena, u8, &.{ stem, extension }) else try std.fmt.allocPrint(arena, "{s} {d}{s}", .{ stem, i, extension });
+            const to = try std.fs.path.join(arena, &.{ l.folder, name });
+            const there = std.Io.Dir.cwd().readFileAlloc(l.io, to, arena, .limited(max_size)) catch |err| switch (err) {
+                error.FileNotFound => {
+                    try files.writeAtomic(l.io, to, bytes);
+                    l.forgetMissing();
+                    return name;
+                },
+                else => continue,
+            };
+            if (std.mem.eql(u8, there, bytes)) return name;
+        }
+        return error.NoFolder;
+    }
+};
+
+var shared: ?Library = null;
+
+/// Before anything needs it, or in scripts while nothing does.
+pub fn setFolder(gpa: std.mem.Allocator, io: std.Io, folder: []const u8) void {
+    close();
+    shared = .{ .gpa = gpa, .io = io, .folder = gpa.dupe(u8, folder) catch return };
+}
+pub fn close() void {
+    if (shared) |*l| l.deinit();
+    shared = null;
+}
+pub fn library() ?*Library {
+    return if (shared) |*l| l else null;
+}
+
+/// The table that `s` needs, or null if it needs none or there is none.
+pub fn tableFor(s: *const Settings) ?*const Table {
+    if (s.kind != .file) return null;
+    return (library() orelse return null).find(s.file.slice());
+}
+
+/// Whether the file is gone or can't be read.
+pub fn isMissing(s: *const Settings) bool {
+    return s.kind == .file and tableFor(s) == null;
+}
+
+// ---------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+fn expectNear(want: [3]f32, got: [3]f32, by: f32) !void {
+    for (want, got) |a, b| try testing.expectApproxEqAbs(a, b, by);
+}
+
+test "the matrix of the RAW takes its white to grey, and other light to D50" {
+    // Of an X1D II, as it stands in its files.
+    const from_xyz = [9]f32{ 1.0887, -0.6152, 0.1034, -0.3564, 1.2412, 0.4224, 0.0063, 0.0626, 1.0123 };
+    for ([_][2]f32{ .{ 1, 1 }, .{ 1.713, 2.206 }, .{ 2.9, 1.25 }, .{ 0.3, 6 }, .{ 6, 0.3 } }) |gains| {
+        try expectNear(@splat(1), times(&embedded(from_xyz, gains), @splat(1)), 1e-5);
+    }
+    // In D50 nothing has to be adapted, so a colour is just what the camera saw.
+    const xyz = [3]f64{ 0.3, 0.2, 0.1 };
+    const camera = white.cameraOf(from_xyz);
+    const grey = fwg.column(camera, fwg.d50);
+    const seen = fwg.column(camera, xyz);
+    const gains = [2]f32{ @floatCast(grey[1] / grey[0]), @floatCast(grey[1] / grey[2]) };
+    const got = times(&embedded(from_xyz, gains), .{ @floatCast(seen[0] / grey[0]), @floatCast(seen[1] / grey[1]), @floatCast(seen[2] / grey[2]) });
+    const want = fwg.column(comptime fwg.inverse(fwg.to_xyz_d50), xyz);
+    try expectNear(.{ @floatCast(want[0]), @floatCast(want[1]), @floatCast(want[2]) }, got, 1e-4);
+}
+
+test "the measured matrices are met, blended by 1/T, and kept at the ends" {
+    // Worked out apart from this code.
+    const want = [_][3]f32{ .{ 0.390069577, 0.150100838, 0.105563072 }, .{ 0.429496193, 0.187556699, 0.121894335 }, .{ 0.501915889, 0.237292795, 0.130032002 }, .{ 0.518107917, 0.260374627, 0.136416165 } };
+    for (x1d2.kelvins, want) |t, w| try expectNear(w, times(&x1d2.at(t), .{ 0.5, 0.2, 0.1 }), 2e-6);
+    try testing.expectEqual(x1d2.matrices[0], x1d2.at(1500));
+    try testing.expectEqual(x1d2.matrices[3], x1d2.at(12000));
+    // Half way in 1/T.
+    const half = x1d2.at(2.0 / (1.0 / 2950.0 + 1.0 / 5650.0));
+    try testing.expectApproxEqAbs((x1d2.matrices[1][0][0] + x1d2.matrices[2][0][0]) / 2, half[0][0], 1e-5);
+    var t: f32 = 1900;
+    while (t < 10000) : (t += 130) try expectNear(@splat(1), times(&x1d2.at(t), @splat(1)), 2e-6);
+}
+
+test "only the camera it was measured for has Film" {
+    var info = std.mem.zeroes(c.FcRawInfo);
+    info.from_xyz = .{ 1.0887, -0.6152, 0.1034, -0.3564, 1.2412, 0.4224, 0.0063, 0.0626, 1.0123 };
+    try testing.expectEqual(matrixFor(&info, .{ 2, 1.5 }, .embedded), matrixFor(&info, .{ 2, 1.5 }, .film));
+    @memcpy(info.make[0..10], "Hasselblad");
+    @memcpy(info.model[0..10], "X1D II 50C");
+    try testing.expect(hasFilm(&info));
+    try testing.expect(!std.meta.eql(matrixFor(&info, .{ 2, 1.5 }, .embedded), matrixFor(&info, .{ 2, 1.5 }, .film)));
+}
+
+test "a table that changes nothing changes nothing, and highlights pass it" {
+    const cube =
+        \\TITLE "Same"
+        \\# a comment
+        \\LUT_3D_SIZE 2
+        \\0 0 0
+        \\1 0 0
+        \\0 1 0
+        \\1 1 0
+        \\0 0 1
+        \\1 0 1
+        \\0 1 1
+        \\1 1 1
+    ;
+    const t = try readCube(testing.allocator, cube);
+    defer testing.allocator.free(t.grid);
+    for ([_][3]f32{ .{ 0.18, 0.18, 0.18 }, .{ 0.5, 0.2, 0.1 }, .{ 0, 0.4, 0.02 }, .{ 2, 1.5, 1.1 } }) |v| try expectNear(v, t.apply(v), 1e-4);
+}
+
+test "red is the fastest in a cube, and what isn't one is refused" {
+    // Only full red is another colour.
+    const t = try readCube(testing.allocator, "LUT_3D_SIZE 2\r\n0 0 0\r\n0.5 0.25 0\r\n0 1 0\r\n1 1 0\r\n0 0 1\r\n1 0 1\r\n0 1 1\r\n1 1 1\r\n");
+    defer testing.allocator.free(t.grid);
+    try expectNear(.{ 0.5, 0.25, 0 }, t.look(.{ 1, 0, 0 }), 1e-6);
+    try expectNear(.{ 0.25, 0.125, 0 }, t.look(.{ 0.5, 0, 0 }), 1e-6);
+    try testing.expectError(error.Damaged, readCube(testing.allocator, "LUT_3D_SIZE 2\n0 0 0\n"));
+    try testing.expectError(error.NoTable, readCube(testing.allocator, "TITLE \"x\"\n"));
+    try testing.expectError(error.NoTable, readCube(testing.allocator, "0 0 0\n"));
+    try testing.expectError(error.Unsupported, readCube(testing.allocator, "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n"));
+    try testing.expectError(error.Damaged, readCube(testing.allocator, "LUT_3D_SIZE 2\n0 0 nan\n"));
+}
+
+test "a table of Lightroom is read out of its profile" {
+    // Three steps each way, in Adobe RGB, with full blue made a little red.
+    const head = "<x:xmpmeta><rdf:Description\n crs:RGBTable=\"AB12\"\n crs:Table_AB12=\"";
+    var raw: [16 + 27 * 6 + 28]u8 = @splat(0);
+    for ([_]u32{ 1, 1, 3, 3 }, 0..) |v, i| std.mem.writeInt(u32, raw[i * 4 ..][0..4], v, .little);
+    std.mem.writeInt(u16, raw[16 + 2 * 6 ..][0..2], 0x4000, .little);
+    std.mem.writeInt(u32, raw[178..182], 1, .little);
+    std.mem.writeInt(u32, raw[182..186], 3, .little);
+    // Stored rather than compressed.
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(testing.allocator);
+    try bytes.appendSlice(testing.allocator, &std.mem.toBytes(std.mem.nativeToLittle(u32, raw.len)));
+    try bytes.appendSlice(testing.allocator, &.{ 0x78, 0x01, 0x01, raw.len, 0, 0xff - raw.len, 0xff });
+    try bytes.appendSlice(testing.allocator, &raw);
+    var sum: std.hash.Adler32 = .{};
+    sum.update(&raw);
+    try bytes.appendSlice(testing.allocator, &std.mem.toBytes(std.mem.nativeToBig(u32, sum.adler)));
+    var xml: std.ArrayList(u8) = .empty;
+    defer xml.deinit(testing.allocator);
+    try xml.appendSlice(testing.allocator, head);
+    const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?`'|()[]{}@%$#";
+    var i: usize = 0;
+    while (i < bytes.items.len) : (i += 4) {
+        const some = bytes.items[i..@min(i + 4, bytes.items.len)];
+        var four: [4]u8 = @splat(0);
+        @memcpy(four[0..some.len], some);
+        var v = std.mem.readInt(u32, &four, .little);
+        for (0..some.len + 1) |_| {
+            try xml.append(testing.allocator, alphabet[v % 85]);
+            v /= 85;
+        }
+    }
+    try xml.appendSlice(testing.allocator, "\"><crs:Name><rdf:Alt><rdf:li xml:lang=\"x-default\">Warm &amp; soft</rdf:li></rdf:Alt></crs:Name></rdf:Description>");
+    const t = try readXmp(testing.allocator, xml.items);
+    defer testing.allocator.free(t.grid);
+    try expectNear(.{ 0.25, 0, 1 }, t.look(.{ 0, 0, 1 }), 1e-4);
+    try expectNear(.{ 1, 1, 1 }, t.look(.{ 1, 1, 1 }), 1e-6);
+    try testing.expectEqual(small_adobe, t.in);
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("Warm & soft", nameIn(&buf, xml.items).?);
+    try testing.expectError(error.NoTable, readXmp(testing.allocator, "<x crs:Exposure=\"1\">"));
+}
+const small_adobe = Table.small(fwg.outOf(fwg.adobe_rgb));
+
+test "files are kept once, under a name of their own" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var buf: [1024]u8 = undefined;
+    const root = buf[0..try tmp.dir.realPath(testing.io, &buf)];
+    const cube = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    const a = try std.fs.path.join(arena, &.{ root, "Look.cube" });
+    try files.writeAtomic(testing.io, a, cube);
+    var l: Library = .{ .gpa = testing.allocator, .io = testing.io, .folder = try std.fs.path.join(testing.allocator, &.{ root, "Processes" }) };
+    defer l.deinit();
+    try testing.expect(l.find("Look.cube") == null);
+    try testing.expectEqualStrings("Look.cube", try l.import(arena, a));
+    try testing.expectEqualStrings("Look.cube", try l.import(arena, a));
+    try testing.expect(l.find("Look.cube") != null);
+    try files.writeAtomic(testing.io, a, cube ++ "# other\n");
+    try testing.expectEqualStrings("Look 2.cube", try l.import(arena, a));
+    try testing.expectEqual(2, (try l.list(arena)).len);
+    try testing.expect(l.find("../Look.cube") == null);
+    try files.writeAtomic(testing.io, a, "nothing");
+    try testing.expectError(error.NoTable, l.import(arena, a));
+}

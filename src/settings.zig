@@ -95,6 +95,7 @@ pub const Part = enum {
     medium,
     method,
     white_balance,
+    process,
     filters,
     flat,
     polarity,
@@ -156,6 +157,7 @@ pub const Part = enum {
             .medium => .{ .section = .source, .title = "Mode", .fields = &.{"medium"} },
             .method => .{ .section = .source, .title = "Method and channel mix", .fields = &.{ "source.mode", "source.mix" } },
             .white_balance => .{ .section = .source, .title = "White balance", .fields = &.{ "source.wb_r", "source.wb_b" } },
+            .process => .{ .section = .source, .title = "Process", .fields = &.{"camera_profile"} },
             .filters => .{ .section = .source, .title = "Color head", .fields = &.{"filtration"} },
             .flat => .{ .section = .flat, .title = "Flat field", .fields = &.{"flat"} },
             .polarity => .{ .section = .film, .title = "Negative or positive", .fields = &.{"tone.invert"} },
@@ -268,7 +270,7 @@ pub fn before(e: *const Edit, initial: *const Edit) Edit {
 /// What a straight proof keeps of an edit besides `common`: how the scan was
 /// turned into grey, and the film base and range, which measuring a roll makes
 /// the same for all its frames.
-const straight: Set = common.unionWith(.initMany(&.{ .method, .white_balance, .levels }));
+const straight: Set = common.unionWith(.initMany(&.{ .method, .white_balance, .process, .levels }));
 
 /// `e` as on a contact print: everything at one exposure and contrast, so that
 /// the negatives can be judged rather than the work on them.
@@ -540,9 +542,10 @@ test "each part is copied on its own" {
     const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
     const from = changed(initial);
     // Whether it is of film decides what else can be copied, so it has a test
-    // of its own. The filters are only for colour film, the wheels
-    // only for colour, and the centre of a shifted lens, which film has none of.
-    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .wheels });
+    // of its own. The filters are only for colour film, the process only for
+    // digital pictures in colour, the wheels only for colour, and the centre of a
+    // shifted lens is nothing that film has.
+    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .process, .wheels });
     try std.testing.expectEqual(Set.full.differenceWith(apart), differences(&initial, &from));
     for (std.enums.values(Part)) |p| {
         if (apart.contains(p)) continue;
@@ -585,7 +588,7 @@ test "what is made for a colour sensor stays away from a monochrome one" {
     var mono: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .mono } };
     const untouched = mono;
     try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters, .wheels })), unfit(&color, &mono, .full));
-    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .wheels }), unfit(&color, &color, .full));
+    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .process, .wheels }), unfit(&color, &color, .full));
     try transfer(arena.allocator(), &mono, &color, .full);
     try std.testing.expectEqual(untouched.source, mono.source);
     try std.testing.expectEqual(untouched.flat, mono.flat);

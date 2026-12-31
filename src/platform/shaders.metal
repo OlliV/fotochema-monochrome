@@ -226,12 +226,59 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
+// The table of a process. Table.forShader in camera_profile.zig writes it: this,
+// `look_steps` + 1 floats for each of two curves, then the colours of the grid.
+struct ColorLook { float4 in[3], out[3], low, high; }; // low.w is the steps of the grid each way, or 0 for no table
+constant int look_steps = 2048; // of its curves; checked by shaders.zig
+
+static float look_at(device const float *curve, float v) {
+    float x = v * look_steps;
+    int i = min(int(x), look_steps - 1);
+    return mix(curve[i], curve[i + 1], x - i);
+}
+
+// Must match Table.apply in camera_profile.zig.
+static float3 color_look(device const float *data, float3 wide) {
+    device const ColorLook &t = *(device const ColorLook *)data;
+    int n = int(t.low.w);
+    if (n < 2) return wide;
+    device const float *encode = data + sizeof(ColorLook) / 4;
+    device const float *decode = encode + look_steps + 1;
+    device const float *grid = decode + look_steps + 1;
+    float3 light = float3(dot(t.in[0].xyz, wide), dot(t.in[1].xyz, wide), dot(t.in[2].xyz, wide));
+    float3 inside = saturate(light);
+    float3 root = sqrt(inside);
+    float3 codes = float3(look_at(encode, root.r), look_at(encode, root.g), look_at(encode, root.b));
+    float3 x = saturate((codes - t.low.xyz) / (t.high.xyz - t.low.xyz)) * (n - 1);
+    int3 i = min(int3(x), n - 2);
+    float3 part = x - float3(i);
+    int3 strides = int3(n * n, n, 1);
+    int corner = i.x * strides.x + i.y * strides.y + i.z;
+    // From the channel that is furthest on to the one that is least.
+    int3 order = int3(0, 1, 2);
+    if (part[order.x] < part[order.y]) order = order.yxz;
+    if (part[order.y] < part[order.z]) order = order.xzy;
+    if (part[order.x] < part[order.y]) order = order.yxz;
+    float3 now = float3(grid[corner * 3], grid[corner * 3 + 1], grid[corner * 3 + 2]);
+    float3 done = now;
+    for (int k = 0; k < 3; k++) {
+        corner += strides[order[k]];
+        float3 next = float3(grid[corner * 3], grid[corner * 3 + 1], grid[corner * 3 + 2]);
+        done += part[order[k]] * (next - now);
+        now = next;
+    }
+    done = saturate(done);
+    done = float3(look_at(decode, done.r), look_at(decode, done.g), look_at(decode, done.b)) + light - inside;
+    return float3(dot(t.out[0].xyz, done), dot(t.out[1].xyz, done), dot(t.out[2].xyz, done));
+}
+
 // From the colours of the camera to finished tones. Must match color.Finish.pixel
 // in color.zig, whose tests run this and compare. `curves` has a table of
 // `color_size` + 1 for each channel.
-static float3 color_finished(constant ColorFinish &f, constant float *curves, float3 scan) {
+static float3 color_finished(constant ColorFinish &f, constant float *curves, device const float *look, float3 scan) {
     scan = min(scan * f.scale.xyz, f.scale.w);
     float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));
+    wide = color_look(look, wide);
     float3 at = saturate(sqrt(max(wide, 0)) / f.bend.z) * color_size;
     int3 i = min(int3(at), color_size - 1);
     for (int k = 0; k < 3; k++) {
@@ -254,6 +301,7 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, fl
 // that monochrome pays nothing for it. The place is found in the same way.
 fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant ColorFinish &finish [[buffer(1)]], constant float *curves [[buffer(2)]],
+                               device const float *look [[buffer(3)]],
                                texture2d<float> red [[texture(0)]], texture2d<float> green [[texture(1)]],
                                texture2d<float> blue [[texture(2)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -269,15 +317,16 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     if (missing || (!inside && v.outside <= 0)) return v.background;
     // Each band of the test strip has tables of its own, for exposure as well.
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
-    float3 value = color_finished(finish, curves + band * 3 * (color_size + 1), scan);
+    float3 value = color_finished(finish, curves + band * 3 * (color_size + 1), look, scan);
     value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
 
 // Only for tests, through fc_test_colors.
 kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant float *curves [[buffer(1)]],
-                       constant float4 *in [[buffer(2)]], device float4 *out [[buffer(3)]], uint i [[thread_position_in_grid]]) {
-    out[i] = float4(color_finished(finish, curves, in[i].rgb), 1);
+                       constant float4 *in [[buffer(2)]], device float4 *out [[buffer(3)]],
+                       device const float *look [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    out[i] = float4(color_finished(finish, curves, look, in[i].rgb), 1);
 }
 
 // ---- video ---------------------------------------------------------------------
