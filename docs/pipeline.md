@@ -78,13 +78,13 @@ flowchart TB
     class cpu1,cpu2,cpu3,gpu group
 ```
 
-The histogram and waveform go through the same tone, with masks, detail and vignette, but on the small copy. The test strip only shifts the light before *Tone, with masks* in each of its bands, or for paper grades has tone tables of its own for each, made on the CPU while it is shown; both only on the screen: the scopes, exports and thumbnails never see it. The interface is laid out on the CPU as a list of simple shapes.
+The histogram and waveform go through the same tone, with masks, detail, and vignette, but on the small copy. The test strip only shifts the light before *Tone, with masks* in each of its bands, or for paper grades has tone tables of its own for each, made on the CPU while it is shown; both only on the screen: the scopes, exports, and thumbnails never see it. The interface is laid out on the CPU as a list of simple shapes.
 
 *Find* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs. It goes on in a thread of its own, on a copy of the light, as for spills it takes many seconds; repairs made meanwhile don't matter to it, but any other change to the light stops it.
 
 Opening a file happens on a worker thread. While editing, the CPU steps run on the main thread, with the large ones split over all cores.
 
-*Before and after* has a second set: a tone table of its own, and a texture of its own if the light differs. It gets no detail, masks, vignette or toning.
+*Before and after* has a second set: a tone table of its own, and a texture of its own if the light differs. It gets no detail, masks, vignette, or toning.
 
 *Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, with a table each. Exports know nothing of it.
 
@@ -98,7 +98,7 @@ All of it on the CPU, on a worker thread, with the large steps split over all co
 flowchart TB
     source[("Decoded RAW and Edit")]
     light["Light through the film<br/>as for the screen<br/>16-bit float"]
-    tones["Detail, fog and tone<br/>with masks<br/>32-bit float"]
+    tones["Detail, fog, and tone<br/>with masks<br/>32-bit float"]
     frame["Crop, turn, straighten,<br/>perspective, distortion,<br/>then vignette<br/>16-bit grey"]
     size["Resize"]
     sharpen["Sharpen for<br/>screen or paper"]
@@ -136,16 +136,16 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
 | HDR | Nothing; tones without grain the first time | A few numbers; those tones the first time |
 | Vignette | Tone tables, scopes | A few numbers, and the tables |
-| Grade, point curve, film base and range | Tone tables, scopes | Tables of 4096 values |
+| Grade, point curve, film base, and range | Tone tables, scopes | Tables of 4096 values |
 | Mask: its grade | Tone tables, scopes | The same |
-| Mask: its shape, strokes or tones | That mask, scopes; tones without grain the first time | That mask |
+| Mask: its shape, strokes, or tones | That mask, scopes; tones without grain the first time | That mask |
 | Film base and range, with masks limited to some tones | Also those masks | Also those masks |
-| Texture, clarity, dehaze, sharpening and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
+| Texture, clarity, dehaze, sharpening, and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
 | Sharpening or blur radius | That layer, tone tables, scopes | That layer |
 | Mottle, while dragging its slider | Finding it, the first time | A few numbers; the mottle, as a small texture, the first time |
 | Mottle, on release | All repairs, small copy, layers in use, scopes; tones without grain and the masks that go by them | Everything |
 | Repair | The film around it, small copy, layers in use, scopes; tones without grain and the masks that go by them | That part of the scan, the layers, and those masks |
-| Hiding repairs, showing them again, undo and redo of them | Copying film back; the rest as for a repair | As for a repair |
+| Hiding repairs, showing them again, undo, and redo of them | Copying film back; the rest as for a repair | As for a repair |
 | Find fog and bands | The search; then as for new masks | Those masks, tables |
 | Find dust or drying marks, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
 | Channel mix, white balance, flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |
@@ -157,8 +157,8 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Decode | `src/raw/libraw_shim.cpp` |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
 | Evening out mottle | `find` and `apply` in `src/tools/mottle.zig`, called by `Document.evenOut` and by `render` in `src/export/export.zig` |
-| Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks, `src/tools/heal/spill.zig` and `src/tools/heal/edge.zig` for spills and `src/tools/heal/patch.zig` for patches |
-| Finding dust, drying marks or spills | `find` in `src/tools/heal/dust.zig`, `src/tools/heal/residue.zig` or `src/tools/heal/stains.zig`, `Document.addHeals` to repair it |
+| Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks, `src/tools/heal/spill.zig` and `src/tools/heal/edge.zig` for spills, and `src/tools/heal/patch.zig` for patches |
+| Finding dust, drying marks, or spills | `find` in `src/tools/heal/dust.zig`, `src/tools/heal/residue.zig`, or `src/tools/heal/stains.zig`, `Document.addHeals` to repair it |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
 | Detail layers | `Layers` in `src/tools/detail.zig` |

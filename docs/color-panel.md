@@ -10,7 +10,7 @@ The panel is a HID device, over USB and over Bluetooth LE alike, with the same r
 |---|---|---|
 | `Transport` | `USB` | `Bluetooth Low Energy` |
 | `Product` | DaVinci Resolve Micro Color Panel | Micro Color Panel |
-| Time between reports of a moving wheel | 8 ms | about 30 ms, in bursts at 15, 30 and 45 ms |
+| Time between reports of a moving wheel | 8 ms | about 30 ms, in bursts at 15, 30, and 45 ms |
 | Time between reports of a turning knob | 17–23 ms | about 27 ms |
 
 What goes by the speed of a control therefore has to use the time between reports, not count them. It isn't known whether both connections can be used at the same time. The app takes USB if both are there.
@@ -41,7 +41,7 @@ The first byte is always the number of the report. Numbers of several bytes are 
 
 The keys are dark until a program lights them: first `0a 01`, then `03 p p`. Any whole percentage from 0 to 100 will do; above 100 it starts again from dark, according to others. Resolve repeats both about every 30 seconds, and the app every 20.
 
-There is no command to reset the panel. To leave it as it was found, the app sends `04` with all bits off, `03 00 00` and `0a 00`.
+There is no command to reset the panel. To leave it as it was found, the app sends `04` with all bits off, `03 00 00`, and `0a 00`.
 
 Ten keys also have a light of a fixed colour, which shows whatever the white light is. The bits of report `04`:
 
@@ -85,7 +85,7 @@ Report `06` is sixteen signed 32-bit numbers: how far each knob was turned since
 
 ## Trackballs and rings
 
-Report `05` is nine signed 32-bit numbers, also distances since the last report: x, y and ring of the left trackball, then of the middle and the right one. Every value seen was a multiple of 4096. The balls gave up to about 827,000 at once, the rings up to about 28,000. x is positive to the left and y towards the user. `Decoder` turns both round.
+Report `05` is nine signed 32-bit numbers, also distances since the last report: x, y, and ring of the left trackball, then of the middle and the right one. Every value seen was a multiple of 4096. The balls gave up to about 827,000 at once, the rings up to about 28,000. x is positive to the left and y towards the user. `Decoder` turns both round.
 
 Some descriptions by others skip a byte and read 24 bits, which is wrong: the first number starts right after the number of the report. A step of the left ring is `05`, eight bytes of 0, then `00 10 00 00`.
 
@@ -111,7 +111,7 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | Middle ball | Those of the shadows and highlights together, or with *Tritone* of the midtones | Proportions of the mask | – |
 | Right ball | Hue and amount of the highlight toning | Place of the mask | – |
 
-With OFFSET on, the left ring is the film base, the middle one the range and the right one Exposure, and the right ball moves the tints of the shadows and highlights, which is all of the picture alike. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
+With OFFSET on, the left ring is the film base, the middle one the range, and the right one Exposure, and the right ball moves the tints of the shadows and highlights, which is all of the picture alike. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop, and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
 
 A ball moves a tint over the plane of Oklab, turned by 90° so that the colours lie as on a vectorscope (`dials.push`), and so do the wheels in *Toning* (`wheel_color` in `shaders.metal`). *Settings › Panels* only reverses the balls for masks, as here a direction stands for a colour.
 
@@ -119,7 +119,7 @@ Rolling a ball also moves its ring a little, by up to about 57,000 in all, and t
 
 What the keys do is in `App.panelPress`, and in the [guide](guide.md#a-color-panel). The coloured lights follow what the app shows, however that came about: `App.panelLights` is compared after each redraw, and sent if it changed. On other pages than *Edit* they are off, and only the two keys that lead to the grid do anything, to lead back.
 
-While a mask is being worked on, the knobs and rings change its grade instead, which has no pivot, toe, shoulder or toning. With SHIFT UP the rings and the middle and right ball shape the mask itself, in `App.panelShape`, by the directions on the screen. Without SHIFT UP the balls are ignored without a word then, as they are easily touched while turning a ring. A mask follows the hand, unless *Reverse them when adjusting masks* is on in *Settings › Panels*.
+While a mask is being worked on, the knobs and rings change its grade instead, which has no pivot, toe, shoulder, or toning. With SHIFT UP the rings and the middle and right ball shape the mask itself, in `App.panelShape`, by the directions on the screen. Without SHIFT UP the balls are ignored without a word then, as they are easily touched while turning a ring. A mask follows the hand, unless *Reverse them when adjusting masks* is on in *Settings › Panels*.
 
 How far a turn goes is worked out in `Pace`. Up to 150,000 a second, 360,000 of a knob are 2% of the range of the slider. Faster turns count for more, up to 8 times as much. Those numbers come from how Resolve's *Saturation* reacted in tests by others. The numbers of a ring count five times, as brisk turns gave about 6 million a second for the knobs and 1.2 million for the rings. Those of a ball count 0.4 times, as brisk rolls gave about 15 million.
 
@@ -127,9 +127,9 @@ How far a turn goes is worked out in `Pace`. Up to 150,000 a second, 360,000 of 
 
 What Resolve uses the controls for, from Blackmagic's guide, as people who have the panel are used to it:
 
-- The balls set the colour balance of lift, gamma and gain, and the rings their level. The three RESET keys above reset both; with SHIFT UP only the colour, with SHIFT DOWN only the level.
+- The balls set the colour balance of lift, gamma, and gain, and the rings their level. The three RESET keys above reset both; with SHIFT UP only the colour, with SHIFT DOWN only the level.
 - Pressing a knob resets what it changes.
-- OFFSET, lit green, turns the rings into temperature, tint and exposure.
+- OFFSET, lit green, turns the rings into temperature, tint, and exposure.
 - BYPASS shows the picture without any grade, and DISABLE without the current node. Both are lit red meanwhile.
 - WIPE STILL is held while the right ring moves the wipe. With CURSOR on, the right ball moves a pointer over the picture.
 - Fast turns count for more than slow ones of the same length. That is up to the program, not the panel.

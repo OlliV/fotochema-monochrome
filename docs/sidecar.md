@@ -50,7 +50,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 
 | Field | What it holds | Defined in |
 |---|---|---|
-| `source` | RAW to monochrome. `sensor` is a fact about the RAW, not a setting: `color`, `mono` or `scan`, and `color` if missing. Older apps refuse files with `scan` | `src/mono.zig` |
+| `source` | RAW to monochrome. `sensor` is a fact about the RAW, not a setting: `color`, `mono`, or `scan`, and `color` if missing. Older apps refuse files with `scan` | `src/mono.zig` |
 | `flat` | Flat field, with the measured light itself | `src/tools/flat/flat.zig` |
 | `tone` | Film base and range, grade with the paper grade in `printing`, point curve | `src/tone.zig` |
 | `geometry` | Size of the RAW, orientation, perspective, straightening, crop. `crop` is the final one, with `punch` applied; `punch` only says how to get back | `src/tools/frame/geometry.zig` |
@@ -59,7 +59,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | `vignette`, `toning` | Finishing | `src/tools/vignette.zig`, `src/tools/toning.zig` |
 | `hdr` | Highlights brighter than white, and dimmed shadows. Off if missing; of the exports, JPEG has it, and JPEG XL if asked for | `src/hdr.zig` |
 | `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/tools/detail.zig` |
-| `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to and a grade, which may have a paper grade of its own | `src/tools/masks/masks.zig` |
+| `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to, and a grade, which may have a paper grade of its own | `src/tools/masks/masks.zig` |
 | `mottle` | How much of the mottle is taken away, 0 to 1; what is taken away is worked out anew | `src/tools/mottle.zig` |
 | `heal` | Repairs, in the order they are made | `src/tools/heal/heal.zig` |
 | `info` | Metadata | `src/metadata.zig` |
@@ -72,11 +72,11 @@ Some are not written the way the struct looks:
 - Repairs with the `kind` `spill` or `edge` are strokes like those of `drying`, over a spill or along its edge, and `from` stays `[0, 0]` as well. Apps from before there were spills or edges refuse files with one.
 - The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.
 - A repair with the `kind` `drying` has no use for `from`, which stays `[0, 0]`. Apps from before there were kinds copy the film onto itself then, which changes nothing.
-- The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial`, `brush` or `found`. The last holds what the search for fog and bands saw, as `box`, the part of the scan it covers, and `map`.
+- The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial`, `brush`, or `found`. The last holds what the search for fog and bands saw, as `box`, the part of the scan it covers, and `map`.
 - `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`. So is the `map` of a found mask; see `Map` in `src/tools/masks/fog.zig`.
 - JSON has no infinity, so a focus distance of 0 stands for it.
 
-What an edit depends on is stored in it, not looked up again: the lens coefficients, the measured light and the fog that was found, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise. `paper` is an exception: it holds only the path of the profile, as it is for looking and changes nothing in the picture.
+What an edit depends on is stored in it, not looked up again: the lens coefficients, the measured light, and the fog that was found, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise. `paper` is an exception: it holds only the path of the profile, as it is for looking and changes nothing in the picture.
 
 ## Reading and writing
 
@@ -99,7 +99,7 @@ Raise it when an older app would *misread* the file. Don't when it would only *m
 | New choice in an enum, new shape of mask, longer list allowed | No | Nothing: older apps refuse files that use it, and read the others. |
 | Setting removed | No | Nothing, if it had no effect. Otherwise convert it to what replaces it. Never use its name again. |
 | Setting renamed or moved | Yes | Convert the old one. Better not to rename at all: the name in the file is seen by nobody. |
-| Same name, other meaning, unit, scale or type | Yes | Convert the old value. Or use a new name, and treat the old one as removed. |
+| Same name, other meaning, unit, scale, or type | Yes | Convert the old value. Or use a new name, and treat the old one as removed. |
 | New layout of the file, or of `flat.light` or `map` | Yes | Read the old layouts as well. |
 | Same settings, but the picture is calculated differently | No | Add a setting that says which way, see below. |
 
@@ -129,4 +129,4 @@ The next format version is 3.
 | 1 | The first one. |
 | 2 | Several versions of a picture. Version 1 is still written when there is only one. |
 
-One change was made without a new number. `vignette` used to be the light fall-off of the scanning lens, with `amount` and `midpoint`; that is now `lens.manual`, and `vignette` is an effect with `edges`, `midpoint`, `roundness` and `feather`. `Old` recognises the old kind by its `amount`, so `vignette` must never get a field of that name. An app from before the change loses both kinds when it saves such a file. By the rules above this would have been version 3.
+One change was made without a new number. `vignette` used to be the light fall-off of the scanning lens, with `amount` and `midpoint`; that is now `lens.manual`, and `vignette` is an effect with `edges`, `midpoint`, `roundness`, and `feather`. `Old` recognises the old kind by its `amount`, so `vignette` must never get a field of that name. An app from before the change loses both kinds when it saves such a file. By the rules above this would have been version 3.

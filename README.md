@@ -9,23 +9,23 @@ Edits are saved next to the scans, and the scans themselves are never changed.
 ## Key features
 
 - **[From RAW to monochrome](docs/guide.md#raw-to-monochrome)** without demosaicing, so every photosite counts.
-- **[Darkroom-style grading](docs/guide.md#grading)**: test strips, paper grades and split grade, a curve in zones, masks, and toning.
-- **[Repairs](docs/guide.md#dust-and-scratches)** that find dust, scratches and drying marks for you, and even out chemical spills, patches, and mottle from backing paper.
+- **[Darkroom-style grading](docs/guide.md#grading)**: test strips, paper grades, and split grade, a curve in zones, masks, and toning.
+- **[Repairs](docs/guide.md#dust-and-scratches)** that find dust, scratches, and drying marks for you, and even out chemical spills, patches, and mottle from backing paper.
 - **[Corrections for both lenses](docs/guide.md#two-lenses)**, the one that scanned the film and the one that took the picture, with Adobe lens profiles or by hand. [Flat fields](docs/guide.md#flat-field) even out the light panel.
 - **[Whole rolls](docs/guide.md#working-on-many-pictures)**: rate and compare in a grid, measure the frames together, judge exposure and development, and use presets and versions.
 - **[Proofing](docs/guide.md#proofing-for-paper) and [printing](docs/guide.md#printing)**: see a picture as it will look on paper, and print contact sheets or single prints.
-- **[Export](docs/guide.md#export)** to 16-bit TIFF, JPEG XL and JPEG, with [metadata](docs/guide.md#metadata) for the film, camera and lens that took the picture.
+- **[Export](docs/guide.md#export)** to 16-bit TIFF, JPEG XL, and JPEG, with [metadata](docs/guide.md#metadata) for the film, camera, and lens that took the picture.
 - **[Works with AI assistants](docs/guide.md#working-with-an-assistant)** over MCP: Claude, or another assistant that takes MCP servers, can see, measure, and edit pictures in the window you have open. It is off until you turn it on, and your own edits are kept.
 
 ## Cameras and scanners
 
-Scans have to be RAW files: from nearly any camera with a Bayer sensor, from monochrome cameras, or from film scanners through VueScan, SilverFast or Nikon Scan. Fujifilm X-Trans, Sigma Foveon, JPEG and TIFF are not supported for now. [Cameras and scanners](docs/guide.md#cameras-and-scanners) has the details.
+Scans have to be RAW files: from nearly any camera with a Bayer sensor, from monochrome cameras, or from film scanners through VueScan, SilverFast, or Nikon Scan. Fujifilm X-Trans, Sigma Foveon, JPEG, and TIFF are not supported for now. [Cameras and scanners](docs/guide.md#cameras-and-scanners) has the details.
 
 ## Other hardware
 
 None of this is needed, but the app can use it:
 
-- **[Color panel](docs/guide.md#a-color-panel)**: the DaVinci Resolve Micro Color Panel from Blackmagic Design, over USB or Bluetooth. Its knobs, rings, trackballs and keys work on the *Edit* page.
+- **[Color panel](docs/guide.md#a-color-panel)**: the DaVinci Resolve Micro Color Panel from Blackmagic Design, over USB or Bluetooth. Its knobs, rings, trackballs, and keys work on the *Edit* page.
 - **Pen tablets and pen displays**, such as the Wacom One: paint [masks](docs/guide.md#masks) with the pressure of the pen, and erase with its eraser.
 - **[A second screen](docs/guide.md#full-screen)**: the picture alone on one, a pen display for example, and the controls on the other.
 - **HDR screens**, such as those of a MacBook Pro, show pictures with [HDR](docs/guide.md#hdr) on brighter than white.
@@ -83,7 +83,7 @@ The [user guide](docs/guide.md) explains every tool. It is in the app too, under
 
 To show pictures on a video monitor through a Blackmagic UltraStudio or DeckLink device, the app has to be built with their SDK, which you supply as the folder `DeckLink_SDK`: see [With video output](docs/development.md#with-video-output).
 
-[docs/development.md](docs/development.md) is for working on the app itself: building, testing and where things are.
+[docs/development.md](docs/development.md) is for working on the app itself: building, testing, and where things are.
 
 ## Licence
 
@@ -91,4 +91,4 @@ Copyright (C) 2026 Olli Vanhoja
 
 GNU General Public License, version 3; see [LICENSE.txt](LICENSE.txt).
 
-LibRaw is used under the LGPL 2.1, libjxl, Highway and skcms under BSD licences, and Brotli under the MIT licence.
+LibRaw is used under the LGPL 2.1, libjxl, Highway, and skcms under BSD licences, and Brotli under the MIT licence.

@@ -3,14 +3,14 @@
 Fotochema Monochrome turns black-and-white negatives scanned with a camera into positives, and prints and exports them. Edits are saved next to the scans, and the scans themselves are never changed.
 
 - [Cameras and scanners](#cameras-and-scanners): which RAW files open, and what helps.
-- [Finding your way](#finding-your-way): the side panel, the file browser, culling, before and after, clipping and zones.
-- [From scan to positive](#from-scan-to-positive): RAW to monochrome, inverting, flat fields and lens profiles.
-- [Framing](#framing): turning, straightening, cropping and perspective.
-- [Grading](#grading): test strips, paper grades, curves, masks, vignette, toning and HDR.
+- [Finding your way](#finding-your-way): the side panel, the file browser, culling, before and after, and clipping and zones.
+- [From scan to positive](#from-scan-to-positive): RAW to monochrome, inverting, flat fields, and lens profiles.
+- [Framing](#framing): turning, straightening, cropping, and perspective.
+- [Grading](#grading): test strips, paper grades, curves, masks, vignette, toning, and HDR.
 - [Dust and scratches](#dust-and-scratches): healing, drying marks, spills, patches, and mottle.
-- [Working on many pictures](#working-on-many-pictures): saved edits, copy and paste, rolls, presets and versions.
+- [Working on many pictures](#working-on-many-pictures): saved edits, copy and paste, rolls, presets, and versions.
 - [Proofing for paper](#proofing-for-paper): how a picture will look in print.
-- [Metadata and export](#metadata-and-export): what is written into files, file names, formats and settings.
+- [Metadata and export](#metadata-and-export): what is written into files, file names, formats, and settings.
 - [Printing](#printing): contact sheets and single prints.
 - [Keys](#keys): every key in one table.
 
@@ -18,7 +18,7 @@ Fotochema Monochrome turns black-and-white negatives scanned with a camera into 
 
 The scans have to be RAW files, from a camera whose sensor is either of these:
 
-- **Bayer**: red, green and blue filters in a pattern that repeats every two photosites. This is what nearly all cameras have.
+- **Bayer**: red, green, and blue filters in a pattern that repeats every two photosites. This is what nearly all cameras have.
 - **Monochrome**, with no colour filters at all, such as the Leica Monochroms and the Pentax K-3 Mark III Monochrome.
 
 Raw files from film scanners open too: the DNGs that VueScan and SilverFast write, and the NEFs of Nikon Scan. A scan in colour is made greyscale by averaging its colours. Scanners turn the picture the right way round themselves, so a scan isn't mirrored when it is opened, unlike a negative copied with a camera. Where SilverFast or Nikon Scan say whether the film is a negative or a positive, a scan starts as that, also when the default says otherwise; other scans of slides need *Positive* in *Film*. A scanner evens out its own light and has no lens profile, so *Flat field* and *Scanning lens* aren't shown for scans, and are never pasted or applied between a scan and a picture from a camera. DNGs that have already been demosaiced, such as those written by some converters, are read the same way as a scan in colour.
@@ -35,7 +35,7 @@ RAW files of those kinds are listed in the browser, but say why when you open th
 
 A file that was cut short, such as by a copy or download that didn't finish, often still opens. The app then says that it is incomplete, and what there is of the picture can be edited and exported. The missing part shows as if no light had come through the film, and *Auto* takes no notice of it. Now and then too little is left for a file to open at all. If you can, copy it again from where it came from.
 
-Most formats are read, from Hasselblad's `.3fr` and Phase One's `.iiq` to Canon, Nikon, Sony, Pentax, Leica and DNG. A brand-new camera may need a newer version of the app before its files open.
+Most formats are read, from Hasselblad's `.3fr` and Phase One's `.iiq` to Canon, Nikon, Sony, Pentax, Leica, and DNG. A brand-new camera may need a newer version of the app before its files open.
 
 Other things that help:
 
@@ -46,7 +46,7 @@ Other things that help:
 
 ### Side panel
 
-In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. The arrow next to a section's eye sets the whole tool back: *Frame* to the whole scan, but still the right way up, and *Heal* and *Masks* to none at all. It is faint while there is nothing to set back, and <kbd>Cmd</kbd>+<kbd>Z</kbd> undoes it. *View › Reset Panel Layout* restores the original arrangement.
+In the side panel, click a section’s heading to collapse it and drag the heading to move it. A red dot marks a collapsed section you have changed. Click the eye to see the picture without that tool, or hold it to do so for a moment. This is only for looking: exports, thumbnails, and saved edits are not affected, and using a hidden tool or opening another picture brings it back. Hiding *Frame* keeps the picture the right way up. Each mask in the list has an eye of its own that works the same way. The arrow next to a section's eye sets the whole tool back: *Frame* to the whole scan, but still the right way up, and *Heal* and *Masks* to none at all. It is faint while there is nothing to set back, and <kbd>Cmd</kbd>+<kbd>Z</kbd> undoes it. *View › Reset Panel Layout* restores the original arrangement.
 
 Rest the pointer on a control or a section’s name in the side panel to read what it does, and which keys go with it. Press <kbd>?</kbd> for an overview of all keys. If you use a [color panel](#a-color-panel), its keys and knobs are on a second page there: click *Color panel* or press <kbd>→</kbd>.
 
@@ -62,7 +62,7 @@ Right-click a picture in the panel or the grid to show it in the Finder, copy it
 
 ### Culling
 
-*Grid* shows the whole folder, *Loupe* one picture at a time. The grid starts with the previews inside the RAWs and soon replaces them with the pictures as edited. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete or export them together. Deleting always asks first and goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating. For pictures in a cloud folder that may be the Trash of that service.
+*Grid* shows the whole folder, *Loupe* one picture at a time. The grid starts with the previews inside the RAWs and soon replaces them with the pictures as edited. Ratings of 0 to 5 stars are kept in the sidecar. The stars above the thumbnails filter by rating, in every view. Select several pictures to rate, delete, or export them together. Deleting always asks first and goes to the Trash: either the RAW with its sidecar, or only the sidecar, which holds the edits and the rating. For pictures in a cloud folder that may be the Trash of that service.
 
 <kbd>X</kbd> rejects a picture, or all that are selected, and pressing it again keeps them. Rejected pictures are darkened and crossed but stay where they are, so you can go through a whole roll without anything moving. When you are done, *File › Delete Rejected Pictures…* moves all of them to the Trash at once, after asking. Those hidden by the rating filter are left alone. The mark is kept in the sidecar, apart from the rating.
 
@@ -70,7 +70,7 @@ Right-click a picture in the panel or the grid to show it in the Finder, copy it
 
 ### Before and after
 
-*Compare* (<kbd>Y</kbd>) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field and lens profile. Before has none of the rest: grade, toning, vignette, repairs and masks are off, and the film base and range are as first measured. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
+*Compare* (<kbd>Y</kbd>) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field, and lens profile. Before has none of the rest: grade, toning, vignette, repairs, and masks are off, and the film base and range are as first measured. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
 
 ![A statue in an arched niche, divided down the middle: the scan before editing on the left, the edited picture on the right](images/compare.jpg)
 
@@ -82,7 +82,7 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 
 ### Clipping and zones
 
-*View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails and saved edits are not affected.
+*View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails, and saved edits are not affected.
 
 ![Statues under an arcade shown in flat greys, one for each zone, with the clouds under the pointer in red and Zone VII in the status bar](images/zones.jpg)
 
@@ -92,7 +92,7 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 
 ### RAW to monochrome
 
-Silver film on a light panel has no colour, so red, green and blue photosites all measure the same density apart from a channel gain. *Every photosite* measures those gains from the scan and uses each photosite directly: no demosaic, and no white balance to set. *Channel mix* does a normal demosaic with white balance and a mixer, for stained or tinted film. With a monochrome camera there is nothing to convert, so neither is offered.
+Silver film on a light panel has no colour, so red, green, and blue photosites all measure the same density apart from a channel gain. *Every photosite* measures those gains from the scan and uses each photosite directly: no demosaic, and no white balance to set. *Channel mix* does a normal demosaic with white balance and a mixer, for stained or tinted film. With a monochrome camera there is nothing to convert, so neither is offered.
 
 ### Tone
 
@@ -100,7 +100,7 @@ A negative is inverted first, from its density above the film base. Every contro
 
 ### Flat field
 
-Evens out the light panel and the falloff of the lens with a picture of the light alone: the empty film holder, taken with the same lens, aperture, focus and distance as the scans, and bright but not overexposed. Choose it once, then *Copy* and *Paste* to the rest of the roll. It also removes the shadows of dust on the sensor or panel, and adds no grain. Clear film works too, but then its own dust is in the picture, so *Remove shadows of dust* starts switched off. Film with a picture on it is refused. It replaces the vignetting part of a lens profile, and is saved with the edit (up to a few hundred kilobytes), so the picture of the light can be moved or deleted afterwards.
+Evens out the light panel and the falloff of the lens with a picture of the light alone: the empty film holder, taken with the same lens, aperture, focus, and distance as the scans, and bright but not overexposed. Choose it once, then *Copy* and *Paste* to the rest of the roll. It also removes the shadows of dust on the sensor or panel, and adds no grain. Clear film works too, but then its own dust is in the picture, so *Remove shadows of dust* starts switched off. Film with a picture on it is refused. It replaces the vignetting part of a lens profile, and is saved with the edit (up to a few hundred kilobytes), so the picture of the light can be moved or deleted afterwards.
 
 ### Lens profiles
 
@@ -108,17 +108,17 @@ Reads Adobe's `.lcp` files: the ones installed with Lightroom or Camera Raw, you
 
 ### Two lenses
 
-A copied negative went through a lens twice, so there are two corrections, undone in reverse order. *Scanning lens* is the one above, centred on the sensor. *Taking lens* is for the one in the camera that exposed the film, centred on the film: turning it on looks for the exposed frame, by the opening of the holder and then the clear border if one shows. *Centre X* and *Y* move the centre by hand, in millimetres on the film, for a lens that was shifted or a frame that is partly covered; a cross and the outline of the frame show while you do. *Find Frame* looks again. Use a profile, with focal length and aperture from *Metadata…*, or *Distortion* and *Vignetting* by hand, as most lenses for film have no profile. *Find Distortion* sets *Distortion* for you, by making the long lines in the picture straight. It needs a picture with several of them away from the middle, such as a building, shelves or tiles, and leaves the slider alone if there are too few. Lines on the ground can mislead it, as roads are seldom flat. One picture seldom has enough, but a lens bends lines about the same in all of them, so it is better to [measure several together](#distortion-of-the-taking-lens). The film format says how much of the lens was used, and is guessed from the shape of the frame. Vignetting is in stops of light in the camera, and allows for the contrast of film. It is off until you turn it on, and each scan gets its own centre when pasted or used in a preset.
+A copied negative went through a lens twice, so there are two corrections, undone in reverse order. *Scanning lens* is the one above, centred on the sensor. *Taking lens* is for the one in the camera that exposed the film, centred on the film: turning it on looks for the exposed frame, by the opening of the holder and then the clear border if one shows. *Centre X* and *Y* move the centre by hand, in millimetres on the film, for a lens that was shifted or a frame that is partly covered; a cross and the outline of the frame show while you do. *Find Frame* looks again. Use a profile, with focal length and aperture from *Metadata…*, or *Distortion* and *Vignetting* by hand, as most lenses for film have no profile. *Find Distortion* sets *Distortion* for you, by making the long lines in the picture straight. It needs a picture with several of them away from the middle, such as a building, shelves, or tiles, and leaves the slider alone if there are too few. Lines on the ground can mislead it, as roads are seldom flat. One picture seldom has enough, but a lens bends lines about the same in all of them, so it is better to [measure several together](#distortion-of-the-taking-lens). The film format says how much of the lens was used, and is guessed from the shape of the frame. Vignetting is in stops of light in the camera, and allows for the contrast of film. It is off until you turn it on, and each scan gets its own centre when pasted or used in a preset.
 
 ## Framing
 
 ### Frame
 
-Turning, straightening and cropping can be changed at any time without losing quality. *Crop to film* straightens the picture by the edges of the film holder, which may be out of focus, then finds the film inside it, leaving out the faint shadow of a holder that the scan cuts off, and trims it to the nearest of the listed ratios, or leaves the shape alone if none is close. The angle stays as it was if fewer than two edges of the holder can be seen. Like in an enlarger, this levels the carrier, not the horizon; *Straighten* does the rest. With *Straighten by line* you draw along something that should be level or upright instead, such as a horizon or a wall, and the picture turns when you let go. While cropping, holding <kbd>Cmd</kbd> and dragging does the same. *Punch in* crops closer around the middle without changing the shape, and going back to 1× brings back the crop as it was. To punch in on another spot, turn on *Crop* and drag inside the frame.
+Turning, straightening, and cropping can be changed at any time without losing quality. *Crop to film* straightens the picture by the edges of the film holder, which may be out of focus, then finds the film inside it, leaving out the faint shadow of a holder that the scan cuts off, and trims it to the nearest of the listed ratios, or leaves the shape alone if none is close. The angle stays as it was if fewer than two edges of the holder can be seen. Like in an enlarger, this levels the carrier, not the horizon; *Straighten* does the rest. With *Straighten by line* you draw along something that should be level or upright instead, such as a horizon or a wall, and the picture turns when you let go. While cropping, holding <kbd>Cmd</kbd> and dragging does the same. *Punch in* crops closer around the middle without changing the shape, and going back to 1× brings back the crop as it was. To punch in on another spot, turn on *Crop* and drag inside the frame.
 
 ### Perspective
 
-Corrects converging lines, from a camera that was tilted when the film was exposed or wasn't parallel to it when it was copied. It works like turning the camera, so proportions stay right. *Auto* straightens uprights but not all the way, *Level* only turns the picture, *Vertical* makes uprights parallel and *Full* does the same for horizontals. They go by the straight lines in the picture and leave it alone when there are too few. With *Guided* you draw along two to four lines that ought to be upright or level; <kbd>Delete</kbd> removes the last one. The result ends up in the sliders, to adjust by hand. If *Metadata…* has the focal length of the taking lens it is used; otherwise a normal lens is assumed. The crop shrinks as needed to leave no empty corners.
+Corrects converging lines, from a camera that was tilted when the film was exposed or wasn't parallel to it when it was copied. It works like turning the camera, so proportions stay right. *Auto* straightens uprights but not all the way, *Level* only turns the picture, *Vertical* makes uprights parallel, and *Full* does the same for horizontals. They go by the straight lines in the picture and leave it alone when there are too few. With *Guided* you draw along two to four lines that ought to be upright or level; <kbd>Delete</kbd> removes the last one. The result ends up in the sliders, to adjust by hand. If *Metadata…* has the focal length of the taking lens it is used; otherwise a normal lens is assumed. The crop shrinks as needed to leave no empty corners.
 
 | Before | After |
 |---|---|
@@ -130,7 +130,7 @@ Corrects converging lines, from a camera that was tilted when the film was expos
 
 ### Test strip
 
-*Test strip* in *Grade* (<kbd>T</kbd>) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7 or 9 of them, ⅓, ½ or 1 stop apart, around the exposure you have. *Settings* chooses which it starts with. With *Grades* the bands are [paper grades](#paper-grades) instead. The bands stand upright side by side, as under an enlarger, or with *Horizontal* lie one above the other, darkest at the top, for pictures whose tones change from top to bottom; <kbd>T</kbd> goes from off to vertical, to horizontal and off again. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails and saved edits are as before. *Copy Preview* includes the bands, without their labels.
+*Test strip* in *Grade* (<kbd>T</kbd>) shows the picture in bands a step of exposure apart, as a test strip under an enlarger does: 5, 7, or 9 of them, ⅓, ½, or 1 stop apart, around the exposure you have. *Settings* chooses which it starts with. With *Grades* the bands are [paper grades](#paper-grades) instead. The bands stand upright side by side, as under an enlarger, or with *Horizontal* lie one above the other, darkest at the top, for pictures whose tones change from top to bottom; <kbd>T</kbd> goes from off to vertical, to horizontal, and off again. Each band is labelled with the *Exposure* it would give. Drag across the picture to lay the strip anew, from the darkest band to the lightest and at any angle; the labels follow the line you drew. Click a band to use its exposure, which can be undone, and the strip moves round it, so that a second strip with smaller steps narrows it down. The status bar shows the tone under the pointer as the band has it. Until you click, nothing changes: exports, thumbnails, and saved edits are as before. *Copy Preview* includes the bands, without their labels.
 
 *Grades* shows each band on one grade of paper, from soft to hard, with the exposure you have. *1 grade* apart, seven bands show them all, from 00 to 5, and there are never more; *1/2 grade* apart they are the ones around the grade you have. Click a band to use its *Paper grade*. If you had a *Split grade*, that switches to *One grade*. Masks printed on a grade of their own keep it in every band. As under an enlarger, find the exposure first and then the grade, and look at the exposure again if the grade changed much.
 
@@ -142,7 +142,7 @@ Corrects converging lines, from a camera that was tilted when the film was expos
 
 *Grade* prints the picture as on variable-contrast paper. With *One grade*, *Paper grade* goes from 00, the softest, to 5, the hardest, in half grades, and 2 leaves the picture as it is. As with filters that need the same printing time, a light grey stays where it is and the other tones move apart from it, so a harder grade may need less *Exposure* to keep the shadows open. *Split grade* prints in two exposures, through the softest filter and through the hardest, each in stops from the time of a print through one filter: the balance between them sets the contrast, and both together how dark the print is. Switching to it starts with the two times closest to the grade you had, so the picture changes little. A mask can be printed on a grade of its own, as when burning in a sky through another filter; *As picture* keeps the main one. The grades are saved with the edit and are in every export.
 
-*One grade* and *Contrast* do much the same: both make the tones steeper or flatter around one of them. A grade turns around a light grey, as if *Pivot* were at 70%, and goes in the steps of paper; *Contrast* turns around *Pivot*, by any amount. With *Pivot* at 70%, and *Lift*, *Gamma* and *Gain* at 0, each grade looks exactly like a setting of *Contrast*:
+*One grade* and *Contrast* do much the same: both make the tones steeper or flatter around one of them. A grade turns around a light grey, as if *Pivot* were at 70%, and goes in the steps of paper; *Contrast* turns around *Pivot*, by any amount. With *Pivot* at 70%, and *Lift*, *Gamma*, and *Gain* at 0, each grade looks exactly like a setting of *Contrast*:
 
 | Paper grade | Steeper than grade 2 | *Contrast* that looks the same |
 |---|---|---|
@@ -154,7 +154,7 @@ Corrects converging lines, from a camera that was tilted when the film was expos
 | 4 | ×1.57 | +43 |
 | 5 | ×2.2 | +76 |
 
-The grade comes before *Lift*, *Gamma* and *Gain*, and *Contrast* after them, so with those changed the two part a little. A mask's own grade turns around the same light grey, while a mask's *Contrast* turns around the main *Pivot*.
+The grade comes before *Lift*, *Gamma*, and *Gain*, and *Contrast* after them, so with those changed the two part a little. A mask's own grade turns around the same light grey, while a mask's *Contrast* turns around the main *Pivot*.
 
 *Split grade* works like the paper, which mixes emulsions of the same contrast. Light through *Filter 5* darkens them all together, and light through *Filter 00* one after the other. More of *Filter 5* darkens the shadows most and makes the print harder; more of *Filter 00* darkens the highlights too and makes it softer. Move both by the same amount to change only the exposure. The print is never harder than grade 5, and tones run gently into white and black.
 
@@ -164,7 +164,7 @@ As in the darkroom, a split grade over the whole picture looks much like a singl
 
 ### Point curve
 
-A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
+A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph, or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
 ### Presence and detail
 
@@ -172,7 +172,7 @@ A curve over the finished tones, after everything in *Grade*. Click to add a poi
 
 ### Masks
 
-Up to sixteen, each with its own exposure, paper grade, fog, contrast, lift, gamma, gain, shadows, highlights, texture, clarity, dehaze, sharpness and blur on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle) or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. With the pen of a tablet, the pressure sets how much a stroke covers, up to *Opacity*: a light touch adds a little, and going over it again in a new stroke adds more. The eraser of the pen, or a button set to that, erases. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned or straightened. Double-click a mask in the list to rename it, or drag it to another place; the order makes no difference to the picture. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
+Up to sixteen, each with its own exposure, paper grade, fog, contrast, lift, gamma, gain, shadows, highlights, texture, clarity, dehaze, sharpness, and blur on top of the main grade. A mask is a *Gradient* (drag from full effect to none), a *Radial* (drag from the middle), or a *Brush*; gradients and radials can be painted on and erased from too. Every mask is graded from the scan rather than from the finished tones, so burning in a highlight brings back what the main grade clips. With the pen of a tablet, the pressure sets how much a stroke covers, up to *Opacity*: a light touch adds a little, and going over it again in a new stroke adds more. The eraser of the pen, or a button set to that, erases. Where masks overlap, their effects add up. Masks stay on the subject when the picture is cropped, turned, or straightened. Double-click a mask in the list to rename it, or drag it to another place; the order makes no difference to the picture. A selected mask shows in red until it has a grade, and whenever *Show in red* is on.
 
 ![A statue in a niche with a red band down the left edge, and the side panel showing the mask's brush, its grade and Show in red](images/masks.jpg)
 
@@ -195,7 +195,7 @@ Up to sixteen, each with its own exposure, paper grade, fog, contrast, lift, gam
 
 *The band on the left was probably left by uneven fixing. One click on* Find fog and bands *added a* Thin edges *mask; nothing else differs.*
 
-Crop to the picture first, and set the film base, as fog is measured from it. The masks are like any other: change the strength, paint or erase, or remove one that corrects something that belongs to the picture. Searching again replaces them. Weak or unusual fog may not be found; put a gradient or brush over it and raise *Fog* yourself. What was lost beneath strong fog doesn’t come back, and grain shows more there.
+Crop to the picture first, and set the film base, as fog is measured from it. The masks are like any other: change the strength, paint, or erase, or remove one that corrects something that belongs to the picture. Searching again replaces them. Weak or unusual fog may not be found; put a gradient or brush over it and raise *Fog* yourself. What was lost beneath strong fog doesn’t come back, and grain shows more there.
 
 ### Vignette
 
@@ -203,7 +203,7 @@ Burns in or lightens the edges of the finished picture, as under an enlarger. It
 
 ### Toning
 
-Tints the shadows and the highlights of the finished picture separately. That is *Split toning*. *Tritone* adds a third tint for the midtones, on top of the other two; switching back leaves it out but remembers it. *Balance* sets where the tints meet, and *Blending* how far those of the shadows and highlights reach into each other. At 50 they mix in the middle tones. Towards 0 each keeps to its own tones, for a strong split. Towards 100 the shadows fade out all the way to white and the highlights all the way to black, as Lift and Gain do in DaVinci Resolve. *Mid blending* does the same for the midtones. It starts at 100, where their tint reaches nearly all tones as Gamma does, strongest a little below middle grey; lower it to keep the tint to the middle tones. With both at 0 the picture has three separate colours. Each tint has a colour wheel: drag the dot towards a colour, and further from the middle for more of it. Hold <kbd>Shift</kbd> for fine steps, and double-click the wheel or click ↺ to take the tint off. The numbers below are its hue and amount, and can be dragged sideways. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue* and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds colour: lightness, pure black and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
+Tints the shadows and the highlights of the finished picture separately. That is *Split toning*. *Tritone* adds a third tint for the midtones, on top of the other two; switching back leaves it out but remembers it. *Balance* sets where the tints meet, and *Blending* how far those of the shadows and highlights reach into each other. At 50 they mix in the middle tones. Towards 0 each keeps to its own tones, for a strong split. Towards 100 the shadows fade out all the way to white and the highlights all the way to black, as Lift and Gain do in DaVinci Resolve. *Mid blending* does the same for the midtones. It starts at 100, where their tint reaches nearly all tones as Gamma does, strongest a little below middle grey; lower it to keep the tint to the middle tones. With both at 0 the picture has three separate colours. Each tint has a colour wheel: drag the dot towards a colour, and further from the middle for more of it. Hold <kbd>Shift</kbd> for fine steps, and double-click the wheel or click ↺ to take the tint off. The numbers below are its hue and amount, and can be dragged sideways. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue*, and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds colour: lightness, pure black, and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
 
 | Untoned | Selenium | Sepia | Split |
 |---|---|---|---|
@@ -215,11 +215,11 @@ Tints the shadows and the highlights of the finished picture separately. That is
 
 *One picture with each of the buttons, and nothing else changed. The last one has no button: it is set by hand, as if toned in sepia first and then in blue, with* Shadows *at 250° and* Highlights *at 76°, both with an* Amount *of 40, and* Balance *at +10.*
 
-On paper the colour depends as much on the paper, its developer and the time in the bath as on the toner. Selenium hardly shows on many neutral papers and turns warm ones purplish brown, and sepia goes from yellow to a cold brown. Go by a print you like, and set the *Amount* and hue to match. Toners change the density a little too, which these don’t: selenium and blue deepen the blacks and sepia lightens the print, so change the *Exposure* or grade if you want that as well.
+On paper the colour depends as much on the paper, its developer, and the time in the bath as on the toner. Selenium hardly shows on many neutral papers and turns warm ones purplish brown, and sepia goes from yellow to a cold brown. Go by a print you like, and set the *Amount* and hue to match. Toners change the density a little too, which these don’t: selenium and blue deepen the blacks and sepia lightens the print, so change the *Exposure* or grade if you want that as well.
 
 ### HDR
 
-*Enable HDR* (<kbd>Shift</kbd>+<kbd>P</kbd>) lets skies, lamps and reflections shine brighter than white, on screens that can show it, such as those of a MacBook Pro. It comes after everything else: finish the picture as usual, then turn it on. Everything below the highlights stays as it is unless you dim the shadows, and with it off the picture is the same as before.
+*Enable HDR* (<kbd>Shift</kbd>+<kbd>P</kbd>) lets skies, lamps, and reflections shine brighter than white, on screens that can show it, such as those of a MacBook Pro. It comes after everything else: finish the picture as usual, then turn it on. Everything below the highlights stays as it is unless you dim the shadows, and with it off the picture is the same as before.
 
 It goes by how dense the film is, and dense film often holds differences that hardly show once they are printed as white. Highlights that you made darker with a mask or the vignette stay dark.
 
@@ -230,13 +230,13 @@ It goes by how dense the film is, and dense film often holds differences that ha
 
 Below them is how much the screen has room for. It has more when its brightness is turned down. If there is less than you chose, highlights are only shown that bright, but your setting is kept.
 
-HDR is saved with each version, and can be copied and put in presets like the rest. JPEG files get it too, and JPEG XL files if you ask for it, see [Export](#export). TIFF files, prints, thumbnails, copied previews, the histogram and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
+HDR is saved with each version, and can be copied and put in presets like the rest. JPEG files get it too, and JPEG XL files if you ask for it, see [Export](#export). TIFF files, prints, thumbnails, copied previews, the histogram, and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
 
 ## Dust and scratches
 
 ### Heal
 
-Click a speck, or paint along a hair or scratch, and it is replaced with film from nearby that has similar surroundings and no dust of its own. The copy keeps its own grain and only its density is shifted to fit. Click a repair to select it, then drag the dashed outline to copy from elsewhere, or press <kbd>N</kbd> to let the app try other film. With the outlines hidden, clicking always makes a new repair. *Find* (<kbd>A</kbd>) looks for specks, hairs, scratches and pinholes by itself and outlines them in red. Click one to leave it alone, move *Sensitivity* to see fewer or more, and press <kbd>Enter</kbd> to repair the rest in one undoable step. Long scratches along the film are followed from end to end, even where they are fainter than the grain. Rails, rows of lights and other long lines in the picture can be taken for such scratches too; if *Settings* says which way the film runs in your holder, only lines that way are followed, and those across it are left alone. It compares every small mark with the grain and with what surrounds it, so leaves and grass are mostly left alone, but look through the outlines: a lone highlight looks just like dust. Broad faint shadows may be missed. Repairs are saved as edits, so the scan is not touched.
+Click a speck, or paint along a hair or scratch, and it is replaced with film from nearby that has similar surroundings and no dust of its own. The copy keeps its own grain and only its density is shifted to fit. Click a repair to select it, then drag the dashed outline to copy from elsewhere, or press <kbd>N</kbd> to let the app try other film. With the outlines hidden, clicking always makes a new repair. *Find* (<kbd>A</kbd>) looks for specks, hairs, scratches, and pinholes by itself and outlines them in red. Click one to leave it alone, move *Sensitivity* to see fewer or more, and press <kbd>Enter</kbd> to repair the rest in one undoable step. Long scratches along the film are followed from end to end, even where they are fainter than the grain. Rails, rows of lights, and other long lines in the picture can be taken for such scratches too; if *Settings* says which way the film runs in your holder, only lines that way are followed, and those across it are left alone. It compares every small mark with the grain and with what surrounds it, so leaves and grass are mostly left alone, but look through the outlines: a lone highlight looks just like dust. Broad faint shadows may be missed. Repairs are saved as edits, so the scan is not touched.
 
 | Before | After |
 |---|---|
@@ -246,20 +246,20 @@ Click a speck, or paint along a hair or scratch, and it is replaced with film fr
 
 ### Drying marks
 
-Where drops or runs of the last bath dried on the film, they leave faint outlines, best seen in an even sky. They are fainter than the grain, so they need a tool of their own: choose *Drying marks* under *Heal* (or press <kbd>L</kbd>). *Find* (<kbd>A</kbd>) then looks for such lines, and for faint round spots, and outlines them in red. Go through them as with dust and press <kbd>Enter</kbd> to repair the rest. It is made for even areas; elsewhere a fold, a fence or a soft highlight can look the same, so click those to leave them alone, or lower *Sensitivity*.
+Where drops or runs of the last bath dried on the film, they leave faint outlines, best seen in an even sky. They are fainter than the grain, so they need a tool of their own: choose *Drying marks* under *Heal* (or press <kbd>L</kbd>). *Find* (<kbd>A</kbd>) then looks for such lines, and for faint round spots, and outlines them in red. Go through them as with dust and press <kbd>Enter</kbd> to repair the rest. It is made for even areas; elsewhere a fold, a fence, or a soft highlight can look the same, so click those to leave them alone, or lower *Sensitivity*.
 
 What was missed can be painted: along the line, or with a click on a spot. The app looks for the line or spot under the brush and takes away only the density it adds, so grain stays as it is, and so does whatever crosses it, such as a wire. You needn't follow the line exactly: use a brush three or four times as wide as the line, and keep the line inside it. Paint longer stretches of a line, as a short dab is taken for a click on a spot, and each outline on its own where two run side by side. If nothing stands out, nothing is changed and the status bar says so. A higher contrast for a moment makes the marks easier to see.
 
 | Before | After |
 |---|---|
 | ![A large glowing moon under a bridge at night, with people sitting and standing in front; faint pale lines and spots in the dark sky](images/drying-before.jpg) | ![The same picture with an even sky](images/drying-after.jpg) |
-| ![The sky above the bridge from close up: thin pale lines run down it, one of them bent like an arch, with a few round spots between them](images/drying-sky-before.jpg) | ![The same sky without the lines and spots; the lamp, the wires and the grain are unchanged](images/drying-sky-after.jpg) |
+| ![The sky above the bridge from close up: thin pale lines run down it, one of them bent like an arch, with a few round spots between them](images/drying-sky-before.jpg) | ![The same sky without the lines and spots; the lamp, the wires, and the grain are unchanged](images/drying-sky-after.jpg) |
 
 *Find* found 14 of these marks by itself, and the last 8 were painted by hand. The two close-ups have about four times the contrast, as the marks hardly show without it. The wires that cross them are still there. So are a few short, bright scratches, which are for *Dust*.
 
 ### Spills
 
-Developer, water or fixer that splashed on the film before its time leaves drops, runs and smears that are lighter or darker than the rest, with the picture still visible inside. Choose *Spills* under *Heal* (or press <kbd>L</kbd> until it is chosen), then *Whole*, and paint over them. The app finds the outlines by itself, measures how much lighter or darker the film is inside, and evens that out. Clouds, grain and whatever else is under a spill stay as they are.
+Developer, water, or fixer that splashed on the film before its time leaves drops, runs, and smears that are lighter or darker than the rest, with the picture still visible inside. Choose *Spills* under *Heal* (or press <kbd>L</kbd> until it is chosen), then *Whole*, and paint over them. The app finds the outlines by itself, measures how much lighter or darker the film is inside, and evens that out. Clouds, grain, and whatever else is under a spill stay as they are.
 
 - *Many small ones:* use a large brush and paint over all of them at once, such as a whole sky. Anything that isn't changed by the same density all around is taken for part of the picture and left alone.
 - *A single one,* above all a large one or one that crosses the edge of a cloud: make the brush somewhat wider than the spill, and paint along its middle from end to end. All of it has to be inside the brush, with some clean film around it.
@@ -270,13 +270,13 @@ A wave of developer that stopped for a moment can leave something too large to p
 
 Paint over the drops first, as they get in the way of an edge. The outline of a cloud or a roof is an edge too, so only paint along those that don't belong to the picture. Where a cloud ends right along the edge, the two can't be told apart exactly, and a faint trace may stay. A higher contrast for a moment makes edges easier to see.
 
-*Find* (<kbd>A</kbd>) looks for both kinds by itself, whichever of *Whole* and *Edge* is chosen, and outlines them in red. Go through them as with dust and press <kbd>Enter</kbd> to repair the rest in one undoable step. It takes about ten seconds, and you can go on meanwhile: look around, change tones, or paint over spills yourself; what is gone by then isn't outlined. Where outlines lie over each other, a click goes to the smallest. The line at the bottom shows how far it has got. <kbd>Esc</kbd> or *Stop* ends it, and so does choosing another tool, or changing something that alters the scan itself, such as a lens correction or *Mottle*. There may be hundreds of small drops. Only drops that came out darker than their surroundings in the picture are looked for, as lighter ones can't be told from small clouds. Very faint drops are only outlined near clearer ones, as thin cloud looks the same; paint over any that are on their own. Large splashes are found even where they cross a cloud. If one isn't outlined as a whole, press <kbd>Esc</kbd>, paint over it yourself and search again, as what is left of a splash that was repaired in part is hard to repair. Runs down the film are followed from end to end. Short or partly hidden edges may be missed; paint along those afterwards with *Edge*. A faint run that is missed is best painted over with a narrow brush, along all of it, before you repair the rest, as hardly any of it can be told apart afterwards. It is made for skies and other even areas; the outline of a cloud can look the same as an edge, so click those to leave them alone, or lower *Sensitivity*.
+*Find* (<kbd>A</kbd>) looks for both kinds by itself, whichever of *Whole* and *Edge* is chosen, and outlines them in red. Go through them as with dust and press <kbd>Enter</kbd> to repair the rest in one undoable step. It takes about ten seconds, and you can go on meanwhile: look around, change tones, or paint over spills yourself; what is gone by then isn't outlined. Where outlines lie over each other, a click goes to the smallest. The line at the bottom shows how far it has got. <kbd>Esc</kbd> or *Stop* ends it, and so does choosing another tool, or changing something that alters the scan itself, such as a lens correction or *Mottle*. There may be hundreds of small drops. Only drops that came out darker than their surroundings in the picture are looked for, as lighter ones can't be told from small clouds. Very faint drops are only outlined near clearer ones, as thin cloud looks the same; paint over any that are on their own. Large splashes are found even where they cross a cloud. If one isn't outlined as a whole, press <kbd>Esc</kbd>, paint over it yourself, and search again, as what is left of a splash that was repaired in part is hard to repair. Runs down the film are followed from end to end. Short or partly hidden edges may be missed; paint along those afterwards with *Edge*. A faint run that is missed is best painted over with a narrow brush, along all of it, before you repair the rest, as hardly any of it can be told apart afterwards. It is made for skies and other even areas; the outline of a cloud can look the same as an edge, so click those to leave them alone, or lower *Sensitivity*.
 
 ![The sky over a city with what was found outlined: hundreds of small red rings around drops, larger ones around splashes, and long ones along faint edges](images/spill-found.jpg)
 
 | Before | After |
 |---|---|
-| ![A city seen from a hill with dry grass; dark drops, smears and a finger-shaped splash cover the cloudy sky, and a wide faint arc runs across it](images/spill-before.jpg) | ![The same picture with only clouds in the sky](images/spill-after.jpg) |
+| ![A city seen from a hill with dry grass; dark drops, smears, and a finger-shaped splash cover the cloudy sky, and a wide faint arc runs across it](images/spill-before.jpg) | ![The same picture with only clouds in the sky](images/spill-after.jpg) |
 | ![The sky from close up: dark drops and long runs lie over the clouds, with a large splash at the right](images/spill-sky-before.jpg) | ![The same clouds without the drops and the splash; a few faint traces are left](images/spill-sky-after.jpg) |
 
 *Find* outlined 338 places here, and all of them were repaired as they were, with nothing painted by hand. The two close-ups have about twice the contrast. A few faint traces are left, mostly where drops lay over the bright clouds.
@@ -321,15 +321,15 @@ Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) 
 
 ### Copy and paste
 
-*Copy…* lists every tool and its parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. Between a colour and a monochrome camera, *RAW to monochrome* and *Flat field* are left out, as they only suit the sensor they were made for; the same goes for presets. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
+*Copy…* lists every tool and its parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs, and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. Between a colour and a monochrome camera, *RAW to monochrome* and *Flat field* are left out, as they only suit the sensor they were made for; the same goes for presets. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
 
 ### Measuring a roll
 
-Select the frames of one roll in the grid, right-click and choose *Measure as One Roll…* (also in the *Image* menu). The clearest film among them becomes the film base of all, so frames cropped to the picture get the base too. The range can be shared as well, that of a typical frame: the roll then prints as at one time and grade under an enlarger, with thin negatives darker and dense ones lighter, and *Exposure* evens them out where wanted. It suits frames that are seen together, such as a studio session or a series, more than a roll of many places and kinds of light, which prints better frame by frame. The app asks which each time unless *Settings* says. Scans made at different camera settings are allowed for by what the camera recorded, so keep the RAWs' shutter speed, aperture and ISO. Positives, frames without film, and frames whose exposure isn't known when the others' is, are left alone. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
+Select the frames of one roll in the grid, right-click, and choose *Measure as One Roll…* (also in the *Image* menu). The clearest film among them becomes the film base of all, so frames cropped to the picture get the base too. The range can be shared as well, that of a typical frame: the roll then prints as at one time and grade under an enlarger, with thin negatives darker and dense ones lighter, and *Exposure* evens them out where wanted. It suits frames that are seen together, such as a studio session or a series, more than a roll of many places and kinds of light, which prints better frame by frame. The app asks which each time unless *Settings* says. Scans made at different camera settings are allowed for by what the camera recorded, so keep the RAWs' shutter speed, aperture, and ISO. Positives, frames without film, and frames whose exposure isn't known when the others' is, are left alone. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
 
 ### Distortion of the taking lens
 
-For a lens without a profile, select pictures taken with it in the grid, right-click and choose *Find Distortion from … Pictures* (also in the *Image* menu, as *Find Distortion of Taking Lens*). The long lines in all of them are measured together, and every picture gets the same *Distortion* in *Taking lens*, also those without any lines. Buildings and rooms help most; portraits and landscapes do no harm. The app says how far off the result may be, judging by how much the pictures disagree, and changes nothing if that is too much. That happens with a lens whose distortion is not the same kind in the middle as at the edges, as with some wide angles: one slider can't correct it. Select only pictures from one lens, as the app can't tell. The distortion adds to that of a profile, so if some have another profile than most, they are left alone. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
+For a lens without a profile, select pictures taken with it in the grid, right-click, and choose *Find Distortion from … Pictures* (also in the *Image* menu, as *Find Distortion of Taking Lens*). The long lines in all of them are measured together, and every picture gets the same *Distortion* in *Taking lens*, also those without any lines. Buildings and rooms help most; portraits and landscapes do no harm. The app says how far off the result may be, judging by how much the pictures disagree, and changes nothing if that is too much. That happens with a lens whose distortion is not the same kind in the middle as at the edges, as with some wide angles: one slider can't correct it. Select only pictures from one lens, as the app can't tell. The distortion adds to that of a profile, so if some have another profile than most, they are left alone. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
 
 ### Exposure and development
 
@@ -356,23 +356,23 @@ A picture can have several numbered versions, each a complete edit of its own wi
 | *Film*: negative or positive | |
 | *Scanning lens* | |
 | *Taking lens* | ✓ |
-| *Frame*: orientation, straightening and crop | ✓ |
+| *Frame*: orientation, straightening, and crop | ✓ |
 | *Perspective* | ✓ |
 | *Grade*, *Point curve*, *Toning*, *Presence*, *Detail*, *Vignette* | |
 | *Film defects*: mottle | ✓ |
-| *Heal*: repairs of dust, drying marks, spills and patches | ✓ |
+| *Heal*: repairs of dust, drying marks, spills, and patches | ✓ |
 | *Masks*, also those found for fog and bands | |
 | Metadata | ✓ |
 
-In the grid, <kbd>Cmd</kbd>+<kbd>'</kbd> starts a new version of every selected picture, to which a preset can then be applied. The grid, pasting and exports use the version chosen last; thumbnails and exported files say which one if there are several. The rating belongs to the picture. All versions are in the sidecar. Versions of the app from before this feature can't read a sidecar with several.
+In the grid, <kbd>Cmd</kbd>+<kbd>'</kbd> starts a new version of every selected picture, to which a preset can then be applied. The grid, pasting, and exports use the version chosen last; thumbnails and exported files say which one if there are several. The rating belongs to the picture. All versions are in the sidecar. Versions of the app from before this feature can't read a sidecar with several.
 
 ## Proofing for paper
 
-*Proof* (<kbd>P</kbd>) shows the picture as it would look in print, surrounded by the white of the paper. It is only for looking: exports, thumbnails and saved edits stay as they are. All tools keep working, so you can edit for the paper, and the histogram and waveform go on showing the picture itself. Cropping shows the picture without it.
+*Proof* (<kbd>P</kbd>) shows the picture as it would look in print, surrounded by the white of the paper. It is only for looking: exports, thumbnails, and saved edits stay as they are. All tools keep working, so you can edit for the paper, and the histogram and waveform go on showing the picture itself. Cropping shows the picture without it.
 
-![The picture on the white of matte paper, with the choice of paper, Paper white and Warnings at the top of the side panel](images/proof.jpg)
+![The picture on the white of matte paper, with the choice of paper, Paper white, and Warnings at the top of the side panel](images/proof.jpg)
 
-While it is on, the paper is chosen above the *Version* menu in the side panel. The list has the printer profiles installed on the Mac, and *Choose a Profile…* takes any other `.icc` or `.icm` file for a printer and paper. *Matte*, *Glossy* and *Baryta* are for when you have no profile. They are typical papers, not yours, so take them as a rough guide. For a profile, choose *Perceptual* or *Relative* as you will when printing; *Relative* is with black point compensation.
+While it is on, the paper is chosen above the *Version* menu in the side panel. The list has the printer profiles installed on the Mac, and *Choose a Profile…* takes any other `.icc` or `.icm` file for a printer and paper. *Matte*, *Glossy*, and *Baryta* are for when you have no profile. They are typical papers, not yours, so take them as a rough guide. For a profile, choose *Perceptual* or *Relative* as you will when printing; *Relative* is with black point compensation.
 
 *Paper white* shows how dark and tinted the paper is. The picture looks dull at first, until your eyes get used to it. *Warnings* marks shadows in red that differ in the picture but will look the same as black in print. What is pure black already isn't marked. With the pointer on the picture, the status bar also shows how light that spot will be in print.
 
@@ -384,11 +384,11 @@ With *Compare* on as well, the line divides the edited picture on the left from 
 
 ### Metadata
 
-*Metadata…* (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd>) opens a small window for what a scan can't know: camera, lens, film, ISO, exposure, date, GPS location, caption, creator and copyright. Exported files contain what is in this window and nothing about the camera that copied the negative. If the RAW is the original, *Copy from RAW* takes over what it says. *Copy from Taking lens* fills in the lens from the profile chosen there, with its maker and focal length if they are known; a zoom leaves the focal length to you. Makers of cameras and lenses are suggested, old ones too, and the models of the camera maker filled in, or of all of them if there is none. Lenses are suggested from the lens profiles, and everything typed before is suggested again, as is what your default settings and presets fill in, but any text will do. *Shutter speed* and *Aperture* have lists of the usual values to pick from, and any other can be typed. Nothing changes until *OK*, and *Cancel* (<kbd>Esc</kbd>) gives up all of it; until then the picture can be zoomed but not edited. Dates can be partial (`1998-10`), and locations can be pasted from a map as decimals or degrees, or picked with *Map…*. All of it belongs to the edit: it can be undone, copied, pasted and saved in presets. *Save as Default…* with only *Creator and copyright* ticked puts your copyright on every picture without saved edits. The export dialog has checkboxes to leave out the camera and caption, the location or the copyright. The film is also written as a keyword, so that Lightroom and others can search for it.
+*Metadata…* (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd>) opens a small window for what a scan can't know: camera, lens, film, ISO, exposure, date, GPS location, caption, creator, and copyright. Exported files contain what is in this window and nothing about the camera that copied the negative. If the RAW is the original, *Copy from RAW* takes over what it says. *Copy from Taking lens* fills in the lens from the profile chosen there, with its maker and focal length if they are known; a zoom leaves the focal length to you. Makers of cameras and lenses are suggested, old ones too, and the models of the camera maker filled in, or of all of them if there is none. Lenses are suggested from the lens profiles, and everything typed before is suggested again, as is what your default settings and presets fill in, but any text will do. *Shutter speed* and *Aperture* have lists of the usual values to pick from, and any other can be typed. Nothing changes until *OK*, and *Cancel* (<kbd>Esc</kbd>) gives up all of it; until then the picture can be zoomed but not edited. Dates can be partial (`1998-10`), and locations can be pasted from a map as decimals or degrees, or picked with *Map…*. All of it belongs to the edit: it can be undone, copied, pasted, and saved in presets. *Save as Default…* with only *Creator and copyright* ticked puts your copyright on every picture without saved edits. The export dialog has checkboxes to leave out the camera and caption, the location, or the copyright. The film is also written as a keyword, so that Lightroom and others can search for it.
 
 *Map…* next to the location opens a map. Search for a place or an address, or move the map, then click where the picture was taken; the pin can be dragged. *Use Place* fills in the location. The map starts at the location the picture has, or else where you last picked one. It comes from Apple and needs an internet connection: Apple receives what you search for and which part of the map you look at, but nothing of your pictures. Nothing is sent before you open the map, and without a connection locations can still be typed or pasted.
 
-![The Metadata window, with fields for the camera, lens, film, exposure, description and copyright](images/metadata.jpg)
+![The Metadata window, with fields for the camera, lens, film, exposure, description, and copyright](images/metadata.jpg)
 
 ### Where exports go
 
@@ -405,11 +405,11 @@ One picture or many, exporting starts with the same window. *Export to* is a fol
 
 *Insert* adds them for you, and the line below shows what the first picture will be called. `{folder}_{seq:3} {film}` gives `Roll 12_007 HP5 Plus.jpg`. When a name has nothing to put in, the space or dash after it goes too, and a name that comes out empty is the RAW's. A picture with several versions gets `-v2` and so on unless the pattern has `{version}`. *If it exists* says what happens when a file of that name is there: a number is added to the new one, it is replaced, the picture is skipped, or, with *Ask each time*, the export waits and asks you which. When exporting several, the answer can count for the rest of them too. Pictures of one export never replace each other.
 
-![The export window: where files go, the file name and what the first one will be called, then format, quality, colour, size, sharpening and metadata](images/export.jpg)
+![The export window: where files go, the file name, and what the first one will be called, then format, quality, colour, size, sharpening, and metadata](images/export.jpg)
 
 ### Export
 
-16-bit TIFF, 16-bit JPEG XL (lossy or lossless) and 8-bit JPEG. *Size* sets the long or short edge, megapixels or percent, and never enlarges unless told to. *Sharpen for* a screen, matte or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the window keeps all of its choices under a name, *Where files go* as well as *Files*; the four presets that come with the app set only *Files*, and the line under the menu says which kind is chosen. After changing a preset's settings, *Update* saves them into it. *Save as Preset…* needs a name no preset has. Presets are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead.
+16-bit TIFF, 16-bit JPEG XL (lossy or lossless), and 8-bit JPEG. *Size* sets the long or short edge, megapixels, or percent, and never enlarges unless told to. *Sharpen for* a screen, matte, or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the window keeps all of its choices under a name, *Where files go* as well as *Files*; the four presets that come with the app set only *Files*, and the line under the menu says which kind is chosen. After changing a preset's settings, *Update* saves them into it. *Save as Preset…* needs a name no preset has. Presets are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead.
 
 JPEG files of pictures with [HDR](#hdr) on hold the normal picture and a gain map (ISO 21496-1, also readable as Ultra HDR), which says how much brighter or darker each part of it gets in HDR. Preview and other programs that know gain maps show HDR where the screen can, up to all of *Above white*, whatever your own screen had room for. Everything else shows the normal picture. These files are always RGB, even without toning, and somewhat larger. Turn off *HDR* in the export options for files without the map.
 
@@ -421,7 +421,7 @@ For JPEG XL, *HDR* offers three choices for pictures that have it on:
 
 With either of the last two the files are always RGB.
 
-At full size, without straightening, perspective or distortion correction, pixels are copied without interpolation.
+At full size, without straightening, perspective, or distortion correction, pixels are copied without interpolation.
 
 ### Settings
 
@@ -431,7 +431,7 @@ At full size, without straightening, perspective or distortion correction, pixel
 
 With a Blackmagic UltraStudio, such as the UltraStudio Monitor 3G, or a DeckLink card, the picture can also be shown on a reference monitor or television connected to it. Install *Desktop Video*, the driver software from Blackmagic Design, connect the device, and turn on *Show the picture on an UltraStudio* in *Settings › Monitoring*. The page is greyed out while there is no driver software or no device, or if your copy of the app was built without support for it; it says which.
 
-The monitor shows the whole cropped picture on black, however far you have zoomed in, and follows every change. *Before*, the test strip, proofing, clipping and zones show there too, but not the window or its controls. In the grid it keeps showing the open picture.
+The monitor shows the whole cropped picture on black, however far you have zoomed in, and follows every change. *Before*, the test strip, proofing, clipping, and zones show there too, but not the window or its controls. In the grid it keeps showing the open picture.
 
 - *Resolution* and *Frame rate* list what your device can do, from 1080p to 4K. The UltraStudio Monitor 3G goes up to 1080p and 2K. The frame rate only matters for what the monitor accepts, and for how soon it follows.
 - *Signal*: *10-bit YCbCr 4:2:2* works with nearly every monitor. *10-bit RGB 4:4:4* keeps the full detail of colour, which only toned pictures have, and some devices offer it only at lower frame rates.
@@ -450,7 +450,7 @@ Turn a knob to change what is printed on it, and press it to go back to where it
 
 | Knob or ring | Changes | With *Shift Up* held |
 |---|---|---|
-| *Y Lift*, *Y Gamma*, *Y Gain*, and the left, middle and right ring | *Lift*, *Gamma*, *Gain* | |
+| *Y Lift*, *Y Gamma*, *Y Gain*, and the left, middle, and right ring | *Lift*, *Gamma*, *Gain* | |
 | *Contrast* | *Contrast* | *Paper grade* |
 | *Pivot* | *Pivot* | |
 | *Mid Detail* | *Clarity*; *Sharpening* with *Shift Down* | *Texture* |
@@ -486,18 +486,18 @@ Hold *Shift Down* to frame the picture:
 | Right trackball | Moves the picture in its frame, once it is cropped or punched in. In the crop tool it moves the frame |
 | Middle trackball | [Perspective](#perspective): vertical and horizontal |
 
-*Offset*, lit green while on, gives the rings another meaning: the left one is *Film base*, the middle one *Range* and the right one *Exposure*. The right trackball then tones the shadows and highlights together.
+*Offset*, lit green while on, gives the rings another meaning: the left one is *Film base*, the middle one *Range*, and the right one *Exposure*. The right trackball then tones the shadows and highlights together.
 
 *Cursor*, also lit green, puts a pointer on the picture. The right trackball moves it, and *Select* clicks: once to pick a tone or a band of the test strip, twice for 1:1. Hold *Select* and roll to drag or paint. The status bar shows the tone under the pointer.
 
 | Key | Does | With *Shift Up* | With *Shift Down* |
 |---|---|---|---|
-| *Reset Lift*, *Gamma*, *Gain* | Reset what the ring and the trackball below change | Only the toning | Only *Lift*, *Gamma* or *Gain* |
+| *Reset Lift*, *Gamma*, *Gain* | Reset what the ring and the trackball below change | Only the toning | Only *Lift*, *Gamma*, or *Gain* |
 | *Undo*, *Redo* | As in the menu. One turn is one step | | |
 | *Auto Color* | Measures film base and range, as *Auto* in *Film* | | |
 | *Copy* | Copies the settings ticked last under *Copy…*, without asking | | |
 | *Paste* | Pastes them | Opens the *Presets* menu | |
-| *Reset* | Resets *Grade*, or the grade of the mask | Resets the tool used last | Resets everything but film, frame and repairs |
+| *Reset* | Resets *Grade*, or the grade of the mask | Resets the tool used last | Resets everything but film, frame, and repairs |
 | *Bypass* | Shows the whole picture as on the left of [*Compare*](#before-and-after), lit red meanwhile. Changing something brings the edits back | | |
 | *Disable* | Hides *Grade*, or the mask, lit red meanwhile | | |
 | *Loop* | [Test strip](#test-strip): vertical, horizontal, off | Shows masks in red | |
@@ -524,11 +524,11 @@ Hold *Shift Down* to frame the picture:
 
 ### Working with an assistant
 
-An AI assistant such as Claude can edit with you, in the window you have open. Ask it for things like *“make this print a little softer, but keep the blacks”* or *“do a first pass on this roll and tell me which frames need my eye”*. It sees the pictures, measures them and uses the same controls as you do.
+An AI assistant such as Claude can edit with you, in the window you have open. Ask it for things like *“make this print a little softer, but keep the blacks”* or *“do a first pass on this roll and tell me which frames need my eye”*. It sees the pictures, measures them, and uses the same controls as you do.
 
 To set it up, open *Settings › Assistant* and click *Add to Claude…*. The Claude app opens and asks whether to install the extension. For another assistant that takes MCP servers, *Copy Setup* puts what it needs on the clipboard, to paste into its settings. Either button also turns on *Let assistants use the app*. Turn that off to keep all of them out; nothing can connect then.
 
-- **You stay in charge.** The title bar says when an assistant is working. It waits while you drag something, type or have a question open, and <kbd>Cmd</kbd>+<kbd>Z</kbd> undoes what it did, a step at a time.
+- **You stay in charge.** The title bar says when an assistant is working. It waits while you drag something, type, or have a question open, and <kbd>Cmd</kbd>+<kbd>Z</kbd> undoes what it did, a step at a time.
 - **Your edits stay as they are.** If a picture has edits already, the assistant starts a new version called *Assistant* for its own, and yours is still under *Version*. When it changes several pictures at once and any of them has edits, all of them get a new version. Stars are the same for all versions, so those it does change.
 - **Deleting is up to you.** The app asks as always, and only you can answer.
 - **Pictures leave your Mac.** What the assistant looks at is sent to the company that runs it. Without one, the app sends nothing.
@@ -543,15 +543,15 @@ If the app isn't open, it opens when the assistant first needs it.
 
 The *Print* page, next to *Edit* at the top, prints contact sheets or single pictures. *File › Print…* (<kbd>Cmd</kbd>+<kbd>P</kbd>) goes there too, and opens the print dialog as soon as the pictures are ready. The side pane shows the pictures of the folder, to choose what to print: click one to print it alone, <kbd>Cmd</kbd> or <kbd>Shift</kbd> click for more, and click beside them to choose none, which puts all of them on a contact sheet. It is the same selection as in the grid. Each picture is rendered at full quality, as for an export, at the size it is printed; this takes a second or so for each, and the progress shows at the bottom. Meanwhile the page shows the thumbnails from the grid, except on a *Straight* sheet, where they would show the edits. Later changes only render again the pictures that changed.
 
-The paper is A4, A3, Letter, Tabloid, 8 × 10 or 11 × 14 inches, upright or on its side. *Sharpen for* matte or glossy paper sharpens at the printed size, as exporting does. *Save as PDF…* writes every page, with the pictures at 300 pixels per inch. *Print…* opens the print dialog; choose the same paper size there, and let the printer manage colour, as the PDF says what its greys are. <kbd>←</kbd> and <kbd>→</kbd> turn the pages.
+The paper is A4, A3, Letter, Tabloid, 8 × 10, or 11 × 14 inches, upright or on its side. *Sharpen for* matte or glossy paper sharpens at the printed size, as exporting does. *Save as PDF…* writes every page, with the pictures at 300 pixels per inch. *Print…* opens the print dialog; choose the same paper size there, and let the printer manage colour, as the PDF says what its greys are. <kbd>←</kbd> and <kbd>→</kbd> turn the pages.
 
 ### Contact sheets
 
-Contact sheets lay out the pictures chosen, or all that pass the rating filter if none are. *As edited* shows each picture as you edited it. *Straight* shows all of them at one exposure and contrast, as on a contact print: the frame, polarity, flat field and lens corrections are kept, and so are the film base and range, but not the grade, toning, masks or repairs. That shows which negatives are thin or dense, and which are worth the work. Measure the frames as one roll first, so that they share a film base.
+Contact sheets lay out the pictures chosen, or all that pass the rating filter if none are. *As edited* shows each picture as you edited it. *Straight* shows all of them at one exposure and contrast, as on a contact print: the frame, polarity, flat field, and lens corrections are kept, and so are the film base and range, but not the grade, toning, masks, or repairs. That shows which negatives are thin or dense, and which are worth the work. Measure the frames as one roll first, so that they share a film base.
 
-![The Print page: a contact sheet of five pictures in three columns on A4, with their names under them and the roll, film and camera at the top](images/print.jpg)
+![The Print page: a contact sheet of five pictures in three columns on A4, with their names under them and the roll, film, and camera at the top](images/print.jpg)
 
-*Columns* sets how many pictures go side by side; the rows follow from the shape most pictures have, and pictures of another shape are fitted into the same space. *Margins* and *Between* are in millimetres. Under each picture can go its file name and its rating, and at the top of each page the folder, film, camera and date, from the metadata of the first pictures that have them.
+*Columns* sets how many pictures go side by side; the rows follow from the shape most pictures have, and pictures of another shape are fitted into the same space. *Margins* and *Between* are in millimetres. Under each picture can go its file name and its rating, and at the top of each page the folder, film, camera, and date, from the metadata of the first pictures that have them.
 
 ### Single prints
 
@@ -566,16 +566,16 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>0</kbd> to <kbd>5</kbd> | Rate |
 | <kbd>X</kbd> | Reject, or keep again |
 | <kbd>Space</kbd> (grid) | Look closer; <kbd>Esc</kbd> goes back |
-| <kbd>Cmd</kbd>+<kbd>A</kbd>, <kbd>Shift</kbd> or <kbd>Cmd</kbd> click, <kbd>Shift</kbd> arrows (grid) | Select several |
+| <kbd>Cmd</kbd>+<kbd>A</kbd>, <kbd>Shift</kbd>, or <kbd>Cmd</kbd> click, <kbd>Shift</kbd> arrows (grid) | Select several |
 | <kbd>Delete</kbd> (grid, loupe), <kbd>Cmd</kbd>+<kbd>Delete</kbd> | Move to Trash |
 | <kbd>C</kbd> | Crop (<kbd>Enter</kbd> when done) |
 | <kbd>Cmd</kbd> drag (cropping) | Straighten by a line that should be level or upright |
 | <kbd>H</kbd> | Heal dust and scratches (<kbd>Enter</kbd> when done) |
 | <kbd>N</kbd>, <kbd>Delete</kbd> (repair selected) | Copy from other film, remove the repair |
-| <kbd>A</kbd> (healing) | Find dust, drying marks or spills (<kbd>Enter</kbd> to repair them, <kbd>Esc</kbd> to drop them) |
-| <kbd>L</kbd> (healing) | Switch between dust, drying marks, spills and patches |
+| <kbd>A</kbd> (healing) | Find dust, drying marks, or spills (<kbd>Enter</kbd> to repair them, <kbd>Esc</kbd> to drop them) |
+| <kbd>L</kbd> (healing) | Switch between dust, drying marks, spills, and patches |
 | <kbd>O</kbd> (healing) | Show or hide the outlines of repairs |
-| <kbd>M</kbd>, <kbd>Shift</kbd>+<kbd>M</kbd>, <kbd>K</kbd> | New gradient, radial or brush mask |
+| <kbd>M</kbd>, <kbd>Shift</kbd>+<kbd>M</kbd>, <kbd>K</kbd> | New gradient, radial, or brush mask |
 | <kbd>O</kbd> | Show the selected mask in red |
 | <kbd>,</kbd> <kbd>.</kbd> or <kbd>[</kbd> <kbd>]</kbd> | Smaller or larger brush |
 | <kbd>Option</kbd> (painting) | Erase instead of paint, and the other way round |
