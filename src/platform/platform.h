@@ -151,6 +151,7 @@ typedef struct {
     const char *value;
     int kind;
     bool mixed;  // for several pictures that differ; value is empty then, and hint says so
+    bool changed;  // will be saved; marked with a dot, which leads to fc_app_field_back
 } FcField;
 typedef struct {
     const char *title, *help;
@@ -476,6 +477,7 @@ bool fc_app_export_token(size_t i, const char **name, const char **what);
 // Returns null, or what is wrong.
 const char *fc_app_export_preset(const char *name, const FcExportOptions *options, bool replace);
 bool fc_app_field(size_t field, const char *value); // false if it makes no sense
+void fc_app_field_back(size_t field);  // keep it as it was after all; shows the fields again
 void fc_app_fields_done(bool ok);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export

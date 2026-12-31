@@ -90,6 +90,9 @@ export fn fc_app_export_preset(name: [*:0]const u8, options: ?*const c.FcExportO
 export fn fc_app_field(field: usize, value: [*:0]const u8) bool {
     return app.fillIn(@fromBackingInt(@intCast(field)), std.mem.span(value));
 }
+export fn fc_app_field_back(field: usize) void {
+    app.takeBack(@fromBackingInt(@intCast(field)));
+}
 export fn fc_app_fields_done(ok: bool) void {
     app.finishInfo(ok);
 }
@@ -382,6 +385,8 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "infodone")) { // infodone:ok or infodone:cancel after cmd opened the window
         c.fc_close_fields();
         app.finishInfo(std.mem.eql(u8, arg, "ok"));
+    } else if (std.mem.eql(u8, verb, "infoback")) { // infoback:film as if its dot was clicked
+        app.takeBack(std.meta.stringToEnum(@import("metadata.zig").Field, arg) orelse return error.BadStep);
     } else if (std.mem.eql(u8, verb, "infomenu")) { // infomenu:creator prints what the window suggests for a field
         const field = std.meta.stringToEnum(@import("metadata.zig").Field, arg) orelse return error.BadStep;
         var arena: std.heap.ArenaAllocator = .init(app.gpa);

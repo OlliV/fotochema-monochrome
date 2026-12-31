@@ -13,8 +13,22 @@ static const CGFloat kControlWidth = 270;
 - (BOOL)isFlipped { return YES; }
 @end
 
+/// Marks what was changed, as the red dots elsewhere do.
+@interface DotButton : NSButton
+@end
+@implementation DotButton
+- (void)drawRect:(NSRect)dirty {
+    const NSRect b = self.bounds;
+    const CGFloat size = self.highlighted ? 8 : 6;
+    [[NSColor colorWithSRGBRed:0.93 green:0.36 blue:0.25 alpha:1] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(b) - size / 2, NSMidY(b) - size / 2, size, size)] fill];
+}
+@end
+
 @interface FieldsWindow : NSPanel <NSComboBoxDataSource, NSComboBoxDelegate, NSWindowDelegate>
 @property(nonatomic) NSMutableArray<NSControl *> *controls; // tagged with their index
+@property(nonatomic) NSMutableArray<DotButton *> *dots;
+@property(nonatomic) NSMutableIndexSet *changed; // what the app will save
 @property(nonatomic) NSMutableArray<NSString *> *values;    // what the app has
 @property(nonatomic) NSMutableArray<NSArray<NSString *> *> *all, *matching;
 @property(nonatomic) NSMutableIndexSet *picks; // FC_FIELD_PICK: typing leaves the list alone
@@ -41,6 +55,8 @@ static NSString *const kMixed = @"Several values";
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     self.delegate = self;
     _controls = [NSMutableArray new];
+    _dots = [NSMutableArray new];
+    _changed = [NSMutableIndexSet new];
     _values = [NSMutableArray new];
     _all = [NSMutableArray new];
     _matching = [NSMutableArray new];
@@ -49,15 +65,15 @@ static NSString *const kMixed = @"Several values";
     _refused = [NSMutableIndexSet new];
     _mixed = [NSMutableIndexSet new];
 
-    NSGridView *grid = [NSGridView gridViewWithNumberOfColumns:2 rows:0];
+    NSGridView *grid = [NSGridView gridViewWithNumberOfColumns:3 rows:0];
     grid.rowSpacing = 6;
-    grid.columnSpacing = 8;
+    grid.columnSpacing = 3;
     for (size_t i = 0; i < count; i++) {
         if (fields[i].group) {
             NSTextField *heading = [NSTextField labelWithString:@(fields[i].group)];
             heading.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
             NSGridRow *row = [grid addRowWithViews:@[ heading ]];
-            [row mergeCellsInRange:NSMakeRange(0, 2)];
+            [row mergeCellsInRange:NSMakeRange(0, 3)];
             [row cellAtIndex:0].xPlacement = NSGridCellPlacementLeading;
             if (i > 0) row.topPadding = 10;
         }
@@ -83,8 +99,12 @@ static NSString *const kMixed = @"Several values";
         if ([control isKindOfClass:NSComboBox.class]) ((NSComboBox *)control).dataSource = self; // asks for its rows at once
         NSTextField *label = [NSTextField labelWithString:@(fields[i].label)];
         label.textColor = NSColor.secondaryLabelColor;
-        NSGridRow *row = [grid addRowWithViews:@[ label, shown ]];
-        if (fields[i].kind == FC_FIELD_PARAGRAPH) row.rowAlignment = NSGridRowAlignmentFirstBaseline;
+        NSGridRow *row = [grid addRowWithViews:@[ label, [self dotFor:&fields[i] at:i], shown ]];
+        if (fields[i].kind == FC_FIELD_PARAGRAPH) {
+            row.rowAlignment = NSGridRowAlignmentFirstBaseline;
+            [row cellAtIndex:1].rowAlignment = NSGridRowAlignmentNone;
+            [row cellAtIndex:1].yPlacement = NSGridCellPlacementTop;
+        }
         else row.yPlacement = NSGridCellPlacementCenter;
     }
     [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
@@ -145,6 +165,20 @@ static NSString *const kMixed = @"Several values";
     return self;
 }
 
+- (NSButton *)dotFor:(const FcField *)f at:(NSInteger)i {
+    DotButton *dot = [DotButton buttonWithTitle:@"" target:self action:@selector(takeBack:)];
+    dot.bordered = NO;
+    dot.refusesFirstResponder = YES;
+    dot.tag = i;
+    dot.hidden = YES;
+    dot.toolTip = @"Changed. Click to keep it as it was";
+    dot.accessibilityLabel = [NSString stringWithFormat:@"Keep %s as it was", f->label];
+    [dot.widthAnchor constraintEqualToConstant:14].active = YES;
+    [dot.heightAnchor constraintEqualToConstant:f->kind == FC_FIELD_PARAGRAPH ? 25 : 18].active = YES;
+    [_dots addObject:dot];
+    return dot;
+}
+
 - (NSControl *)controlFor:(const FcField *)f {
     if (f->kind == FC_FIELD_CHOICE) {
         NSPopUpButton *choice = [NSPopUpButton new];
@@ -201,16 +235,33 @@ static NSString *const kMixed = @"Several values";
         [_refused removeIndex:i];
         [self show:i];
     }
-    [self color:i];
+    [self mark:i];
     fc_request_redraw();
 }
-- (void)color:(NSInteger)i {
+/// Red text for what makes no sense, and a dot for what is changed or being so.
+- (void)mark:(NSInteger)i {
+    NSText *editor = _typed == i ? _controls[i].currentEditor : nil;
+    _dots[i].hidden = !([_changed containsIndex:i] || [_refused containsIndex:i] || (editor && ![editor.string isEqual:_values[i]]));
     if ([_controls[i] isKindOfClass:NSTextField.class]) ((NSTextField *)_controls[i]).textColor = [_refused containsIndex:i] ? NSColor.systemRedColor : NSColor.controlTextColor;
 }
 - (void)endTyping {
     if ([self.firstResponder isKindOfClass:NSText.class]) [self makeFirstResponder:nil];
 }
 
+- (void)takeBack:(NSButton *)sender {
+    if (!_open) return;
+    const NSInteger i = sender.tag;
+    NSControl *control = _controls[i];
+    const BOOL typing = control.currentEditor != nil;
+    if (typing) [control abortEditing]; // which doesn't commit it
+    if (_typed == i) _typed = -1;
+    [_refused removeIndex:i];
+    fc_app_field_back(i);
+    [self show:i];
+    [self mark:i];
+    if (typing) [self makeFirstResponder:control];
+    fc_request_redraw();
+}
 - (void)choose:(NSPopUpButton *)sender { [self commit:sender.tag text:sender.titleOfSelectedItem]; }
 - (void)press:(NSButton *)sender {
     [self endTyping];
@@ -271,6 +322,7 @@ static NSString *const kMixed = @"Several values";
 - (void)controlTextDidChange:(NSNotification *)n {
     NSControl *control = n.object;
     _typed = control.tag;
+    [self mark:control.tag];
     if (![control isKindOfClass:NSComboBox.class] || [_picks containsIndex:control.tag]) return;
     NSComboBox *combo = (NSComboBox *)control;
     [self match:control.tag words:control.currentEditor.string];
@@ -347,10 +399,12 @@ void fc_show_fields(const char *title, const FcField *fields, size_t count, cons
         window.values[i] = @(fields[i].value) ?: @"";
         if (fields[i].mixed) [window.mixed addIndex:i];
         else [window.mixed removeIndex:i];
+        if (fields[i].changed) [window.changed addIndex:i];
+        else [window.changed removeIndex:i];
         if ([window.controls[i] isKindOfClass:NSTextField.class]) ((NSTextField *)window.controls[i]).placeholderString = @(fields[i].hint);
         if (window.typed == (NSInteger)i || [window.refused containsIndex:i]) continue;
         [window show:i];
-        [window color:i];
+        [window mark:i];
     }
     if (!opening || NSApp.activationPolicy != NSApplicationActivationPolicyRegular) return;
     static BOOL placed;

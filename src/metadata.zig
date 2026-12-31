@@ -202,6 +202,22 @@ pub const Common = struct {
             }
         }
     }
+
+    /// Whether filling in a field with what is in `m` leaves all of them as they
+    /// are. Where they differ nothing does, not even making it empty.
+    pub fn isKept(s: *const Common, m: *const Metadata, f: Field) bool {
+        if (s.mixed.contains(f)) return false;
+        return switch (f) {
+            inline else => |field| std.meta.eql(@field(s.values, @tagName(field)), @field(m, @tagName(field))),
+        };
+    }
+
+    /// Take back what was filled in.
+    pub fn restore(s: *const Common, m: *Metadata, f: Field) void {
+        switch (f) {
+            inline else => |field| @field(m, @tagName(field)) = @field(s.values, @tagName(field)),
+        }
+    }
 };
 
 /// In the order of `Status`.
@@ -743,6 +759,15 @@ test "what pictures have in common, and filling in some of it" {
     try std.testing.expect(both.mixed.eql(.initMany(&.{ .title, .camera })));
     try std.testing.expectEqualStrings("HP5", both.values.film.slice());
     try std.testing.expectEqual(0, both.values.title.len + both.values.camera.len);
+
+    // Typing the same again changes nothing, unless they differ.
+    var now = both.values;
+    try std.testing.expect(now.set(.film, "Tri-X") and now.set(.iso, "100"));
+    try std.testing.expect(!both.isKept(&now, .film) and !both.isKept(&now, .iso));
+    try std.testing.expect(now.set(.film, "HP5"));
+    both.restore(&now, .iso);
+    try std.testing.expect(both.isKept(&now, .film) and both.isKept(&now, .iso) and now.iso == 400);
+    try std.testing.expect(now.set(.title, "") and !both.isKept(&now, .title));
 
     // Only what was filled in changes, and that can be with nothing.
     var filled: Filled = .{ .fields = .initMany(&.{ .film, .camera }) };

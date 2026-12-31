@@ -91,6 +91,7 @@ pub const Page = enum { grid, loupe, edit, print };
 /// What the metadata window is for, if not for the open picture.
 const InfoFor = struct {
     paths: [][:0]u8,
+    was: metadata.Common,
     /// Where they differ, and nothing has been filled in yet.
     mixed: std.EnumSet(metadata.Field),
     /// What will be changed. The rest stays as each picture has it.
@@ -2100,7 +2101,7 @@ pub const App = struct {
         var common: metadata.Common = .of(a.infoOf(paths[0]));
         for (paths[1..]) |path| common.add(&a.infoOf(path));
         a.info = common.values;
-        a.info_for = .{ .paths = paths, .mixed = common.mixed };
+        a.info_for = .{ .paths = paths, .was = common, .mixed = common.mixed };
         a.showInfo();
         a.suggestAll();
     }
@@ -2160,6 +2161,7 @@ pub const App = struct {
                 .value = (arena.dupeSentinel(u8, now.get(f, &buf), 0) catch return).ptr,
                 .kind = @backingInt(i.kind),
                 .mixed = if (a.info_for) |s| s.mixed.contains(f) else false,
+                .changed = if (a.info_for) |s| s.filled.contains(f) else if (a.doc) |d| !metadata.Common.of(d.edit.info).isKept(&now, f) else false,
             };
             // Unknown is a choice as well.
             if (out.mixed) out.value = "";
@@ -2281,11 +2283,23 @@ pub const App = struct {
         const ok = a.info.?.set(f, text);
         if (!ok) a.notify("{s}: '{s}' is not understood{s}{s}", .{ f.info().label, text, if (f.info().hint.len > 0) ", try " else "", f.info().hint });
         if (ok) if (a.info_for) |*s| {
-            s.filled.insert(f);
+            s.filled.setPresent(f, !s.was.isKept(&a.info.?, f));
             s.mixed.remove(f);
         };
         if (at_once) a.finishInfo(ok) else a.showInfo();
         return ok;
+    }
+
+    /// Keep a field of the window as it was after all.
+    pub fn takeBack(a: *App, f: metadata.Field) void {
+        const now = if (a.info) |*i| i else return;
+        a.notice[0] = 0;
+        if (a.info_for) |*s| {
+            s.was.restore(now, f);
+            s.filled.remove(f);
+            s.mixed.setPresent(f, s.was.mixed.contains(f));
+        } else metadata.Common.of((a.doc orelse return).edit.info).restore(now, f);
+        a.showInfo();
     }
 
     /// The window was closed, with OK or not.
