@@ -114,13 +114,15 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 
 ### Monochrome or color
 
-*Monochrome* and *Color*, beside them, say whether the picture keeps its colours. Everything starts as *Monochrome*. Color is new, and most tools are still missing from it: there is the colour of the light, *Flat field*, both lenses, *Frame*, *Perspective* and *Vignette*.
+*Monochrome* and *Color*, beside them, say whether the picture keeps its colours. Everything starts as *Monochrome*. Color is new, and most tools are still missing from it: there is the colour of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve* and *Vignette*.
 
 - With *Film*, a negative is inverted and its orange mask taken away. Black, white and the balance of the colours are measured in the scan once. Crop to the picture and press *Auto* in *Film* to measure it better, as the light around the film counts as well otherwise. Choose *Positive* for slides.
 - *Color head* has the dials of an enlarger for film: *Cyan*, *Magenta*, *Yellow*, and *Density*, in hundredths of density. They work as in the darkroom. For a negative, adding a filter takes its own colour away from the picture, and adding density makes it lighter; for a slide it is the other way round. They start at what the film was measured to need, on the scale of real enlargers: about 50 magenta and 50 yellow for film with an orange mask, and more for film without one. No paper or enlarger is quite like another, so take the numbers as a guide. *Density* is lower for thick negatives, which need more light. If you copy the *Color head* to another picture, it gets the same numbers. Change magenta and yellow first, and leave cyan at 0.
 - With *Digital*, *White point* says how light the picture is. *Auto* there makes its lightest part white.
 - *White balance* has *Temp* in kelvin and *Tint* for digital pictures. A higher temperature makes the picture warmer, and a higher tint more magenta. Other programs may give slightly different numbers for the same light.
-- The histogram shows only how light the colours are, and pages from *Print* come out in grey. Exported files are in colour, unless the export options say greyscale.
+- *Lift*, *Gamma*, and *Gain* in *Grade* are colour wheels, as in DaVinci Resolve. Drag on a wheel towards a colour to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colours up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome.
+- The rest of *Grade* and *Point curve* work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* and *Shoulder* start at 0. There are no paper grades, as colour paper has none.
+- The histogram shows only how light the colours are. Exported files and pages from *Print* are in colour, unless the export options say greyscale.
 - *Compare*, *Proof*, and showing clipping or zones are only there in monochrome.
 
 What was set in the missing tools is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
@@ -487,7 +489,7 @@ Only one program can use the device at a time. If another has it, such as DaVinc
 
 ### A color panel
 
-The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. The trackballs [tone](#toning) the picture and, with *Shift Up* held, move and shape a mask together with the rings.
+The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. The trackballs [tone](#toning) the picture, or move the colour wheels of a picture in color, and, with *Shift Up* held, move and shape a mask together with the rings.
 
 Connect the panel with a USB cable, or press the Bluetooth button on its back and pick *Micro Color Panel* in the Bluetooth settings of macOS. Then turn on *Use the panel* in *Settings › Panels*. The app finds the panel by itself, whichever way it is connected and also if that happens later, and the page says how it is connected. *Battery* shows how full its battery is while the panel is on. If it is connected both ways, USB is used.
 
@@ -506,9 +508,9 @@ Turn a knob to change what is printed on it, and press it to go back to where it
 | *Hue* | The colour of the toning, in all of them together | |
 | *Lum Mix* | *Exposure* | |
 
-In [color](#monochrome-or-color), *Y Lift*, *Y Gamma*, and *Y Gain* are *Cyan*, *Magenta*, and *Yellow* of the *Color head* for film. The other knobs do nothing in color yet, nor do the rings and trackballs, except for framing the picture with *Shift Down*. *Reset* and *Disable* are for the *Color head* there, or for *White balance* with digital pictures.
+In [color](#monochrome-or-color), *Y Lift*, *Y Gamma*, and *Y Gain* are *Cyan*, *Magenta*, and *Yellow* of the *Color head* for film. The rings are *Lift*, *Gamma*, and *Gain* as ever, and the other knobs for *Grade* work too. The trackballs move the dots on the wheels of *Lift*, *Gamma*, and *Gain*, and the *Reset* key above each resets its wheel. *Mid Detail*, *Color Boost*, *Saturation*, and *Hue* do nothing in color yet.
 
-The trackballs add colour: the left one to the shadows, the right one to the highlights, and the middle one to both, or with *Tritone* to the midtones. Roll towards a colour on the wheels of *Toning* to push the tint that way; they come into view when you begin. The further you roll, the stronger the tint, and rolling back takes it away. A light touch does nothing to a picture without toning.
+In monochrome, the trackballs tone the picture: the left one to the shadows, the right one to the highlights, and the middle one to both, or with *Tritone* to the midtones. Roll towards a colour on the wheels of *Toning* to push the tint that way; they come into view when you begin. The further you roll, the stronger the tint, and rolling back takes it away. A light touch does nothing to a picture without toning.
 
 While you work on a [mask](#masks), the panel changes that mask, and the status bar begins with its name. *Previous Node* and *Next Node* step from the whole picture through its masks, in the order of the list. <kbd>Esc</kbd> also goes back to the whole picture.
 
@@ -539,7 +541,7 @@ Hold *Shift Down* to frame the picture:
 
 | Key | Does | With *Shift Up* | With *Shift Down* |
 |---|---|---|---|
-| *Reset Lift*, *Gamma*, *Gain* | Reset what the ring and the trackball below change | Only the toning | Only *Lift*, *Gamma*, or *Gain* |
+| *Reset Lift*, *Gamma*, *Gain* | Reset what the ring and the trackball below change | Only the toning, or the colour of the wheel | Only *Lift*, *Gamma*, or *Gain* |
 | *Undo*, *Redo* | As in the menu. One turn is one step | | |
 | *Auto Color* | Measures film base and range, as *Auto* in *Film* | | |
 | *Copy* | Copies the settings ticked last under *Copy…*, without asking | | |
@@ -590,7 +592,7 @@ If the app isn't open, it opens when the assistant first needs it.
 
 The *Print* page, next to *Edit* at the top, prints contact sheets or single pictures. *File › Print…* (<kbd>Cmd</kbd>+<kbd>P</kbd>) goes there too, and opens the print dialog as soon as the pictures are ready. The side pane shows the pictures of the folder, to choose what to print: click one to print it alone, <kbd>Cmd</kbd> or <kbd>Shift</kbd> click for more, and click beside them to choose none, which puts all of them on a contact sheet. It is the same selection as in the grid. Each picture is rendered at full quality, as for an export, at the size it is printed; this takes a second or so for each, and the progress shows at the bottom. Meanwhile the page shows the thumbnails from the grid, except on a *Straight* sheet, where they would show the edits. Later changes only render again the pictures that changed.
 
-The paper is A4, A3, Letter, Tabloid, 8 × 10, or 11 × 14 inches, upright or on its side. *Sharpen for* matte or glossy paper sharpens at the printed size, as exporting does. *Save as PDF…* writes every page, with the pictures at 300 pixels per inch. *Print…* opens the print dialog; choose the same paper size there, and let the printer manage colour, as the PDF says what its greys are. <kbd>←</kbd> and <kbd>→</kbd> turn the pages.
+The paper is A4, A3, Letter, Tabloid, 8 × 10, or 11 × 14 inches, upright or on its side. *Sharpen for* matte or glossy paper sharpens at the printed size, as exporting does. *Save as PDF…* writes every page, with the pictures at 300 pixels per inch. *Print…* opens the print dialog; choose the same paper size there, and let the printer manage colour, as the PDF says what its greys and colours are. <kbd>←</kbd> and <kbd>→</kbd> turn the pages.
 
 ### Contact sheets
 

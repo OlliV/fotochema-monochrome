@@ -280,6 +280,7 @@ const panel = [_]Section{
         .{ "Left ball", "Tone the shadows" },
         .{ "Middle ball", "Tone both, or the midtones" },
         .{ "Right ball", "Tone the highlights" },
+        .{ "  with color", "Wheels of lift, gamma, gain" },
         .{ "`Reset` above a ring", "Reset the ring and its ball" },
         .{ "`Offset`", "Rings: film base, range, exposure" },
         .{ "`Cursor`", "Right ball moves a pointer" },

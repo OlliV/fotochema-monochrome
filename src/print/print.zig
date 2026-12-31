@@ -8,9 +8,11 @@ const sheet = @import("sheet.zig");
 const exporter = @import("../export/export.zig");
 const finish = @import("../export/finish.zig");
 const icc = @import("../export/icc.zig");
+const modes = @import("../modes.zig");
 const settings = @import("../settings.zig");
 const thumbnail = @import("../browser/thumbnail.zig");
 const Document = @import("../document.zig").Document;
+const Edit = @import("../document.zig").Edit;
 const Start = @import("../edits/start.zig").Start;
 const Metadata = @import("../metadata.zig").Metadata;
 const Toning = @import("../tools/toning.zig").Toning;
@@ -28,9 +30,9 @@ pub const Entry = struct {
 
 /// A picture rendered for the sheet.
 const Rendered = struct {
-    /// Grey, display-encoded.
+    /// Grey, display-encoded. Of a picture in colour only its green.
     image: finish.Image,
-    /// The same toned, three samples a pixel, if it is toned.
+    /// The same in colour, three samples a pixel, if it is toned or in colour.
     rgb: ?[]u16,
     thumb: *thumbnail.Thumb,
     info: Metadata,
@@ -122,6 +124,7 @@ fn render(gpa: std.mem.Allocator, io: std.Io, first: ?*Start, w: *const Work) !R
     // Better to leave it out than to show it without its edits.
     if (d.foreign_sidecar) return error.UnreadableSidecar;
     const edit = if (w.look == .straight) settings.proof(&d.edit, d.origin()) else d.edit;
+    if (modes.of(edit.medium).channels == .three) return renderColors(gpa, d, edit, w);
     var image = try exporter.render(gpa, &d.source, edit);
     errdefer gpa.free(image.data);
     try finish.scale(gpa, &image, finish.target(image.w, image.h, .long_edge, @floatFromInt(w.px), false));
@@ -132,6 +135,25 @@ fn render(gpa: std.mem.Allocator, io: std.Io, first: ?*Start, w: *const Work) !R
     shrink(image, thumb);
     thumb.toning = if (rgb == null) .{} else edit.toning;
     return .{ .image = image, .rgb = rgb, .thumb = thumb, .info = d.edit.info, .asked = w.px, .sharpen = w.sharpen };
+}
+
+fn renderColors(gpa: std.mem.Allocator, d: *Document, edit: Edit, w: *const Work) !Rendered {
+    var planes = try exporter.renderColors(gpa, &d.source, edit);
+    defer for ([_]usize{ 0, 2 }) |i| gpa.free(planes[i].data);
+    errdefer gpa.free(planes[1].data);
+    for (&planes) |*image| {
+        try finish.scale(gpa, image, finish.target(image.w, image.h, .long_edge, @floatFromInt(w.px), false));
+        try finish.sharpen(gpa, image, w.sharpen, .standard);
+    }
+    const rgb = try exporter.interleaved(gpa, &planes);
+    errdefer gpa.free(rgb);
+    const thumb = try gpa.create(thumbnail.Thumb);
+    errdefer gpa.destroy(thumb);
+    const small = try gpa.alloc(thumbnail.Thumb, 3);
+    defer gpa.free(small);
+    for (small, planes) |*t, image| shrink(image, t);
+    thumbnail.combine(thumb, small[0..3]);
+    return .{ .image = planes[1], .rgb = rgb, .thumb = thumb, .info = d.edit.info, .asked = w.px, .sharpen = w.sharpen };
 }
 
 /// A copy small enough for the screen, averaging what each pixel covers.

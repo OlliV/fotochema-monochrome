@@ -141,7 +141,17 @@ pub const Compressor = struct {
     pub const to_rec2020: Compressor = .{ .limits = .{ 1.04, 1.01, 1.01 } };
 
     pub const threshold = 0.8;
-    const power = 1.2;
+    pub const power = 1.2;
+
+    /// How far beyond the threshold each channel gets closer slowly.
+    pub fn knees(c: Compressor) [3]f32 {
+        var out = c.limits;
+        for (&out) |*v| {
+            const room = v.* - threshold;
+            v.* = room / std.math.pow(f32, std.math.pow(f32, (1 - threshold) / room, -power) - 1, 1.0 / power);
+        }
+        return out;
+    }
 
     /// `rgb` is linear light of the space to fit into.
     pub fn apply(c: Compressor, rgb: [3]f32) [3]f32 {
@@ -149,11 +159,9 @@ pub const Compressor = struct {
         const size = @abs(top);
         if (size == 0) return rgb;
         var out = rgb;
-        for (&out, c.limits) |*x, limit| {
+        for (&out, c.knees()) |*x, s| {
             const d = (top - x.*) / size;
             if (d < threshold) continue;
-            const room = limit - threshold;
-            const s = room / std.math.pow(f32, std.math.pow(f32, (1 - threshold) / room, -power) - 1, 1.0 / power);
             const over = d - threshold;
             x.* = top - (threshold + over / std.math.pow(f32, 1 + std.math.pow(f32, over / s, power), 1.0 / power)) * size;
         }

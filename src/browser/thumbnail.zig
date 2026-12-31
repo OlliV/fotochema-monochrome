@@ -120,7 +120,7 @@ fn fromColors(gpa: std.mem.Allocator, out: *Thumb, colors: *const [3]mono.Proxy,
 const weights = [3]f32{ 0.2126, 0.7152, 0.0722 };
 
 /// One thumbnail in colour of the greys of each channel.
-fn combine(out: *Thumb, planes: *const [3]Thumb) void {
+pub fn combine(out: *Thumb, planes: *const [3]Thumb) void {
     out.w = planes[0].w;
     out.h = planes[0].h;
     out.toning = .{};

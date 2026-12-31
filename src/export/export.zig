@@ -222,7 +222,7 @@ fn renderBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, wa
 }
 
 /// Render the cropped picture in colour, as an image for each of red, green and blue.
-fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) ![3]Image {
+pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) ![3]Image {
     const pages = std.heap.page_allocator;
     const w: usize = source.info.width;
     const h: usize = source.info.height;
@@ -237,7 +237,7 @@ fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) 
         const even = try source.flatten(gpa, edit.flat.use());
         defer if (even) |f| f.deinit();
         colors.scan(gpa, if (even) |*f| &f.source else source, &edit, planes);
-        colors.Finish.of(source, &edit).run(f32, planes, w, area.x0, area.y0, .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] }, area.w);
+        colors.Finish.of(source, &edit).run(f16, f32, planes, w, area.x0, area.y0, .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] }, area.w);
     }
     var out: [3]Image = undefined;
     var made: usize = 0;
@@ -648,6 +648,15 @@ const Tone = struct {
     }
 };
 
+/// Three samples per pixel, of an image for each colour.
+pub fn interleaved(gpa: std.mem.Allocator, rgb: *const [3]Image) ![]u16 {
+    const out = try gpa.alloc(u16, 3 * rgb[0].data.len);
+    for (rgb, 0..) |image, channel| for (image.data, 0..) |v, i| {
+        out[i * 3 + channel] = v;
+    };
+    return out;
+}
+
 /// `run` for a picture in colour.
 fn runColors(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
     var rgb = try renderColors(gpa, source, edit);
@@ -657,11 +666,8 @@ fn runColors(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edi
         try finish.sharpen(gpa, image, options.sharpen, options.strength);
     }
     const pages = std.heap.page_allocator;
-    const samples = try pages.alloc(u16, 3 * rgb[0].data.len);
+    const samples = try interleaved(pages, &rgb);
     defer pages.free(samples);
-    for (rgb, 0..) |image, channel| for (image.data, 0..) |v, i| {
-        samples[i * 3 + channel] = v;
-    };
     var arena: std.heap.ArenaAllocator = .init(pages);
     defer arena.deinit();
     const info = edit.info.only(options.include);

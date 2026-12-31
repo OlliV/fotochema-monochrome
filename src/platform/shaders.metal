@@ -220,10 +220,40 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
 
-// A picture in colour. Its tones are finished, one texture for each channel;
-// what is left is to frame them and the vignette. Apart from `image_fragment`,
-// so that monochrome pays nothing for it. The place is found in the same way.
+// ---- a picture in colour -------------------------------------------------------
+
+// FcColorFinish in platform.h.
+struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend; };
+constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
+
+// From the colours of the camera to finished tones. Must match color.Finish.pixel
+// in color.zig, whose tests run this and compare. `curves` has a table of
+// `color_size` + 1 for each channel.
+static float3 color_finished(constant ColorFinish &f, constant float *curves, float3 scan) {
+    scan = min(scan * f.scale.xyz, f.scale.w);
+    float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));
+    float3 at = saturate(sqrt(max(wide, 0)) / f.bend.z) * color_size;
+    int3 i = min(int3(at), color_size - 1);
+    for (int k = 0; k < 3; k++) {
+        constant float *table = curves + k * (color_size + 1);
+        wide[k] = mix(table[i[k]], table[i[k] + 1], at[k] - i[k]);
+    }
+    float3 rgb = float3(dot(f.screen[0].xyz, wide), dot(f.screen[1].xyz, wide), dot(f.screen[2].xyz, wide));
+    // Colours that sRGB doesn't have are eased into it. Must match fwg.Compressor.
+    float top = max3(rgb.r, rgb.g, rgb.b);
+    if (top > 0) {
+        float3 over = max((top - rgb) / top - f.bend.x, 0);
+        float3 eased = f.bend.x + over / pow(1 + pow(over / f.knee.xyz, f.bend.y), 1 / f.bend.y);
+        rgb = select(rgb, top - eased * top, over > 0);
+    }
+    rgb = saturate(rgb);
+    return select(1.055 * pow(rgb, 1 / 2.4) - 0.055, rgb * 12.92, rgb <= 0.0031308);
+}
+
+// What is left is to frame it and the vignette. Apart from `image_fragment`, so
+// that monochrome pays nothing for it. The place is found in the same way.
 fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
+                               constant ColorFinish &finish [[buffer(1)]], constant float *curves [[buffer(2)]],
                                texture2d<float> red [[texture(0)]], texture2d<float> green [[texture(1)]],
                                texture2d<float> blue [[texture(2)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -233,12 +263,21 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     float2 uv = float2(dot(v.to_source_x.xyz, p), dot(v.to_source_y.xyz, p)) / max(w, 1e-4);
     bool missing = w < 1e-4 || any(uv < 0) || any(uv > 1);
     uv = undistort(v, uv);
-    float3 value = v.nearest > 0.5 ? float3(red.sample(sharp, uv).r, green.sample(sharp, uv).r, blue.sample(sharp, uv).r)
-                                   : float3(red.sample(smooth, uv).r, green.sample(smooth, uv).r, blue.sample(smooth, uv).r);
+    float3 scan = v.nearest > 0.5 ? float3(red.sample(sharp, uv).r, green.sample(sharp, uv).r, blue.sample(sharp, uv).r)
+                                  : float3(red.sample(smooth, uv).r, green.sample(smooth, uv).r, blue.sample(smooth, uv).r);
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
     if (missing || (!inside && v.outside <= 0)) return v.background;
+    // Each band of the test strip has tables of its own, for exposure as well.
+    int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
+    float3 value = color_finished(finish, curves + band * 3 * (color_size + 1), scan);
     value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
+}
+
+// Only for tests, through fc_test_colors.
+kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant float *curves [[buffer(1)]],
+                       constant float4 *in [[buffer(2)]], device float4 *out [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    out[i] = float4(color_finished(finish, curves, in[i].rgb), 1);
 }
 
 // ---- video ---------------------------------------------------------------------

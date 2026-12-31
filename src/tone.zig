@@ -206,6 +206,8 @@ pub fn lightOf(p: Params, x: f32) f32 {
     return p.base / log10_2 + 2.2 * @log2(@max(x, 1e-4));
 }
 
+/// What the grade and the curve make of a tone, without exposure, film base and
+/// range. Only of monochrome: colour has a `graded` of its own in `color.zig`.
 fn grade(p: Params, in: f32) f32 {
     var x = in;
     if (!p.printing.isNeutral()) x = p.printing.print(x);
@@ -214,7 +216,12 @@ fn grade(p: Params, in: f32) f32 {
     x = black + x * (white - black);
     if (x > 0) x = std.math.pow(f32, x, @exp2(-p.gamma));
     x = p.pivot + (x - p.pivot) * @exp2(p.contrast * 1.5);
+    return shape(p, x);
+}
 
+/// The rest of the grade, from *Shadows* to the curve, which is the same in colour.
+pub fn shape(p: Params, in: f32) f32 {
+    var x = in;
     // Each bump is monotonic on its own over its whole slider range, so
     // applying them in sequence can never reverse tones.
     if (x > 0 and x < 1) {

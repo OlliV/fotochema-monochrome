@@ -287,9 +287,9 @@ pub const App = struct {
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
     /// What the picture on the GPU was made for, if it is one in colour.
-    shown_colors: ?color.Key = null,
-    /// Whether that is only a sketch, until a control is let go.
-    sketched: bool = false,
+    shown_colors: ?color.Scan = null,
+    /// How the GPU finishes it.
+    shown_finish: ?ShownFinish = null,
     /// The mode the picture is being switched to, which takes several redraws,
     /// so that the progress is seen.
     switching: ?struct { to: document.Medium, prepared: ?bool = null } = null,
@@ -1206,7 +1206,7 @@ pub const App = struct {
         // Hidden tools are missing from the pixels, but not from the thumbnail.
         if (a.thumb_stale) {
             d.renderSource();
-            if (inColor(d)) _ = d.drawColors(&d.edit) catch {};
+            if (inColor(d)) d.drawColors(&d.edit, false) catch {};
         }
         a.updateThumb();
         // Edits that could not be saved would be filed under the wrong ones.
@@ -3001,6 +3001,7 @@ pub const App = struct {
                     dials.tintOf(t.of, p).* = dials.tintOf(&plain, p).*;
                 };
             },
+            .wheel => |w| w.of.* = .{},
             .nothing => {},
         }
     }
@@ -3019,10 +3020,11 @@ pub const App = struct {
         if (colour == .tints) for (dials.parts) |p| {
             if (colour.tints.part.has(p) and dials.tintOf(colour.tints.of, p).amount > 0) toned = true;
         };
+        if (colour == .wheel) toned = !std.meta.eql(colour.wheel.of.*, .{});
         if (shift != .down) a.setBack(colour);
         a.panelSays(if (shift == .up) colour else level);
         if (shift == .none and toned) switch (level) {
-            .slider, .film_base => |s| a.notify("{s} and its toning reset", .{s.name}),
+            .slider, .film_base => |s| a.notify("{s} and its {s} reset", .{ s.name, if (colour == .wheel) "colour" else "toning" }),
             else => {},
         };
         a.commit();
@@ -3055,7 +3057,7 @@ pub const App = struct {
             .paper_grade => a.panelGrade(mask, share),
             .toning_amount => |t| dials.turnAmount(t, share),
             .toning_hue => |t| dials.turnHue(t, share),
-            .tints, .nothing => {},
+            .tints, .wheel, .nothing => {},
         }
         a.panelSays(target);
     }
@@ -3091,17 +3093,28 @@ pub const App = struct {
         const target = a.panelTarget(dial, shift);
         const frames = shift == .down and dial != .left_ball;
         const shapes = shift == .up and dial != .left_ball and mask != null;
-        if (target != .tints and !frames and !shapes) return;
-        const least: f32 = if (target == .tints and target.tints.of.isNeutral()) toning_starts else ball_starts;
+        const colours = target == .tints or target == .wheel;
+        if (!colours and !frames and !shapes) return;
+        const untouched = switch (target) {
+            .tints => |t| t.of.isNeutral(),
+            .wheel => |w| std.meta.eql(w.of.*, .{}),
+            else => false,
+        };
+        const least: f32 = if (untouched) toning_starts else ball_starts;
         if (!wheel.takes(dial, path, at, least)) return;
         const goes_on = if (a.panel_turn) |t| t.dial == dial else false;
-        if (target == .tints and !goes_on) a.reveal(.toning); // to see where the ball leads
+        if (colours and !goes_on) a.reveal(if (target == .wheel) .grade else .toning); // to see where the ball leads
         const turn = a.beginPanelTurn(dial, shift, mask);
         defer a.waitForRest(turn);
         const by = turn.pace.roll(dial, x, y, at);
         if (target == .tints) {
             a.bypassed = false;
             dials.push(target.tints.of, target.tints.part, by);
+            return a.panelSays(target);
+        }
+        if (target == .wheel) {
+            a.bypassed = false;
+            target.wheel.of.push(by);
             return a.panelSays(target);
         }
         if (frames) return a.panelFrame(turn, by);
@@ -3262,6 +3275,7 @@ pub const App = struct {
                 if (p.split) return a.notify("{s}{s}Split grade is on, which has no single paper grade", .{ of, dot });
                 a.notify("{s}{s}Paper grade {s}", .{ of, dot, tone.Printing.name(p.grade, buf[0..8]) });
             },
+            .wheel => |w| a.notify("{s}: red {d:.0}, green {d:.0}, blue {d:.0}", .{ w.name, w.of.red * 100, w.of.green * 100, w.of.blue * 100 }),
             .toning_amount => |t| if (t.hasMidtones())
                 a.notify("Toning: shadows {d:.0}, midtones {d:.0}, highlights {d:.0}", .{ t.shadows.amount * 100, t.midtones.amount * 100, t.highlights.amount * 100 })
             else
@@ -3297,6 +3311,12 @@ pub const App = struct {
             .slider => |s| .{ id(s.name) +% s.limits.salt, 0, 0, 0 },
             .paper_grade => .{ id("Paper grade") +% @intFromBool(t.mask != null), 0, 0, 0 },
             .toning_amount => |x| .{ id("Shadow amount"), id("Highlight amount"), if (x.hasMidtones()) id("Midtone amount") else 0, 0 },
+            .wheel => |w| if (std.mem.eql(u8, w.name, "Lift"))
+                .{ id("Lift red"), id("Lift green"), id("Lift blue"), 0 }
+            else if (std.mem.eql(u8, w.name, "Gamma"))
+                .{ id("Gamma red"), id("Gamma green"), id("Gamma blue"), 0 }
+            else
+                .{ id("Gain red"), id("Gain green"), id("Gain blue"), 0 },
             .toning_hue => .{ id("Shadow hue"), id("Highlight hue"), id("Midtone hue"), 0 },
             .tints => |x| switch (x.part) {
                 .shadows => .{ id("Shadow hue"), id("Shadow amount"), 0, 0 },
@@ -4343,6 +4363,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         // The brush may have been used on a picture in another mode.
         if (!modes.of(d.edit.medium).repairs.get(a.healing)) a.setHealing(.film);
+        if (!modes.of(d.edit.medium).grades) a.strip.tests = .exposure;
         a.stepMend(until);
         if (a.seen_edit) |seen| {
             // Using a hidden tool brings it back, or nothing would happen.
@@ -4368,7 +4389,8 @@ pub const App = struct {
         a.ahead = 0;
         // The GPU holds one or the other.
         if (inColor(d) != (a.shown_colors != null)) a.shown_source = null;
-        if (!inColor(d)) a.shown_colors = null;
+        // Another picture may need the same as the last one.
+        if (!inColor(d) or a.shown_source == null) a.shown_colors = null;
         var stale = false;
         // Film says which way vignetting goes, but hiding it does not change
         // the light.
@@ -4450,31 +4472,69 @@ pub const App = struct {
 
     /// Returns whether the picture in colour is another one now.
     fn refreshColors(a: *App, d: *Document) bool {
-        var look = a.unhidden(d);
-        if (a.compare) {
-            look.colors.measured = false;
-            look.tone.base = 0;
-        }
-        const wanted: color.Key = .of(&look);
-        if (a.gradual and (a.ui.down or a.panel_turn != null) and a.shown_colors != null and !d.showsColors(&look)) {
-            if (a.sketched and std.meta.eql(a.shown_colors.?, wanted)) return false;
-            if (d.sketchColors(&look)) |r| {
-                if (!c.fc_upload_colors(r.done[0].ptr, r.done[1].ptr, r.done[2].ptr, @intCast(r.w), @intCast(r.h))) return false;
-                a.shown_colors = wanted;
-                a.sketched = true;
-                return true;
-            } else |_| {} // the whole then, however slowly
-        }
-        _ = d.drawColors(&look) catch {
+        const look = a.finishedLook(d);
+        const dragging = a.gradual and (a.ui.down or a.panel_turn != null);
+        d.drawColors(&look, dragging) catch {
             a.notify("Not enough memory for colour", .{});
             return false;
         };
         const s = &d.colors.?;
-        if (!a.sketched and a.shown_colors != null and std.meta.eql(a.shown_colors, s.drawn)) return false;
-        if (!c.fc_upload_colors(s.planes[0].ptr, s.planes[1].ptr, s.planes[2].ptr, d.source.info.width, d.source.info.height)) return false;
-        a.shown_colors = s.drawn;
-        a.sketched = false;
+        var changed = false;
+        if (a.shown_colors == null or !std.meta.eql(a.shown_colors, s.held)) {
+            if (!c.fc_upload_colors(s.planes[0].ptr, s.planes[1].ptr, s.planes[2].ptr, d.source.info.width, d.source.info.height)) return false;
+            a.shown_colors = s.held;
+            a.shown_finish = null;
+            changed = true;
+        }
+        const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
+        const wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip };
+        if (a.shown_finish) |now| if (std.meta.eql(now, wanted)) return changed;
+        // Large for the stack, and rarely needed.
+        const curves = a.gpa.alloc(color.Curves, if (strip) |of| of.count() else 1) catch {
+            a.notify("Not enough memory for colour", .{});
+            return changed;
+        };
+        defer a.gpa.free(curves);
+        parallel.rows(curves.len, ColorBands{ .curves = curves, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
+        const finish = color.Finish.from(&d.source, &look, s.held.?.wb).forShader(curves.len);
+        c.fc_upload_color_finish(&finish, @ptrCast(curves.ptr), curves.len * color.Curves.floats);
+        a.shown_finish = wanted;
         return true;
+    }
+    const ShownFinish = struct { key: color.Key, strip: ?Strip };
+    const ColorBands = struct {
+        curves: []color.Curves,
+        app: *const App,
+        source: *const mono.Source,
+        look: *const Edit,
+
+        fn bake(b: ColorBands, from: usize, to: usize) void {
+            for (b.curves[from..to], from..) |*curves, i| {
+                const look = if (b.curves.len > 1) b.app.bandLook(b.look, i) else b.look.*;
+                curves.bake(&.of(b.source, &look));
+            }
+        }
+    };
+
+    /// The edit that finishes the picture in colour on the screen. While
+    /// comparing, that is the scan as it came from the camera.
+    fn finishedLook(a: *const App, d: *const Document) Edit {
+        var look = a.unhidden(d);
+        if (a.compare) {
+            look.colors.measured = false;
+            look.tone = .{ .invert = look.tone.invert, .toe = color.soft_end, .shoulder = color.soft_end };
+        }
+        return look;
+    }
+
+    /// `look` as band `i` of the test strip has it.
+    fn bandLook(a: *const App, look: *const Edit, i: usize) Edit {
+        var out = look.*;
+        switch (a.strip.tests) {
+            .exposure => out.tone.exposure += a.strip.offset(i),
+            .grade => {}, // not in colour
+        }
+        return out;
     }
 
     /// The grades of the test strip, if it is one of grades.
@@ -5107,7 +5167,11 @@ pub const App = struct {
         const t = a.sampleAt(u.mouse) orelse return;
         if (inColor(d)) {
             const p = a.sourceAt(u.mouse);
-            const tone_ = a.curves.finished(null, null, (d.seen() orelse return).sample(p.x, p.y) orelse return, p, .{}, &a.shown(d).vignette.over(d.edit.geometry.crop), a.toFrame(u.mouse));
+            var look = a.finishedLook(d);
+            if (a.tool == .strip and !a.compare) look = a.bandLook(&look, a.strip.band(a.rectToScreen(look.geometry.crop), u.mouse));
+            const plain = d.toneOfColors(&look, p.x, p.y) orelse return;
+            const edges = (if (a.compare) Vignette{} else look.vignette).over(look.geometry.crop);
+            const tone_ = a.curves.finished(null, null, color.asLight(plain), p, .{}, &edges, a.toFrame(u.mouse));
             var line: [32]u8 = undefined;
             return u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, std.fmt.bufPrint(&line, "Tone {d:.0}%", .{tone_ * 100}) catch return, .body, theme.text, .right);
         }
@@ -8065,8 +8129,10 @@ pub const App = struct {
         if (testing) {
             col.y += 6;
             const s = &a.strip;
-            if (u.segmented(col.row(24), &.{ "Exposures", "Grades" }, @backingInt(s.tests))) |i| s.tests = @fromBackingInt(@intCast(i));
-            col.y += 6;
+            if (modes.of(d.edit.medium).grades) {
+                if (u.segmented(col.row(24), &.{ "Exposures", "Grades" }, @backingInt(s.tests))) |i| s.tests = @fromBackingInt(@intCast(i));
+                col.y += 6;
+            }
             for (Column.cells(col.row(24), Strip.counts.len), Strip.counts, [_][]const u8{ "5 steps", "7 steps", "9 steps" }) |r, n, name| {
                 if (u.button(r, name, .{ .on = s.steps == n })) s.steps = n;
             }
@@ -8091,20 +8157,85 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Contrast", &t.contrast, pct);
         _ = u.slider(col.row(24), "Pivot", &t.pivot, dials.pivot);
         col.y += 6;
-        if (u.segmented(col.row(24), &.{ "One grade", "Split grade" }, @intFromBool(t.printing.split))) |i| {
-            if (i == 1 and !t.printing.split) t.printing = .splitLike(t.printing.grade);
-            if (i == 0) t.printing.split = false;
+        if (modes.of(d.edit.medium).grades) {
+            if (u.segmented(col.row(24), &.{ "One grade", "Split grade" }, @intFromBool(t.printing.split))) |i| {
+                if (i == 1 and !t.printing.split) t.printing = .splitLike(t.printing.grade);
+                if (i == 0) t.printing.split = false;
+            }
+            a.printingSliders(col, &t.printing, 0);
+            col.y += 6;
         }
-        a.printingSliders(col, &t.printing, 0);
-        col.y += 6;
-        _ = u.slider(col.row(24), "Lift", &t.lift, pct);
-        _ = u.slider(col.row(24), "Gamma", &t.gamma, pct);
-        _ = u.slider(col.row(24), "Gain", &t.gain, pct);
+        if (modes.of(d.edit.medium).channels == .three) {
+            const w = &d.edit.wheels;
+            const size = 90;
+            const cells = Column.cells(col.row(24 + size + 8 + 16 + 6 + 24 + 2 + 24), 3);
+            a.colorWheel(cells[0], size, &t.lift, &w.lift, .{ "Lift", "Lift colour", "Lift wheel", "Lift red", "Lift green", "Lift blue", "Reset lift" });
+            a.colorWheel(cells[1], size, &t.gamma, &w.gamma, .{ "Gamma", "Gamma colour", "Gamma wheel", "Gamma red", "Gamma green", "Gamma blue", "Reset gamma" });
+            a.colorWheel(cells[2], size, &t.gain, &w.gain, .{ "Gain", "Gain colour", "Gain wheel", "Gain red", "Gain green", "Gain blue", "Reset gain" });
+        } else {
+            _ = u.slider(col.row(24), "Lift", &t.lift, pct);
+            _ = u.slider(col.row(24), "Gamma", &t.gamma, pct);
+            _ = u.slider(col.row(24), "Gain", &t.gain, pct);
+        }
         col.y += 6;
         _ = u.slider(col.row(24), "Shadows", &t.shadows, pct);
         _ = u.slider(col.row(24), "Highlights", &t.highlights, pct);
-        _ = u.slider(col.row(24), "Toe", &t.toe, dials.soft_end);
-        _ = u.slider(col.row(24), "Shoulder", &t.shoulder, dials.soft_end);
+        const ends = dials.softEnd(d.edit.medium);
+        _ = u.slider(col.row(24), "Toe", &t.toe, ends);
+        _ = u.slider(col.row(24), "Shoulder", &t.shoulder, ends);
+    }
+
+    /// As in Resolve: the colour on the wheel, the level on the ring under it,
+    /// and their numbers.
+    fn colorWheel(a: *App, cell: Rect, size: f32, level: *f32, w: *color.Wheel, names: [7][]const u8) void {
+        const u = &a.ui;
+        const r = rect(@round(cell.center().x - size / 2), cell.y0, size, cell.height());
+        const can = level.* != 0 or !std.meta.eql(w.*, .{});
+        if (a.wheelTitle(r, names[0], names[6], can, can)) {
+            level.* = 0;
+            w.* = .{};
+        }
+        const plate = rect(r.x0, r.y0 + 24, size, size);
+        const who = ui_mod.id(names[1]);
+        u.explain(plate, names[1]);
+        if (u.grab(plate, who) and u.in.clicks == 2) {
+            w.* = .{};
+        } else if (u.active == who and (u.in.delta.x != 0 or u.in.delta.y != 0)) {
+            const k: f32 = if (u.in.shift) 0.001 else 0.01;
+            w.push(.{ u.in.delta.x * k, -u.in.delta.y * k });
+        }
+        if (u.hot(plate, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
+        const at = w.place();
+        const rolled = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[3])) != null;
+        // Numbers can put it beyond the edge.
+        const far = @max(1, std.math.hypot(at[0], at[1]));
+        u.wheel(plate, .{ .x = at[0] / far, .y = at[1] / far }, rolled or u.active == who);
+
+        const turned = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[0])) != null;
+        u.jog(rect(r.x0, plate.y1 + 8, size, 16), names[2], level, dials.part, turned);
+        const y = plate.y1 + 30;
+        _ = u.number(rect(r.x0, y, size, 24), names[0], level, dials.part, theme.dim);
+        const colours = [_]f32{ 25, 145, 265 };
+        // Close together, for -100 to fit.
+        const each = (size - 4) / 3;
+        for (0.., [_]*f32{ &w.red, &w.green, &w.blue }, names[3..6], colours) |i, v, name, hue| {
+            const box = rect(r.x0 + @as(f32, @floatFromInt(i)) * (each + 2), y + 26, each, 24);
+            _ = u.number(box, name, v, dials.part, toning.swatch(hue));
+        }
+    }
+
+    /// Whether the button to reset it was pressed.
+    fn wheelTitle(a: *App, r: Rect, name: []const u8, reset_name: []const u8, lit: bool, can: bool) bool {
+        const u = &a.ui;
+        u.label(rect(r.x0 + 2, r.y0, r.width(), 20), name, .body, if (lit) theme.text else theme.dim, .left);
+        const reset = rect(r.x1 - 20, r.y0, 20, 20);
+        const back = ui_mod.id(reset_name);
+        u.explain(reset, reset_name);
+        u.note(.{ .kind = .button, .name = reset_name, .at = reset, .enabled = can });
+        const over = can and u.hot(reset, back);
+        _ = u.grab(reset, back);
+        u.label(reset, "↺", .strong, if (!can) theme.line else if (over) theme.text else theme.dim, .center);
+        return over and u.active == back and u.in.released;
     }
 
     /// The grade of the paper, or the two times of a split grade.
@@ -8171,16 +8302,7 @@ pub const App = struct {
         const lit = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[2])) != null or std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[3])) != null;
         // No wider than the wheel, for the title and the button to belong to it.
         const r = rect(@round(cell.center().x - size / 2), cell.y0, size, cell.height());
-        u.label(rect(r.x0 + 2, r.y0, r.width(), 20), names[0], .body, if (t.amount > 0) theme.text else theme.dim, .left);
-        const reset = rect(r.x1 - 20, r.y0, 20, 20);
-        const back = ui_mod.id(names[4]);
-        const can = !std.meta.eql(t.*, usual);
-        u.explain(reset, names[4]);
-        u.note(.{ .kind = .button, .name = names[4], .at = reset, .enabled = can });
-        const over = can and u.hot(reset, back);
-        _ = u.grab(reset, back);
-        if (over and u.active == back and u.in.released) t.* = usual;
-        u.label(reset, "↺", .strong, if (!can) theme.line else if (over) theme.text else theme.dim, .center);
+        if (a.wheelTitle(r, names[0], names[4], t.amount > 0, !std.meta.eql(t.*, usual))) t.* = usual;
 
         const w = rect(r.x0, r.y0 + 24, size, size);
         const who = ui_mod.id(names[1]);
@@ -8289,7 +8411,12 @@ pub const App = struct {
         if (a.viewer().contains(u.mouse)) if (a.sampleAt(u.mouse)) |t| {
             var plain = d.edit.tone;
             plain.curve = .{};
-            const x = tone.apply(plain, t);
+            const x = if (inColor(d)) in_color: {
+                var e = d.edit;
+                e.tone = plain;
+                const at = a.sourceAt(u.mouse);
+                break :in_color d.toneOfColors(&e, at.x, at.y) orelse 0;
+            } else tone.apply(plain, t);
             u.box(rect(on(p, .{ x, 0 }).x - 0.5, p.y0, 1, p.height()), alpha(theme.accent, 0.8), 0);
         };
         const steps = 96;

@@ -114,6 +114,7 @@ pub const Part = enum {
     contrast,
     printing,
     lift_gamma_gain,
+    wheels,
     shadows_highlights,
     toe_shoulder,
     curve,
@@ -174,6 +175,7 @@ pub const Part = enum {
             .contrast => .{ .section = .grade, .title = "Contrast and pivot", .fields = &.{ "tone.contrast", "tone.pivot" } },
             .printing => .{ .section = .grade, .title = "Paper grade", .fields = &.{"tone.printing"} },
             .lift_gamma_gain => .{ .section = .grade, .title = "Lift, gamma and gain", .fields = &.{ "tone.lift", "tone.gamma", "tone.gain" } },
+            .wheels => .{ .section = .grade, .title = "Colors of lift, gamma and gain", .fields = &.{"wheels"} },
             .shadows_highlights => .{ .section = .grade, .title = "Shadows and highlights", .fields = &.{ "tone.shadows", "tone.highlights" } },
             .toe_shoulder => .{ .section = .grade, .title = "Toe and shoulder", .fields = &.{ "tone.toe", "tone.shoulder" } },
             .curve => .{ .section = .curve, .title = "Point curve", .fields = &.{"tone.curve"} },
@@ -538,9 +540,9 @@ test "each part is copied on its own" {
     const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
     const from = changed(initial);
     // Whether it is of film decides what else can be copied, so it has a test
-    // of its own. So have the filters, which are only for colour film, and the
-    // centre of a shifted lens, which film has none of.
-    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters });
+    // of its own. The filters are only for colour film, the wheels
+    // only for colour, and the centre of a shifted lens, which film has none of.
+    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .wheels });
     try std.testing.expectEqual(Set.full.differenceWith(apart), differences(&initial, &from));
     for (std.enums.values(Part)) |p| {
         if (apart.contains(p)) continue;
@@ -582,8 +584,8 @@ test "what is made for a colour sensor stays away from a monochrome one" {
     const color = changed(.{ .geometry = .init(300, 200, 0) });
     var mono: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .mono } };
     const untouched = mono;
-    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters })), unfit(&color, &mono, .full));
-    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters }), unfit(&color, &color, .full));
+    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters, .wheels })), unfit(&color, &mono, .full));
+    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .wheels }), unfit(&color, &color, .full));
     try transfer(arena.allocator(), &mono, &color, .full);
     try std.testing.expectEqual(untouched.source, mono.source);
     try std.testing.expectEqual(untouched.flat, mono.flat);
@@ -603,8 +605,9 @@ test "the light and the lens of a camera stay away from a scan, but not those of
     mono.source.sensor = .mono;
     var scan: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .scan } };
     const untouched = scan;
-    try std.testing.expectEqual(scan_bound, unfit(&mono, &scan, .full));
-    try std.testing.expectEqual(scan_bound, unfit(&scan, &mono, .full));
+    const unfitting = scan_bound.unionWith(.initOne(.wheels));
+    try std.testing.expectEqual(unfitting, unfit(&mono, &scan, .full));
+    try std.testing.expectEqual(unfitting, unfit(&scan, &mono, .full));
     try std.testing.expect(scan_bound.contains(.lens_profile) and !scan_bound.contains(.original_profile));
     try transfer(arena.allocator(), &scan, &mono, .full);
     try std.testing.expectEqual(untouched.flat, scan.flat);

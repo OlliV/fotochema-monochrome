@@ -28,6 +28,8 @@ static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thum
 static id<MTLTexture> greenTexture, blueTexture; // with imageTexture as red, or nil in monochrome
 static id<MTLTexture> layerTextures[FC_LAYERS];
 static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer;
+static id<MTLBuffer> colorCurves; // for pictures in colour, with
+static FcColorFinish colorFinish;
 
 // State of the frame being drawn; set only while fc_app_render runs.
 static id<MTLRenderCommandEncoder> encoder;
@@ -106,7 +108,7 @@ static void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, bool 
 
 void fc_submit(const FcFrame *f) {
     if (!encoder) return;
-    if (f->has_image && imageTexture && greenTexture && blueTexture) {
+    if (f->has_image && imageTexture && greenTexture && blueTexture && colorCurves) {
         [encoder setRenderPipelineState:colorPipeline];
         [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
@@ -114,8 +116,10 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentTexture:imageTexture atIndex:0];
         [encoder setFragmentTexture:greenTexture atIndex:1];
         [encoder setFragmentTexture:blueTexture atIndex:2];
+        [encoder setFragmentBytes:&colorFinish length:sizeof colorFinish atIndex:1];
+        [encoder setFragmentBuffer:colorCurves offset:0 atIndex:2];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
-    } else if (f->has_image && imageTexture && curveBuffer) {
+    } else if (f->has_image && imageTexture && !greenTexture && curveBuffer) {
         [encoder setRenderPipelineState:imagePipeline];
         [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
@@ -345,6 +349,42 @@ bool fc_upload_colors(const void *red, const void *green, const void *blue, uint
     greenTexture = g;
     blueTexture = b;
     return true;
+}
+
+void fc_upload_color_finish(const FcColorFinish *finish, const float *tables, size_t count) {
+    uploads++;
+    colorFinish = *finish;
+    colorCurves = [device newBufferWithBytes:tables length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float *tables, size_t count, const float *in, float *out, size_t n) {
+    @autoreleasepool {
+        id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
+        if (!gpu) return 1;
+        NSError *error = nil;
+        id<MTLLibrary> lib = [gpu newLibraryWithSource:@(shaders) options:nil error:&error];
+        id<MTLFunction> function = [lib newFunctionWithName:@"color_test"];
+        id<MTLComputePipelineState> pipeline = function ? [gpu newComputePipelineStateWithFunction:function error:&error] : nil;
+        if (!pipeline) {
+            NSLog(@"Shaders: %@", error);
+            return 2;
+        }
+        id<MTLBuffer> results = [gpu newBufferWithLength:n * 16 options:MTLResourceStorageModeShared];
+        id<MTLCommandBuffer> commands = [[gpu newCommandQueue] commandBuffer];
+        id<MTLComputeCommandEncoder> compute = [commands computeCommandEncoder];
+        [compute setComputePipelineState:pipeline];
+        [compute setBytes:finish length:sizeof *finish atIndex:0];
+        [compute setBuffer:[gpu newBufferWithBytes:tables length:count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:1];
+        [compute setBuffer:[gpu newBufferWithBytes:in length:n * 16 options:MTLResourceStorageModeShared] offset:0 atIndex:2];
+        [compute setBuffer:results offset:0 atIndex:3];
+        [compute dispatchThreads:MTLSizeMake(n, 1, 1) threadsPerThreadgroup:MTLSizeMake(MIN(n, pipeline.maxTotalThreadsPerThreadgroup), 1, 1)];
+        [compute endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        if (commands.error) return 2;
+        memcpy(out, results.contents, n * 16);
+        return 0;
+    }
 }
 
 bool fc_upload_before(const void *pixels, uint32_t w, uint32_t h) {

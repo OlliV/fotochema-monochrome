@@ -111,7 +111,7 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | Middle ball | Those of the shadows and highlights together, or with *Tritone* of the midtones | Proportions of the mask | – |
 | Right ball | Hue and amount of the highlight toning | Place of the mask | – |
 
-For colour film Y LIFT, Y GAMMA and Y GAIN are the cyan, magenta and yellow filters of the *Color head*, in that order. The other knobs, the rings and the balls do nothing in colour yet, except for framing with SHIFT DOWN, as what they change isn't seen there. RESET and DISABLE are for the *Color head* or *White balance* there, instead of the grade.
+For colour film Y LIFT, Y GAMMA and Y GAIN are the cyan, magenta and yellow filters of the *Color head*, in that order. The rings and the other knobs of the grade work in colour as well, while MID DETAIL, COLOR BOOST, SATURATION and HUE do nothing there yet, nor does CONTRAST with SHIFT UP, as colour paper has no grades. The balls move the wheels of Lift, Gamma and Gain (`color.Wheel.push`), whose colours lie as on those of the toning. With OFFSET on, the balls do nothing, and the left and middle rings do nothing for colour film, which has a base and a range for each colour.
 
 With OFFSET on, the left ring is the film base, the middle one the range, and the right one Exposure, and the right ball moves the tints of the shadows and highlights, which is all of the picture alike. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop, and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
 

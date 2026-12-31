@@ -5,6 +5,7 @@ const std = @import("std");
 const Slider = @import("ui.zig").Ui.Slider;
 const Dial = @import("color_panel.zig").Dial;
 const Edit = @import("document.zig").Edit;
+const Medium = @import("document.zig").Medium;
 const modes = @import("modes.zig");
 const color = @import("color.zig");
 const masks = @import("tools/masks/masks.zig");
@@ -17,6 +18,12 @@ pub const part: Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .de
 pub const exposure: Slider = .{ .min = -3, .max = 3, .default = 0, .signed = true };
 pub const pivot: Slider = .{ .min = 0.1, .max = 0.9, .default = 0.5, .scale = 100, .decimals = 0, .unit = "%" };
 pub const soft_end: Slider = .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 };
+/// Of *Toe* and *Shoulder*, which start elsewhere in colour.
+pub fn softEnd(medium: Medium) Slider {
+    var out = soft_end;
+    if (modes.of(medium).channels == .three) out.default = color.soft_end;
+    return out;
+}
 pub const sharpening: Slider = .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 };
 pub const amount: Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 };
 pub const blending: Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100, .decimals = 0 };
@@ -77,6 +84,8 @@ pub const Target = union(enum) {
     toning_amount: *toning.Toning,
     toning_hue: *toning.Toning,
     tints: struct { of: *toning.Toning, part: Part },
+    /// Of the grade in colour. The name is that of its ring.
+    wheel: struct { name: []const u8, of: *color.Wheel },
     /// Why nothing happens, for the status bar.
     nothing: []const u8,
 };
@@ -116,8 +125,23 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
         .y_gain => return plain(shift, "Yellow", &e.filtration.yellow, filter(e.colors.filters.yellow)),
         else => {},
     };
-    // What the others change can't be seen there.
-    if (mode.channels == .three) return .{ .nothing = "Does nothing in color yet" };
+    // What these change can't be seen there.
+    if (mode.channels == .three) switch (dial) {
+        .left_ball, .middle_ball, .right_ball => {
+            if (offset != null) return .{ .nothing = "Does nothing together with Offset" };
+            if (shift != .none) return none;
+            const w = &e.wheels;
+            return .{ .wheel = switch (dial) {
+                .left_ball => .{ .name = "Lift", .of = &w.lift },
+                .middle_ball => .{ .name = "Gamma", .of = &w.gamma },
+                else => .{ .name = "Gain", .of = &w.gain },
+            } };
+        },
+        .mid_detail, .color_boost, .saturation, .hue => return .{ .nothing = "Does nothing in color yet" },
+        .contrast => if (shift == .up) return .{ .nothing = "Colour paper has no grades" },
+        .left_ring, .middle_ring => if (offset != null and mode.film) return .{ .nothing = "Colour film has a base and a range for each colour" },
+        else => {},
+    };
     if (offset) |initial| if (ofOffset(dial, e, mask, initial)) |found| return if (shift == .none) found else none;
     if (mask) |g| return ofMask(dial, shift, g);
     const t = &e.tone;
@@ -146,12 +170,12 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
         },
         .shadows => switch (shift) {
             .none => slider("Shadows", &t.shadows, part),
-            .up => slider("Toe", &t.toe, soft_end),
+            .up => slider("Toe", &t.toe, softEnd(e.medium)),
             .down => none,
         },
         .highlights => switch (shift) {
             .none => slider("Highlights", &t.highlights, part),
-            .up => slider("Shoulder", &t.shoulder, soft_end),
+            .up => slider("Shoulder", &t.shoulder, softEnd(e.medium)),
             .down => none,
         },
         .saturation => if (shift == .none) .{ .toning_amount = &e.toning } else none,
@@ -399,10 +423,19 @@ test "the three knobs on the left are the filters for colour film" {
         }
         try std.testing.expect(target(d[0], .up, &e, null, null) == .nothing);
     }
+    // The rings still have the grade.
+    try std.testing.expectEqual(&e.tone.lift, target(.left_ring, .none, &e, null, null).slider.value);
+    try std.testing.expectEqual(0, target(.shadows, .up, &e, null, null).slider.limits.default);
     // Nothing is changed unseen.
-    for ([_]Dial{ .left_ring, .contrast, .lum_mix, .right_ball }) |d| try std.testing.expect(target(d, .none, &e, null, null) == .nothing);
+    for ([_]Dial{ .mid_detail, .saturation }) |d| try std.testing.expect(target(d, .none, &e, null, null) == .nothing);
+    for ([_]Dial{ .left_ring, .middle_ring }) |d| try std.testing.expect(target(d, .none, &e, null, &e) == .nothing);
+    try std.testing.expect(target(.contrast, .up, &e, null, null) == .nothing);
+    // The balls have the colour of what their rings have the level of.
+    try std.testing.expectEqual(&e.wheels.gamma, target(.middle_ball, .none, &e, null, null).wheel.of);
+    try std.testing.expect(target(.middle_ball, .none, &e, null, &e) == .nothing);
     e.medium = .color_digital;
-    try std.testing.expect(target(.y_lift, .none, &e, null, null) == .nothing);
+    try std.testing.expectEqual(&e.tone.lift, target(.y_lift, .none, &e, null, null).slider.value);
+    try std.testing.expect(target(.left_ring, .none, &e, null, &e) == .film_base);
 }
 
 test "the rings with OFFSET" {

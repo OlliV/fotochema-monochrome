@@ -55,6 +55,15 @@ typedef struct {
     float hdr_smooth[4];  // how far to go by the light without grain, 0 to 1, and how many stops to dim the shadows; from a position in the picture to one in that
 } FcImageView;
 
+// How the shader finishes a picture in colour. Made by Finish.forShader in src/color.zig.
+typedef struct {
+    float camera[3][4]; // from the colours of the camera to Fotochema Wide Gamut, by rows
+    float screen[3][4]; // from there to sRGB
+    float scale[4];     // of the channels, for another white balance than the scan has; the most light that still has colour
+    float knee[4];      // fitting colours into sRGB: how slowly each channel gets there; the number of bands there are tables for
+    float bend[4];      // where that begins, its power, and the root of the brightest light in the tables
+} FcColorFinish;
+
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.
 typedef struct {
     uint32_t width, height;
@@ -323,9 +332,16 @@ void fc_show_hdr(bool on);
 float fc_hdr_room(float *best);
 
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
-// The same for a picture in colour, until the next `fc_upload_image`: finished
-// tones of each channel. Only the frame and vignette of FcImageView apply to it.
+// The same for a picture in colour, until the next `fc_upload_image`: the scan in
+// the colours of the camera, with white balance. Of FcImageView, only the frame,
+// the vignette and the bands of the test strip apply to it.
 bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
+// How to finish it. `tables` are color.Curves in src/color.zig, one for each band
+// of the test strip, or just one. `count` floats.
+void fc_upload_color_finish(const FcColorFinish *finish, const float *tables, size_t count);
+// For tests: what the shader makes of `n` colours of the camera, four floats
+// each. 0 if it worked, 1 without a GPU, 2 if the shader failed.
+int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float *tables, size_t count, const float *in, float *out, size_t n);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 // Tables of the same size one after the other: the picture, then each mask. For

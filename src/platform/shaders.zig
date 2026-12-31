@@ -13,6 +13,7 @@ const c = @import("c");
 const masks = @import("../tools/masks/masks.zig");
 const strip = @import("../strip.zig");
 const tone = @import("../tone.zig");
+const color = @import("../color.zig");
 
 const Field = struct { name: []const u8, offset: usize, size: usize };
 
@@ -105,6 +106,7 @@ test "the structs passed to the shaders have the same layout on both sides" {
     try expectSameLayout(c.FcImageView, "ImageView");
     try expectSameLayout(c.FcInstance, "Instance");
     try expectSameLayout(c.FcVideo, "Video");
+    try expectSameLayout(c.FcColorFinish, "ColorFinish");
 }
 
 test "the shaders agree on the numbers they share" {
@@ -115,6 +117,7 @@ test "the shaders agree on the numbers they share" {
     try std.testing.expectEqual(@as(f64, tone.Lut.size), try constant("lut_size"));
     try std.testing.expectEqual(@as(f64, tone.Lut.min_log2), try constant("lut_min"));
     try std.testing.expectEqual(@as(f64, tone.Lut.max_log2), try constant("lut_max"));
+    try std.testing.expectEqual(@as(f64, color.Curves.size), try constant("color_size"));
     try std.testing.expectEqual(@as(f64, c.FC_WHITE_NITS), try constant("white_nits"));
     const kinds = .{
         .{ "kind_box", c.FC_KIND_BOX },

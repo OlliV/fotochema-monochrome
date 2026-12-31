@@ -7,14 +7,17 @@
 //!
 //! The steps: demosaic and white balance (`mono.Source.renderColors`), the
 //! camera's colours to Fotochema Wide Gamut, then `color_film` for film, or
-//! only the white point for a digital picture, and last sRGB. All of it runs
-//! on the CPU, for the screen as well as for exports; the shader only reframes
-//! and adds the vignette.
+//! only the white point for a digital picture, then the grade and the curve on
+//! each channel of that, and last sRGB. The planes hold the scan, up to the
+//! white balance. The rest is `Finish`: on the GPU for the screen, and here for
+//! exports and small copies. Both go by the same tables.
 const std = @import("std");
+const c = @import("c");
 const mono = @import("mono.zig");
 const modes = @import("modes.zig");
 const fwg = @import("fwg.zig");
 const srgb = @import("srgb.zig");
+const grading = @import("tone.zig");
 const film = @import("color_film.zig");
 const white = @import("white.zig");
 const flat = @import("tools/flat/flat.zig");
@@ -40,25 +43,131 @@ pub const Measured = struct {
     filters: Filters = .{ .magenta = 50, .yellow = 50, .density = 50 },
 };
 
-/// All that finished colours depend on.
-pub const Key = struct {
+/// *Toe* and *Shoulder* of an untouched picture. In monochrome they ease in
+/// what is outside the range of the film; here nothing is, and they would only
+/// make black and white grey.
+pub const soft_end: f32 = 0;
+
+/// Without the grade of the paper, which is only for monochrome.
+fn gradeOf(e: *const Edit) grading.Params {
+    var out = e.tone;
+    if (!modes.of(e.medium).grades) out.printing = .{};
+    return out;
+}
+
+/// What a wheel adds to each colour of *Lift*, *Gamma* or *Gain*, in the units of
+/// those: -1..1.
+pub const Wheel = struct {
+    red: f32 = 0,
+    green: f32 = 0,
+    blue: f32 = 0,
+
+    /// At the edge of the wheel.
+    const full = 0.5;
+
+    /// Where the three lie on it, to the right and up. They are 120 degrees
+    /// apart, and within 5 of where `wheel_color` in `shaders.metal` has them.
+    const ways: [3][2]f32 = blk: {
+        var out: [3][2]f32 = undefined;
+        for (&out, 0..) |*w, i| {
+            const hue = std.math.degreesToRadians(25.0 + 120.0 * @as(f32, i));
+            w.* = .{ -@sin(hue), @cos(hue) };
+        }
+        break :blk out;
+    };
+
+    fn of(w: Wheel) [3]f32 {
+        return .{ w.red, w.green, w.blue };
+    }
+
+    /// Where the dot is. What the three have in common doesn't move it.
+    pub fn place(w: Wheel) [2]f32 {
+        var out: [2]f32 = @splat(0);
+        for (w.of(), ways) |v, way| for (&out, way) |*o, k| {
+            o.* += v * k * (2.0 / 3.0 / @as(f32, full));
+        };
+        return out;
+    }
+
+    /// Moves the dot, no further than the edge, and keeps what the three have
+    /// in common.
+    pub fn push(w: *Wheel, by: [2]f32) void {
+        const from = w.place();
+        var to: [2]f32 = .{ from[0] + by[0], from[1] + by[1] };
+        const n = std.math.hypot(to[0], to[1]);
+        if (n > 1) to = .{ to[0] / n, to[1] / n };
+        for ([_]*f32{ &w.red, &w.green, &w.blue }, ways) |v, way| {
+            v.* = std.math.clamp(v.* + full * ((to[0] - from[0]) * way[0] + (to[1] - from[1]) * way[1]), -1, 1);
+        }
+    }
+};
+
+pub const Wheels = struct {
+    lift: Wheel = .{},
+    gamma: Wheel = .{},
+    gain: Wheel = .{},
+};
+
+/// Lift, gamma and gain as Resolve has them, measured in version 21.2.2: lift
+/// leaves 1 where it is, gain leaves 0, and gamma both. There, 0, 0 and 1 do
+/// nothing.
+fn levelled(lift: f32, gamma: f32, gain: f32, x: f32) f32 {
+    const out = (x * (1 - lift) + lift) * gain / (1 + lift * (gain - 1));
+    if (out <= 0) return out;
+    return std.math.pow(f32, out, if (gamma > 0) 1 / (1 + gamma) else 1 - gamma);
+}
+
+/// The grade of one channel, from tone to tone. Lift, gamma, gain and contrast
+/// work in FWG Log, where a stop is as much in the shadows as in the lights,
+/// with black at 0 and the white of the paper at 1. The rest shapes the finished
+/// tones, as in monochrome.
+fn graded(p: grading.Params, in: f32) f32 {
+    var x = in;
+    if (p.lift != 0 or p.gamma != 0 or p.gain != 0 or p.contrast != 0) {
+        const paper = fwg.toLog(1);
+        x = fwg.toLog(srgb.toLight(x)) / paper;
+        x = levelled(p.lift * 0.5, p.gamma, 1 + p.gain * 0.2, x);
+        const pivot = fwg.toLog(srgb.toLight(p.pivot)) / paper;
+        x = pivot + (x - pivot) * @exp2(p.contrast * 1.5);
+        x = srgb.toTone(fwg.fromLog(x * paper));
+    }
+    return grading.shape(p, x);
+}
+
+/// All that the planes with the scan depend on.
+pub const Scan = struct {
     wb: [2]f32,
     flat: flat.Use,
     optics: lens.Optics,
+
+    pub fn of(e: *const Edit) Scan {
+        return .{ .wb = .{ e.source.wb_r, e.source.wb_b }, .flat = e.flat.use(), .optics = e.optics() };
+    }
+
+    /// Whether another white balance is all that differs, which only scales
+    /// the channels, or nearly.
+    pub fn isNear(s: *const Scan, other: *const Scan) bool {
+        return std.meta.eql(s.flat, other.flat) and std.meta.eql(s.optics, other.optics);
+    }
+};
+
+/// All that finished colours depend on.
+pub const Key = struct {
+    scan: Scan,
     film: bool,
-    invert: bool,
-    base: f32,
     measured: Measured,
     filters: film.Filters,
+    grade: grading.Params,
+    wheels: Wheels,
 
     pub fn of(e: *const Edit) Key {
-        return .{ .wb = .{ e.source.wb_r, e.source.wb_b }, .flat = e.flat.use(), .optics = e.optics(), .film = modes.of(e.medium).film, .invert = e.tone.invert, .base = e.tone.base, .measured = e.colors, .filters = e.filtration };
+        return .{ .scan = .of(e), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels };
     }
 };
 
 /// The edit without the tools that colour doesn't have yet, whose settings
-/// are kept but do nothing. Tones that are finished pass through its tone unchanged,
-/// if they are given as `asLight`.
+/// are kept but do nothing, and without those that finished tones have in them.
+/// These pass through its tone unchanged, if they are given as `asLight`.
 pub fn plain(e: Edit) Edit {
     var out = e;
     const usual: Edit = .{};
@@ -92,48 +201,87 @@ pub fn scan(gpa: std.mem.Allocator, source: *const mono.Source, e: *const Edit, 
     };
 }
 
-/// From the camera's colours to finished tones in sRGB.
+/// From the camera's colours to finished tones in sRGB. What the shader makes of
+/// `forShader` and `Curves` has to match `pixel`; a test runs it.
 pub const Finish = struct {
-    /// Camera to FWG.
-    matrix: [3][3]f32,
+    /// For planes with another white balance than that of the edit.
+    scale: [3]f32 = @splat(1),
     /// Where the first channel is full, with white balance. More than that has
     /// lost its colour.
     full: f32,
-    gain: f32,
+    /// Camera to FWG, relative to white.
+    matrix: [3][3]f32,
     film: ?film.Development,
+    grade: grading.Params,
+    wheels: Wheels,
 
     pub fn of(source: *const mono.Source, e: *const Edit) Finish {
         const m = &e.colors;
         const is_film = modes.of(e.medium).film;
         var out: Finish = .{
+            // More than half floats can hold.
+            .full = if (is_film) 1e6 else @min(1, e.source.wb_r, e.source.wb_b),
             .matrix = toWide(source.info.to_srgb),
-            .full = if (is_film) std.math.inf(f32) else @min(1, e.source.wb_r, e.source.wb_b),
-            .gain = 1,
             .film = null,
+            .grade = gradeOf(e),
+            .wheels = e.wheels,
         };
-        if (is_film) {
-            if (!m.measured) return out;
-            out.gain = m.gain;
+        var gain: f32 = 1;
+        if (!is_film) {
+            gain = std.math.pow(f32, 10, -e.tone.base) / out.full;
+        } else if (m.measured) {
+            gain = m.gain;
             const kind: film.Kind = if (e.tone.invert) .negative else .positive;
             const settings: film.Settings = .of(kind, &.{ .levels = m.levels, .balance = m.balance });
             out.film = .of(m.levels, &settings, e.filtration);
-        } else out.gain = std.math.pow(f32, 10, -e.tone.base) / out.full;
+        }
+        for (&out.matrix) |*row| for (row) |*v| {
+            v.* *= gain;
+        };
+        return out;
+    }
+
+    /// The same for planes that were made with the white balance `wb`.
+    pub fn from(source: *const mono.Source, e: *const Edit, wb: [2]f32) Finish {
+        var out: Finish = .of(source, e);
+        out.scale = .{ e.source.wb_r / wb[0], 1, e.source.wb_b / wb[1] };
         return out;
     }
 
     /// Linear light in FWG, relative to white.
     fn light(f: *const Finish, camera: [3]f32) [3]f32 {
         var out: [3]f32 = @splat(0);
-        for (&out, f.matrix) |*o, row| for (row, camera) |k, v| {
-            o.* += k * @min(v, f.full) * f.gain;
+        for (&out, f.matrix) |*o, row| for (row, camera, f.scale) |k, v, by| {
+            o.* += k * @min(v * by, f.full);
         };
         return out;
     }
 
+    /// Film, exposure, grade and curve, on each channel by itself, so that
+    /// greys stay grey but for the wheels. Linear light in FWG, and again after it, up to 1.
+    fn finished(f: *const Finish, wide: [3]f32) [3]f32 {
+        var out: [3]f32 = undefined;
+        const more = @exp2(f.grade.exposure);
+        if (f.film) |*d| {
+            // Like more light in the enlarger: black and white stay.
+            out = d.finish(film.codesOf(wide));
+            for (&out) |*v| v.* = v.* * more / (1 + v.* * (more - 1));
+        } else for (&out, wide) |*o, v| {
+            o.* = srgb.toTone(@max(0, v) * more);
+        }
+        for (&out, f.wheels.lift.of(), f.wheels.gamma.of(), f.wheels.gain.of()) |*v, lift, gamma, gain| {
+            var own = f.grade;
+            own.lift += lift;
+            own.gamma += gamma;
+            own.gain += gain;
+            v.* = srgb.toLight(graded(own, v.*));
+        }
+        return out;
+    }
+
     /// Exactly, but slowly: `run` goes by tables of it.
-    fn pixel(f: *const Finish, camera: [3]f32) [3]f32 {
-        const wide = f.light(camera);
-        const done = if (f.film) |*d| d.apply(wide) else wide;
+    pub fn pixel(f: *const Finish, camera: [3]f32) [3]f32 {
+        const done = f.finished(f.light(camera));
         var out = fwg.Compressor.to_srgb.apply(fwg.times(comptime fwg.outOf(fwg.srgb), done));
         for (&out) |*v| v.* = srgb.toTone(std.math.clamp(v.*, 0, 1));
         return out;
@@ -141,19 +289,19 @@ pub const Finish = struct {
 
     /// The part of the planes `in`, `w` wide, that starts at `x0`, `y0`, into
     /// planes of `out_w`. They may be the same if it is all of them.
-    pub fn run(f: *const Finish, comptime T: type, in: Planes, w: usize, x0: usize, y0: usize, out: [3][]T, out_w: usize) void {
+    pub fn run(f: *const Finish, comptime In: type, comptime T: type, in: [3][]const In, w: usize, x0: usize, y0: usize, out: [3][]T, out_w: usize) void {
         const tables: Tables = .of(f);
         const Work = struct {
             f: *const Finish,
             tables: *const Tables,
-            in: Planes,
+            in: [3][]const In,
             w: usize,
             x0: usize,
             y0: usize,
             out: [3][]T,
             out_w: usize,
-            fn rows(j: @This(), from: usize, to: usize) void {
-                for (from..to) |y| for (0..j.out_w) |x| {
+            fn rows(j: @This(), first: usize, last: usize) void {
+                for (first..last) |y| for (0..j.out_w) |x| {
                     const i = (j.y0 + y) * j.w + j.x0 + x;
                     const rgb = j.tables.pixel(j.f, .{ j.in[0][i], j.in[1][i], j.in[2][i] });
                     for (j.out, rgb) |plane, v| plane[y * j.out_w + x] = @floatCast(v);
@@ -162,90 +310,83 @@ pub const Finish = struct {
         };
         parallel.balanced(out[0].len / out_w, Work{ .f = f, .tables = &tables, .in = in, .w = w, .x0 = x0, .y0 = y0, .out = out, .out_w = out_w }, Work.rows);
     }
+
+    /// What the shader needs besides `bands` times `Curves`.
+    pub fn forShader(f: *const Finish, bands: usize) c.FcColorFinish {
+        const fit = fwg.Compressor.to_srgb;
+        const knee = fit.knees();
+        var out: c.FcColorFinish = .{
+            .camera = undefined,
+            .screen = undefined,
+            .scale = .{ f.scale[0], f.scale[1], f.scale[2], f.full },
+            .knee = .{ knee[0], knee[1], knee[2], @floatFromInt(bands) },
+            .bend = .{ fwg.Compressor.threshold, fwg.Compressor.power, Curves.reachOf(f), 0 },
+        };
+        for (&out.camera, f.matrix) |*o, row| o.* = .{ row[0], row[1], row[2], 0 };
+        for (&out.screen, comptime fwg.outOf(fwg.srgb)) |*o, row| o.* = .{ @floatCast(row[0]), @floatCast(row[1]), @floatCast(row[2]), 0 };
+        return out;
+    }
 };
 
-/// A quarter of the size each way, to follow a control while it is dragged. The
-/// scan is kept, with the white balance it had, so that another one only scales it.
-pub const Rough = struct {
-    w: usize,
-    h: usize,
-    scan: Planes,
-    /// The same with finished tones.
-    done: Planes,
-    wb: [2]f32,
-    flat: flat.Use,
-    optics: lens.Optics,
+/// `Finish.finished` as a table for each channel, for the shader as well. By the
+/// root of the light, as dark tones need the finest steps.
+pub const Curves = struct {
+    channels: [3][size + 1]f32,
 
-    pub const factor = 4;
-
-    pub fn init(gpa: std.mem.Allocator, width: usize, height: usize) !Rough {
-        const w = @max(1, width / factor);
-        const h = @max(1, height / factor);
-        const n = w * h;
-        const all = try gpa.alloc(f16, 6 * n);
-        return .{ .w = w, .h = h, .scan = .{ all[0..n], all[n..][0..n], all[2 * n ..][0..n] }, .done = .{ all[3 * n ..][0..n], all[4 * n ..][0..n], all[5 * n ..][0..n] }, .wb = undefined, .flat = undefined, .optics = undefined };
-    }
-    pub fn deinit(r: *Rough, gpa: std.mem.Allocator) void {
-        gpa.free(r.scan[0].ptr[0 .. 6 * r.w * r.h]);
+    pub const size = 4096;
+    pub const floats = 3 * (size + 1);
+    comptime {
+        std.debug.assert(@sizeOf(Curves) == floats * @sizeOf(f32));
     }
 
-    /// Whether only the finish has to be done again for this edit.
-    pub fn fits(r: *const Rough, e: *const Edit) bool {
-        return std.meta.eql(r.flat, e.flat.use()) and std.meta.eql(r.optics, e.optics());
+    /// The root of the brightest light in the tables. Film has none above 1.
+    /// Digital pictures keep four stops above white, to get back with *Exposure*.
+    fn reachOf(f: *const Finish) f32 {
+        return if (f.film != null) 1 else 4;
     }
 
-    /// `full` is what `scan` gave for `e`, `width` wide.
-    pub fn take(r: *Rough, full: Planes, width: usize, e: *const Edit) void {
-        r.wb = .{ e.source.wb_r, e.source.wb_b };
-        r.flat = e.flat.use();
-        r.optics = e.optics();
-        const Work = struct {
-            r: *Rough,
-            full: Planes,
-            width: usize,
-            fn rows(j: @This(), from: usize, to: usize) void {
-                for (j.r.scan, j.full) |plane, in| for (from..to) |y| for (0..j.r.w) |x| {
-                    var sum: f32 = 0;
-                    for (0..factor) |dy| {
-                        const line: @Vector(factor, f16) = in[(y * factor + dy) * j.width + x * factor ..][0..factor].*;
-                        sum += @reduce(.Add, @as(@Vector(factor, f32), @floatCast(line)));
-                    }
-                    plane[y * j.r.w + x] = @floatCast(sum / (factor * factor));
-                };
-            }
-        };
-        parallel.balanced(r.h, Work{ .r = r, .full = full, .width = width }, Work.rows);
+    pub fn bake(out: *Curves, f: *const Finish) void {
+        const reach = reachOf(f);
+        for (0..size + 1) |i| {
+            const root = @as(f32, @floatFromInt(i)) / size * reach;
+            for (&out.channels, f.finished(@splat(root * root))) |*table, v| table[i] = v;
+        }
     }
 
-    pub fn finish(r: *Rough, source: *const mono.Source, e: *const Edit) void {
-        const by = [3]f32{ e.source.wb_r / r.wb[0], 1, e.source.wb_b / r.wb[1] };
-        for (r.done, r.scan, by) |out, in, k| for (out, in) |*o, v| {
-            o.* = @floatCast(k * v);
-        };
-        Finish.of(source, e).run(f16, r.done, r.w, 0, 0, r.done, r.w);
+    fn apply(t: *const Curves, wide: [3]f32, reach: f32) [3]f32 {
+        var out = wide;
+        for (&out, &t.channels) |*v, *table| v.* = at(table, @min(1, @sqrt(@max(0, v.*)) / reach));
+        return out;
     }
 };
+
+/// The value at `x`, 0 to 1, of a table over that.
+fn at(table: anytype, x: f32) f32 {
+    const size = table.len - 1;
+    const f = x * @as(f32, @floatFromInt(size));
+    const i: usize = @min(size - 1, @as(usize, @intFromFloat(f)));
+    return table[i] + (f - @as(f32, @floatFromInt(i))) * (table[i + 1] - table[i]);
+}
 
 /// How light finished colours are, for `Document.seen`.
-pub fn see(small: *const [3]mono.Proxy, out: *mono.Proxy) void {
+pub fn see(done: *const [3]mono.Proxy, out: *mono.Proxy) void {
     const Work = struct {
-        small: *const [3]mono.Proxy,
+        done: *const [3]mono.Proxy,
         out: *mono.Proxy,
         fn rows(j: @This(), from: usize, to: usize) void {
             for (from * j.out.w..to * j.out.w) |i| {
-                j.out.data[i] = asLight(greyOf(.{ j.small[0].data[i], j.small[1].data[i], j.small[2].data[i] }));
+                j.out.data[i] = asLight(greyOf(.{ j.done[0].data[i], j.done[1].data[i], j.done[2].data[i] }));
             }
         }
     };
-    parallel.balanced(out.h, Work{ .small = small, .out = out }, Work.rows);
+    parallel.balanced(out.h, Work{ .done = done, .out = out }, Work.rows);
 }
 
 /// What `Finish.pixel` does to one value at a time, worked out beforehand, as a
 /// picture has many millions of them. Matrices are all that is left for each pixel.
 const Tables = struct {
-    /// From the light of the scan to that of the finished picture, for each
-    /// channel.
-    film: [3]Table,
+    curves: Curves,
+    reach: f32,
     /// How far a colour is from grey, beyond where compressing begins, to how far
     /// it is after that, for each channel.
     closer: [3]Table,
@@ -254,53 +395,38 @@ const Tables = struct {
     const size = 2048;
     const Table = [size + 1]f32;
     /// Colours further from grey than this are rare enough to calculate.
-    const reach = 4;
+    const far_off = 4;
     const compressor: fwg.Compressor = .to_srgb;
 
     fn of(f: *const Finish) Tables {
         var out: Tables = undefined;
+        out.curves.bake(f);
+        out.reach = Curves.reachOf(f);
         for (0..size + 1) |i| {
             const t = @as(f32, @floatFromInt(i)) / size;
             out.tone[i] = srgb.toTone(t * t);
-            if (f.film) |*d| for (&out.film, d.apply(@splat(t * t))) |*table, v| {
-                table[i] = v;
-            };
             for (&out.closer, 0..) |*table, k| {
                 // Of a colour whose lightest channel is 1.
                 var rgb: [3]f32 = @splat(1);
-                rgb[k] = 1 - t * reach;
+                rgb[k] = 1 - t * far_off;
                 table[i] = 1 - compressor.apply(rgb)[k];
             }
         }
         return out;
     }
 
-    fn at(table: *const Table, t: f32) f32 {
-        const x = t * size;
-        const i: usize = @min(size - 1, @as(usize, @intFromFloat(x)));
-        return table[i] + (x - @as(f32, @floatFromInt(i))) * (table[i + 1] - table[i]);
-    }
-    /// By the root, as the dark tones need the finest steps.
-    fn root(table: *const Table, v: f32) f32 {
-        return at(table, @sqrt(@min(1, @max(0, v))));
-    }
-
     fn pixel(t: *const Tables, f: *const Finish, camera: [3]f32) [3]f32 {
-        var wide = f.light(camera);
-        if (f.film != null) {
-            for (&wide, &t.film) |*v, *table| v.* = root(table, v.*);
-        }
-        const rgb = fwg.times(comptime fwg.outOf(fwg.srgb), wide);
+        const rgb = fwg.times(comptime fwg.outOf(fwg.srgb), t.curves.apply(f.light(camera), t.reach));
         const top = @max(rgb[0], rgb[1], rgb[2]);
         var out = rgb;
         if (top > 0) {
             const far = top * fwg.Compressor.threshold;
-            const rare = top - @min(rgb[0], rgb[1], rgb[2]) > reach * top;
+            const rare = top - @min(rgb[0], rgb[1], rgb[2]) > far_off * top;
             if (rare) out = compressor.apply(rgb) else for (&out, &t.closer) |*v, *table| {
-                if (top - v.* > far) v.* = top - top * at(table, (top - v.*) / (top * reach));
+                if (top - v.* > far) v.* = top - top * at(table, (top - v.*) / (top * far_off));
             }
         }
-        for (&out) |*v| v.* = root(&t.tone, v.*);
+        for (&out) |*v| v.* = at(&t.tone, @sqrt(std.math.clamp(v.*, 0, 1)));
         return out;
     }
 };
@@ -358,6 +484,53 @@ pub fn measure(gpa: std.mem.Allocator, source: *const mono.Source, small: *const
 
 const testing = std.testing;
 
+test "lift, gamma and gain are those of Resolve" {
+    // Read from the tables it exports.
+    const measured = [_][5]f32{
+        .{ 0.25, 0, 1, 0, 0.25 },         .{ 0.25, 0, 1, 0.5, 0.625 },     .{ -0.25, 0, 1, 0.5, 0.375 },
+        .{ 0, 0, 1.5, 0.25, 0.375 },      .{ 0, 0, 0.5, 0.75, 0.375 },     .{ 0, 0.25, 1, 0.5, 0.574 },
+        .{ 0, 1, 1, 0.25, 0.5 },          .{ 0, -0.5, 1, 0.5, 0.354 },     .{ 0.1, 0.25, 1.5, 0, 0.211 },
+        .{ 0.1, 0.25, 1.5, 0.25, 0.541 }, .{ 0.1, 0.25, 1.5, 0.5, 0.825 },
+    };
+    for (measured) |m| try testing.expectApproxEqAbs(m[4], levelled(m[0], m[1], m[2], m[3]), 6e-4);
+}
+
+test "lift keeps white, gain keeps black, and tones stay in order" {
+    const flat_ends: grading.Params = .{ .toe = 0, .shoulder = 0 };
+    for ([_]f32{ -1, -0.4, 0.3, 1 }) |v| {
+        var p = flat_ends;
+        p.lift = v;
+        try testing.expectApproxEqAbs(1, graded(p, 1), 1e-4);
+        p = flat_ends;
+        p.gain = v;
+        try testing.expectApproxEqAbs(0, graded(p, 0), 1e-5);
+        p = .{ .toe = 0, .shoulder = 0, .lift = v, .gamma = v, .gain = -v, .contrast = v };
+        var last: f32 = 0;
+        for (0..257) |i| {
+            const y = graded(p, @as(f32, @floatFromInt(i)) / 256);
+            try testing.expect(y >= last - 1e-5);
+            last = y;
+        }
+    }
+}
+
+test "a wheel moves its dot and keeps the level" {
+    var w: Wheel = .{ .red = 0.1, .green = 0.1, .blue = 0.1 };
+    try testing.expectApproxEqAbs(0, w.place()[0], 1e-6);
+    w.push(.{ 0.3, -0.2 });
+    try testing.expectApproxEqAbs(0.3, w.place()[0], 1e-5);
+    try testing.expectApproxEqAbs(-0.2, w.place()[1], 1e-5);
+    try testing.expectApproxEqAbs(0.3, w.red + w.green + w.blue, 1e-5);
+    // Up is red and right is blue, and it stops at the edge.
+    w = .{};
+    w.push(.{ 0, 3 });
+    try testing.expect(w.red > w.green and w.red > w.blue);
+    try testing.expectApproxEqAbs(1, std.math.hypot(w.place()[0], w.place()[1]), 1e-5);
+    w = .{};
+    w.push(.{ 1, 0 });
+    try testing.expect(w.blue > w.red and w.blue > w.green);
+}
+
 fn testSource() mono.Source {
     var info = std.mem.zeroes(@FieldType(mono.Source, "info"));
     info.to_srgb = .{ 1.6, -0.5, -0.1, -0.2, 1.5, -0.3, 0, -0.6, 1.6 };
@@ -366,7 +539,7 @@ fn testSource() mono.Source {
 
 test "greys of a digital picture stay grey, and white is where the sensor is full" {
     const source = testSource();
-    var e: Edit = .{ .medium = .color_digital, .source = .{ .wb_r = 2, .wb_b = 1.5 }, .tone = .{ .invert = false } };
+    var e: Edit = .{ .medium = .color_digital, .source = .{ .wb_r = 2, .wb_b = 1.5 }, .tone = .{ .invert = false, .toe = 0, .shoulder = 0 } };
     const f: Finish = .of(&source, &e);
     for ([_]f32{ 0, 0.01, 0.18, 0.5, 1 }) |v| {
         for (f.pixel(@splat(v))) |tone| try testing.expectApproxEqAbs(srgb.toTone(v), tone, 0.002);
@@ -383,63 +556,125 @@ test "greys of a digital picture stay grey, and white is where the sensor is ful
 
 test "colours that sRGB doesn't have are eased into it, not cut off" {
     const source = testSource();
-    const f: Finish = .of(&source, &.{ .medium = .color_digital, .tone = .{ .invert = false } });
+    const f: Finish = .of(&source, &.{ .medium = .color_digital, .tone = .{ .invert = false, .toe = 0, .shoulder = 0 } });
     // Two reds outside it, one further than the other, stay apart.
     const less = f.pixel(.{ 0.55, 0.115, 0.13 });
     const more = f.pixel(.{ 0.55, 0.105, 0.13 });
     try testing.expect(more[1] > 0 and less[1] > more[1]);
 }
 
+/// Edits that go through everything there is.
+const samples = [_]Edit{
+    .{ .medium = .color_digital, .tone = .{ .invert = false, .toe = 0, .shoulder = 0 } },
+    .{ .medium = .color_digital, .source = .{ .wb_r = 2, .wb_b = 1.5 }, .tone = .{ .invert = false, .exposure = -1, .contrast = 0.4, .shadows = 0.5, .shoulder = 0.5 }, .wheels = .{ .gain = .{ .red = 0.5, .blue = -0.2 } } },
+    .{ .medium = .color_film, .colors = .{ .measured = true, .gain = 1.4, .levels = sample_levels, .balance = .{ .green = 9, .blue = 22 } }, .tone = .{ .toe = 0, .shoulder = 0 } },
+    .{ .medium = .color_film, .colors = .{ .measured = true, .gain = 1.4, .levels = sample_levels, .balance = .{ .green = 9, .blue = 22 } }, .filtration = .{ .magenta = 10 }, .tone = .{ .exposure = 0.7, .lift = -0.1, .gamma = 0.2, .highlights = -0.5, .printing = .{ .grade = 3 } }, .wheels = .{ .lift = .{ .red = 0.2 }, .gamma = .{ .green = -0.3, .blue = 0.1 }, .gain = .{ .blue = -0.4 } } },
+    .{ .medium = .color_film, .tone = .{ .invert = false, .toe = 0, .shoulder = 0 }, .colors = .{ .measured = true, .gain = 0.9, .levels = sample_levels } },
+    .{ .medium = .color_film },
+};
+const sample_levels: film.Levels = .{ .low = .{ 0.21, 0.12, 0.09 }, .high = .{ 0.83, 0.55, 0.41 }, .mean = 0.45 };
+
+/// Mostly dark, and some far outside what sRGB has.
+fn sampleColor(r: std.Random, i: usize) [3]f32 {
+    var camera: [3]f32 = undefined;
+    for (&camera) |*v| v.* = std.math.pow(f32, r.float(f32), if (i % 2 == 0) 3 else 1);
+    return camera;
+}
+
 test "the tables give the colours of the exact maths" {
     const source = testSource();
     var random: std.Random.DefaultPrng = .init(1);
-    const r = random.random();
-    const levels: film.Levels = .{ .low = .{ 0.21, 0.12, 0.09 }, .high = .{ 0.83, 0.55, 0.41 }, .mean = 0.45 };
-    for ([_]Edit{
-        .{ .medium = .color_digital, .tone = .{ .invert = false } },
-        .{ .medium = .color_film, .colors = .{ .measured = true, .gain = 1.4, .levels = levels, .balance = .{ .green = 9, .blue = 22 } } },
-        .{ .medium = .color_film, .tone = .{ .invert = false }, .colors = .{ .measured = true, .gain = 0.9, .levels = levels } },
-        .{ .medium = .color_film },
-    }) |e| {
+    for (samples) |e| {
         const f: Finish = .of(&source, &e);
         const tables: Tables = .of(&f);
         for (0..20_000) |i| {
-            // Mostly dark, and some far outside what sRGB has.
-            var camera: [3]f32 = undefined;
-            for (&camera) |*v| v.* = std.math.pow(f32, r.float(f32), if (i % 2 == 0) 3 else 1);
+            const camera = sampleColor(random.random(), i);
             for (f.pixel(camera), tables.pixel(&f, camera)) |exact, v| try testing.expectApproxEqAbs(exact, v, 0.5 / 255.0);
         }
     }
 }
 
-test "the sketch has the colours of the picture with another white balance" {
+test "the shader gives the colours of the exact maths" {
     const gpa = testing.allocator;
+    const n = 5000;
     const source = testSource();
-    const w = 8 * Rough.factor + 1;
-    const h = 5 * Rough.factor + 3;
-    const all = try gpa.alloc(f16, 3 * w * h);
-    defer gpa.free(all);
-    const full: Planes = .{ all[0 .. w * h], all[w * h ..][0 .. w * h], all[2 * w * h ..] };
-    for (full, [3]f16{ 0.3, 0.2, 0.1 }) |plane, v| @memset(plane, v);
-    var e: Edit = .{ .medium = .color_digital, .source = .{ .wb_r = 2, .wb_b = 1.5 }, .tone = .{ .invert = false } };
-    var r: Rough = try .init(gpa, w, h);
-    defer r.deinit(gpa);
-    r.take(full, w, &e);
-    e.source.wb_r = 1.5;
-    e.source.wb_b = 2;
-    try testing.expect(r.fits(&e));
-    r.finish(&source, &e);
-    const want = Finish.of(&source, &e).pixel(.{ 0.225, 0.2, 0.1 * 2.0 / 1.5 });
-    for (r.done, want) |plane, v| for (plane) |got| try testing.expectApproxEqAbs(v, got, 0.003);
+    const curves = try gpa.create(Curves);
+    defer gpa.destroy(curves);
+    const in = try gpa.alloc([4]f32, n);
+    defer gpa.free(in);
+    const out = try gpa.alloc([4]f32, n);
+    defer gpa.free(out);
+    var random: std.Random.DefaultPrng = .init(2);
+    for (samples) |e| {
+        // As while the white balance is dragged.
+        const f: Finish = .from(&source, &e, .{ e.source.wb_r * 1.1, e.source.wb_b * 0.8 });
+        curves.bake(&f);
+        for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{0};
+        const finish = f.forShader(1);
+        switch (c.fc_test_colors(@import("platform/shaders.zig").source, &finish, &curves.channels[0], Curves.floats, &in[0], &out[0], n)) {
+            0 => {},
+            // Where tests run without a GPU.
+            1 => return error.SkipZigTest,
+            else => return error.Shader,
+        }
+        for (in, out) |v, got| for (f.pixel(v[0..3].*), got[0..3].*) |exact, x| try testing.expectApproxEqAbs(exact, x, 0.5 / 255.0);
+    }
+}
+
+test "an untouched grade changes nothing, and any grade keeps greys grey" {
+    const source = testSource();
+    for (samples) |e| {
+        var plainly = e;
+        plainly.tone = .{ .invert = e.tone.invert, .toe = soft_end, .shoulder = soft_end };
+        plainly.wheels = .{};
+        const f: Finish = .of(&source, &plainly);
+        for ([_]f32{ 0, 0.02, 0.3, 0.9 }) |v| {
+            const want = if (f.film) |*d| d.apply(@splat(v)) else @as([3]f32, @splat(v));
+            for (want, f.finished(@splat(v))) |a, b| try testing.expectApproxEqAbs(a, b, 1e-4);
+        }
+    }
+    // Digital, as film has a balance of its own.
+    var alike = samples[1];
+    alike.wheels = .{};
+    alike.tone.lift = 0.3;
+    const f: Finish = .of(&source, &alike);
+    for ([_]f32{ 0.01, 0.1, 0.3 }) |v| {
+        const rgb = f.pixel(@splat(v));
+        for (rgb) |x| try testing.expectApproxEqAbs(rgb[0], x, 0.002);
+    }
+}
+
+test "exposure brings back what is above white, and leaves the ends of film" {
+    const source = testSource();
+    var e: Edit = .{ .medium = .color_digital, .tone = .{ .invert = false, .base = -0.6, .exposure = -1.5, .toe = 0, .shoulder = 0 } };
+    const f: Finish = .of(&source, &e);
+    for (f.pixel(@splat(0.25))) |x| try testing.expectApproxEqAbs(srgb.toTone(0.25 * 3.981 / 2.828), x, 0.002);
+    e = samples[2];
+    e.tone.exposure = 2;
+    const lighter: Finish = .of(&source, &e);
+    const usual: Finish = .of(&source, &samples[2]);
+    for (0..3) |k| {
+        try testing.expect(lighter.finished(@splat(0.15))[k] >= usual.finished(@splat(0.15))[k]);
+        try testing.expect(lighter.finished(@splat(1))[k] < 0.02);
+    }
+}
+
+test "another white balance only scales the scan" {
+    const source = testSource();
+    var e: Edit = .{ .medium = .color_digital, .source = .{ .wb_r = 1.5, .wb_b = 2 }, .tone = .{ .invert = false } };
+    const f: Finish = .from(&source, &e, .{ 2, 1.5 });
+    for (Finish.of(&source, &e).pixel(.{ 0.225, 0.2, 0.1 * 2.0 / 1.5 }), f.pixel(.{ 0.3, 0.2, 0.1 })) |want, got| try testing.expectApproxEqAbs(want, got, 1e-4);
+    const now: Scan = .of(&e);
+    e.source.wb_r = 2;
+    try testing.expect(now.isNear(&.of(&e)));
     e.lens.manual = .{ .amount = 0.5 };
-    try testing.expect(!r.fits(&e));
+    try testing.expect(!now.isNear(&.of(&e)));
 }
 
 test "finished tones pass through the tone of a plain edit" {
-    const tone = @import("tone.zig");
     const e = plain(.{ .medium = .color_film, .tone = .{ .contrast = 0.5 } });
     for ([_]f32{ 0, 0.1, 0.5, 0.9, 1 }) |v| {
-        try testing.expectApproxEqAbs(v, tone.apply(e.tone, asLight(v)), 0.002);
+        try testing.expectApproxEqAbs(v, grading.apply(e.tone, asLight(v)), 0.002);
         try testing.expectApproxEqAbs(v, greyOf(@splat(v)), 1e-4);
     }
 }

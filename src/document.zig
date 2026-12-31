@@ -97,6 +97,8 @@ pub const Edit = struct {
     colors: color.Measured = .{},
     /// How far the filters for colour film are from those in `colors`.
     filtration: color.Filters = .{},
+    /// On top of `tone.lift`, `gamma` and `gain`, for each colour. Only in colour.
+    wheels: color.Wheels = .{},
     geometry: geo.Geometry = .{},
     /// Of the lens that made the scan...
     lens: lens.Settings = .{},
@@ -198,37 +200,38 @@ pub const Change = struct {
 /// The picture in colour, next to `Document.pixels`, which stay monochrome for
 /// all that looks for film, lines and the like.
 const Colors = struct {
+    /// The scan in the colours of the camera, for the GPU to finish.
     planes: color.Planes,
-    /// Of the planes, whatever is in them now.
+    /// What it was made for.
+    held: ?color.Scan = null,
+    /// The scan in small, the same finished, and how light that is, as
+    /// `color.asLight` of its tones.
     small: [3]mono.Proxy,
-    /// How light the finished picture is, as `color.asLight` of its tones.
+    done: [3]mono.Proxy,
     seen: mono.Proxy,
-    /// What the finished picture in `planes` was made for.
+    /// What `done` was made for.
     drawn: ?color.Key = null,
-    /// Only there while a control is dragged.
-    rough: ?color.Rough = null,
 
     fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Colors {
         // Straight from the system, as they are large.
         const all = try std.heap.page_allocator.alloc(f16, w * h * 3);
         errdefer std.heap.page_allocator.free(all);
-        var proxies: [4]mono.Proxy = undefined;
+        var proxies: [7]mono.Proxy = undefined;
         var n: usize = 0;
         errdefer for (proxies[0..n]) |*p| p.deinit(gpa);
         for (&proxies) |*p| {
             p.* = try .init(gpa, w, h);
             n += 1;
         }
-        return .{ .planes = .{ all[0 .. w * h], all[w * h ..][0 .. w * h], all[2 * w * h ..] }, .small = proxies[0..3].*, .seen = proxies[3] };
+        return .{ .planes = .{ all[0 .. w * h], all[w * h ..][0 .. w * h], all[2 * w * h ..] }, .small = proxies[0..3].*, .done = proxies[3..6].*, .seen = proxies[6] };
     }
     fn deinit(s: *Colors, gpa: std.mem.Allocator) void {
         std.heap.page_allocator.free(s.planes[0].ptr[0 .. s.planes[0].len * 3]);
-        for (&s.small) |*p| p.deinit(gpa);
+        for (&s.small, &s.done) |*p, *q| {
+            p.deinit(gpa);
+            q.deinit(gpa);
+        }
         s.seen.deinit(gpa);
-        if (s.rough) |*r| r.deinit(gpa);
-    }
-    fn shrink(s: *Colors, w: usize, h: usize) void {
-        for (&s.small, s.planes) |*p, plane| p.update(plane, w, 0, h);
     }
 };
 
@@ -363,6 +366,10 @@ pub const Document = struct {
         d.color_film.source = d.digital.source;
         d.color_digital = d.digital;
         d.color_digital.medium = .color_digital;
+        for ([_]*Edit{ &d.color_film, &d.color_digital }) |e| {
+            e.tone.toe = color.soft_end;
+            e.tone.shoulder = color.soft_end;
+        }
         errdefer if (d.colors) |*s| s.deinit(gpa);
         try d.findStart(first);
         errdefer d.freeVersions();
@@ -443,6 +450,8 @@ pub const Document = struct {
         if (to == .color_film) d.measureOrigin() catch {};
         const from = d.originFor(e.medium);
         const new = d.originFor(to);
+        // They start elsewhere in colour.
+        if (!settings.differences(e, from).contains(.toe_shoulder)) settings.keep(e, new, .initOne(.toe_shoulder));
         if (modes.of(e.medium).film == modes.of(to).film) {
             // Only in colour or not. Each has levels of its own.
             settings.keep(e, new, .initOne(.medium));
@@ -540,57 +549,45 @@ pub const Document = struct {
         return true;
     }
 
-    /// Make the picture in colour, for an edit of such a mode. Returns whether it
-    /// is another one now.
-    pub fn drawColors(d: *Document, e: *const Edit) !bool {
+    /// Bring `colors` up to date for an edit of such a mode. `quick` is for while a
+    /// control is dragged: then another white balance only scales the scan.
+    pub fn drawColors(d: *Document, e: *const Edit, quick: bool) !void {
+        const s = try d.scanColors(e, quick);
         const key: color.Key = .of(e);
-        if (d.colors) |*s| if (s.drawn) |now| if (std.meta.eql(now, key)) return false;
-        const s = try d.scanColors(e);
-        const w = d.source.info.width;
-        color.Finish.of(&d.source, e).run(f16, s.planes, w, 0, 0, s.planes, w);
-        s.shrink(w, d.source.info.height);
-        color.see(&s.small, &s.seen);
-        s.drawn = key;
-        if (s.rough) |*r| r.deinit(d.gpa);
-        s.rough = null;
-        return true;
-    }
-
-    /// The same in less detail, but quickly, to follow a control. `drawColors`
-    /// has to be called once it is let go.
-    pub fn sketchColors(d: *Document, e: *const Edit) !*const color.Rough {
-        const w = d.source.info.width;
-        const h = d.source.info.height;
-        const kept = if (d.colors) |*s| if (s.rough) |*r| r.fits(e) else false else false;
-        if (!kept) {
-            const s = try d.scanColors(e);
-            if (s.rough == null) s.rough = try .init(d.gpa, w, h);
-            s.rough.?.take(s.planes, w, e);
+        if (s.drawn) |now| if (std.meta.eql(now, key)) return;
+        var in: [3][]const f32 = undefined;
+        var out: [3][]f32 = undefined;
+        for (&in, &out, &s.small, &s.done) |*i, *o, *small, *done| {
+            i.* = small.data;
+            o.* = done.data;
         }
-        const s = &d.colors.?;
-        const r = &s.rough.?;
-        r.finish(&d.source, e);
-        const step = mono.Proxy.factor / color.Rough.factor;
-        for (&s.small, r.done) |*p, plane| for (0..p.h) |y| for (0..p.w) |x| {
-            var sum: f32 = 0;
-            for (0..step) |dy| for (0..step) |dx| {
-                sum += plane[@min(r.h - 1, y * step + dy) * r.w + @min(r.w - 1, x * step + dx)];
-            };
-            p.data[y * p.w + x] = sum / (step * step);
-        };
-        color.see(&s.small, &s.seen);
-        return r;
+        color.Finish.from(&d.source, e, s.held.?.wb).run(f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w);
+        color.see(&s.done, &s.seen);
+        s.drawn = key;
     }
 
-    /// The planes with the scan as it is.
-    fn scanColors(d: *Document, e: *const Edit) !*Colors {
+    /// The scan in colour, unless it is there.
+    fn scanColors(d: *Document, e: *const Edit, quick: bool) !*Colors {
         const w = d.source.info.width;
         const h = d.source.info.height;
         if (d.colors == null) d.colors = try .init(d.gpa, w, h);
         const s = &d.colors.?;
+        const want: color.Scan = .of(e);
+        if (s.held) |*now| if (std.meta.eql(now.*, want) or quick and now.isNear(&want)) return s;
         s.drawn = null;
         color.scan(d.gpa, d.evened(e.flat.use()), e, s.planes);
+        for (&s.small, s.planes) |*p, plane| p.update(plane, w, 0, h);
+        s.held = want;
         return s;
+    }
+
+    /// The finished tone, as light as the colours are, at a place in the source,
+    /// for an edit that may be another than the one drawn. Null in monochrome.
+    pub fn toneOfColors(d: *const Document, e: *const Edit, x: f32, y: f32) ?f32 {
+        const s = if (d.colors) |*s| s else return null;
+        const i = s.small[0].index(x, y) orelse return null;
+        const f: color.Finish = .from(&d.source, e, (s.held orelse return null).wb);
+        return color.greyOf(f.pixel(.{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] }));
     }
 
     /// What the picture in colour looks like from afar, for scopes and
@@ -607,14 +604,14 @@ pub const Document = struct {
 
     /// Whether the picture in colour is drawn as this edit has it.
     pub fn showsColors(d: *const Document, e: *const Edit) bool {
-        return if (d.colors) |*s| std.meta.eql(s.drawn, @as(?color.Key, .of(e))) else false;
+        return if (d.colors) |*s| std.meta.eql(s.drawn, @as(?color.Key, .of(e))) and std.meta.eql(s.held, @as(?color.Scan, .of(e))) else false;
     }
 
     /// The finished picture in small, one copy for each colour. Null in
     /// monochrome, or if it isn't drawn.
     pub fn finished(d: *const Document) ?*const [3]mono.Proxy {
         if (modes.of(d.edit.medium).channels == .one) return null;
-        return if (d.colors) |*s| if (s.drawn != null) &s.small else null else null;
+        return if (d.colors) |*s| if (s.drawn != null) &s.done else null else null;
     }
 
     fn measureOrigin(d: *Document) !void {
@@ -626,18 +623,14 @@ pub const Document = struct {
         // The start of a picture has often been measured just before.
         const known = &d.color_film;
         if (known.colors.measured and std.meta.eql(known.geometry, e.geometry) and std.meta.eql(known.rendered(), e.rendered())) {
-            var key: color.Key = .of(known);
-            key.measured = e.colors;
-            key.filters = e.filtration;
-            if (std.meta.eql(key, color.Key.of(e))) {
+            if (known.tone.invert == e.tone.invert) {
                 e.colors = known.colors;
                 return;
             }
         }
         d.renderAs(e.rendered());
         const there = try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return;
-        const s = try d.scanColors(e);
-        s.shrink(d.source.info.width, d.source.info.height);
+        const s = try d.scanColors(e, false);
         e.colors = try color.measure(d.gpa, &d.source, &s.small, e.view(), there.frame, .{ e.source.wb_r, e.source.wb_b }, e.tone.invert) orelse return;
     }
 
@@ -1276,6 +1269,8 @@ test "switching to colour and back changes nothing else" {
     d.digital = digitalFrom(&d.initial, &d.source);
     d.color_digital = d.digital;
     d.color_digital.medium = .color_digital;
+    d.color_digital.tone.toe = color.soft_end;
+    d.color_digital.tone.shoulder = color.soft_end;
     var e = d.digital;
     e.tone.contrast = 0.3;
     e.tone.base = -0.2;
@@ -1284,6 +1279,7 @@ test "switching to colour and back changes nothing else" {
     const was = e;
     d.setMedium(&e, .color_digital);
     try std.testing.expect(e.medium == .color_digital and e.source.wb_r == 1.8 and e.tone.base == -0.2);
+    try std.testing.expect(e.tone.toe == color.soft_end and e.tone.contrast == 0.3);
     d.setMedium(&e, .digital);
     try std.testing.expectEqual(was, e);
     // Neither a scanner nor a monochrome sensor has colours to show.

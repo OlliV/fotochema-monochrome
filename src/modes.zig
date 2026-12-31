@@ -49,6 +49,8 @@ pub const Mode = struct {
     /// There is a piece of film in the scan: its base and frame can be found, it
     /// has a side with emulsion, and light may have leaked in at its edges.
     film: bool,
+    /// Prints as on variable-contrast paper. Colour paper has no grades.
+    grades: bool,
     /// The lens may have been shifted, as on a technical camera. One that copies
     /// film is in front of it.
     shifts: bool,
@@ -90,8 +92,9 @@ pub const Mode = struct {
         for (std.enums.values(settings.Part)) |p| if (m.has(p.info().section)) set.insert(p);
         if (!m.polarity) set.remove(.polarity);
         if (!m.shifts) set.remove(.lens_center);
+        if (!m.grades) set.remove(.printing);
         // Nothing is mixed.
-        if (m.channels == .three) set.remove(.method);
+        if (m.channels == .three) set.remove(.method) else set.remove(.wheels);
         // The light behind the film is what it is.
         set.remove(if (m.light == .filters) .white_balance else .filters);
         return set;
@@ -110,6 +113,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .monochrome = true,
         .light = .strengths,
         .film = true,
+        .grades = true,
         .shifts = false,
         .focus = .nearest,
     },
@@ -142,6 +146,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .monochrome = false,
         .light = .strengths,
         .film = false,
+        .grades = true,
         .shifts = true,
         .focus = .farthest,
     },
@@ -154,6 +159,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .monochrome = false,
         .light = .filters,
         .film = true,
+        .grades = false,
         .shifts = false,
         .focus = .nearest,
     },
@@ -166,6 +172,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .monochrome = false,
         .light = .kelvin,
         .film = false,
+        .grades = false,
         .shifts = true,
         .focus = .farthest,
     },
@@ -181,8 +188,8 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool) std.En
         .original = original,
         .frame = .usual,
         .perspective = .usual,
-        .grade = .none,
-        .curve = .none,
+        .grade = .usual,
+        .curve = .usual,
         .toning = .none,
         .presence = .none,
         .detail = .none,
@@ -222,7 +229,7 @@ pub fn find(film: bool, in_color: bool) Medium {
 
 test "a mode without a tool has none of its settings, and its repairs go around" {
     const t = std.testing;
-    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters })), parts(.film));
+    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .wheels })), parts(.film));
     try t.expect(parts(.digital).contains(.lens_center));
     try t.expect(!parts(.digital).contains(.mottle) and !parts(.digital).contains(.original_profile) and !parts(.digital).contains(.polarity));
     try t.expect(parts(.digital).contains(.levels) and parts(.digital).contains(.heal));
@@ -245,6 +252,7 @@ test "there is one mode of each kind" {
         try std.testing.expectEqual(1, n);
     };
     try std.testing.expectEqual(.film, find(true, false));
+    try std.testing.expect(parts(.color_film).contains(.wheels) and !parts(.color_film).contains(.printing));
     try std.testing.expect(!parts(.color_film).contains(.method) and parts(.color_film).contains(.medium));
 }
 

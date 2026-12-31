@@ -558,6 +558,32 @@ pub const Ui = struct {
         u.box(rect(p.x - size, p.y - size, 2 * size, 2 * size), if (lit) theme.accent else grey(0.86), size);
     }
 
+    /// The edge of a wheel that is turned sideways, as below the colour wheels of
+    /// Resolve. Its ridges move with the value.
+    pub fn jog(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider, lit: bool) void {
+        const reach = 300;
+        u.explain(r, name);
+        const who = id(name) +% s.salt;
+        u.pull(r, who, v, s, reach);
+        var buf: [32]u8 = undefined;
+        u.note(.{ .kind = .slider, .name = name, .at = r, .text = formatValue(&buf, v.*, s), .slider = .{ .value = (v.* + s.zero) * s.scale, .min = (s.min + s.zero) * s.scale, .max = (s.max + s.zero) * s.scale, .track = reach } });
+        const over = u.hot(r, who) or u.active == who;
+        if (over) u.cursor = c.FC_CURSOR_EW;
+        u.box(r, theme.well, 3);
+        // Seen from the side, half of its ridges are in view.
+        const ridges = 14;
+        const half = r.width() / 2 - 3;
+        const step = std.math.pi / @as(f32, ridges);
+        const turn = @mod((v.* - s.default) / (s.max - s.min) * reach / half, step);
+        for (0..ridges) |i| {
+            const angle = @as(f32, @floatFromInt(i)) * step + turn;
+            const x = r.center().x - half * @cos(angle);
+            const shade = 0.12 + 0.38 * @sin(angle);
+            u.box(.{ .x0 = x - 0.5, .x1 = x + 0.5, .y0 = r.y0 + 3, .y1 = r.y1 - 3 }, if (lit or u.active == who) alpha(theme.accent, shade * 2) else alpha(grey(1), if (over) shade * 1.4 else shade), 0);
+        }
+        u.border(r, if (over) theme.faint else theme.line, 3, 1);
+    }
+
     /// A number in a box, to drag sideways like a slider, over a line in
     /// `mark`. The name is for tooltips and scripts.
     pub fn number(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider, mark: Color) bool {
