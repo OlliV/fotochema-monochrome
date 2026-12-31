@@ -32,17 +32,22 @@ static float sensor_diagonal(const libraw_data_t &d) {
     if (!strcmp(d.idata.make, "Leaf"))
         for (const auto &back : leaf)
             if (!strcmp(d.idata.model, back.model)) return hypotf(back.w, back.h);
+    // Neither does an H camera, nor one that a CFV back is on. As published by
+    // Hasselblad.
+    if (!strcmp(d.idata.make, "Hasselblad")) switch (d.makernotes.hasselblad.SensorCode) {
+    case 6: case 9: return 61.22f;            // 22 and 39 megapixels: 49.0 x 36.7
+    case 8: return 55.22f;                    // 31: 44.2 x 33.1
+    case 11: return 61.30f;                   // 50, CCD: 49.1 x 36.7
+    case 12: return 67.08f;                   // 60: 53.7 x 40.2
+    case 13: case 15: case 20: return 54.78f; // 40, 50c, and the X system: 43.8 x 32.9
+    case 17: return 66.72f;                   // 100c: 53.4 x 40.0
+    }
     switch (d.lens.makernotes.CameraFormat) {
     case LIBRAW_FORMAT_FF: return 43.27f;
-    case LIBRAW_FORMAT_CROP645: return 54.78f; // 43.8 x 32.9, as in the Hasselblad X and 907X
+    case LIBRAW_FORMAT_CROP645: return 54.78f; // 43.8 x 32.9
     case LIBRAW_FORMAT_645: return 66.72f;     // 53.4 x 40.0
     case LIBRAW_FORMAT_LeicaS: return 54.08f;  // 45 x 30
     case LIBRAW_FORMAT_FT: return 21.64f;
-    }
-    // The backs of that system on another camera: CFV II 50C and CFV 100C.
-    if (!strcmp(d.idata.make, "Hasselblad")) {
-        const int sensor = d.makernotes.hasselblad.SensorCode;
-        if (sensor == 15 || sensor == 20) return 54.78f;
     }
     return 0;
 }
