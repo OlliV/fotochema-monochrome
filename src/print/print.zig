@@ -423,6 +423,16 @@ pub const Print = struct {
         return w.buffered();
     }
 
+    /// The name under a picture, after its number on the film if that is wanted
+    /// and known.
+    pub fn labelOf(p: *const Print, i: usize, buf: []u8) []const u8 {
+        const f = p.frame(i);
+        if (!p.layout.frames) return f.label;
+        const r = f.rendered orelse return f.label;
+        if (r.info.frame.len == 0) return f.label;
+        return std.fmt.bufPrint(buf, "{s} · {s}", .{ r.info.frame.slice(), f.label }) catch f.label;
+    }
+
     /// What a PDF of it is called: the folder for a sheet, the picture for a
     /// single print of one.
     pub fn fileName(p: *const Print, buf: []u8) [:0]const u8 {
@@ -481,7 +491,8 @@ pub const Print = struct {
         const f = p.frame(i);
         const r = layout.label(i);
         const m = r.center().x;
-        const name = try arena.dupeSentinel(u8, f.label, 0);
+        var buf: [512]u8 = undefined;
+        const name = try arena.dupeSentinel(u8, p.labelOf(i, &buf), 0);
         try texts.append(arena, .{ .x = m, .y = r.y0 + 9, .size = sheet.label_size, .text = name.ptr, .alignment = 1, .width = r.width() });
         if (p.layout.labels == .stars and f.rating > 0) {
             const stars = try arena.allocSentinel(u8, f.rating * 3, 0);

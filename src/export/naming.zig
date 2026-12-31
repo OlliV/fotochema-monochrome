@@ -48,6 +48,8 @@ pub const tokens = [_]Token{
     .{ .name = "year", .what = "Year taken" },
     .{ .name = "film", .what = "Film" },
     .{ .name = "camera", .what = "Camera" },
+    .{ .name = "frame", .what = "Frame on the film" },
+    .{ .name = "developer", .what = "Developer" },
     .{ .name = "title", .what = "Title" },
 };
 
@@ -226,7 +228,7 @@ fn isSeparator(ch: u8) bool {
     return std.mem.findScalar(u8, separators, ch) != null;
 }
 
-const Kind = enum { name, folder, seq, version, date, year, film, camera, title };
+const Kind = enum { name, folder, seq, version, date, year, film, camera, frame, developer, title };
 const Which = struct { kind: Kind, digits: u8 = 0 };
 
 fn find(token: []const u8) ?Which {
@@ -263,6 +265,8 @@ fn value(out: *Out, which: Which, p: Picture) void {
         .year => if (info) |m| out.safe(m.date.slice()[0..@min(4, m.date.len)]),
         .film => if (info) |m| out.safe(m.film.slice()),
         .camera => if (info) |m| out.safe(m.camera.slice()),
+        .frame => if (info) |m| out.safe(m.frame.slice()),
+        .developer => if (info) |m| out.safe(m.developer.slice()),
         .title => if (info) |m| out.safe(m.title.slice()),
     }
 }
@@ -311,10 +315,13 @@ test "names are made from the pattern" {
     m.film = @TypeOf(m.film).from("HP5 Plus").?;
     m.date = @TypeOf(m.date).from("1998-10-12 14:05").?;
     m.title = @TypeOf(m.title).from("Pier: dusk").?;
+    m.frame = @TypeOf(m.frame).from("12A").?;
+    m.developer = @TypeOf(m.developer).from("Rodinal 1+50").?;
     const p: Picture = .{ .path = "/scans/Roll 12/B0002669.3FR", .info = &m, .seq = 7 };
     try expectName("B0002669", "{name}", p);
     try expectName("Roll 12_007", "{folder}_{seq:3}", p);
     try expectName("1998-10-12 HP5 Plus 7", "{date} {FILM} {seq}", p);
+    try expectName("12A Rodinal 1+50", "{frame} {developer}", p);
     try expectName("1998 Pier- dusk", "{year} {title}", p);
     try expectName("print B0002669 v1", "print {name} v{version}", p);
 }

@@ -269,6 +269,10 @@ pub fn xmp(arena: Allocator, m: *const Metadata) ![]u8 {
         try simple(w, "AnalogExif:Film", m.film.slice());
         try wrapped(w, "dc:subject", "Bag", "", m.film.slice());
     }
+    // Development in words, as AnalogExif has numbers for the time alone.
+    try simple(w, "AnalogExif:ExposureNumber", m.frame.slice());
+    try simple(w, "AnalogExif:Developer", m.developer.slice());
+    try simple(w, "AnalogExif:DevelopProcess", m.development.slice());
     const any = " xml:lang=\"x-default\"";
     try wrapped(w, "dc:title", "Alt", any, m.title.slice());
     try wrapped(w, "dc:description", "Alt", any, m.caption.slice());
@@ -322,9 +326,10 @@ fn escaped(w: *std.Io.Writer, text: []const u8) !void {
 fn example() Metadata {
     var m: Metadata = .{};
     for ([_]struct { meta.Field, []const u8 }{
-        .{ .camera_make, "Rolleiflex" }, .{ .shutter, "1/125" },  .{ .location, "-33.8688, 151.2093" },
-        .{ .creator, "A & <B>" },        .{ .film, "Tri-X 400" }, .{ .date, "1998-10-12 14:05" },
+        .{ .camera_make, "Rolleiflex" }, .{ .shutter, "1/125" },          .{ .location, "-33.8688, 151.2093" },
+        .{ .creator, "A & <B>" },        .{ .film, "Tri-X 400" },         .{ .date, "1998-10-12 14:05" },
         .{ .copyright, "© 2026" },
+        .{ .frame, "12A" },              .{ .developer, "Rodinal 1+50" },
     }) |f| std.debug.assert(m.set(f[0], f[1]));
     return m;
 }
@@ -393,4 +398,6 @@ test "metadata is added to a JPEG in place of older EXIF" {
     try std.testing.expect(std.mem.endsWith(u8, out, "?>\xff\xe2\x00\x04ic\xff\xda\x00\x02data\xff\xd9"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out, exif_mark));
     try std.testing.expect(std.mem.find(u8, out, "A &amp; &lt;B&gt;") != null);
+    try std.testing.expect(std.mem.find(u8, out, "<AnalogExif:ExposureNumber>12A</AnalogExif:ExposureNumber>") != null);
+    try std.testing.expect(std.mem.find(u8, out, "<AnalogExif:Developer>Rodinal 1+50<") != null);
 }

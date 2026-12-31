@@ -93,6 +93,14 @@ const InfoFor = struct {
     mixed: std.EnumSet(metadata.Field),
     /// What will be changed. The rest stays as each picture has it.
     filled: std.EnumSet(metadata.Field) = .empty,
+
+    fn hint(s: *const InfoFor, arena: std.mem.Allocator, f: metadata.Field) ![:0]const u8 {
+        const mixed = s.mixed.contains(f);
+        if (f == .frame and s.paths.len > 1) return if (mixed) "Several values. 1+ or 36- counts" else "1+ counts up, 36- counts down";
+        if (mixed) return "Several values";
+        const usual = f.info().hint;
+        return if (usual.len == 0) "" else std.fmt.allocPrintSentinel(arena, "e.g. {s}", .{usual}, 0);
+    }
 };
 
 /// What is waiting for an answer.
@@ -2138,7 +2146,9 @@ pub const App = struct {
             var buf: [64]u8 = undefined;
             out.* = .{
                 .label = i.label.ptr,
-                .hint = if (i.hint.len == 0) "" else (std.fmt.allocPrintSentinel(arena, "e.g. {s}", .{i.hint}, 0) catch return).ptr,
+                .hint = if (a.info_for) |s|
+                    (s.hint(arena, f) catch return).ptr
+                else if (i.hint.len == 0) "" else (std.fmt.allocPrintSentinel(arena, "e.g. {s}", .{i.hint}, 0) catch return).ptr,
                 .group = if (i.group) |g| g.ptr else null,
                 .value = (arena.dupeSentinel(u8, now.get(f, &buf), 0) catch return).ptr,
                 .kind = @backingInt(i.kind),
@@ -2215,6 +2225,7 @@ pub const App = struct {
             .camera_make => &cameras.makers,
             .lens_make => &metadata.lens_makers,
             .film => &metadata.films,
+            .developer => &metadata.developers,
             .shutter => &metadata.shutters,
             .aperture => &metadata.apertures,
             .status => &metadata.statuses,
@@ -2252,6 +2263,14 @@ pub const App = struct {
         const at_once = a.info == null;
         if (at_once) a.info = (a.doc orelse return false).edit.info;
         a.notice[0] = 0;
+        if (a.info_for) |*s| if (f == .frame) if (metadata.Count.parse(std.mem.trim(u8, text, " "))) |count| {
+            var buf: [32]u8 = undefined;
+            const last = count.number(s.paths.len - 1, &buf);
+            if (last == null or last.?.len > 16) {
+                a.notify("There are {d} pictures, too many to count from {s}", .{ s.paths.len, text });
+                return false;
+            }
+        };
         const ok = a.info.?.set(f, text);
         if (!ok) a.notify("{s}: '{s}' is not understood{s}{s}", .{ f.info().label, text, if (f.info().hint.len > 0) ", try " else "", f.info().hint });
         if (ok) if (a.info_for) |*s| {
@@ -6789,7 +6808,8 @@ pub const App = struct {
             // Type smaller than the interface's would not fit; leave it to the PDF.
             if (lab.height() < 11) continue;
             const name = rect(lab.x0, lab.y0, lab.width(), @min(lab.height(), 14));
-            u.label(name, u.shortened(&short, .body, f.label, name.width()), .body, ink, .center);
+            var label_buf: [512]u8 = undefined;
+            u.label(name, u.shortened(&short, .body, p.labelOf(i, &label_buf), name.width()), .body, ink, .center);
             if (p.layout.labels == .stars and f.rating > 0 and lab.height() >= 18) {
                 const size = @min(9, lab.height() - name.height() - 1);
                 const y = @min(name.y1 + 5, lab.y1 - size / 2);
@@ -6891,6 +6911,7 @@ pub const App = struct {
             u.label(col.row(18), "Under each picture", .body, theme.dim, .left);
             if (u.segmented(col.row(26), &.{ "Nothing", "Name", "Name, stars" }, @backingInt(l.labels))) |i| l.labels = @fromBackingInt(@intCast(i));
             col.y += 8;
+            if (l.labels != .none and u.checkbox(col.row(22), "Frame before the name", l.frames)) l.frames = !l.frames;
             if (u.checkbox(col.row(22), "Folder, film, camera and date at the top", l.header)) l.header = !l.header;
             col.y += 12;
         } else {

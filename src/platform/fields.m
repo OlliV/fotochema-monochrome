@@ -347,7 +347,7 @@ void fc_show_fields(const char *title, const FcField *fields, size_t count, cons
         window.values[i] = @(fields[i].value) ?: @"";
         if (fields[i].mixed) [window.mixed addIndex:i];
         else [window.mixed removeIndex:i];
-        if ([window.controls[i] isKindOfClass:NSTextField.class]) ((NSTextField *)window.controls[i]).placeholderString = fields[i].mixed ? kMixed : @(fields[i].hint);
+        if ([window.controls[i] isKindOfClass:NSTextField.class]) ((NSTextField *)window.controls[i]).placeholderString = @(fields[i].hint);
         if (window.typed == (NSInteger)i || [window.refused containsIndex:i]) continue;
         [window show:i];
         [window color:i];

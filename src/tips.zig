@@ -89,6 +89,7 @@ pub const sheet = [_]Tip{
     .{ .name = "Nothing", .text = "No name under the pictures." },
     .{ .name = "Name", .text = "The file name under each picture." },
     .{ .name = "Name, stars", .text = "The file name and the rating under each picture." },
+    .{ .name = "Frame before the name", .text = "The number of each picture on the film, if its metadata has it." },
     .{ .name = "Folder, film, camera and date at the top", .text = "A line at the top of each page, with the film, camera and date of the first pictures that have them in their metadata." },
     .{ .name = "Matte paper", .text = "Sharpens for matte paper, at the size the pictures are printed. Ink spreads on it, so it takes more." },
     .{ .name = "Glossy paper", .text = "Sharpens for glossy paper, at the size the pictures are printed." },

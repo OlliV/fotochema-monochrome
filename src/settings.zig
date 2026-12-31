@@ -114,9 +114,11 @@ pub const Part = enum {
     info_camera,
     info_lens,
     info_film,
+    info_frame,
     info_exposure,
     info_date,
     info_location,
+    info_development,
     info_caption,
     info_copyright,
 
@@ -167,9 +169,11 @@ pub const Part = enum {
             .info_camera => .{ .section = .info, .title = "Camera", .fields = &.{ "info.camera_make", "info.camera" }, .usual = false },
             .info_lens => .{ .section = .info, .title = "Lens and focal length", .fields = &.{ "info.lens_make", "info.lens", "info.focal" }, .usual = false },
             .info_film => .{ .section = .info, .title = "Film and ISO", .fields = &.{ "info.film", "info.iso" }, .usual = false },
+            .info_frame => .{ .section = .info, .title = "Frame", .fields = &.{"info.frame"}, .usual = false },
             .info_exposure => .{ .section = .info, .title = "Shutter and aperture", .fields = &.{ "info.shutter", "info.aperture" }, .usual = false },
             .info_date => .{ .section = .info, .title = "Date taken", .fields = &.{"info.date"}, .usual = false },
             .info_location => .{ .section = .info, .title = "Location", .fields = &.{"info.location"}, .usual = false },
+            .info_development => .{ .section = .info, .title = "Developer and development", .fields = &.{ "info.developer", "info.development" }, .usual = false },
             .info_caption => .{ .section = .info, .title = "Title and caption", .fields = &.{ "info.title", "info.caption" }, .usual = false },
             .info_copyright => .{ .section = .info, .title = "Creator and copyright", .fields = &.{ "info.creator", "info.copyright", "info.status", "info.usage", "info.url" }, .usual = false },
         };

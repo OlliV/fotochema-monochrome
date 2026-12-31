@@ -14,11 +14,16 @@ pub const Metadata = struct {
     focal: f32 = 0,
     film: Text(64) = .{},
     iso: u32 = 0,
+    /// Its number on the film, which may be "12A" or "00".
+    frame: Text(16) = .{},
     shutter: Fraction = .{},
     aperture: f32 = 0,
     /// As much as is known of "1998-10-12 14:05:30", from the left.
     date: Text(19) = .{},
     location: Location = .{},
+    developer: Text(64) = .{},
+    /// For how long, how warm and the like.
+    development: Text(128) = .{},
     title: Text(128) = .{},
     caption: Text(600) = .{},
     creator: Text(128) = .{},
@@ -133,10 +138,48 @@ pub const Filled = struct {
     values: Metadata = .{},
     fields: std.EnumSet(Field) = .empty,
 
+    /// For the picture at this place among them, from 0.
+    pub fn at(f: *const Filled, i: usize) Filled {
+        var out = f.*;
+        if (f.fields.contains(.frame)) if (Count.parse(f.values.frame.slice())) |count| {
+            var buf: [32]u8 = undefined;
+            out.values.frame = line(16, count.number(i, &buf) orelse "");
+        };
+        return out;
+    }
+
     pub fn put(f: *const Filled, m: *Metadata) void {
         inline for (comptime std.enums.values(Field)) |field| if (f.fields.contains(field)) {
             @field(m, @tagName(field)) = @field(f.values, @tagName(field));
         };
+    }
+};
+
+/// Numbers frames one after the other: "1+" goes up from 1, "36-" down from 36,
+/// and "12A+" on to 13A.
+pub const Count = struct {
+    first: u32,
+    /// "01+" goes on to 02.
+    digits: usize,
+    suffix: []const u8,
+    down: bool,
+
+    pub fn parse(text: []const u8) ?Count {
+        const signs = [_]struct { []const u8, bool }{ .{ "+", false }, .{ "-", true }, .{ "−", true } };
+        const rest, const down = for (signs) |s| {
+            if (std.mem.endsWith(u8, text, s[0])) break .{ std.mem.trimEnd(u8, text[0 .. text.len - s[0].len], " "), s[1] };
+        } else return null;
+        var digits: usize = 0;
+        while (digits < rest.len and std.ascii.isDigit(rest[digits])) digits += 1;
+        if (digits == 0 or digits > 6) return null;
+        for (rest[digits..]) |ch| if (!std.ascii.isAlphabetic(ch)) return null;
+        return .{ .first = std.fmt.parseInt(u32, rest[0..digits], 10) catch return null, .digits = if (rest[0] == '0') digits else 1, .suffix = rest[digits..], .down = down };
+    }
+
+    /// Null below 0.
+    pub fn number(n: Count, i: usize, buf: []u8) ?[]const u8 {
+        const now = if (n.down) std.math.sub(usize, n.first, i) catch return null else n.first + i;
+        return std.fmt.bufPrint(buf, "{[now]d:0>[digits]}{[suffix]s}", .{ .now = now, .digits = n.digits, .suffix = n.suffix }) catch null;
     }
 };
 
@@ -173,10 +216,13 @@ pub const Field = enum {
     focal,
     film,
     iso,
+    frame,
     shutter,
     aperture,
     date,
     location,
+    developer,
+    development,
     title,
     caption,
     creator,
@@ -202,10 +248,13 @@ pub const Field = enum {
             .focal => .{ .label = "Focal length", .hint = "80 mm" },
             .film => .{ .label = "Film", .hint = "Ilford HP5 Plus 400", .group = "Exposure", .kind = .suggest },
             .iso => .{ .label = "ISO", .hint = "400" },
+            .frame => .{ .label = "Frame", .hint = "12A" },
             .shutter => .{ .label = "Shutter speed", .hint = "1/125 s", .kind = .pick },
             .aperture => .{ .label = "Aperture", .hint = "f/8", .kind = .pick },
             .date => .{ .label = "Date taken", .hint = "1998-10-12 14:05, or only 1998-10" },
             .location => .{ .label = "Location", .hint = "60.169900, 24.938400", .kind = .place },
+            .developer => .{ .label = "Developer", .hint = "Rodinal 1+50", .group = "Development", .kind = .suggest },
+            .development => .{ .label = "Development", .hint = "13 min at 20 °C", .kind = .suggest },
             .title => .{ .label = "Title", .group = "Description" },
             .caption => .{ .label = "Caption", .kind = .paragraph },
             .creator => .{ .label = "Creator", .group = "Copyright", .kind = .suggest },
@@ -345,6 +394,13 @@ pub const shutters = [_][:0]const u8{
 pub const apertures = [_][:0]const u8{
     "f/1",   "f/1.2", "f/1.4", "f/1.8", "f/2",  "f/2.8", "f/3.5", "f/4",  "f/4.5",
     "f/5.6", "f/8",   "f/11",  "f/16",  "f/22", "f/32",  "f/45",  "f/64",
+};
+
+/// Black and white developers to suggest.
+pub const developers = [_][:0]const u8{
+    "ADOX FX-39 II", "ADOX Rodinal",     "ADOX XT-3",           "Bellini Hydrofen",  "CineStill Df96",   "Foma Fomadon Excel",
+    "Ilford ID-11",  "Ilford Ilfosol 3", "Ilford Ilfotec DD-X", "Ilford Ilfotec HC", "Ilford Microphen", "Ilford Perceptol",
+    "Kodak D-76",    "Kodak HC-110",     "Kodak T-Max",         "Kodak XTOL",        "PMK Pyro",         "Pyrocat-HD",
 };
 
 /// Black and white films to suggest.
@@ -695,4 +751,20 @@ test "what pictures have in common, and filling in some of it" {
     try std.testing.expectEqualStrings("Tri-X", a.film.slice());
     try std.testing.expectEqualStrings("One", a.title.slice());
     try std.testing.expect(a.camera.len == 0 and a.iso == 400);
+}
+
+test "frames are numbered one after the other" {
+    var filled: Filled = .{ .fields = .initOne(.frame) };
+    for ([_]struct { []const u8, usize, []const u8 }{
+        .{ "1+", 0, "1" },     .{ "1+", 35, "36" }, .{ "36-", 0, "36" },
+        .{ "36−", 35, "1" },
+        .{ "36 -", 36, "0" },  .{ "01+", 8, "09" }, .{ "01+", 9, "10" },
+        .{ "12A+", 1, "13A" }, .{ "1-", 2, "" },
+        // Not to be counted.
+           .{ "12A", 3, "12A" },
+        .{ "", 3, "" },        .{ "+", 1, "+" },    .{ "A+", 1, "A+" },
+    }) |t| {
+        try std.testing.expect(filled.values.set(.frame, t[0]));
+        try std.testing.expectEqualStrings(t[2], filled.at(t[1]).values.frame.slice());
+    }
 }

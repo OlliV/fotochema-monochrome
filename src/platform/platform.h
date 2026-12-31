@@ -150,7 +150,7 @@ typedef struct {
     const char *group;  // a heading to put above it, may be null
     const char *value;
     int kind;
-    bool mixed;  // for several pictures that differ; value is empty then
+    bool mixed;  // for several pictures that differ; value is empty then, and hint says so
 } FcField;
 typedef struct {
     const char *title, *help;

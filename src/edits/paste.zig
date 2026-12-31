@@ -351,17 +351,29 @@ pub const Paste = struct {
         const d = try Document.open(p.gpa, p.io, path, p.start, &err);
         defer d.close();
         if (d.foreign_sidecar) return error.UnreadableSidecar;
+        const filled = p.filledHere();
         p.before = if (d.has_edits) try settings.dupe(arena, try d.snapshot(arena)) else .{};
-        try d.apply(p.io, p.change);
+        try d.apply(p.io, p.changeHere(&filled));
         if (p.rolling) |*r| r.give(p.io, d, p.at);
         return settings.dupe(arena, try d.snapshot(arena));
+    }
+
+    /// The metadata for the picture whose turn it is: frames are numbered.
+    fn filledHere(p: *const Paste) ?Filled {
+        return if (p.change.info) |f| f.at(p.at) else null;
+    }
+
+    fn changeHere(p: *const Paste, filled: *const ?Filled) Change {
+        var out = p.change;
+        out.info = if (filled.*) |*f| f else null;
+        return out;
     }
 
     /// Metadata alone can be changed without decoding the RAW, which takes most
     /// of the time. Null if it is needed after all: for a picture without
     /// edits, or to find the frame the lens exposed.
     fn withoutRaw(p: *Paste, arena: std.mem.Allocator, path: []const u8) !?sidecar.Saved {
-        const filled = p.change.info orelse return null;
+        const filled = p.filledHere() orelse return null;
         if (p.change.from != null or p.change.add or p.change.base != .current) return null;
         const saved = sidecar.peek(arena, p.io, path) orelse return null;
         const old = saved.edit() orelse return null;
@@ -401,7 +413,8 @@ pub const Paste = struct {
         try d.save(p.io);
         const before: sidecar.Saved = if (d.has_edits) try settings.dupe(arena, try d.snapshot(arena)) else .{};
         try p.done.ensureUnusedCapacity(arena, 1);
-        try d.apply(p.io, p.change);
+        const filled = p.filledHere();
+        try d.apply(p.io, p.changeHere(&filled));
         if (p.rolling) |*r| r.give(p.io, d, p.at);
         d.commit();
         // Even if nothing changed, the picture has edits from now on.
@@ -464,7 +477,8 @@ test "metadata of several pictures changes without their RAWs, and can be undone
     // The third has no edits, so its RAW is needed, and isn't there.
     const before = [_]sidecar.Summary{ sidecar.summary(gpa, io, paths[0]), sidecar.summary(gpa, io, paths[1]) };
 
-    var filled: Filled = .{ .fields = .initOne(.film) };
+    var filled: Filled = .{ .fields = .initMany(&.{ .film, .frame }) };
+    try testing.expect(filled.values.set(.frame, "36-"));
     try testing.expect(filled.values.set(.film, "Ilford HP5 Plus 400"));
     const p: *Paste = try .create(gpa, io, .{ .info = &filled }, "the metadata", false, &paths, null);
     defer p.destroy();
@@ -481,6 +495,8 @@ test "metadata of several pictures changes without their RAWs, and can be undone
     try testing.expect(two.rejected and two.versions[0].edit.info.film.len == 0);
     try testing.expectEqualStrings("Ilford HP5 Plus 400", two.edit().?.info.film.slice());
     try testing.expectEqualStrings("Two", two.edit().?.info.title.slice());
+    try testing.expectEqualStrings("36", one.edit().?.info.frame.slice());
+    try testing.expectEqualStrings("35", two.edit().?.info.frame.slice());
     // It is saved, but nothing has to be drawn again.
     for (before, paths[0..2]) |was, path| {
         const now = sidecar.summary(gpa, io, path);

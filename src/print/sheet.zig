@@ -67,6 +67,8 @@ pub const Layout = struct {
     margin: f32 = 12,
     gap: f32 = 4,
     labels: Labels = .name,
+    /// The number on the film before the name.
+    frames: bool = false,
     /// A line at the top with the folder, film, camera and date.
     header: bool = true,
     look: Look = .edited,
@@ -98,8 +100,8 @@ pub const Layout = struct {
 
     /// As kept in the app's settings: words like `columns=5`, in any order.
     pub fn encode(l: Layout, buf: []u8) []const u8 {
-        return std.fmt.bufPrint(buf, "kind={t} paper={t} landscape={d} columns={d} margin={d} gap={d} labels={t} header={d} look={t} sharpen={t} size={t} long_edge={d} place={t} keyline={d}", .{
-            l.kind, l.paper,     @intFromBool(l.landscape), l.columns,               l.margin, l.gap, l.labels, @intFromBool(l.header), l.look, l.sharpen,
+        return std.fmt.bufPrint(buf, "kind={t} paper={t} landscape={d} columns={d} margin={d} gap={d} labels={t} frames={d} header={d} look={t} sharpen={t} size={t} long_edge={d} place={t} keyline={d}", .{
+            l.kind, l.paper,     @intFromBool(l.landscape), l.columns,               l.margin, l.gap, l.labels, @intFromBool(l.frames), @intFromBool(l.header), l.look, l.sharpen,
             l.size, l.long_edge, l.place,                   @intFromBool(l.keyline),
         }) catch "";
     }
@@ -135,6 +137,8 @@ pub const Layout = struct {
                 l.gap = std.math.clamp(std.fmt.parseFloat(f32, value) catch continue, 0, 30);
             } else if (std.mem.eql(u8, key, "labels")) {
                 l.labels = std.meta.stringToEnum(Labels, value) orelse l.labels;
+            } else if (std.mem.eql(u8, key, "frames")) {
+                l.frames = std.mem.eql(u8, value, "1");
             } else if (std.mem.eql(u8, key, "header")) {
                 l.header = !std.mem.eql(u8, value, "0");
             } else if (std.mem.eql(u8, key, "look")) {
@@ -306,7 +310,7 @@ pub fn usualRatio(ratios: []const f32) f32 {
 // ---------------------------------------------------------------- tests
 
 test "a layout survives being kept in the settings" {
-    const l: Layout = .{ .kind = .single, .paper = .in8x10, .landscape = true, .columns = 7, .margin = 8.5, .gap = 2, .labels = .stars, .header = false, .look = .straight, .sharpen = .glossy, .size = .long_edge, .long_edge = 150, .place = .middle, .keyline = true };
+    const l: Layout = .{ .kind = .single, .paper = .in8x10, .landscape = true, .columns = 7, .margin = 8.5, .gap = 2, .labels = .stars, .frames = true, .header = false, .look = .straight, .sharpen = .glossy, .size = .long_edge, .long_edge = 150, .place = .middle, .keyline = true };
     var buf: [256]u8 = undefined;
     try std.testing.expectEqual(l, Layout.decode(l.encode(&buf)));
     try std.testing.expectEqual(Layout{}, Layout.decode(""));
