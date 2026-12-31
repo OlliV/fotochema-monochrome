@@ -221,7 +221,6 @@ pub const Layers = struct {
             return .{};
         }
         if (again or l.src_w != src_w) l.have = .{};
-        const src_h = pixels.len / src_w;
         var did: Changed = .{
             .bands = !l.have.any or l.have.invert != need.invert,
             .fine = need.sharpen > 0 and l.have.sharpen != need.sharpen,
@@ -240,12 +239,7 @@ pub const Layers = struct {
             if (did.bands) try l.split(plane, need.invert);
             if (wide_blur) {
                 try l.room(&l.soft, pixels.len);
-                const t = try l.gpa.alloc(f32, 2 * plane.data.len);
-                defer l.gpa.free(t);
-                // Three times even is nearly a bell curve.
-                const r: usize = @intFromFloat(@max(1, @round(need.blur / scale)));
-                for (0..3) |_| box(plane.data, plane.data, t[0..plane.data.len], plane.w, plane.h, r);
-                parallel.rows(src_h, Enlarge{ .plane = plane, .pixels = pixels, .w = src_w, .out = l.soft }, Enlarge.run);
+                try soften(l.gpa, plane, pixels, src_w, need.blur, l.soft);
             }
         }
         if (did.fine) {
@@ -368,6 +362,134 @@ pub const Layers = struct {
         for (l.bands, t.out) |*b, s| b[3] = @floatCast(s);
     }
 };
+
+/// Sharpening and blur for a picture in colour. How much sharper a place gets goes by
+/// how light it is, and is the same for all three colours, or contours would get
+/// coloured fringes and the noise of blue would grow. But a blur takes each
+/// colour for itself, or colours would stay sharp in soft tones.
+pub const InColors = struct {
+    gpa: std.mem.Allocator,
+    /// Of how light it is, without `soft`.
+    base: Layers,
+    soft: [3][]f16 = @splat(&.{}),
+    /// The radius `soft` was made for, 0 if it isn't there.
+    blur: f32 = 0,
+
+    pub const Changed = struct { base: Layers.Changed = .{}, soft: bool = false };
+
+    pub fn init(gpa: std.mem.Allocator) InColors {
+        return .{ .gpa = gpa, .base = .{ .gpa = gpa } };
+    }
+    pub fn deinit(l: *InColors) void {
+        l.base.deinit();
+        l.dropSoft();
+    }
+    fn dropSoft(l: *InColors) void {
+        for (&l.soft) |*s| {
+            l.gpa.free(s.*);
+            s.* = &.{};
+        }
+        l.blur = 0;
+    }
+
+    /// The part of a mix that there is in colour.
+    pub fn some(m: Mix) Mix {
+        return .{ .sharpen = m.sharpen, .blur = m.blur };
+    }
+
+    /// As `Layers.update`. Nothing in the planes counts as more than `full`: where the
+    /// sensor was, one colour may seem to have more light than the others, and a blur
+    /// would spread that around as a coloured glow.
+    pub fn update(l: *InColors, planes: [3][]const f16, full: f32, w: usize, need: Need, again: bool) !Changed {
+        var did: Changed = .{};
+        if (!need.any) {
+            l.deinit();
+            return did;
+        }
+        errdefer l.deinit();
+        const pages = std.heap.page_allocator;
+        // It isn't used where there is no contrast between areas.
+        const plain: Need = .{ .any = true, .invert = true, .sharpen = need.sharpen };
+        const softer = need.blur > 0 and (again or l.blur != need.blur);
+        if (need.blur == 0) l.dropSoft();
+        const other = again or l.base.src_w != w or !std.meta.eql(l.base.have, plain);
+        if (!other and !softer) return did;
+        const plane = try pages.alloc(f16, planes[0].len);
+        defer pages.free(plane);
+        const h = plane.len / w;
+        if (other) {
+            parallel.rows(h, Capped{ .in = planes, .weights = .{ 0.25, 0.5, 0.25 }, .full = full, .w = w, .out = plane }, Capped.run);
+            did.base = try l.base.update(plane, w, plain, again);
+        }
+        if (softer) {
+            l.blur = 0; // in case this fails halfway
+            for (&l.soft, 0..) |*out, k| {
+                if (out.len != plane.len) {
+                    l.gpa.free(out.*);
+                    out.* = &.{};
+                    out.* = try l.gpa.alloc(f16, plane.len);
+                }
+                var weights: [3]f32 = @splat(0);
+                weights[k] = 1;
+                parallel.rows(h, Capped{ .in = planes, .weights = weights, .full = full, .w = w, .out = plane }, Capped.run);
+                if (need.blur > widest) {
+                    const small = try reduce(l.gpa, plane, w);
+                    defer l.gpa.free(small.data);
+                    try soften(l.gpa, small, plane, w, need.blur, out.*);
+                } else compare(plane, w, need.blur, -1, out.*);
+            }
+            l.blur = need.blur;
+            did.soft = true;
+        }
+        return did;
+    }
+
+    /// Changes eight pixels of a row, from `x` on. Must match `color_detail` in
+    /// shaders.metal.
+    pub fn change(l: *const InColors, v: *[3]simd.F, m: MixLanes, s: Shape, full: f32, x: usize, y: usize) void {
+        var at = l.base.sampleLanes(simd.middles(x), @as(f32, @floatFromInt(y)) + 0.5);
+        const i = y * l.base.src_w + x;
+        const top = simd.splat(full);
+        for (v, l.soft) |*o, soft| {
+            if (soft.len > 0) inline for (0..simd.n) |k| {
+                at.soft[k] = if (x + k < l.base.src_w) soft[i + k] else 0;
+            };
+            // What is added is the same at any light, without contrast between areas.
+            o.* = @min(top, @min(top, o.*) * simd.exp2(applyLanes(simd.splat(0), m, s, at)));
+        }
+    }
+
+    /// Of masking and edges only.
+    pub fn shapeOf(d: Detail) Shape {
+        return .{ .masking = d.masking, .keep_edges = d.keep_edges, .invert = true, .base = 0, .range = 1 };
+    }
+
+    const Capped = struct {
+        in: [3][]const f16,
+        weights: [3]f32,
+        full: f32,
+        w: usize,
+        out: []f16,
+        fn run(j: @This(), y0: usize, y1: usize) void {
+            const n = (y1 - y0) * j.w;
+            const from = y0 * j.w;
+            for (j.out[from..][0..n], j.in[0][from..][0..n], j.in[1][from..][0..n], j.in[2][from..][0..n]) |*o, r, g, b| {
+                o.* = @floatCast(j.weights[0] * @min(j.full, @as(f32, r)) + j.weights[1] * @min(j.full, @as(f32, g)) + j.weights[2] * @min(j.full, @as(f32, b)));
+            }
+        }
+    };
+};
+
+/// A wide blur of `pixels`, less the pixels, by way of `plane`, which is the same reduced
+/// and is lost.
+fn soften(gpa: std.mem.Allocator, plane: Plane, pixels: []const f16, w: usize, radius: f32, out: []f16) !void {
+    const t = try gpa.alloc(f32, 2 * plane.data.len);
+    defer gpa.free(t);
+    // Three times even is nearly a bell curve.
+    const r: usize = @intFromFloat(@max(1, @round(radius / Layers.scale)));
+    for (0..3) |_| box(plane.data, plane.data, t[0..plane.data.len], plane.w, plane.h, r);
+    parallel.rows(pixels.len / w, Enlarge{ .plane = plane, .pixels = pixels, .w = w, .out = out }, Enlarge.run);
+}
 
 /// The scan without its grain and fine detail, but with its contours: what a
 /// mask that is limited to some tones goes by.
@@ -824,6 +946,78 @@ test "sharpening steepens contours, and masking spares the rest" {
     try testing.expectApproxEqAbs(kept[0], kept[1], 0.05);
     _ = try l.update(pixels, w, .{ .any = true }, false);
     try testing.expect(l.fine.len == 0 and l.soft.len == 0);
+}
+
+test "sharpening in colour leaves the colours, and a blur softens each of them" {
+    const gpa = testing.allocator;
+    const w = 256;
+    const h = 64;
+    const grey = try step(gpa, w, h);
+    defer gpa.free(grey);
+    // Twice as much red as green, and blue that has its edge somewhere else.
+    var planes: [3][]f16 = undefined;
+    for (&planes, [_]f32{ 2, 1, 1 }, 0..) |*p, much, k| {
+        p.* = try gpa.alloc(f16, w * h);
+        for (p.*, grey, 0..) |*o, v, i| o.* = if (k == 2) (if (i % w < w / 4) 0.1 else 0.3) else @floatCast(much * @as(f32, v));
+    }
+    defer for (planes) |p| gpa.free(p);
+    var l: InColors = .init(gpa);
+    defer l.deinit();
+    const d: Detail = .{ .masking = 0, .blur_radius = 4 };
+    var need: Need = .{};
+    need.include(d, .{ .sharpen = 1, .blur = 1 });
+    const did = try l.update(planes, 1e6, w, need, true);
+    try testing.expect(did.soft and did.base.fine);
+    try testing.expect(!(try l.update(planes, 1e6, w, need, false)).soft); // there already
+    const y = 30;
+    for ([_]usize{ w / 2 - 8, w / 2, w / 4 - 8, w / 4 }) |x| {
+        var before: [3]simd.F = undefined;
+        for (&before, planes) |*v, p| inline for (0..simd.n) |k| {
+            v[k] = p[y * w + x + k];
+        };
+        var sharper = before;
+        l.change(&sharper, .of(.{ .sharpen = 1 }), InColors.shapeOf(d), 1e6, x, y);
+        for (0..simd.n) |i| for (1..3) |k| {
+            try testing.expectApproxEqRel(@as([simd.n]f32, before[k] / before[0])[i], @as([simd.n]f32, sharper[k] / sharper[0])[i], 1e-4);
+        };
+        var softer = before;
+        l.change(&softer, .of(.{ .blur = 1 }), InColors.shapeOf(d), 1e6, x, y);
+        // Only what has its edge here changes much.
+        const at_blue = x < w / 2 - 8;
+        const by: [3]f32 = .{ @reduce(.Max, @abs(softer[0] / before[0] - simd.splat(1))), @reduce(.Max, @abs(softer[1] / before[1] - simd.splat(1))), @reduce(.Max, @abs(softer[2] / before[2] - simd.splat(1))) };
+        for (by, 0..) |much, k| try testing.expect((much > 0.15) == ((k == 2) == at_blue));
+    }
+}
+
+test "blurring where the sensor was full leaves no coloured glow" {
+    const gpa = testing.allocator;
+    const w = 128;
+    const h = 32;
+    // White balance has made red twice as strong, but only green says how light it is.
+    var planes: [3][]f16 = undefined;
+    for (&planes, [_]f16{ 2, 1, 1.5 }) |*p, much| {
+        p.* = try gpa.alloc(f16, w * h);
+        for (p.*, 0..) |*o, i| o.* = if (i % w < w / 2) 0.05 else much;
+    }
+    defer for (planes) |p| gpa.free(p);
+    for ([_]f32{ 4, 20 }) |radius| {
+        var l: InColors = .init(gpa);
+        defer l.deinit();
+        const d: Detail = .{ .blur_radius = radius };
+        var need: Need = .{};
+        need.include(d, .{ .blur = 1 });
+        _ = try l.update(planes, 1, w, need, true);
+        for (0..w / simd.n) |i| {
+            var v: [3]simd.F = undefined;
+            for (&v, planes) |*o, p| inline for (0..simd.n) |k| {
+                o[k] = p[8 * w + i * simd.n + k];
+            };
+            l.change(&v, .of(.{ .blur = 1 }), InColors.shapeOf(d), 1, i * simd.n, 8);
+            for (0..simd.n) |k| for (1..3) |other| {
+                try testing.expectApproxEqAbs(@as([simd.n]f32, v[0])[k], @as([simd.n]f32, v[other])[k], 1e-3);
+            };
+        }
+    }
 }
 
 test "a narrow and a wide blur agree where they meet" {

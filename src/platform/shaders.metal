@@ -336,13 +336,24 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, de
     return srgb_tone(saturate(rgb));
 }
 
+// Sharpening and blur of the scan. Must match InColors.change in detail.zig. `a` is how
+// much of them, as for `detail`.
+static float3 color_detail(constant ImageView &v, constant ColorFinish &f, float3 scan, float4 a, float4 bands, float fine, float3 soft) {
+    float3 stops;
+    for (int k = 0; k < 3; k++) stops[k] = detail(v, 0, a, 0, bands, fine, soft[k]);
+    return min(min(scan * f.scale.xyz, f.scale.w) * exp2(stops), f.scale.w) / f.scale.xyz;
+}
+
 // What is left is to frame it, the masks and the vignette. Apart from `image_fragment`, so
 // that monochrome pays nothing for it. The place is found in the same way.
 fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant ColorFinish &finish [[buffer(1)]], constant float *curves [[buffer(2)]],
                                device const float *look [[buffer(3)]],
                                texture2d<float> red [[texture(0)]], texture2d<float> green [[texture(1)]],
-                               texture2d<float> blue [[texture(2)]], texture2d_array<float> masks [[texture(3)]]) {
+                               texture2d<float> blue [[texture(2)]], texture2d_array<float> masks [[texture(3)]],
+                               texture2d<float> color_bands [[texture(4)]], texture2d<float> color_fine [[texture(5)]],
+                               texture2d<float> soft_red [[texture(6)]], texture2d<float> soft_green [[texture(9)]],
+                               texture2d<float> soft_blue [[texture(10)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
     constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
     float3 p = float3(in.point, 1);
@@ -352,11 +363,19 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     uv = undistort(v, uv);
     float3 scan = v.nearest > 0.5 ? float3(red.sample(sharp, uv).r, green.sample(sharp, uv).r, blue.sample(sharp, uv).r)
                                   : float3(red.sample(smooth, uv).r, green.sample(smooth, uv).r, blue.sample(smooth, uv).r);
+    float fine = v.nearest > 0.5 ? color_fine.sample(sharp, uv).r : color_fine.sample(smooth, uv).r;
+    float3 soft = v.nearest > 0.5 ? float3(soft_red.sample(sharp, uv).r, soft_green.sample(sharp, uv).r, soft_blue.sample(sharp, uv).r)
+                                  : float3(soft_red.sample(smooth, uv).r, soft_green.sample(smooth, uv).r, soft_blue.sample(smooth, uv).r);
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
     if (missing || (!inside && v.outside <= 0)) return v.background;
     float cover[max_masks];
     int count = int(finish.chroma.w);
     for (int m = 0; m < count; m++) cover[m] = masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
+    if (v.detail.w > 0.5) {
+        float4 a = v.mix_a[0];
+        for (int m = 0; m < count; m++) a += cover[m] * v.mix_a[m + 1];
+        scan = color_detail(v, finish, scan, a, color_bands.sample(smooth, uv * v.detail_tone.zw, level(0)), fine, soft);
+    }
     // Each band of the test strip has tables of its own, for exposure as well.
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
     float3 value = color_finished(finish, curves + band * (count + 1) * 3 * (color_size + 1), look, scan, cover);

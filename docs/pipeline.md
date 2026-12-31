@@ -166,7 +166,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Finding dust, drying marks, or spills | `find` in `src/tools/heal/dust.zig`, `src/tools/heal/residue.zig`, or `src/tools/heal/stains.zig`, `Document.addHeals` to repair it |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
-| Detail layers | `Layers` in `src/tools/detail.zig` |
+| Detail layers | `Layers` in `src/tools/detail.zig`, `InColors` there for pictures in colour |
 | Tones without grain | `Guide` in `src/tools/detail.zig`, read by `Reading` in `src/tools/masks/masks.zig` |
 | Tone tables, masks | `Curves` and `Raster` in `src/tools/masks/masks.zig`, `Lut` in `src/tone.zig` |
 | Vignette | `Field` in `src/tools/vignette.zig` |

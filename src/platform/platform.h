@@ -341,7 +341,7 @@ float fc_hdr_room(float *best);
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 // The same for a picture in colour, until the next `fc_upload_image`: the scan in
 // the colours of the camera, with white balance. Of FcImageView, only the frame,
-// the vignette, the bands of the test strip, and which mask to show in red and
+// sharpening and blur, the vignette, the bands of the test strip, and which mask to show in red and
 // where masks are apply to it.
 bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
 // How to finish it. `tables` are color.Curves in src/color.zig: that of the picture,
@@ -371,8 +371,9 @@ void fc_upload_toning(const float *values, size_t count);
 void fc_upload_proof(const float *values, size_t count);
 // What local contrast (four 16-bit floats per sample), sharpening and blur
 // (one per pixel) are made of, mottle, and log2 of the light without grain.
-// Null frees the memory.
-enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYERS };
+// Null frees the memory. A picture in colour has the first three as well, of which
+// SOFT is for red, and the last two.
+enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYER_SOFT_GREEN, FC_LAYER_SOFT_BLUE, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
 // How much mask `index` covers, all of one size. After a change of size, all
 // have to be uploaded again.

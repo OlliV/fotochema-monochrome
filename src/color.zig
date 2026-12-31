@@ -24,6 +24,7 @@ const white = @import("white.zig");
 const camera_profile = @import("camera_profile.zig");
 const flat = @import("tools/flat/flat.zig");
 const lens = @import("tools/lens/correction.zig");
+const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const masks = @import("tools/masks/masks.zig");
 const simd = @import("simd.zig");
@@ -291,6 +292,72 @@ pub fn plain(e: Edit) Edit {
     return out;
 }
 
+/// Where the first channel is full, in planes with this white balance. For film, more
+/// than half floats can hold.
+pub fn fullAt(e: *const Edit, wb: [2]f32) f32 {
+    return if (modes.of(e.medium).film) 1e6 else @min(1, wb[0], wb[1]);
+}
+
+/// Which layers sharpening and blur need, those of masks too.
+pub fn layersFor(e: *const Edit) detail.Need {
+    var need: detail.Need = .{};
+    if (!modes.of(e.medium).has(.detail)) return need;
+    need.include(e.detail, mixOf(e, null));
+    for (0..e.masks.len) |m| need.include(e.detail, mixOf(e, m));
+    return need;
+}
+
+/// How much of them the picture has, or a mask adds.
+pub fn mixOf(e: *const Edit, mask: ?usize) detail.Mix {
+    return detail.InColors.some(if (mask) |m| e.masks.items[m].grade.mix() else .of(e.detail, .{}));
+}
+
+/// Sharpens and blurs the scan itself, inside an area. Until then the masks have to be
+/// drawn, as they go by what it was. The shader does it to each pixel it draws.
+pub fn sharpen(gpa: std.mem.Allocator, planes: Planes, full: f32, w: usize, e: *const Edit, raster: *const masks.Raster, x0: usize, y0: usize, x1: usize, y1: usize) !void {
+    const need = layersFor(e);
+    if (!need.any) return;
+    var layers: detail.InColors = .init(gpa);
+    defer layers.deinit();
+    _ = try layers.update(.{ planes[0], planes[1], planes[2] }, full, w, need, true);
+    const Work = struct {
+        planes: Planes,
+        layers: *const detail.InColors,
+        full: f32,
+        w: usize,
+        e: *const Edit,
+        cover: Cover,
+        x0: usize,
+        x1: usize,
+        y0: usize,
+        fn rows(j: @This(), first: usize, last: usize) void {
+            const main: detail.MixLanes = .of(mixOf(j.e, null));
+            const shape = detail.InColors.shapeOf(j.e.detail);
+            for (j.y0 + first..j.y0 + last) |y| {
+                var x = j.x0;
+                while (x < j.x1) : (x += simd.n) {
+                    var mix = main;
+                    for (0..j.e.masks.len) |m| mix.add(mixOf(j.e, m), j.cover.lanes(m, x, y));
+                    if (@reduce(.And, mix.isNone())) continue;
+                    const n = @min(simd.n, j.x1 - x);
+                    var v: [3]simd.F = @splat(@splat(0));
+                    for (&v, j.planes) |*o, plane| {
+                        var some: [simd.n]f32 = @splat(0);
+                        for (some[0..n], plane[y * j.w + x ..][0..n]) |*s, p| s.* = p;
+                        o.* = some;
+                    }
+                    j.layers.change(&v, mix, shape, j.full, x, y);
+                    for (v, j.planes) |o, plane| {
+                        const some: [simd.n]f32 = o;
+                        for (some[0..n], plane[y * j.w + x ..][0..n]) |s, *p| p.* = @floatCast(s);
+                    }
+                }
+            }
+        }
+    };
+    parallel.balanced(y1 - y0, Work{ .planes = planes, .layers = &layers, .full = full, .w = w, .e = e, .cover = .{ .raster = raster }, .x0 = x0, .x1 = x1, .y0 = y0 }, Work.rows);
+}
+
 /// The light that `tone.apply` makes this tone of, with the tone of `plain`.
 pub fn asLight(tone: f32) f32 {
     return std.math.pow(f32, tone, 2.2);
@@ -343,8 +410,7 @@ pub const Finish = struct {
         const m = &e.colors;
         const is_film = modes.of(e.medium).film;
         var out: Finish = .{
-            // More than half floats can hold.
-            .full = if (is_film) 1e6 else @min(1, e.source.wb_r, e.source.wb_b),
+            .full = fullAt(e, .{ e.source.wb_r, e.source.wb_b }),
             .matrix = if (is_film) toWide(source.info.to_srgb) else camera_profile.matrixFor(&source.info, .{ e.source.wb_r, e.source.wb_b }, &e.camera_profile),
             .film = null,
             .look = if (is_film) null else camera_profile.tableFor(&e.camera_profile),

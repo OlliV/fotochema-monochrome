@@ -152,7 +152,8 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
         .color_boost => return plain(shift, "Color boost", &e.chroma.boost, part),
         .saturation => return plain(shift, "Saturation", &e.chroma.saturation, part),
         .highlights => if (shift == .up) return slider("Roll-off", &e.roll_off, roll_off),
-        .mid_detail, .hue => return .{ .nothing = "Does nothing in color yet" },
+        .mid_detail => return if (shift == .down) slider("Sharpening", &e.detail.sharpen, sharpening) else not_yet,
+        .hue => return not_yet,
         .contrast => if (shift == .up) return .{ .nothing = "Colour paper has no grades" },
         else => {},
     };
@@ -265,11 +266,13 @@ fn ofMaskInColor(dial: Dial, shift: Shift, g: *masks.Grade, offset: bool) Target
         .saturation => plain(shift, "Saturation", &g.chroma.saturation, p),
         .contrast => if (shift == .up) .{ .nothing = "Colour paper has no grades" } else plain(shift, "Contrast", &g.contrast, p),
         .highlights => if (shift == .up) .{ .nothing = "Masks have no roll-off of their own" } else plain(shift, "Highlights", &g.highlights, p),
-        .mid_detail, .hue => .{ .nothing = "Does nothing in color yet" },
+        .mid_detail => if (shift == .down) slider("Sharpness", &g.sharpen, p) else not_yet,
+        .hue => not_yet,
         .shadows, .lum_mix, .pivot => ofMask(dial, shift, g),
     };
 }
 
+const not_yet: Target = .{ .nothing = "Does nothing in color yet" };
 const no_base = "Colour film has a base and a range for each colour";
 const none: Target = .{ .nothing = "Does nothing together with Shift" };
 
@@ -472,6 +475,7 @@ test "the three knobs on the left are the filters for colour film" {
     try std.testing.expectEqual(0, target(.shadows, .up, &e, null, null).slider.limits.default);
     // Nothing is changed unseen.
     for ([_]Dial{ .mid_detail, .hue }) |d| try std.testing.expect(target(d, .none, &e, null, null) == .nothing);
+    try std.testing.expectEqual(&e.detail.sharpen, target(.mid_detail, .down, &e, null, null).slider.value);
     for ([_]Dial{ .left_ring, .middle_ring }) |d| try std.testing.expect(target(d, .none, &e, null, &e) == .nothing);
     try std.testing.expect(target(.contrast, .up, &e, null, null) == .nothing);
     try std.testing.expectEqual(&e.chroma.saturation, target(.saturation, .none, &e, null, null).slider.value);

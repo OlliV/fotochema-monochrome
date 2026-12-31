@@ -140,7 +140,14 @@ test "the layers are the textures the shader reads them from" {
         const rest = source[at + ("texture2d<float> " ++ l[0] ++ " [[texture(").len ..];
         try std.testing.expectEqual(3 + l[1], try std.fmt.parseInt(c_int, rest[0..std.mem.indexOfScalar(u8, rest, ')').?], 10));
     }
-    try std.testing.expectEqual(5, c.FC_LAYERS);
+    // For a picture in colour, to texture 4 + i.
+    const in_color = .{ .{ "color_bands", c.FC_LAYER_BANDS }, .{ "color_fine", c.FC_LAYER_FINE }, .{ "soft_red", c.FC_LAYER_SOFT }, .{ "soft_green", c.FC_LAYER_SOFT_GREEN }, .{ "soft_blue", c.FC_LAYER_SOFT_BLUE } };
+    inline for (in_color) |l| {
+        var buffer: [80]u8 = undefined;
+        const text = try std.fmt.bufPrint(&buffer, "texture2d<float> {s} [[texture({d})]]", .{ l[0], 4 + l[1] });
+        try std.testing.expect(std.mem.indexOf(u8, source, text) != null);
+    }
+    try std.testing.expectEqual(7, c.FC_LAYERS);
 }
 
 test "a broken layout is noticed" {

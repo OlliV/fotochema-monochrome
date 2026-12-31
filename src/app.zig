@@ -284,6 +284,9 @@ pub const App = struct {
     ahead: f32 = 0,
     /// The pixels changed since they were made.
     layers_stale: bool = true,
+    /// The same for a picture in colour, and the scan they were made from.
+    color_layers: detail.InColors,
+    color_layers_of: ?u32 = null,
     /// Whether what masks limited to some tones go by is out of date.
     guide_stale: bool = true,
     /// What the colours that masks go by were read from.
@@ -586,7 +589,7 @@ pub const App = struct {
     print_scroll: f32 = 0,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io) App {
-        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io, .library = .{ .gpa = gpa, .io = io } }, .presets = .{ .gpa = gpa, .io = io }, .export_presets = .init(gpa, io), .start = .init(gpa, io), .recent = .{ .gpa = gpa }, .print = .{ .gpa = gpa, .io = io } };
+        return .{ .gpa = gpa, .io = io, .raster = .init(gpa, 1, 1, masks.Raster.detail), .layers = .{ .gpa = gpa }, .color_layers = .init(gpa), .ui = .{ .gpa = gpa }, .browser = .{ .gpa = gpa, .io = io, .library = .{ .gpa = gpa, .io = io } }, .presets = .{ .gpa = gpa, .io = io }, .export_presets = .init(gpa, io), .start = .init(gpa, io), .recent = .{ .gpa = gpa }, .print = .{ .gpa = gpa, .io = io } };
     }
 
     /// Once it is where it stays.
@@ -2664,6 +2667,7 @@ pub const App = struct {
         a.raster.deinit();
         a.gpa.free(a.strip_tables);
         a.layers.deinit();
+        a.color_layers.deinit();
         a.export_presets.deinit();
         a.stroke.deinit(a.gpa);
         a.stroke_levels.deinit(a.gpa);
@@ -4432,6 +4436,17 @@ pub const App = struct {
                 image.mix_b[i] = .{ x.dehaze, 0, 0, 0 };
             }
         }
+        const b = &a.color_layers.base;
+        if (b.bands.len > 0) if (a.doc) |d| if (inColor(d)) {
+            const done = a.finishedLook(d);
+            const of = detail.InColors.shapeOf(done.detail);
+            image.detail = .{ of.masking, of.keep_edges, 1, 1 };
+            image.detail_tone = .{ of.base, of.range, g.src_w / (@as(f32, @floatFromInt(b.w)) * b.factor), g.src_h / (@as(f32, @floatFromInt(b.h)) * b.factor) };
+            for (image.mix_a[0 .. done.masks.len + 1], 0..) |*x, i| {
+                const m = color.mixOf(&done, if (i == 0) null else i - 1);
+                x.* = .{ m.sharpen, m.blur, 0, 0 };
+            }
+        };
         if (a.curves.any_fog) {
             image.detail_tone[0] = shape.base;
             image.mix_b[0][1] = 1;
@@ -4583,8 +4598,14 @@ pub const App = struct {
             a.guide_stale = true;
             stale = true;
         }
-        if (inColor(d) and a.refreshColors(d)) stale = true;
-        if (!a.compare and a.refreshLayers(d, look.layers())) stale = true;
+        if (inColor(d)) {
+            if (a.refreshColors(d)) stale = true;
+            a.refreshColorLayers(d);
+        } else {
+            a.color_layers.deinit();
+            a.color_layers_of = null;
+            if (!a.compare and a.refreshLayers(d, look.layers())) stale = true;
+        }
         a.refreshBefore(d, &look);
         const local: masks.List = if (a.compare) .{} else look.masks;
         var params: ShownTone = .{
@@ -4709,6 +4730,7 @@ pub const App = struct {
             look.colors.measured = false;
             look.masks = .{};
             look.heal = heal.none;
+            look.detail = .{};
             look.tone = .{ .invert = look.tone.invert, .toe = color.soft_end, .shoulder = color.soft_end };
         }
         return look;
@@ -4862,7 +4884,33 @@ pub const App = struct {
         a.sendLayer(c.FC_LAYER_BANDS, l.bands.ptr, l.bands.len > 0, did.bands, l.w, l.h);
         a.sendLayer(c.FC_LAYER_FINE, l.fine.ptr, l.fine.len > 0, did.fine, w, h);
         a.sendLayer(c.FC_LAYER_SOFT, l.soft.ptr, l.soft.len > 0, did.soft, w, h);
+        for ([_]usize{ c.FC_LAYER_SOFT_GREEN, c.FC_LAYER_SOFT_BLUE }) |which| a.sendLayer(which, l.soft.ptr, false, false, 0, 0);
         return did.bands;
+    }
+
+    /// The layers of a picture in colour. They change nothing in the scopes, which see
+    /// the picture from afar.
+    fn refreshColorLayers(a: *App, d: *const Document) void {
+        const l = &a.color_layers;
+        a.layers.deinit();
+        a.layers_stale = true;
+        const s = if (d.colors) |*s| s else return;
+        const need = color.layersFor(&a.finishedLook(d));
+        const again = a.color_layers_of != s.stamp;
+        // As with the others, the last ones are good enough during a drag.
+        if (again and a.color_layers_of != null and a.ui.down and l.base.bands.len > 0 and l.blur == need.blur and l.base.have.sharpen == need.sharpen) return;
+        const planes: [3][]const f16 = .{ s.planes[0], s.planes[1], s.planes[2] };
+        const did = l.update(planes, color.fullAt(&d.edit, s.held.?.wb), d.source.info.width, need, again) catch blk: {
+            a.notify("Not enough memory for sharpening and blur", .{});
+            break :blk detail.InColors.Changed{};
+        };
+        a.color_layers_of = s.stamp;
+        const w = d.source.info.width;
+        const h = d.source.info.height;
+        const b = &l.base;
+        a.sendLayer(c.FC_LAYER_BANDS, b.bands.ptr, b.bands.len > 0, did.base.bands, b.w, b.h);
+        a.sendLayer(c.FC_LAYER_FINE, b.fine.ptr, b.fine.len > 0, did.base.fine, w, h);
+        for ([_]usize{ c.FC_LAYER_SOFT, c.FC_LAYER_SOFT_GREEN, c.FC_LAYER_SOFT_BLUE }, l.soft) |which, soft| a.sendLayer(which, soft.ptr, soft.len > 0, did.soft, w, h);
     }
     fn sendLayer(a: *App, which: usize, data: *const anyopaque, there: bool, changed: bool, w: usize, h: usize) void {
         if (there and (changed or !a.shown_layers[which])) {
@@ -6652,6 +6700,8 @@ pub const App = struct {
         a.hues_of = null;
         a.color_from = null;
         a.layers.deinit();
+        a.color_layers.deinit();
+        a.color_layers_of = null;
     }
 
     fn newMask(a: *App, kind: MaskKind) void {
@@ -7240,6 +7290,9 @@ pub const App = struct {
             col.y += 6;
             _ = u.slider(col.row(24), "Shadows", &g.shadows, part);
             _ = u.slider(col.row(24), "Highlights", &g.highlights, part);
+            col.y += 6;
+            _ = u.slider(col.row(24), "Sharpness", &g.sharpen, part);
+            _ = u.slider(col.row(24), "Blur", &g.blur, part);
             return;
         }
         const kind: usize = if (g.printing) |p| (if (p.split) 2 else 1) else 0;

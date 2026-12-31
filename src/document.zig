@@ -216,6 +216,8 @@ const Colors = struct {
     planes: color.Planes,
     /// What it was made for.
     held: ?color.Scan = null,
+    /// Changes whenever `planes` do.
+    stamp: u32 = 0,
     /// Those in `planes`.
     repairs: heal.InColors = .{},
     /// The scan in small, the same finished, and how light that is, as
@@ -627,6 +629,7 @@ pub const Document = struct {
         // Whatever was done until it failed shows.
         defer if (!r.for_small.isEmpty()) {
             s.drawn = null;
+            s.stamp +%= 1;
             for (&s.small, s.planes) |*p, plane| p.update(plane, w, r.for_small.y0, r.for_small.y1);
             r.for_small = .{};
         };

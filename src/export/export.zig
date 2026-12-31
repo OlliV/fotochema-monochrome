@@ -250,6 +250,7 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
         const last: colors.Finish = .of(source, &edit);
         if (edit.masks.readsColors()) raster.reading.setHues(gpa, try .of(gpa, &last, f16, .{ planes[0], planes[1], planes[2] }, w, masks.Raster.detail, 1));
         try raster.drawAll(&edit.masks);
+        try colors.sharpen(gpa, planes, last.full, w, &edit, &raster, area.x0, area.y0, area.x0 + area.w, area.y0 + area.h);
         try last.run(gpa, f16, f32, planes, w, area.x0, area.y0, .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] }, area.w, .{ .raster = &raster });
     }
     var out: [3]Image = undefined;
