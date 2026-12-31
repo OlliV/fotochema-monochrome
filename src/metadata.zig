@@ -398,9 +398,9 @@ pub const apertures = [_][:0]const u8{
 
 /// Black and white developers to suggest.
 pub const developers = [_][:0]const u8{
-    "ADOX FX-39 II", "ADOX Rodinal",     "ADOX XT-3",           "Bellini Hydrofen",  "CineStill Df96",   "Foma Fomadon Excel",
-    "Ilford ID-11",  "Ilford Ilfosol 3", "Ilford Ilfotec DD-X", "Ilford Ilfotec HC", "Ilford Microphen", "Ilford Perceptol",
-    "Kodak D-76",    "Kodak HC-110",     "Kodak T-Max",         "Kodak XTOL",        "PMK Pyro",         "Pyrocat-HD",
+    "ADOX FX-39 II", "ADOX Rodinal",     "ADOX XT-3",           "ars-imago #9",      "ars-imago FD",     "ars-imago MB Monobath", "ars-imago ME Monobath ECO", "Bellini Hydrofen", "CineStill Df96", "Foma Fomadon Excel",
+    "Ilford ID-11",  "Ilford Ilfosol 3", "Ilford Ilfotec DD-X", "Ilford Ilfotec HC", "Ilford Microphen", "Ilford Perceptol",      "Kodak D-76",                "Kodak HC-110",     "Kodak T-Max",    "Kodak XTOL",
+    "PMK Pyro",      "Pyrocat-HD",
 };
 
 /// Black and white films to suggest.
