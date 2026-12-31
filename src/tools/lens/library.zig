@@ -85,6 +85,13 @@ pub const Library = struct {
     /// The profile for the lens a RAW names, or null. The user's own profiles
     /// win over Adobe's, and of several versions the last one wins.
     pub fn match(l: *const Library, make: []const u8, lens: []const u8) ?*const Item {
+        if (l.matchExactly(make, lens)) |item| return item;
+        if (!sameMake(make, "Hasselblad")) return null;
+        var buf: [128]u8 = undefined;
+        return l.matchExactly(make, withoutPosition(&buf, lens));
+    }
+
+    fn matchExactly(l: *const Library, make: []const u8, lens: []const u8) ?*const Item {
         var buf: [128]u8 = undefined;
         const want = key(&buf, make, lens);
         if (want.len < 3) return null;
@@ -113,6 +120,16 @@ pub const Library = struct {
         return s[0 .. std.mem.findScalar(u8, s, ' ') orelse s.len];
     }
 };
+
+/// Hasselblad's zooms say where they stood, as in "HC 50-110@50", but have one
+/// profile for all of it. A converter after that stays, as it has profiles of
+/// its own.
+fn withoutPosition(buf: *[128]u8, lens: []const u8) []const u8 {
+    const at = std.mem.findScalar(u8, lens, '@') orelse return lens;
+    var end = at + 1;
+    while (end < lens.len and (std.ascii.isDigit(lens[end]) or lens[end] == '.')) end += 1;
+    return std.fmt.bufPrint(buf, "{s}{s}", .{ lens[0..at], lens[end..] }) catch lens;
+}
 
 /// Reduces the spellings of a lens name to one: "XCD 45P" in a RAW is
 /// "Hasselblad XCD 4/45P" in Adobe's profile. Drops the make, the maximum
@@ -173,4 +190,19 @@ test "own profiles win, then the newest version" {
     try std.testing.expectEqualStrings("1", l.match("Hasselblad", "XCD 45").?.path);
     try std.testing.expectEqual(null, l.match("Hasselblad", "XCD 90"));
     try std.testing.expectEqual(null, l.match("Hasselblad", ""));
+}
+
+test "a zoom is found wherever it stood" {
+    var items = [_]Item{
+        .{ .path = "zoom", .origin = .builtin, .header = .{ .make = "Hasselblad", .lens = "HC 50-110" } },
+        .{ .path = "converter", .origin = .builtin, .header = .{ .make = "Hasselblad", .lens = "HC 50-110+0.8x" } },
+        .{ .path = "at 60", .origin = .builtin, .header = .{ .make = "Hasselblad", .lens = "FE 60-120 @60" } },
+    };
+    const l: Library = .{ .arena = .init(std.testing.allocator), .items = &items };
+    for ([_][]const u8{ "HC 50-110", "HC 50-110@50", "HC 50-110@110" }) |name| try std.testing.expectEqualStrings("zoom", l.match("Hasselblad", name).?.path);
+    try std.testing.expectEqualStrings("converter", l.match("Hasselblad", "HC 50-110@75+0.8x").?.path);
+    try std.testing.expectEqualStrings("at 60", l.match("Hasselblad", "FE 60-120 @60").?.path);
+    try std.testing.expectEqual(null, l.match("Hasselblad", "FE 60-120 @80"));
+    try std.testing.expectEqual(null, l.match("Canon", "HC 50-110@50"));
+    try std.testing.expectEqual(null, l.match("Hasselblad", "@50"));
 }
