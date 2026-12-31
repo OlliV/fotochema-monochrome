@@ -221,6 +221,10 @@ const Colors = struct {
     seen: mono.Proxy,
     /// What `done` was made for.
     drawn: ?color.Key = null,
+    /// Where the masks are, as large as `small`, and what those that go by tones
+    /// were read from.
+    raster: masks.Raster,
+    read: ?Rendered = null,
 
     fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Colors {
         // Straight from the system, as they are large.
@@ -233,7 +237,7 @@ const Colors = struct {
             p.* = try .init(gpa, w, h);
             n += 1;
         }
-        return .{ .planes = .{ all[0 .. w * h], all[w * h ..][0 .. w * h], all[2 * w * h ..] }, .small = proxies[0..3].*, .done = proxies[3..6].*, .seen = proxies[6] };
+        return .{ .planes = .{ all[0 .. w * h], all[w * h ..][0 .. w * h], all[2 * w * h ..] }, .small = proxies[0..3].*, .done = proxies[3..6].*, .seen = proxies[6], .raster = .init(gpa, w, h, mono.Proxy.factor) };
     }
     fn deinit(s: *Colors, gpa: std.mem.Allocator) void {
         std.heap.page_allocator.free(s.planes[0].ptr[0 .. s.planes[0].len * 3]);
@@ -242,6 +246,7 @@ const Colors = struct {
             q.deinit(gpa);
         }
         s.seen.deinit(gpa);
+        s.raster.deinit();
     }
 };
 
@@ -573,7 +578,19 @@ pub const Document = struct {
             i.* = small.data;
             o.* = done.data;
         }
-        color.Finish.from(&d.source, e, s.held.?.wb).run(f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w);
+        s.drawn = null; // in case this fails halfway
+        if (e.masks.readsTones() and (s.read == null or !std.meta.eql(s.read.?, d.rendered))) {
+            const r = &s.raster.reading;
+            s.read = null;
+            r.guide.deinit(d.gpa);
+            r.stamp +%= 1;
+            r.guide = try .fromSmall(d.gpa, d.proxy.data, d.proxy.w, @floatFromInt(d.source.info.width));
+            s.read = d.rendered;
+        }
+        s.raster.reading.tone = e.tone;
+        try s.raster.drawAll(&e.masks);
+        const cover: color.Cover = .{ .raster = &s.raster, .step = mono.Proxy.factor };
+        try color.Finish.from(&d.source, e, s.held.?.wb).run(d.gpa, f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w, cover);
         color.see(&s.done, &s.seen);
         s.drawn = key;
     }
@@ -599,7 +616,9 @@ pub const Document = struct {
         const s = if (d.colors) |*s| s else return null;
         const i = s.small[0].index(x, y) orelse return null;
         const f: color.Finish = .from(&d.source, e, (s.held orelse return null).wb);
-        return color.greyOf(f.pixel(.{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] }));
+        var cover: [masks.max]f32 = undefined;
+        for (cover[0..e.masks.len], 0..) |*v, m| v.* = s.raster.sample(m, .{ .x = x, .y = y });
+        return color.greyOf(f.pixel(.{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] }, cover[0..e.masks.len]));
     }
 
     /// What the picture in colour looks like from afar, for scopes and

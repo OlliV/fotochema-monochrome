@@ -12,6 +12,7 @@ const local = @import("../detail.zig");
 const fog = @import("fog.zig");
 const Field = @import("../vignette.zig").Field;
 const simd = @import("../../simd.zig");
+const color = @import("../../color.zig");
 const Vec = geo.Vec;
 
 pub const max = 16;
@@ -34,6 +35,9 @@ pub const Grade = struct {
     fog: f32 = 0,
     /// Printed on another grade of paper than the rest, if any.
     printing: ?tone.Printing = null,
+    /// Only in colour, where `color.Finish.masked` adds all of it up.
+    wheels: color.Wheels = .{},
+    chroma: color.Chroma = .{},
 
     pub fn mix(g: Grade) local.Mix {
         return .{ .sharpen = g.sharpen, .blur = g.blur, .texture = g.texture, .clarity = g.clarity, .dehaze = g.dehaze };

@@ -223,7 +223,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in colour -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma; };
+struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks]; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -274,32 +274,58 @@ static float3 color_look(device const float *data, float3 wide) {
 
 static float3 by_rows(constant float4 *m, float3 v) { return float3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v)); }
 
-// Must match Chroma.apply in color.zig.
-static float3 color_chroma(constant ColorFinish &f, float3 wide) {
-    if (f.chroma.x == 0 && f.chroma.y == 0) return wide;
+// Must match Chroma.apply in color.zig. `chroma` is saturation and boost.
+static float3 color_chroma(constant ColorFinish &f, float2 chroma, float3 wide) {
+    if (chroma.x == 0 && chroma.y == 0) return wide;
     float3 cones = by_rows(f.to_cones, wide);
     float3 roots = sign(cones) * pow(abs(cones), 1 / 3.0);
     float3 lab = by_rows(f.oklab, roots);
     float far = dot(lab.yz, lab.yz) / (f.chroma.z * f.chroma.z);
-    float by = (1 + f.chroma.x) * (1 + f.chroma.y / (1 + far));
+    float by = (1 + chroma.x) * (1 + chroma.y / (1 + far));
     roots = lab.x + by * (roots - lab.x);
     return by_rows(f.of_cones, roots * roots * roots);
 }
 
+static float3 srgb_tone(float3 light) { return select(1.055 * pow(light, 1 / 2.4) - 0.055, light * 12.92, light <= 0.0031308); }
+static float3 srgb_light(float3 tone) { return select(pow((tone + 0.055) / 1.055, 2.4), tone / 12.92, tone <= 0.04045); }
+
+// One table for each channel, at `at` steps, `i` of them whole.
+static float3 color_curves(constant float *curves, float3 at, int3 i) {
+    float3 out;
+    for (int k = 0; k < 3; k++) {
+        constant float *table = curves + k * (color_size + 1);
+        out[k] = mix(table[i[k]], table[i[k] + 1], at[k] - i[k]);
+    }
+    return out;
+}
+
 // From the colours of the camera to finished tones. Must match color.Finish.pixel
 // in color.zig, whose tests run this and compare. `curves` has a table of
-// `color_size` + 1 for each channel.
-static float3 color_finished(constant ColorFinish &f, constant float *curves, device const float *look, float3 scan) {
+// `color_size` + 1 for each channel of the picture, then for those of each mask,
+// and `cover` how much of each mask there is.
+static float3 color_finished(constant ColorFinish &f, constant float *curves, device const float *look, float3 scan, thread const float *cover) {
     scan = min(scan * f.scale.xyz, f.scale.w);
     float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));
     wide = color_look(look, wide);
     float3 at = saturate(sqrt(max(wide, 0)) / f.bend.z) * color_size;
     int3 i = min(int3(at), color_size - 1);
-    for (int k = 0; k < 3; k++) {
-        constant float *table = curves + k * (color_size + 1);
-        wide[k] = mix(table[i[k]], table[i[k] + 1], at[k] - i[k]);
+    wide = color_curves(curves, at, i);
+    float2 chroma = f.chroma.xy;
+    int count = int(f.chroma.w);
+    if (count > 0) {
+        // They add up in tones, which their tables have, as in Finish.pixel.
+        float3 plain = srgb_tone(saturate(wide)), sum = plain;
+        bool any = false;
+        for (int m = 0; m < count; m++) {
+            if (cover[m] == 0) continue;
+            any = true;
+            sum += cover[m] * (color_curves(curves + (m + 1) * 3 * (color_size + 1), at, i) - plain);
+            chroma += cover[m] * f.mask_chroma[m].xy;
+        }
+        if (any) wide = srgb_light(saturate(sum));
+        chroma = clamp(chroma, -1.0f, 1.0f);
     }
-    float3 rgb = by_rows(f.screen, color_chroma(f, wide));
+    float3 rgb = by_rows(f.screen, color_chroma(f, chroma, wide));
     // Colours that sRGB doesn't have are eased into it. Must match fwg.Compressor.
     float top = max3(rgb.r, rgb.g, rgb.b);
     if (top > 0) {
@@ -307,17 +333,16 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, de
         float3 eased = f.bend.x + over / pow(1 + pow(over / f.knee.xyz, f.bend.y), 1 / f.bend.y);
         rgb = select(rgb, top - eased * top, over > 0);
     }
-    rgb = saturate(rgb);
-    return select(1.055 * pow(rgb, 1 / 2.4) - 0.055, rgb * 12.92, rgb <= 0.0031308);
+    return srgb_tone(saturate(rgb));
 }
 
-// What is left is to frame it and the vignette. Apart from `image_fragment`, so
+// What is left is to frame it, the masks and the vignette. Apart from `image_fragment`, so
 // that monochrome pays nothing for it. The place is found in the same way.
 fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant ColorFinish &finish [[buffer(1)]], constant float *curves [[buffer(2)]],
                                device const float *look [[buffer(3)]],
                                texture2d<float> red [[texture(0)]], texture2d<float> green [[texture(1)]],
-                               texture2d<float> blue [[texture(2)]]) {
+                               texture2d<float> blue [[texture(2)]], texture2d_array<float> masks [[texture(3)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
     constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
     float3 p = float3(in.point, 1);
@@ -329,10 +354,14 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
                                   : float3(red.sample(smooth, uv).r, green.sample(smooth, uv).r, blue.sample(smooth, uv).r);
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
     if (missing || (!inside && v.outside <= 0)) return v.background;
+    float cover[max_masks];
+    int count = int(finish.chroma.w);
+    for (int m = 0; m < count; m++) cover[m] = masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
     // Each band of the test strip has tables of its own, for exposure as well.
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
-    float3 value = color_finished(finish, curves + band * 3 * (color_size + 1), look, scan);
+    float3 value = color_finished(finish, curves + band * (count + 1) * 3 * (color_size + 1), look, scan, cover);
     value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
+    if (v.overlay > 0.5) value = mix(value, marked_red, 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
 
@@ -340,7 +369,9 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant float *curves [[buffer(1)]],
                        constant float4 *in [[buffer(2)]], device float4 *out [[buffer(3)]],
                        device const float *look [[buffer(4)]], uint i [[thread_position_in_grid]]) {
-    out[i] = float4(color_finished(finish, curves, look, in[i].rgb), 1);
+    float cover[max_masks];
+    for (int m = 0; m < max_masks; m++) cover[m] = m % 2 == 0 ? in[i].w : 1 - in[i].w;
+    out[i] = float4(color_finished(finish, curves, look, in[i].rgb, cover), 1);
 }
 
 // ---- video ---------------------------------------------------------------------

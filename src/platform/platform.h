@@ -65,7 +65,8 @@ typedef struct {
     float to_cones[3][4]; // Oklab: from Fotochema Wide Gamut to the cones, back, and from the cube roots of the cones
     float of_cones[3][4];
     float oklab[3][4];
-    float chroma[4];    // saturation, colour boost, and how strong a colour is that gets half of the boost
+    float chroma[4];    // saturation, colour boost, how strong a colour is that gets half of the boost, and the number of masks
+    float mask_chroma[FC_MASKS][4]; // what each mask adds to the first two
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.
@@ -340,16 +341,19 @@ float fc_hdr_room(float *best);
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 // The same for a picture in colour, until the next `fc_upload_image`: the scan in
 // the colours of the camera, with white balance. Of FcImageView, only the frame,
-// the vignette and the bands of the test strip apply to it.
+// the vignette, the bands of the test strip, and which mask to show in red and
+// where masks are apply to it.
 bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
-// How to finish it. `tables` are color.Curves in src/color.zig, one for each band
-// of the test strip, or just one. `count` floats.
+// How to finish it. `tables` are color.Curves in src/color.zig: that of the picture,
+// then of each mask, and all of these for each band of the test strip. `count`
+// floats.
 void fc_upload_color_finish(const FcColorFinish *finish, const float *tables, size_t count);
 // The table of a process, as Table.forShader in src/camera_profile.zig writes it, or
 // Table.none. Must come before the first picture in colour.
 void fc_upload_color_look(const float *values, size_t count);
 // For tests: what the shader makes of `n` colours of the camera, four floats
-// each. 0 if it worked, 1 without a GPU, 2 if the shader failed.
+// each. The fourth is how much there is of every other mask, the first included;
+// of the rest there is what is left. 0 if it worked, 1 without a GPU, 2 if the shader failed.
 int fc_test_colors(const char *shaders, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *in, float *out, size_t n);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);

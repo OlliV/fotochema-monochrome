@@ -3200,7 +3200,7 @@ pub const App = struct {
         const least: f32 = if (untouched) toning_starts else ball_starts;
         if (!wheel.takes(dial, path, at, least)) return;
         const goes_on = if (a.panel_turn) |t| t.dial == dial else false;
-        if (colours and !goes_on) a.reveal(if (target == .wheel) .grade else .toning); // to see where the ball leads
+        if (colours and !goes_on) a.reveal(if (mask != null) .masks else if (target == .wheel) .grade else .toning); // to see where the ball leads
         const turn = a.beginPanelTurn(dial, shift, mask);
         defer a.waitForRest(turn);
         const by = turn.pace.roll(dial, x, y, at);
@@ -3372,7 +3372,7 @@ pub const App = struct {
                 if (p.split) return a.notify("{s}{s}Split grade is on, which has no single paper grade", .{ of, dot });
                 a.notify("{s}{s}Paper grade {s}", .{ of, dot, tone.Printing.name(p.grade, buf[0..8]) });
             },
-            .wheel => |w| a.notify("{s}: red {d:.0}, green {d:.0}, blue {d:.0}", .{ w.name, w.of.red * 100, w.of.green * 100, w.of.blue * 100 }),
+            .wheel => |w| a.notify("{s}{s}{s}: red {d:.0}, green {d:.0}, blue {d:.0}", .{ of, dot, w.name, w.of.red * 100, w.of.green * 100, w.of.blue * 100 }),
             .toning_amount => |t| if (t.hasMidtones())
                 a.notify("Toning: shadows {d:.0}, midtones {d:.0}, highlights {d:.0}", .{ t.shadows.amount * 100, t.midtones.amount * 100, t.highlights.amount * 100 })
             else
@@ -3408,12 +3408,18 @@ pub const App = struct {
             .slider => |s| .{ id(s.name) +% s.limits.salt, 0, 0, 0 },
             .paper_grade => .{ id("Paper grade") +% @intFromBool(t.mask != null), 0, 0, 0 },
             .toning_amount => |x| .{ id("Shadow amount"), id("Highlight amount"), if (x.hasMidtones()) id("Midtone amount") else 0, 0 },
-            .wheel => |w| if (std.mem.eql(u8, w.name, "Lift"))
-                .{ id("Lift red"), id("Lift green"), id("Lift blue"), 0 }
-            else if (std.mem.eql(u8, w.name, "Gamma"))
-                .{ id("Gamma red"), id("Gamma green"), id("Gamma blue"), 0 }
-            else
-                .{ id("Gain red"), id("Gain green"), id("Gain blue"), 0 },
+            .wheel => |w| blk: {
+                var out: [4]ui_mod.Id = if (std.mem.eql(u8, w.name, "Lift"))
+                    .{ id("Lift red"), id("Lift green"), id("Lift blue"), 0 }
+                else if (std.mem.eql(u8, w.name, "Gamma"))
+                    .{ id("Gamma red"), id("Gamma green"), id("Gamma blue"), 0 }
+                else
+                    .{ id("Gain red"), id("Gain green"), id("Gain blue"), 0 };
+                if (t.mask != null) for (out[0..3]) |*v| {
+                    v.* +%= dials.mask_salt;
+                };
+                break :blk out;
+            },
             .toning_hue => .{ id("Shadow hue"), id("Highlight hue"), id("Midtone hue"), 0 },
             .tints => |x| switch (x.part) {
                 .shadows => .{ id("Shadow hue"), id("Shadow amount"), 0, 0 },
@@ -4548,8 +4554,11 @@ pub const App = struct {
             a.shown_toning = tint;
         }
         if (a.proofing) a.refreshProof(look.toning);
-        if (!a.compare) a.refreshGuide(d, &local, look.hdr.enabled and look.hdr.smooth > 0);
-        for (local.slice(), 0..) |m, i| {
+        // In colour the tones are finished with them already, but the shader needs
+        // to know where they are.
+        const placed: masks.List = if (inColor(d)) a.finishedLook(d).masks else local;
+        if (!a.compare) a.refreshGuide(d, &placed, look.hdr.enabled and look.hdr.smooth > 0);
+        for (placed.slice(), 0..) |m, i| {
             const live: ?masks.Stroke = if (a.painting and a.mask == i) a.liveStroke() else null;
             if (!(a.raster.draw(i, m, live) catch continue)) continue;
             c.fc_upload_mask(@intCast(i), a.raster.layers[i].cover.ptr, @intCast(a.raster.w), @intCast(a.raster.h));
@@ -4587,12 +4596,13 @@ pub const App = struct {
         const wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip };
         if (a.shown_finish) |now| if (std.meta.eql(now, wanted)) return changed;
         // Large for the stack, and rarely needed.
-        const curves = a.gpa.alloc(color.Curves, if (strip) |of| of.count() else 1) catch {
+        const bands = if (strip) |of| of.count() else 1;
+        const curves = a.gpa.alloc(color.Curves, bands * (1 + look.masks.len)) catch {
             a.notify("Not enough memory for colour", .{});
             return changed;
         };
         defer a.gpa.free(curves);
-        parallel.rows(curves.len, ColorBands{ .curves = curves, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
+        parallel.rows(curves.len, ColorBands{ .curves = curves, .bands = bands, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
         const finished = color.Finish.from(&d.source, &look, s.held.?.wb);
         // A table is large, and stays while the sliders move.
         if (a.shown_look == null or a.shown_look.? != finished.look) {
@@ -4606,7 +4616,7 @@ pub const App = struct {
             } else c.fc_upload_color_look(&camera_profile.Table.none, camera_profile.Table.none.len);
             a.shown_look = finished.look;
         }
-        const finish = finished.forShader(curves.len);
+        const finish = finished.forShader(bands);
         c.fc_upload_color_finish(&finish, @ptrCast(curves.ptr), curves.len * color.Curves.floats);
         a.shown_finish = wanted;
         return true;
@@ -4614,14 +4624,16 @@ pub const App = struct {
     const ShownFinish = struct { key: color.Key, strip: ?Strip };
     const ColorBands = struct {
         curves: []color.Curves,
+        bands: usize,
         app: *const App,
         source: *const mono.Source,
         look: *const Edit,
 
         fn bake(b: ColorBands, from: usize, to: usize) void {
+            const each = 1 + b.look.masks.len;
             for (b.curves[from..to], from..) |*curves, i| {
-                const look = if (b.curves.len > 1) b.app.bandLook(b.look, i) else b.look.*;
-                curves.bake(&.of(b.source, &look));
+                const look = if (b.bands > 1) b.app.bandLook(b.look, i / each) else b.look.*;
+                curves.bakeOne(&.of(b.source, &look), i % each);
             }
         }
     };
@@ -4632,6 +4644,7 @@ pub const App = struct {
         var look = a.unhidden(d);
         if (a.compare) {
             look.colors.measured = false;
+            look.masks = .{};
             look.tone = .{ .invert = look.tone.invert, .toe = color.soft_end, .shoulder = color.soft_end };
         }
         return look;
@@ -6421,9 +6434,12 @@ pub const App = struct {
     fn redMask(a: *const App, look: *const Edit) ?usize {
         if (a.page != .edit or a.compare) return null;
         const i = a.mask orelse return null;
-        if (i >= look.masks.len) return null;
+        // What finishes the picture in colour isn't in `look`.
+        const d = a.doc orelse return null;
+        const list = if (inColor(d)) &d.edit.masks else &look.masks;
+        if (i >= list.len) return null;
         if (a.hidden_masks.isSet(i)) return null;
-        const idle = (a.tool == .mask or a.tool == .pick_tone) and look.masks.items[i].grade.isNeutral();
+        const idle = (a.tool == .mask or a.tool == .pick_tone) and list.items[i].grade.isNeutral();
         return if (a.mask_red or idle) i else null;
     }
 
@@ -6899,7 +6915,9 @@ pub const App = struct {
             if (u.button(r, name, .{ .on = a.tool == .mask and a.placing == kind, .enabled = room })) a.newMask(kind);
         }
         col.y += 6;
-        const film = modes.of(d.edit.medium).film;
+        const in_color = inColor(d);
+        // Fog is found and taken away in the light through a monochrome negative.
+        const film = modes.of(d.edit.medium).film and !in_color;
         const row_two = col.row(24);
         const more = Column.split(row_two, 0.33);
         if (u.button(if (film) more[0] else Column.cells(row_two, 3)[0], "+ Tones", .{ .on = a.tool == .pick_tone, .enabled = room })) a.newTones();
@@ -6990,6 +7008,15 @@ pub const App = struct {
         // The salt keeps these apart from the same sliders under Grade.
         const part = dials.salted(dials.part, dials.mask_salt);
         _ = u.slider(col.row(24), "Exposure", &g.exposure, dials.salted(dials.exposure, dials.mask_salt));
+        if (in_color) {
+            _ = u.slider(col.row(24), "Contrast", &g.contrast, part);
+            col.y += 6;
+            a.colorSliders(col, g, &g.wheels, &g.chroma, dials.mask_salt);
+            col.y += 6;
+            _ = u.slider(col.row(24), "Shadows", &g.shadows, part);
+            _ = u.slider(col.row(24), "Highlights", &g.highlights, part);
+            return;
+        }
         const kind: usize = if (g.printing) |p| (if (p.split) 2 else 1) else 0;
         if (u.segmented(col.row(24), &.{ "As picture", "One grade", "Split grade" }, kind)) |choice| {
             const main = d.edit.tone.printing;
@@ -7049,7 +7076,7 @@ pub const App = struct {
             // Whole points, so that no seams show.
             const x0 = strip.x0 + @round(strip.width() / n * @as(f32, @floatFromInt(i)));
             const w = strip.x0 + @round(strip.width() / n * @as(f32, @floatFromInt(i + 1))) - x0;
-            u.box(rect(x0, strip.y0 + 3, w, 9), grey(a.curves.tables[0].at(tone.Lut.positionOf(tone.lightOf(d.edit.tone, x)))), 0);
+            u.box(rect(x0, strip.y0 + 3, w, 9), grey(if (inColor(d)) x else a.curves.tables[0].at(tone.Lut.positionOf(tone.lightOf(d.edit.tone, x)))), 0);
             var red = theme.accent;
             red[3] *= t.cover(x);
             u.box(rect(x0, strip.y0 + 13, w, 3), red, 0);
@@ -8283,15 +8310,7 @@ pub const App = struct {
             col.y += 6;
         }
         if (modes.of(d.edit.medium).channels == .three) {
-            const w = &d.edit.wheels;
-            const size = 90;
-            const cells = Column.cells(col.row(24 + size + 8 + 16 + 6 + 24 + 2 + 24), 3);
-            a.colorWheel(cells[0], size, &t.lift, &w.lift, .{ "Lift", "Lift colour", "Lift wheel", "Lift red", "Lift green", "Lift blue", "Reset lift" });
-            a.colorWheel(cells[1], size, &t.gamma, &w.gamma, .{ "Gamma", "Gamma colour", "Gamma wheel", "Gamma red", "Gamma green", "Gamma blue", "Reset gamma" });
-            a.colorWheel(cells[2], size, &t.gain, &w.gain, .{ "Gain", "Gain colour", "Gain wheel", "Gain red", "Gain green", "Gain blue", "Reset gain" });
-            col.y += 6;
-            _ = u.slider(col.row(24), "Saturation", &d.edit.chroma.saturation, pct);
-            _ = u.slider(col.row(24), "Color boost", &d.edit.chroma.boost, pct);
+            a.colorSliders(col, t, &d.edit.wheels, &d.edit.chroma, 0);
         } else {
             _ = u.slider(col.row(24), "Lift", &t.lift, pct);
             _ = u.slider(col.row(24), "Gamma", &t.gamma, pct);
@@ -8307,19 +8326,36 @@ pub const App = struct {
         } else _ = u.slider(col.row(24), "Shoulder", &t.shoulder, ends);
     }
 
+    const wheel_size = 90;
+
+    /// The wheels and how strong the colours are: of the picture, or of a mask,
+    /// with a salt. `level` has lift, gamma and gain.
+    fn colorSliders(a: *App, col: *Column, level: anytype, w: *color.Wheels, chroma: *color.Chroma, salt: u64) void {
+        const u = &a.ui;
+        const cells = Column.cells(col.row(24 + wheel_size + 8 + 16 + 6 + 24 + 2 + 24), 3);
+        a.colorWheel(cells[0], &level.lift, &w.lift, salt, .{ "Lift", "Lift colour", "Lift wheel", "Lift red", "Lift green", "Lift blue", "Reset lift" });
+        a.colorWheel(cells[1], &level.gamma, &w.gamma, salt, .{ "Gamma", "Gamma colour", "Gamma wheel", "Gamma red", "Gamma green", "Gamma blue", "Reset gamma" });
+        a.colorWheel(cells[2], &level.gain, &w.gain, salt, .{ "Gain", "Gain colour", "Gain wheel", "Gain red", "Gain green", "Gain blue", "Reset gain" });
+        col.y += 6;
+        const part = dials.salted(dials.part, salt);
+        _ = u.slider(col.row(24), "Saturation", &chroma.saturation, part);
+        _ = u.slider(col.row(24), "Color boost", &chroma.boost, part);
+    }
+
     /// As in Resolve: the colour on the wheel, the level on the ring under it,
     /// and their numbers.
-    fn colorWheel(a: *App, cell: Rect, size: f32, level: *f32, w: *color.Wheel, names: [7][]const u8) void {
+    fn colorWheel(a: *App, cell: Rect, level: *f32, w: *color.Wheel, salt: u64, names: [7][]const u8) void {
         const u = &a.ui;
-        const limits = dials.wheel;
+        const limits = dials.salted(dials.wheel, salt);
+        const size = wheel_size;
         const r = rect(@round(cell.center().x - size / 2), cell.y0, size, cell.height());
         const can = level.* != 0 or !std.meta.eql(w.*, .{});
-        if (a.wheelTitle(r, names[0], names[6], can, can)) {
+        if (a.wheelTitle(r, names[0], names[6], limits.salt, can, can)) {
             level.* = 0;
             w.* = .{};
         }
         const plate = rect(r.x0, r.y0 + 24, size, size);
-        const who = ui_mod.id(names[1]);
+        const who = ui_mod.id(names[1]) +% salt;
         u.explain(plate, names[1]);
         if (u.grab(plate, who) and u.in.clicks == 2) {
             w.* = .{};
@@ -8329,12 +8365,12 @@ pub const App = struct {
         }
         if (u.hot(plate, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
         const at = w.place();
-        const rolled = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[3])) != null;
+        const rolled = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[3]) +% salt) != null;
         // Numbers can put it beyond the edge.
         const far = @max(1, std.math.hypot(at[0], at[1]));
         u.wheel(plate, .{ .x = at[0] / far, .y = at[1] / far }, rolled or u.active == who);
 
-        const turned = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[0])) != null;
+        const turned = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[0]) +% salt) != null;
         u.jog(rect(r.x0, plate.y1 + 8, size, 16), names[2], level, limits, turned);
         const y = plate.y1 + 30;
         const reach = 75 * (limits.max - limits.min);
@@ -8349,11 +8385,11 @@ pub const App = struct {
     }
 
     /// Whether the button to reset it was pressed.
-    fn wheelTitle(a: *App, r: Rect, name: []const u8, reset_name: []const u8, lit: bool, can: bool) bool {
+    fn wheelTitle(a: *App, r: Rect, name: []const u8, reset_name: []const u8, salt: u64, lit: bool, can: bool) bool {
         const u = &a.ui;
         u.label(rect(r.x0 + 2, r.y0, r.width(), 20), name, .body, if (lit) theme.text else theme.dim, .left);
         const reset = rect(r.x1 - 20, r.y0, 20, 20);
-        const back = ui_mod.id(reset_name);
+        const back = ui_mod.id(reset_name) +% salt;
         u.explain(reset, reset_name);
         u.note(.{ .kind = .button, .name = reset_name, .at = reset, .enabled = can });
         const over = can and u.hot(reset, back);
@@ -8426,7 +8462,7 @@ pub const App = struct {
         const lit = std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[2])) != null or std.mem.findScalar(ui_mod.Id, &u.lit, ui_mod.id(names[3])) != null;
         // No wider than the wheel, for the title and the button to belong to it.
         const r = rect(@round(cell.center().x - size / 2), cell.y0, size, cell.height());
-        if (a.wheelTitle(r, names[0], names[4], t.amount > 0, !std.meta.eql(t.*, usual))) t.* = usual;
+        if (a.wheelTitle(r, names[0], names[4], 0, t.amount > 0, !std.meta.eql(t.*, usual))) t.* = usual;
 
         const w = rect(r.x0, r.y0 + 24, size, size);
         const who = ui_mod.id(names[1]);

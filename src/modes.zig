@@ -199,7 +199,7 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool) std.En
         .hdr = .none,
         .defects = .none,
         .heal = .none,
-        .masks = .none,
+        .masks = .usual,
         .info = .usual,
     });
 }

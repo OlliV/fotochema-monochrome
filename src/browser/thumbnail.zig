@@ -227,7 +227,7 @@ const Header = extern struct {
     toning: Toning,
 
     /// The version of a grey one. Always even.
-    const greys = 16;
+    const greys = 18;
 };
 
 fn cachePath(buf: []u8, dir: []const u8, path: []const u8) ![]const u8 {

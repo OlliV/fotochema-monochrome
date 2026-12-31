@@ -117,6 +117,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentTexture:imageTexture atIndex:0];
         [encoder setFragmentTexture:greenTexture atIndex:1];
         [encoder setFragmentTexture:blueTexture atIndex:2];
+        [encoder setFragmentTexture:maskTexture atIndex:3];
         [encoder setFragmentBytes:&colorFinish length:sizeof colorFinish atIndex:1];
         [encoder setFragmentBuffer:colorCurves offset:0 atIndex:2];
         [encoder setFragmentBuffer:colorLook offset:0 atIndex:3];

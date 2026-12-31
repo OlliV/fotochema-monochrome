@@ -123,6 +123,7 @@ pub const parts = [_]Part{ .shadows, .midtones, .highlights };
 /// range and exposure.
 pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?*const Edit) Target {
     const mode = modes.of(e.medium);
+    if (mode.channels == .three) if (mask) |g| return ofMaskInColor(dial, shift, g, offset != null);
     if (mode.light == .filters) switch (dial) {
         .y_lift => return plain(shift, "Cyan", &e.filtration.cyan, filter(e.colors.filters.cyan)),
         .y_gamma => return plain(shift, "Magenta", &e.filtration.magenta, filter(e.colors.filters.magenta)),
@@ -142,12 +143,12 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
             } };
         },
         // As fast as in monochrome, though it goes further.
-        .y_lift => return ofWheel(shift, "Lift", &e.tone.lift),
-        .y_gamma => return ofWheel(shift, "Gamma", &e.tone.gamma),
-        .y_gain => return ofWheel(shift, "Gain", &e.tone.gain),
-        .left_ring => if (offset == null) return ofWheel(shift, "Lift", &e.tone.lift) else if (mode.film) return .{ .nothing = no_base },
-        .middle_ring => if (offset == null) return ofWheel(shift, "Gamma", &e.tone.gamma) else if (mode.film) return .{ .nothing = no_base },
-        .right_ring => if (offset == null) return ofWheel(shift, "Gain", &e.tone.gain),
+        .y_lift => return ofWheel(shift, "Lift", &e.tone.lift, 0),
+        .y_gamma => return ofWheel(shift, "Gamma", &e.tone.gamma, 0),
+        .y_gain => return ofWheel(shift, "Gain", &e.tone.gain, 0),
+        .left_ring => if (offset == null) return ofWheel(shift, "Lift", &e.tone.lift, 0) else if (mode.film) return .{ .nothing = no_base },
+        .middle_ring => if (offset == null) return ofWheel(shift, "Gamma", &e.tone.gamma, 0) else if (mode.film) return .{ .nothing = no_base },
+        .right_ring => if (offset == null) return ofWheel(shift, "Gain", &e.tone.gain, 0),
         .color_boost => return plain(shift, "Color boost", &e.chroma.boost, part),
         .saturation => return plain(shift, "Saturation", &e.chroma.saturation, part),
         .highlights => if (shift == .up) return slider("Roll-off", &e.roll_off, roll_off),
@@ -243,14 +244,40 @@ fn ofMask(dial: Dial, shift: Shift, g: *masks.Grade) Target {
     };
 }
 
+/// The Y knobs too, as a mask has no filters of its own.
+fn ofMaskInColor(dial: Dial, shift: Shift, g: *masks.Grade, offset: bool) Target {
+    if (offset) switch (dial) {
+        .left_ring => return .{ .nothing = "Masks have no film base of their own" },
+        .middle_ring => return .{ .nothing = "Masks have no range of their own" },
+        .right_ring => return plain(shift, "Exposure", &g.exposure, salted(exposure, mask_salt)),
+        .left_ball, .middle_ball, .right_ball => return .{ .nothing = "Does nothing together with Offset" },
+        else => {},
+    };
+    const p = salted(part, mask_salt);
+    return switch (dial) {
+        .y_lift, .left_ring => ofWheel(shift, "Lift", &g.lift, mask_salt),
+        .y_gamma, .middle_ring => ofWheel(shift, "Gamma", &g.gamma, mask_salt),
+        .y_gain, .right_ring => ofWheel(shift, "Gain", &g.gain, mask_salt),
+        .left_ball => if (shift == .none) .{ .wheel = .{ .name = "Lift", .of = &g.wheels.lift } } else none,
+        .middle_ball => if (shift == .none) .{ .wheel = .{ .name = "Gamma", .of = &g.wheels.gamma } } else none,
+        .right_ball => if (shift == .none) .{ .wheel = .{ .name = "Gain", .of = &g.wheels.gain } } else none,
+        .color_boost => plain(shift, "Color boost", &g.chroma.boost, p),
+        .saturation => plain(shift, "Saturation", &g.chroma.saturation, p),
+        .contrast => if (shift == .up) .{ .nothing = "Colour paper has no grades" } else plain(shift, "Contrast", &g.contrast, p),
+        .highlights => if (shift == .up) .{ .nothing = "Masks have no roll-off of their own" } else plain(shift, "Highlights", &g.highlights, p),
+        .mid_detail, .hue => .{ .nothing = "Does nothing in color yet" },
+        .shadows, .lum_mix, .pivot => ofMask(dial, shift, g),
+    };
+}
+
 const no_base = "Colour film has a base and a range for each colour";
 const none: Target = .{ .nothing = "Does nothing together with Shift" };
 
 fn slider(name: []const u8, value: *f32, limits: Slider) Target {
     return .{ .slider = .{ .name = name, .value = value, .limits = limits } };
 }
-fn ofWheel(shift: Shift, name: []const u8, value: *f32) Target {
-    return if (shift == .none) .{ .slider = .{ .name = name, .value = value, .limits = wheel, .span = part.max - part.min } } else none;
+fn ofWheel(shift: Shift, name: []const u8, value: *f32, salt: u64) Target {
+    return if (shift == .none) .{ .slider = .{ .name = name, .value = value, .limits = salted(wheel, salt), .span = part.max - part.min } } else none;
 }
 fn plain(shift: Shift, name: []const u8, value: *f32, limits: Slider) Target {
     return if (shift == .none) slider(name, value, limits) else none;
@@ -461,6 +488,25 @@ test "the three knobs on the left are the filters for colour film" {
     e.medium = .color_digital;
     try std.testing.expectEqual(&e.tone.lift, target(.y_lift, .none, &e, null, null).slider.value);
     try std.testing.expect(target(.left_ring, .none, &e, null, &e) == .film_base);
+}
+
+test "in colour the panel grades the chosen mask, and nothing of the picture" {
+    var e: Edit = .{ .medium = .color_film };
+    var g: masks.Grade = .{};
+    try std.testing.expectEqual(&g.wheels.gain, target(.right_ball, .none, &e, &g, null).wheel.of);
+    try std.testing.expectEqual(&g.lift, target(.y_lift, .none, &e, &g, null).slider.value);
+    try std.testing.expectEqual(&g.exposure, target(.right_ring, .none, &e, &g, &e).slider.value);
+    try std.testing.expectEqual(&g.chroma.saturation, target(.saturation, .none, &e, &g, null).slider.value);
+    const first = @intFromPtr(&g);
+    for (std.enums.values(Dial)) |d| for (std.enums.values(Shift)) |s| for ([_]?*const Edit{ null, &e }) |offset| {
+        const at = switch (target(d, s, &e, &g, offset)) {
+            .slider => |v| @intFromPtr(v.value),
+            .wheel => |w| @intFromPtr(w.of),
+            .nothing => continue,
+            else => return error.OfThePicture,
+        };
+        try std.testing.expect(at >= first and at < first + @sizeOf(masks.Grade));
+    };
 }
 
 test "the rings with OFFSET" {

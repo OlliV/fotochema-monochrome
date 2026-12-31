@@ -233,11 +233,20 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
     {
         const pixels = try pages.alloc(f16, 3 * w * h);
         defer pages.free(pixels);
+        var raster: masks.Raster = .init(gpa, w, h, masks.Raster.detail);
+        defer raster.deinit();
         const planes: colors.Planes = .{ pixels[0 .. w * h], pixels[w * h ..][0 .. w * h], pixels[2 * w * h ..] };
         const even = try source.flatten(gpa, edit.flat.use());
         defer if (even) |f| f.deinit();
-        colors.scan(gpa, if (even) |*f| &f.source else source, &edit, planes);
-        colors.Finish.of(source, &edit).run(f16, f32, planes, w, area.x0, area.y0, .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] }, area.w);
+        const lit = if (even) |*f| &f.source else source;
+        if (edit.masks.readsTones()) {
+            // Masks go by the tones in monochrome, as on the screen.
+            try lit.render(gpa, edit.source, edit.optics(), planes[0]);
+            raster.reading = .{ .guide = try .of(gpa, planes[0], w), .tone = edit.tone };
+        }
+        try raster.drawAll(&edit.masks);
+        colors.scan(gpa, lit, &edit, planes);
+        try colors.Finish.of(source, &edit).run(gpa, f16, f32, planes, w, area.x0, area.y0, .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] }, area.w, .{ .raster = &raster });
     }
     var out: [3]Image = undefined;
     var made: usize = 0;
