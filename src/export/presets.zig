@@ -131,7 +131,7 @@ test "export presets are saved, replaced and read again" {
     defer p.deinit();
     p.folder = folder;
     p.load();
-    var web: Options = .{ .format = .jpeg, .quality = 70, .resize = .megapixels, .size = 4, .sharpen = .matte, .strength = .high, .color = .never, .hdr = false, .jxl_hdr = .only, .include = .{ .location = false } };
+    var web: Options = .{ .format = .jpeg, .quality = 70, .resize = .megapixels, .size = 4, .sharpen = .matte, .strength = .high, .color = .never, .gamut = .display_p3, .hdr = false, .jxl_hdr = .only, .include = .{ .location = false } };
     web.place = .beside;
     web.in_subfolder = true;
     web.subfolder = @TypeOf(web.subfolder).from("out/web").?;

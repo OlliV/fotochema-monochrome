@@ -58,10 +58,11 @@ typedef struct {
 // How the shader finishes a picture in colour. Made by Finish.forShader in src/color.zig.
 typedef struct {
     float camera[3][4]; // from the colours of the camera to Fotochema Wide Gamut, by rows
-    float screen[3][4]; // from there to sRGB
+    float screen[3][4]; // from there to sRGB or Display P3
+    float window[3][4]; // and from that to what `bend` says
     float scale[4];     // of the channels, for another white balance than the scan has; the most light that still has colour
-    float knee[4];      // fitting colours into sRGB: how slowly each channel gets there; the number of bands there are tables for
-    float bend[4];      // where that begins, its power, and the root of the brightest light in the tables
+    float knee[4];      // fitting colours into that: how slowly each channel gets there; the number of bands there are tables for
+    float bend[4];      // where that begins, its power, the root of the brightest light in the tables, and what comes out: 0 for tones as they are, 1 for tones in sRGB beyond 0 and 1, 2 for light, for video
     float to_cones[3][4]; // Oklab: from Fotochema Wide Gamut to the cones, back, and from the cube roots of the cones
     float of_cones[3][4];
     float oklab[3][4];
@@ -78,6 +79,7 @@ typedef struct {
     uint32_t rgb;
     float gamma;          // of the monitor, 0 for the curve of sRGB; not for HDR
     float peak;           // HDR with the PQ curve in Rec. 2020 up to this many nits, or 0 for the normal picture in Rec. 709
+    uint32_t light;       // what was drawn is light with the primaries of the monitor, rather than tones in sRGB
 } FcVideo;
 enum { FC_WHITE_NITS = 203 }; // where white is in HDR
 
@@ -204,6 +206,7 @@ enum { FC_INCLUDE_INFO = 1, FC_INCLUDE_LOCATION = 2, FC_INCLUDE_COPYRIGHT = 4 };
 enum { FC_RESIZE_OFF, FC_RESIZE_LONG, FC_RESIZE_SHORT, FC_RESIZE_MEGAPIXELS, FC_RESIZE_PERCENT };
 enum { FC_SHARPEN_OFF, FC_SHARPEN_SCREEN, FC_SHARPEN_MATTE, FC_SHARPEN_GLOSSY };
 enum { FC_COLOR_IF_TONED, FC_COLOR_NEVER };
+enum { FC_GAMUT_SRGB, FC_GAMUT_P3 };
 enum { FC_JXL_HDR_OFF, FC_JXL_HDR_MAP, FC_JXL_HDR_ONLY };
 enum { FC_PLACE_LATER, FC_PLACE_BESIDE, FC_PLACE_FOLDER };            // where files go
 enum { FC_EXISTING_NUMBER, FC_EXISTING_REPLACE, FC_EXISTING_SKIP, FC_EXISTING_ASK };  // if one is there
@@ -217,6 +220,7 @@ typedef struct {
     bool enlarge;
     int sharpen, strength;  // low, standard, high
     int color;
+    int gamut;       // of pictures in colour
     bool hdr;        // JPEG only, for pictures that have it on
     int jxl_hdr;     // JPEG XL, the same
     int place;
@@ -333,6 +337,9 @@ enum { FC_FORMAT_TIFF, FC_FORMAT_JXL, FC_FORMAT_JPEG };
 uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, int format, float quality,
                          const uint8_t *icc, size_t icc_len, size_t *out_len);
 
+// Lets the window show colours that sRGB doesn't have, which are below 0 or above 1
+// there. macOS converts them for the screen, and cuts off what that doesn't have.
+void fc_show_wide_color(bool on);
 // Lets the window show more than white, on screens that can.
 void fc_show_hdr(bool on);
 // How many times as bright as white what is being drawn can get: just now, as it
@@ -348,8 +355,9 @@ bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
 // How to finish it. `tables` are color.Curves in src/color.zig: that of the picture,
 // then of each mask, and all of these for each band of the test strip. `count`
-// floats.
-void fc_upload_color_finish(const FcColorFinish *finish, const float *tables, size_t count);
+// floats. `video` and `hdr` are
+// the same for a video monitor.
+void fc_upload_color_finish(const FcColorFinish *finish, const FcColorFinish *video, const FcColorFinish *hdr, const float *tables, size_t count);
 // The table of a process, as Table.forShader in src/camera_profile.zig writes it, or
 // Table.none. Must come before the first picture in colour.
 void fc_upload_color_look(const float *values, size_t count);

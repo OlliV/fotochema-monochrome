@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("c");
 const color_panel = @import("color_panel.zig");
 const Strip = @import("strip.zig").Strip;
+const fwg = @import("fwg.zig");
 
 /// What frames measured as one roll share: setting `roll`. `ask` leaves it to
 /// the user each time; `both` shares the film base and the range; `base` only
@@ -63,6 +64,14 @@ test parseLight {
     try std.testing.expectEqual(35, parseLight("35"));
     try std.testing.expectEqual(5, parseLight("0"));
     try std.testing.expectEqual(100, parseLight("300"));
+}
+
+/// The colours that pictures in colour are shown with: setting `screenColors`,
+/// `srgb` or `display_p3`.
+pub fn screenColors() fwg.Gamut {
+    var buf: [16]u8 = @splat(0);
+    c.fc_get_setting("screenColors", &buf, buf.len);
+    return std.meta.stringToEnum(fwg.Gamut, std.mem.sliceTo(&buf, 0)) orelse .srgb;
 }
 
 /// Which way film lies in the holder: setting `film`. Scratches from the

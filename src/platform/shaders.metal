@@ -223,7 +223,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in colour -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range; };
+struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -326,7 +326,7 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, de
         chroma = clamp(chroma, -1.0f, 1.0f);
     }
     float3 rgb = by_rows(f.screen, color_chroma(f, chroma, wide));
-    // Colours that sRGB doesn't have are eased into it. Must match fwg.Compressor.
+    // Colours that sRGB or Display P3 doesn't have are eased into it. Must match fwg.Compressor.
     float top = max3(rgb.r, rgb.g, rgb.b);
     if (top > 0) {
         float3 over = max((top - rgb) / top - f.bend.x, 0);
@@ -360,6 +360,11 @@ static float3 color_detail(constant ImageView &v, constant ColorFinish &f, float
     return min(scan, f.scale.w) / f.scale.xyz;
 }
 
+// Light for video, which has a curve of its own; see `video_signal`.
+static float4 color_out(constant ColorFinish &f, float4 value) {
+    return f.bend.w > 1.5 ? float4(by_rows(f.window, srgb_light(value.rgb)), value.a) : value;
+}
+
 // What is left is to frame it, the masks and the vignette. Apart from `image_fragment`, so
 // that monochrome pays nothing for it. The place is found in the same way.
 fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
@@ -383,7 +388,7 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     float3 soft = v.nearest > 0.5 ? float3(soft_red.sample(sharp, uv).r, soft_green.sample(sharp, uv).r, soft_blue.sample(sharp, uv).r)
                                   : float3(soft_red.sample(smooth, uv).r, soft_green.sample(smooth, uv).r, soft_blue.sample(smooth, uv).r);
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
-    if (missing || (!inside && v.outside <= 0)) return v.background;
+    if (missing || (!inside && v.outside <= 0)) return color_out(finish, v.background);
     float cover[max_masks];
     int count = int(finish.chroma.w);
     for (int m = 0; m < count; m++) cover[m] = masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
@@ -400,8 +405,13 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
     float3 value = color_finished(finish, curves + band * (count + 1) * 3 * (color_size + 1), look, scan, cover);
     value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
+    if (finish.bend.w > 0.5 && finish.bend.w < 1.5) {
+        // The window is in sRGB, where what only Display P3 has is below 0 or above 1.
+        float3 light = by_rows(finish.window, srgb_light(value));
+        value = sign(light) * srgb_tone(abs(light));
+    }
     if (v.overlay > 0.5) value = mix(value, marked_red, 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
-    return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
+    return color_out(finish, float4(inside ? value : mix(v.background.rgb, value, v.outside), 1));
 }
 
 // Only for tests, through fc_test_colors.
@@ -419,17 +429,17 @@ kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant floa
 // ---- video ---------------------------------------------------------------------
 
 // FcVideo and FC_WHITE_NITS in platform.h.
-struct Video { uint width, height, row, rgb; float gamma, peak; };
+struct Video { uint width, height, row, rgb; float gamma, peak; uint light; };
 constant float white_nits = 203;
 
 // What the monitor is sent for a pixel, 0 to 1, from what the picture has.
 static float3 video_signal(constant Video &o, float3 value) {
     value = max(value, 0.0f);
     if (o.peak <= 0 && o.gamma <= 0) return saturate(value);
-    float3 y = select(pow((value + 0.055) / 1.055, 2.4), value / 12.92, value <= 0.04045);
+    float3 y = o.light ? value : select(pow((value + 0.055) / 1.055, 2.4), value / 12.92, value <= 0.04045);
     if (o.peak <= 0) return pow(saturate(y), 1 / o.gamma);
     // Rec. 709 to Rec. 2020 (ITU-R BT.2087), then PQ (SMPTE ST 2084).
-    y = float3(dot(y, float3(0.6274, 0.3293, 0.0433)), dot(y, float3(0.0691, 0.9195, 0.0114)), dot(y, float3(0.0164, 0.0880, 0.8956)));
+    if (!o.light) y = float3(dot(y, float3(0.6274, 0.3293, 0.0433)), dot(y, float3(0.0691, 0.9195, 0.0114)), dot(y, float3(0.0164, 0.0880, 0.8956)));
     y = pow(min(y * white_nits, o.peak) / 10000, 0.1593017578125);
     return pow((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375);
 }

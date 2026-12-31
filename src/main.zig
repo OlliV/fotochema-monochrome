@@ -138,6 +138,7 @@ fn usePreferences() void {
     const strip = preferences.stripStart();
     app.strip.steps = strip.steps;
     app.strip.step = strip.step;
+    app.screen_colors = preferences.screenColors();
     if (live) |*l| l.set(preferences.letsAssistants());
 }
 
@@ -414,7 +415,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         var path: [1024]u8 = undefined;
         const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
         if (!c.fc_headless_settings(out.ptr, arg[@min(comma + 1, arg.len)..].ptr)) return error.RenderFailed;
-    } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength[,colour[,hdr]]]]]] or export:out.jpg,preset name
+    } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength[,colour[,hdr[,colour space]]]]]]] or export:out.jpg,preset name
         var it = std.mem.splitScalar(u8, arg, ',');
         const path = it.first();
         const format = exporter.Format.fromPath(path) orelse return error.BadStep;
@@ -435,6 +436,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
                 o.hdr = !std.mem.eql(u8, v, "0");
                 o.jxl_hdr = try std.fmt.parseInt(c_int, v, 10); // 1 with a gain map, 2 in HDR only
             }
+            if (it.next()) |v| o.gamut = try std.fmt.parseInt(c_int, v, 10); // 1 is Display P3
             app.exportTo(path, .fromC(o));
         }
         while (app.exporting != null) {

@@ -55,6 +55,7 @@ const toning = @import("tools/toning.zig");
 const color_panel = @import("color_panel.zig");
 const dials = @import("dials.zig");
 const proof = @import("proof.zig");
+const fwg = @import("fwg.zig");
 const hdr = @import("hdr.zig");
 const sidecar = @import("sidecar.zig");
 const batch = @import("export/batch.zig");
@@ -301,6 +302,8 @@ pub const App = struct {
     /// How the GPU finishes it.
     shown_finish: ?ShownFinish = null,
     shown_presence: ?detail.Presence = null,
+    /// For pictures in colour. Chosen in the Settings window.
+    screen_colors: fwg.Gamut = .srgb,
     /// The table of the process that the GPU has, which may be none.
     shown_look: ??*const camera_profile.Table = null,
     /// The light set last with Temp and Tint, and what became of it.
@@ -4343,6 +4346,7 @@ pub const App = struct {
         if (a.mend != null or a.remade != null) c.fc_request_redraw_in(0);
         a.pointer_zone = null;
         // Not going by `compare`, which is only held for a moment.
+        c.fc_show_wide_color(a.screen_colors != .srgb and if (a.doc) |d| !a.inGrid() and modes.of(d.edit.medium).channels == .three else false);
         c.fc_show_hdr(if (a.doc) |d| !a.inGrid() and a.shown(d).hdr.enabled else false);
         if (a.browser.shown and !a.ui.down and a.panel_turn == null and !a.bare) a.updateThumb();
         a.layout(.{});
@@ -4677,7 +4681,7 @@ pub const App = struct {
             changed = true;
         }
         const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
-        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip };
+        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors };
         // Changes the scan, not the tables, but what the scopes show.
         const presence = wanted.key.presence;
         wanted.key.presence = .{};
@@ -4693,7 +4697,7 @@ pub const App = struct {
         defer a.gpa.free(banded);
         const curves = if (strip == null) s.curves else banded;
         if (strip != null) parallel.rows(curves.len, ColorBands{ .curves = curves, .bands = bands, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
-        const finished = color.Finish.from(&d.source, &look, s.held.?.wb);
+        var finished = color.Finish.from(&d.source, &look, s.held.?.wb);
         // A table is large, and stays while the sliders move.
         if (a.shown_look == null or a.shown_look.? != finished.look) {
             if (finished.look) |t| {
@@ -4706,12 +4710,13 @@ pub const App = struct {
             } else c.fc_upload_color_look(&camera_profile.Table.none, camera_profile.Table.none.len);
             a.shown_look = finished.look;
         }
-        const finish = finished.forShader(bands);
-        c.fc_upload_color_finish(&finish, @ptrCast(curves.ptr), curves.len * color.Curves.floats);
+        finished.gamut = a.screen_colors;
+        const finish = finished.forShader(bands, .window);
+        c.fc_upload_color_finish(&finish, &finished.forShader(bands, .video), &finished.forShader(bands, .hdr_video), @ptrCast(curves.ptr), curves.len * color.Curves.floats);
         a.shown_finish = wanted;
         return true;
     }
-    const ShownFinish = struct { key: color.Key, strip: ?Strip };
+    const ShownFinish = struct { key: color.Key, strip: ?Strip, gamut: fwg.Gamut };
     const ColorBands = struct {
         curves: []color.Curves,
         bands: usize,

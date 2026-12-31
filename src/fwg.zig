@@ -138,6 +138,38 @@ pub fn fromLog(v: f32) f32 {
 /// `limits` away from the strongest channel into the space. It takes
 /// 80% of the way there as it is. This changes how light a colour is, and
 /// leaves what is above 1, so toning doesn't use it.
+/// What a finished picture in colour can be in, on the screen and in files. Both have the
+/// tone curve of sRGB.
+pub const Gamut = enum {
+    srgb,
+    display_p3,
+
+    /// From FWG, as linear light.
+    pub fn matrix(g: Gamut) Matrix {
+        return switch (g) {
+            inline else => |own| comptime outOf(spaceOf(own)),
+        };
+    }
+    /// A colour of FWG in it, before fitting.
+    pub fn of(g: Gamut, v: [3]f32) [3]f32 {
+        return switch (g) {
+            inline else => |own| times(comptime outOf(spaceOf(own)), v),
+        };
+    }
+    pub fn compressor(g: Gamut) Compressor {
+        return switch (g) {
+            .srgb => .to_srgb,
+            .display_p3 => .to_display_p3,
+        };
+    }
+    fn spaceOf(g: Gamut) Space {
+        return switch (g) {
+            .srgb => srgb,
+            .display_p3 => display_p3,
+        };
+    }
+};
+
 pub const Compressor = struct {
     limits: [3]f32,
 

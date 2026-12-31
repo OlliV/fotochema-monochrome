@@ -7,7 +7,7 @@
 
 static uint8_t *output(JxlEncoder *enc, size_t capacity, size_t *out_len);
 
-extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, float peak, float quality,
+extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, bool p3, float peak, float quality,
                                   bool lossless, const uint8_t *exif, size_t exif_len, const uint8_t *xmp, size_t xmp_len,
                                   const uint8_t *gain_map, size_t gain_map_len, size_t *out_len) {
     auto enc = JxlEncoderMake(nullptr);
@@ -31,6 +31,7 @@ extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32
 
     JxlColorEncoding color;
     JxlColorEncodingSetToSRGB(&color, channels == 1 ? JXL_TRUE : JXL_FALSE);
+    if (p3) color.primaries = JXL_PRIMARIES_P3; // with the white of sRGB: Display P3
     if (peak > 0) color.transfer_function = JXL_TRANSFER_FUNCTION_PQ;
     if (JxlEncoderSetColorEncoding(enc.get(), &color) != JXL_ENC_SUCCESS) return nullptr;
 

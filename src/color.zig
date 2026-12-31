@@ -419,7 +419,11 @@ pub fn scan(gpa: std.mem.Allocator, source: *const mono.Source, e: *const Edit, 
     };
 }
 
-/// From the camera's colours to finished tones in sRGB. What the shader makes of
+/// Where the shader draws. To the window go tones in sRGB, beyond 0 and 1 for what only
+/// Display P3 has, and to video light with the primaries of the monitor.
+pub const Output = enum { window, video, hdr_video };
+
+/// From the camera's colours to finished tones in sRGB or Display P3. What the shader makes of
 /// `forShader` and `Curves` has to match `pixel`; a test runs it.
 pub const Finish = struct {
     /// For planes with another white balance than that of the edit.
@@ -445,6 +449,8 @@ pub const Finish = struct {
     white: f32 = 1,
     /// Those of the edit, which has to stay for as long.
     masks: []const masks.Mask,
+    /// What it is finished in.
+    gamut: fwg.Gamut = .srgb,
 
     pub fn of(source: *const mono.Source, e: *const Edit) Finish {
         const m = &e.colors;
@@ -647,7 +653,7 @@ pub const Finish = struct {
             for (&done, sum) |*v, t| v.* = srgb.toLight(std.math.clamp(t, 0, 1));
         }
         done = f.chromaUnder(cover).apply(done);
-        var out = fwg.Compressor.to_srgb.apply(fwg.times(comptime fwg.outOf(fwg.srgb), done));
+        var out = f.gamut.compressor().apply(f.gamut.of(done));
         for (&out) |*v| v.* = srgb.toTone(std.math.clamp(v.*, 0, 1));
         return out;
     }
@@ -703,15 +709,24 @@ pub const Finish = struct {
 
     /// What the shader needs besides the `Curves`, which are, for each of the
     /// `bands`, those of the picture and then of each mask.
-    pub fn forShader(f: *const Finish, bands: usize) c.FcColorFinish {
-        const fit = fwg.Compressor.to_srgb;
-        const knee = fit.knees();
+    pub fn forShader(f: *const Finish, bands: usize, to: Output) c.FcColorFinish {
+        const gamut: fwg.Gamut = switch (to) {
+            .window => f.gamut,
+            .video => .srgb, // which has the primaries of Rec. 709
+            .hdr_video => .display_p3, // about what monitors for HDR can show
+        };
+        const target = switch (to) {
+            .window, .video => fwg.srgb,
+            .hdr_video => fwg.rec2020,
+        };
+        const knee = gamut.compressor().knees();
         var out: c.FcColorFinish = .{
             .camera = undefined,
-            .screen = undefined,
+            .screen = byRows(gamut.matrix()),
+            .window = byRows(fwg.product(fwg.outOf(target), fwg.inverse(gamut.matrix()))),
             .scale = .{ f.scale[0], f.scale[1], f.scale[2], f.full },
             .knee = .{ knee[0], knee[1], knee[2], @floatFromInt(bands) },
-            .bend = .{ fwg.Compressor.threshold, fwg.Compressor.power, Curves.reachOf(f), 0 },
+            .bend = .{ fwg.Compressor.threshold, fwg.Compressor.power, Curves.reachOf(f), if (to != .window) 2 else if (gamut == .srgb) 0 else 1 },
             .to_cones = byRows(fwg.to_cones),
             .of_cones = byRows(fwg.of_cones),
             .oklab = byRows(fwg.oklab_of_roots),
@@ -725,7 +740,6 @@ pub const Finish = struct {
         out.tone_range = ends.range ++ .{@as(f32, 0)};
         for (out.mask_chroma[0..f.masks.len], f.masks) |*o, *m| o.* = .{ m.grade.chroma.saturation, m.grade.chroma.boost, 0, 0 };
         for (&out.camera, f.matrix) |*o, row| o.* = .{ row[0], row[1], row[2], 0 };
-        out.screen = byRows(comptime fwg.outOf(fwg.srgb));
         return out;
     }
 };
@@ -885,6 +899,7 @@ const Tables = struct {
     /// How far a colour is from grey, beyond where compressing begins, to how far
     /// it is after that, for each channel.
     closer: [3]Table,
+    compressor: fwg.Compressor,
     /// From the root of the light to tones, and from tones to light.
     tone: Table,
     light: Table,
@@ -893,12 +908,12 @@ const Tables = struct {
     const Table = [size + 1]f32;
     /// Colours further from grey than this are rare enough to calculate.
     const far_off = 4;
-    const compressor: fwg.Compressor = .to_srgb;
 
     fn of(f: *const Finish, curves: []const Curves) Tables {
         var out: Tables = undefined;
         out.curves = curves;
         out.reach = Curves.reachOf(f);
+        out.compressor = f.gamut.compressor();
         for (0..size + 1) |i| {
             const t = @as(f32, @floatFromInt(i)) / size;
             out.tone[i] = srgb.toTone(t * t);
@@ -907,7 +922,7 @@ const Tables = struct {
                 // Of a colour whose lightest channel is 1.
                 var rgb: [3]f32 = @splat(1);
                 rgb[k] = 1 - t * far_off;
-                table[i] = 1 - compressor.apply(rgb)[k];
+                table[i] = 1 - out.compressor.apply(rgb)[k];
             }
         }
         return out;
@@ -930,7 +945,10 @@ const Tables = struct {
             };
             for (&done, sum) |*v, x| v.* = @select(f32, any, atLanes(&t.light, simd.clamp(x, 0, 1)), v.*);
         }
-        const rgb = timesLanes(comptime fwg.outOf(fwg.srgb), f.chromaLanes(cover, done));
+        const wanted = f.chromaLanes(cover, done);
+        const rgb = switch (f.gamut) {
+            inline else => |gamut| timesLanes(comptime gamut.matrix(), wanted),
+        };
         const top = @max(rgb[0], rgb[1], rgb[2]);
         const far = top * sp(fwg.Compressor.threshold);
         const lit = top > zero;
@@ -942,7 +960,7 @@ const Tables = struct {
             v.* = @select(f32, lit & (top - v.* > far), eased, v.*);
         }
         if (@reduce(.Or, rare)) inline for (0..simd.n) |i| if (rare[i]) {
-            for (&out, compressor.apply(.{ rgb[0][i], rgb[1][i], rgb[2][i] })) |*v, x| v[i] = x;
+            for (&out, t.compressor.apply(.{ rgb[0][i], rgb[1][i], rgb[2][i] })) |*v, x| v[i] = x;
         };
         for (&out) |*v| v.* = atLanes(&t.tone, @sqrt(simd.clamp(v.*, 0, 1)));
         return out;
@@ -960,13 +978,13 @@ const Tables = struct {
             };
             for (&done, sum) |*v, x| v.* = at(&t.light, std.math.clamp(x, 0, 1));
         }
-        const rgb = fwg.times(comptime fwg.outOf(fwg.srgb), f.chromaUnder(cover).apply(done));
+        const rgb = f.gamut.of(f.chromaUnder(cover).apply(done));
         const top = @max(rgb[0], rgb[1], rgb[2]);
         var out = rgb;
         if (top > 0) {
             const far = top * fwg.Compressor.threshold;
             const rare = top - @min(rgb[0], rgb[1], rgb[2]) > far_off * top;
-            if (rare) out = compressor.apply(rgb) else for (&out, &t.closer) |*v, *table| {
+            if (rare) out = t.compressor.apply(rgb) else for (&out, &t.closer) |*v, *table| {
                 if (top - v.* > far) v.* = top - top * at(table, (top - v.*) / (top * far_off));
             }
         }
@@ -1162,8 +1180,9 @@ test "the tables give the colours of the exact maths" {
     var random: std.Random.DefaultPrng = .init(1);
     const curves = try testing.allocator.alloc(Curves, 1 + masks.max);
     defer testing.allocator.free(curves);
-    for (samples) |e| {
-        const f: Finish = .of(&source, &e);
+    for (samples) |e| for (std.enums.values(fwg.Gamut)) |gamut| {
+        var f: Finish = .of(&source, &e);
+        f.gamut = gamut;
         for (curves[0 .. 1 + f.masks.len], 0..) |*o, i| o.bakeOne(&f, i);
         const tables: Tables = .of(&f, curves[0 .. 1 + f.masks.len]);
         for (0..20_000) |i| {
@@ -1171,7 +1190,7 @@ test "the tables give the colours of the exact maths" {
             const cover = sampleCover(random.random().float(f32));
             for (f.pixel(camera, cover[0..f.masks.len]), tables.pixel(&f, camera, cover[0..f.masks.len])) |exact, v| try testing.expectApproxEqAbs(exact, v, 0.5 / 255.0);
         }
-    }
+    };
 }
 
 test "eight pixels at once are what they are one at a time" {
@@ -1180,8 +1199,9 @@ test "eight pixels at once are what they are one at a time" {
     const r = random.random();
     const curves = try testing.allocator.alloc(Curves, 1 + masks.max);
     defer testing.allocator.free(curves);
-    for (samples) |e| {
-        const f: Finish = .of(&source, &e);
+    for (samples) |e| for (std.enums.values(fwg.Gamut)) |gamut| {
+        var f: Finish = .of(&source, &e);
+        f.gamut = gamut;
         const own = curves[0 .. 1 + f.masks.len];
         Curves.bakeAll(own, &f);
         const tables: Tables = .of(&f, own);
@@ -1200,7 +1220,7 @@ test "eight pixels at once are what they are one at a time" {
                 for (one, all) |want, v| try testing.expectApproxEqAbs(want, v[i], 1e-6);
             }
         }
-    }
+    };
 }
 
 test "how light colours are, by tables" {
@@ -1247,7 +1267,8 @@ test "the shader gives the colours of the exact maths" {
     defer gpa.free(packed_table);
     const mixes = [_]detail.Mix{ .{}, .{ .sharpen = 0.7, .blur = 0.5, .texture = -0.4, .clarity = 0.8, .dehaze = 0.6 }, .{ .texture = 0.5, .clarity = -0.6 }, .{ .dehaze = -0.5 } };
     const shape = detail.InColors.shapeOf(.{ .masking = 0.3, .keep_edges = 0.4 });
-    for (0..mixes.len * samples.len + 2) |s| {
+    var beyond: usize = 0;
+    for (0..mixes.len * samples.len + 2) |s| for (std.enums.values(fwg.Gamut)) |gamut| {
         const with_table = s >= mixes.len * samples.len;
         const e = samples[s % samples.len];
         const mix = mixes[if (with_table) 0 else s / samples.len];
@@ -1259,11 +1280,13 @@ test "the shader gives the colours of the exact maths" {
         // As while the white balance is dragged.
         var f: Finish = .from(&source, &e, .{ e.source.wb_r * 1.1, e.source.wb_b * 0.8 });
         if (with_table) f.look = &table;
+        f.gamut = gamut;
         const look: []const f32 = if (with_table) packed_table else &camera_profile.Table.none;
         const all = curves[0 .. 1 + f.masks.len];
         for (all, 0..) |*o, i| o.bakeOne(&f, i);
+        const tables: Tables = .of(&f, all);
         for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{random.random().float(f32)};
-        const finish = f.forShader(1);
+        const finish = f.forShader(1, .window);
         switch (c.fc_test_colors(@import("platform/shaders.zig").source, &view, &finish, &curves[0].channels[0], all.len * Curves.floats, look.ptr, look.len, &in[0], &out[0], n)) {
             0 => {},
             // Where tests run without a GPU.
@@ -1281,9 +1304,48 @@ test "the shader gives the colours of the exact maths" {
                 detail.InColors.applyTo(&lanes, .of(mix), shape, &f.tones(), f.full, made_up, .{ @splat(k - 0.5), @splat(0.3 * k), @splat(-0.2 * k) });
                 for (&light, lanes, f.scale) |*o, one, by| o.* = one[0] / by;
             }
-            for (f.pixel(light, sampleCover(v[3])[0..f.masks.len]), got[0..3].*) |exact, x| try testing.expectApproxEqAbs(exact, x, 1.0 / 255.0);
+            const cover = sampleCover(v[3]);
+            // What exports make of it.
+            for (tables.pixel(&f, light, cover[0..f.masks.len]), got[0..3].*) |exported, x| try testing.expectApproxEqAbs(exported, x, 0.5 / 255.0);
+            // Where a curve begins steeply in the deepest shadows, the steps of the tables show.
+            var off: f32 = 0;
+            for (f.pixel(light, cover[0..f.masks.len]), got[0..3].*) |exact, x| off = @max(off, @abs(exact - x));
+            try testing.expect(off <= 2.0 / 255.0);
+            if (off > 1.0 / 255.0) beyond += 1;
         }
+    };
+    try testing.expect(beyond * 10_000 <= (mixes.len * samples.len + 2) * 2 * n);
+}
+
+test "colours in Display P3 are the same but for what sRGB lacks" {
+    const source = testSource();
+    var e = samples[1];
+    e.wheels = .{};
+    e.chroma = .{};
+    const f: Finish = .of(&source, &e);
+    var wide = f;
+    wide.gamut = .display_p3;
+    // Out of P3, as light, into sRGB: what the window does.
+    const back = wide.forShader(1, .window).window;
+    var random: std.Random.DefaultPrng = .init(3);
+    var beyond: usize = 0;
+    var i: usize = 0;
+    while (i < 5000) : (i += 1) {
+        const camera = sampleColor(random.random(), i);
+        const want = f.pixel(camera, &.{});
+        const got = wide.pixel(camera, &.{});
+        var light: [3]f32 = undefined;
+        for (&light, got) |*o, v| o.* = srgb.toLight(v);
+        var shown: [3]f32 = undefined;
+        for (&shown, back) |*o, row| o.* = row[0] * light[0] + row[1] * light[1] + row[2] * light[2];
+        if (@min(shown[0], shown[1], shown[2]) < 0) beyond += 1;
+        // Only colours far from grey are eased in differently, and white cuts off others.
+        const top = @max(want[0], want[1], want[2]);
+        const least = srgb.toLight(@min(want[0], want[1], want[2])) / @max(srgb.toLight(top), 1e-6);
+        if (least > 0.25 and top < 0.98) for (want, shown) |a, b| try testing.expectApproxEqAbs(a, srgb.toTone(@max(b, 0)), 0.002);
     }
+    try testing.expect(beyond > 100);
+    for (f.pixel(@splat(0.2), &.{}), wide.pixel(@splat(0.2), &.{})) |a, b| try testing.expectApproxEqAbs(a, b, 1e-4);
 }
 
 test "an untouched grade changes nothing, and any grade keeps greys grey" {

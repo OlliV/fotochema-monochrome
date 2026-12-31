@@ -29,7 +29,7 @@ static id<MTLTexture> greenTexture, blueTexture; // with imageTexture as red, or
 static id<MTLTexture> layerTextures[FC_LAYERS];
 static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer;
 static id<MTLBuffer> colorCurves; // for pictures in colour, with
-static FcColorFinish colorFinish;
+static FcColorFinish colorFinish, videoFinish, hdrVideoFinish;
 static id<MTLBuffer> colorLook; // and the table of the process
 
 // State of the frame being drawn; set only while fc_app_render runs.
@@ -153,6 +153,22 @@ void fc_submit(const FcFrame *f) {
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
 }
 
+static float lightOf(float v) { return copysignf(fabsf(v) <= 0.04045f ? fabsf(v) / 12.92f : powf((fabsf(v) + 0.055f) / 1.055f, 2.4f), v); }
+static float toneOf(float v) { return copysignf(fabsf(v) <= 0.0031308f ? fabsf(v) * 12.92f : 1.055f * powf(fabsf(v), 1 / 2.4f) - 0.055f, v); }
+
+/// Pixels of the window, in sRGB with values below 0 and above 1, as Display P3.
+static void toDisplayP3(__fp16 *rgba, size_t count) {
+    dispatch_apply(64, DISPATCH_APPLY_AUTO, ^(size_t part) {
+        for (size_t i = count * part / 64; i < count * (part + 1) / 64; i++) {
+            __fp16 *p = rgba + i * 4;
+            const float r = lightOf(p[0]), g = lightOf(p[1]), b = lightOf(p[2]);
+            p[0] = toneOf(0.8224620f * r + 0.1775380f * g);
+            p[1] = toneOf(0.0331942f * r + 0.9668058f * g);
+            p[2] = toneOf(0.0170826f * r + 0.0723974f * g + 0.9105199f * b);
+        }
+    });
+}
+
 /// What was drawn, once that is done. `quality` is for JPEG, and 0 makes it a
 /// PNG. `region` is in pixels.
 static NSData *encoded(id<MTLTexture> target, id<MTLCommandBuffer> commands, CGRect region, float quality) {
@@ -165,6 +181,9 @@ static NSData *encoded(id<MTLTexture> target, id<MTLCommandBuffer> commands, CGR
     NSMutableData *rgba = [NSMutableData dataWithLength:w * h * 4];
     const __fp16 *src = half.bytes;
     uint8_t *dst = rgba.mutableBytes;
+    // What sRGB doesn't have is below 0 or above 1.
+    const bool wide = greenTexture && colorFinish.bend[3] > 0;
+    if (wide) toDisplayP3(half.mutableBytes, w * h);
     const float dim = exp2f(-dimmed);
     for (size_t i = 0; i < w * h * 4; i++) {
         float v = MAX((float)src[i], 0);
@@ -176,7 +195,7 @@ static NSData *encoded(id<MTLTexture> target, id<MTLCommandBuffer> commands, CGR
     }
 
     CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(wide ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB);
     CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, data, NULL, false, kCGRenderingIntentDefault);
     CGImageRef part = CGImageCreateWithImageInRect(image, region);
     NSMutableData *out = [NSMutableData new];
@@ -234,12 +253,19 @@ static bool videoPicture(const FcVideo *v, FcImageView *image, bool *own_before)
 
 /// Draws a frame and packs it into `out`. `image` is null for a black one.
 static void encodeVideo(const FcVideo *v, const FcImageView *image, bool own_before, id<MTLTexture> target, id<MTLBuffer> out, id<MTLCommandBuffer> commands) {
+    const FcColorFinish shown = colorFinish;
+    colorFinish = v->peak > 0 ? hdrVideoFinish : videoFinish;
+    FcVideo how = *v;
+    // With the curve of sRGB, the tones are what is sent.
+    how.light = greenTexture && (v->peak > 0 || v->gamma > 0);
+    if (!how.light) colorFinish.bend[3] = 0;
     drawPicture(target, commands, image, own_before);
+    colorFinish = shown;
     id<MTLComputePipelineState> pack = v->rgb ? videoRgb : videoYuv;
     id<MTLComputeCommandEncoder> compute = [commands computeCommandEncoder];
     [compute setComputePipelineState:pack];
     [compute setTexture:target atIndex:0];
-    [compute setBytes:v length:sizeof *v atIndex:0];
+    [compute setBytes:&how length:sizeof how atIndex:0];
     [compute setBuffer:out offset:0 atIndex:1];
     [compute dispatchThreads:MTLSizeMake(v->rgb ? v->width : (v->width + 5) / 6, v->height, 1)
         threadsPerThreadgroup:MTLSizeMake(pack.threadExecutionWidth, 8, 1)];
@@ -355,9 +381,11 @@ bool fc_upload_colors(const void *red, const void *green, const void *blue, uint
     return true;
 }
 
-void fc_upload_color_finish(const FcColorFinish *finish, const float *tables, size_t count) {
+void fc_upload_color_finish(const FcColorFinish *finish, const FcColorFinish *video, const FcColorFinish *hdr, const float *tables, size_t count) {
     uploads++;
     colorFinish = *finish;
+    videoFinish = *video;
+    hdrVideoFinish = *hdr;
     colorCurves = [device newBufferWithBytes:tables length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
@@ -568,6 +596,7 @@ static bool haveKeys(void) { return view.window.keyWindow || pictureView.window.
     CAMetalLayer *_metal;
     CADisplayLink *_link;
     NSTimer *_roomTimer; // while showing HDR
+    BOOL _wideColor; // while showing colours that sRGB lacks
     CGFloat _drawnRoom;
 }
 
@@ -627,10 +656,21 @@ static bool haveKeys(void) { return view.window.keyWindow || pictureView.window.
         }];
         [NSRunLoop.mainRunLoop addTimer:_roomTimer forMode:NSRunLoopCommonModes];
     }
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(on ? kCGColorSpaceExtendedSRGB : kCGColorSpaceSRGB);
+    _metal.wantsExtendedDynamicRangeContent = on;
+    [self chooseSpace];
+}
+
+- (void)setWideColor:(BOOL)on {
+    if (on == _wideColor) return;
+    _wideColor = on;
+    [self chooseSpace];
+}
+
+/// Values below 0 and above 1 only mean something in the extended one.
+- (void)chooseSpace {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(_wideColor || _roomTimer ? kCGColorSpaceExtendedSRGB : kCGColorSpaceSRGB);
     _metal.colorspace = space;
     CGColorSpaceRelease(space);
-    _metal.wantsExtendedDynamicRangeContent = on;
     self.dirty = YES;
 }
 
@@ -856,6 +896,11 @@ bool fc_window_listens(void) {
 // ---- services ---------------------------------------------------------------
 
 void fc_request_redraw(void) { view.dirty = YES; }
+
+void fc_show_wide_color(bool on) {
+    [view setWideColor:on];
+    [pictureView setWideColor:on];
+}
 
 void fc_show_hdr(bool on) {
     [view setHdr:on];
@@ -1244,7 +1289,7 @@ static NSMutableIndexSet *presetsFixed;
 @interface ExportOptions : NSObject <NSTextFieldDelegate>
 @property(nonatomic) NSView *box;
 @property(nonatomic) NSButton *ok;  // enabled while the options can be used
-@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength, *color, *jxlHdr, *place, *insert, *existing;
+@property(nonatomic) NSPopUpButton *preset, *format, *resize, *sharpen, *strength, *color, *gamut, *jxlHdr, *place, *insert, *existing;
 @property(nonatomic) NSButton *lossless, *hdr, *enlarge, *chooseFolder, *inSubfolder;
 @property(nonatomic) NSSlider *quality;
 @property(nonatomic) NSTextField *qualityLabel, *size, *unit, *folderLabel, *subfolder, *pattern, *example, *presetNote;
@@ -1343,6 +1388,8 @@ static void copyText(char *to, size_t size, NSString *s) {
     _strength = [self popup:@[ @"Low", @"Standard", @"High" ]];
 
     _color = [self popup:@[ @"Only if toned", @"Always greyscale" ]]; // in FC_COLOR order
+    _gamut = [self popup:@[ @"sRGB", @"Display P3" ]]; // in FC_GAMUT order
+    _gamut.toolTip = @"Of pictures in color. Those in monochrome are always in sRGB.";
 
     _hdr = [NSButton checkboxWithTitle:@"For pictures that have it on" target:self action:@selector(changed:)];
     _jxlHdr = [self popup:@[ @"None", @"Gain map, which macOS doesn’t show", @"In HDR only" ]]; // in FC_JXL_HDR order
@@ -1382,6 +1429,7 @@ static void copyText(char *to, size_t size, NSString *s) {
         @[ name(@"Format:"), row(@[ _format, _lossless ]) ],
         @[ name(@"Quality:"), row(@[ _quality, _qualityLabel ]) ],
         @[ name(@"Colour:"), _color ],
+        @[ name(@"Colour space:"), _gamut ],
         @[ name(@"HDR:"), row(@[ _hdr, _jxlHdr ]) ],
         @[ name(@"Size:"), row(@[ _resize, _size, _unit, _enlarge ]) ],
         @[ name(@"Sharpen for:"), row(@[ _sharpen, _strength ]) ],
@@ -1420,6 +1468,7 @@ static void copyText(char *to, size_t size, NSString *s) {
         .sharpen = (int)[saved integerForKey:@"exportSharpen"],
         .strength = (int)[saved integerForKey:@"exportStrength"],
         .color = (int)[saved integerForKey:@"exportColor"],
+        .gamut = (int)[saved integerForKey:@"exportGamut"],
         .hdr = [saved boolForKey:@"exportHdr"],
         .jxl_hdr = (int)[saved integerForKey:@"exportJxlHdr"],
         .place = (int)[saved integerForKey:@"exportPlace"],
@@ -1446,6 +1495,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     choose(_sharpen, o.sharpen);
     choose(_strength, o.strength);
     choose(_color, o.color);
+    choose(_gamut, o.gamut);
     _hdr.state = o.hdr;
     choose(_jxlHdr, o.jxl_hdr);
     for (NSUInteger i = 0; i < _include.count; i++) _include[i].state = o.include >> i & 1;
@@ -1472,6 +1522,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
         .sharpen = (int)_sharpen.indexOfSelectedItem,
         .strength = (int)_strength.indexOfSelectedItem,
         .color = (int)_color.indexOfSelectedItem,
+        .gamut = (int)_gamut.indexOfSelectedItem,
         .hdr = _hdr.state == NSControlStateValueOn,
         .jxl_hdr = (int)_jxlHdr.indexOfSelectedItem,
         .place = (int)_place.indexOfSelectedItem,
@@ -1545,6 +1596,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     _jxlHdr.hidden = f != FC_FORMAT_JXL;
     _hdr.hidden = f == FC_FORMAT_JXL;
     _hdr.enabled = f == FC_FORMAT_JPEG;
+    _gamut.enabled = _color.indexOfSelectedItem != FC_COLOR_NEVER;
     _strength.hidden = _sharpen.indexOfSelectedItem == FC_SHARPEN_OFF;
     _folderRow.hidden = _place.indexOfSelectedItem != FC_PLACE_FOLDER;
     _folderLabel.stringValue = _folder.length ? [_folder stringByAbbreviatingWithTildeInPath] : @"No folder chosen";
@@ -1665,6 +1717,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     [saved setInteger:o.sharpen forKey:@"exportSharpen"];
     [saved setInteger:o.strength forKey:@"exportStrength"];
     [saved setInteger:o.color forKey:@"exportColor"];
+    [saved setInteger:o.gamut forKey:@"exportGamut"];
     [saved setBool:o.hdr forKey:@"exportHdr"];
     [saved setInteger:o.jxl_hdr forKey:@"exportJxlHdr"];
     [saved setInteger:o.place forKey:@"exportPlace"];

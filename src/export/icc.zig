@@ -1,5 +1,5 @@
 //! ICC profiles with the sRGB tone curve, which is how the pipeline encodes its
-//! output: greyscale, and sRGB for toned pictures. The system's own grey
+//! output: greyscale, and sRGB or Display P3 for colours. The system's own grey
 //! profiles use a plain 2.2 gamma, which would shift the deep shadows.
 const std = @import("std");
 
@@ -14,9 +14,17 @@ const white = [3]u32{ 0xF6D6, 0x10000, 0xD32D }; // D50
 const red = [3]u32{ 0x6FA2, 0x38F5, 0x0390 };
 const green = [3]u32{ 0x6299, 0xB785, 0x18DA };
 const blue = [3]u32{ 0x24A0, 0x0F84, 0xB6CF };
+// And of Display P3.
+const red_p3 = [3]u32{ 0x83DF, 0x3DBF, 0xFFFFFFBB };
+const green_p3 = [3]u32{ 0x4ABF, 0xB137, 0x0AB9 };
+const blue_p3 = [3]u32{ 0x2838, 0x110B, 0xC8B9 };
 
 const grey_tags = [_]Tag{ .{ "wtpt", white }, .{ "kTRC", null } };
-const rgb_tags = [_]Tag{ .{ "wtpt", white }, .{ "rXYZ", red }, .{ "gXYZ", green }, .{ "bXYZ", blue }, .{ "rTRC", null }, .{ "gTRC", null }, .{ "bTRC", null } };
+const rgb_tags = tagsOf(red, green, blue);
+const p3_tags = tagsOf(red_p3, green_p3, blue_p3);
+fn tagsOf(r: [3]u32, g: [3]u32, b: [3]u32) [7]Tag {
+    return .{ .{ "wtpt", white }, .{ "rXYZ", r }, .{ "gXYZ", g }, .{ "bXYZ", b }, .{ "rTRC", null }, .{ "gTRC", null }, .{ "bTRC", null } };
+}
 /// Three numbers, or the tone curve.
 const Tag = struct { *const [4]u8, ?[3]u32 };
 
@@ -25,6 +33,7 @@ const rgb_name = "sRGB";
 
 pub const grey_srgb = build("GRAY", grey_name, &grey_tags);
 pub const srgb = build("RGB ", rgb_name, &rgb_tags);
+pub const display_p3 = build("RGB ", "Display P3", &p3_tags);
 
 fn descLen(name: []const u8) usize {
     return std.mem.alignForward(usize, 12 + name.len + 1 + 4 + 4 + 2 + 1 + 67, 4);
@@ -94,7 +103,7 @@ fn put(p: []u8, at: usize, comptime T: type, v: T) void {
 }
 
 test "tags lie within the profiles" {
-    for ([_][]const u8{ &grey_srgb, &srgb }) |p| {
+    for ([_][]const u8{ &grey_srgb, &srgb, &display_p3 }) |p| {
         try std.testing.expectEqual(p.len, std.mem.readInt(u32, p[0..4], .big));
         for (0..std.mem.readInt(u32, p[128..132], .big)) |i| {
             const at = std.mem.readInt(u32, p[136 + i * 12 ..][0..4], .big);
@@ -103,5 +112,16 @@ test "tags lie within the profiles" {
             const kind = p[at..][0..4];
             try std.testing.expect(std.mem.eql(u8, kind, "curv") == std.mem.endsWith(u8, p[132 + i * 12 ..][0..4], "TRC"));
         }
+    }
+}
+
+test "the primaries are those of the colour spaces" {
+    const fwg = @import("../fwg.zig");
+    for ([_]fwg.Gamut{ .srgb, .display_p3 }, [_][3][3]u32{ .{ red, green, blue }, .{ red_p3, green_p3, blue_p3 } }) |gamut, columns| {
+        const want = fwg.product(fwg.to_xyz_d50, fwg.inverse(gamut.matrix()));
+        for (columns, 0..) |column, k| for (column, want) |got, row| {
+            const v = @as(f64, @floatFromInt(@as(i32, @bitCast(got)))) / 65536;
+            try std.testing.expectApproxEqAbs(row[k], v, 0.0002);
+        };
     }
 }

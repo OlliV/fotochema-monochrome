@@ -23,6 +23,7 @@ const toning = @import("../tools/toning.zig");
 const naming = @import("naming.zig");
 const Text = @import("../tools/lens/correction.zig").Text;
 const simd = @import("../simd.zig");
+const fwg = @import("../fwg.zig");
 const srgb = @import("../srgb.zig");
 const hdr = @import("../hdr.zig");
 const gain = @import("gain.zig");
@@ -78,6 +79,8 @@ pub const Options = struct {
     sharpen: finish.Medium = .off,
     strength: finish.Strength = .standard,
     color: Color = .if_toned,
+    /// Of pictures in colour. Toned ones are in sRGB, which has all of their colours.
+    gamut: fwg.Gamut = .srgb,
     /// JPEG only, for pictures that have it on: a gain map next to the picture.
     hdr: bool = true,
     jxl_hdr: JxlHdr = .off,
@@ -106,6 +109,7 @@ pub const Options = struct {
             .sharpen = choice(finish.Medium, o.sharpen),
             .strength = choice(finish.Strength, o.strength),
             .color = choice(Color, o.color),
+            .gamut = choice(fwg.Gamut, o.gamut),
             .hdr = o.hdr,
             .jxl_hdr = choice(JxlHdr, o.jxl_hdr),
             .place = choice(naming.Place, o.place),
@@ -144,6 +148,7 @@ pub const Options = struct {
             .sharpen = @backingInt(o.sharpen),
             .strength = @backingInt(o.strength),
             .color = @backingInt(o.color),
+            .gamut = @backingInt(o.gamut),
             .hdr = o.hdr,
             .jxl_hdr = @backingInt(o.jxl_hdr),
             .place = @backingInt(o.place),
@@ -222,7 +227,7 @@ fn renderBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, wa
 }
 
 /// Render the cropped picture in colour, as an image for each of red, green and blue.
-pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) ![3]Image {
+pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, gamut: fwg.Gamut) ![3]Image {
     const pages = std.heap.page_allocator;
     const w: usize = source.info.width;
     const h: usize = source.info.height;
@@ -247,7 +252,8 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
         }
         colors.scan(gpa, lit, &edit, planes);
         for (edit.rendered().heal) |spot| for (try heal.applyColors(gpa, planes, w, spot)) |p| p.deinit(gpa);
-        const last: colors.Finish = .of(source, &edit);
+        var last: colors.Finish = .of(source, &edit);
+        last.gamut = gamut;
         if (edit.masks.readsColors()) raster.reading.setHues(gpa, try .of(gpa, &last, f16, .{ planes[0], planes[1], planes[2] }, w, masks.Raster.detail, 1));
         try raster.drawAll(&edit.masks);
         try colors.applyDetail(gpa, planes, w, &last, &edit, &raster, .{ .x0 = area.x0, .y0 = area.y0, .x1 = area.x0 + area.w, .y1 = area.y0 + area.h });
@@ -265,7 +271,7 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
 
 /// A picture in colour for what only knows grey.
 fn inGrey(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !Image {
-    const rgb = try renderColors(gpa, source, edit);
+    const rgb = try renderColors(gpa, source, edit, .srgb);
     defer for (rgb[1..]) |image| gpa.free(image.data);
     const Work = struct {
         rgb: [3]Image,
@@ -673,7 +679,7 @@ pub fn interleaved(gpa: std.mem.Allocator, rgb: *const [3]Image) ![]u16 {
 
 /// `run` for a picture in colour.
 fn runColors(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
-    var rgb = try renderColors(gpa, source, edit);
+    var rgb = try renderColors(gpa, source, edit, options.gamut);
     defer for (rgb) |image| gpa.free(image.data);
     for (&rgb) |*image| {
         try finish.scale(gpa, image, finish.target(image.w, image.h, options.resize, options.size, options.enlarge));
@@ -686,7 +692,7 @@ fn runColors(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edi
     defer arena.deinit();
     const info = edit.info.only(options.include);
     const size: tags.Size = .{ .w = rgb[0].w, .h = rgb[0].h };
-    const file = try encode(arena.allocator(), samples, size, 3, 0, "", &info, options);
+    const file = try encode(arena.allocator(), samples, size, .{ .rgb = options.gamut }, 0, "", &info, options);
     try files.writeAtomic(io, path, file);
     return file.len;
 }
@@ -741,7 +747,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit:
         defer std.c.free(grey);
         box = try gain.bundle(arena, grey[0..map_len], m);
     };
-    var file = try encode(arena, rgb orelse image.data, size, if (rgb != null) 3 else 1, peak, box, &info, options);
+    var file = try encode(arena, rgb orelse image.data, size, if (rgb != null) .{ .rgb = .srgb } else .grey, peak, box, &info, options);
     if (map) |m| if (options.format == .jpeg) {
         var map_len: usize = 0;
         const grey = c.fc_encode_image(m.image.data.ptr, m.image.w, m.image.h, 1, @backingInt(options.format), options.quality, &icc.grey_srgb, icc.grey_srgb.len, &map_len);
@@ -753,9 +759,11 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit:
     return file.len;
 }
 
+const Samples = union(enum) { grey, rgb: fwg.Gamut };
+
 /// A file with its metadata, of grey or of red, green and blue. `peak` and `box`
 /// are for HDR in JPEG XL.
-fn encode(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, channels: c_int, peak: f32, box: []const u8, info: *const Metadata, options: Options) ![]const u8 {
+fn encode(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind: Samples, peak: f32, box: []const u8, info: *const Metadata, options: Options) ![]const u8 {
     var exif: []const u8 = "";
     var xmp: []const u8 = "";
     if (options.format == .jxl and !info.isEmpty()) {
@@ -763,9 +771,17 @@ fn encode(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, chann
         xmp = try tags.xmp(arena, info);
     }
     var len: usize = 0;
-    const profile: []const u8 = if (channels == 3) &icc.srgb else &icc.grey_srgb;
+    const channels: c_int = if (kind == .grey) 1 else 3;
+    const profile: []const u8 = switch (kind) {
+        .grey => &icc.grey_srgb,
+        .rgb => |gamut| switch (gamut) {
+            .srgb => &icc.srgb,
+            .display_p3 => &icc.display_p3,
+        },
+    };
+    const p3 = std.meta.eql(kind, .{ .rgb = .display_p3 });
     const encoded = switch (options.format) {
-        .jxl => c.fc_jxl_encode(samples.ptr, size.w, size.h, channels, peak, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, exif.ptr, exif.len, xmp.ptr, xmp.len, box.ptr, box.len, &len),
+        .jxl => c.fc_jxl_encode(samples.ptr, size.w, size.h, channels, p3, peak, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, exif.ptr, exif.len, xmp.ptr, xmp.len, box.ptr, box.len, &len),
         .tiff, .jpeg => c.fc_encode_image(samples.ptr, size.w, size.h, channels, @backingInt(options.format), options.quality, profile.ptr, profile.len, &len),
     };
     if (encoded == null) return error.EncodingFailed;

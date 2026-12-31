@@ -17,7 +17,7 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSWindow *window;
 @property(nonatomic) NSTextField *lensFolder;
 @property(nonatomic) NSButton *lensStop;
-@property(nonatomic) NSPopUpButton *roll, *film, *stripSteps, *stripStop;
+@property(nonatomic) NSPopUpButton *roll, *film, *screenColors, *stripSteps, *stripStop;
 @property(nonatomic) NSButton *assistant, *addClaude, *setupCopier;
 @property(nonatomic) NSTextField *assistantState;
 @property(nonatomic) NSButton *monitor;
@@ -109,6 +109,11 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _film.target = self;
     _film.action = @selector(chooseFilm:);
 
+    _screenColors = [NSPopUpButton new];
+    [_screenColors addItemsWithTitles:@[ @"sRGB", @"Display P3" ]];
+    _screenColors.target = self;
+    _screenColors.action = @selector(chooseScreenColors:);
+
     _stripSteps = [NSPopUpButton new];
     [_stripSteps addItemsWithTitles:@[ @"5 steps", @"7 steps", @"9 steps" ]];
     _stripStop = [NSPopUpButton new];
@@ -132,6 +137,9 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         @[ heading(@"Film Holder") ],
         @[ name(@"Film runs:"), _film ],
         @[ empty, note(@"Scratches from the camera and the tank run along the film. Once this is set, Find looks for long ones only that way, so that rails and other lines across it aren’t taken for scratches.") ],
+        @[ heading(@"Screen") ],
+        @[ name(@"Colour pictures in:"), _screenColors ],
+        @[ empty, note(@"Display P3 has stronger reds, oranges and greens, on screens that can show them. Exports have a choice of their own, under Colour space.") ],
         @[ heading(@"Test Strip") ],
         @[ name(@"Starts with:"), strip ],
         @[ empty, note(@"Its own buttons, in Grade, change it until the app quits.") ],
@@ -377,6 +385,9 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     fc_get_setting("film", film, sizeof film);
     const NSInteger runs = [@[ @"either", @"long", @"short" ] indexOfObject:@(film)];
     [_film selectItemAtIndex:runs == NSNotFound ? 0 : runs];
+    char colors[16];
+    fc_get_setting("screenColors", colors, sizeof colors);
+    [_screenColors selectItemAtIndex:strcmp(colors, "display_p3") == 0];
     char lets[8];
     fc_get_setting("assistant", lets, sizeof lets);
     _assistant.state = lets[0] == '1';
@@ -421,6 +432,12 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
 
 - (void)chooseFilm:(NSPopUpButton *)sender {
     fc_set_setting("film", (const char *[]){"either", "long", "short"}[MIN(MAX(sender.indexOfSelectedItem, 0), 2)]);
+}
+
+- (void)chooseScreenColors:(NSPopUpButton *)sender {
+    fc_set_setting("screenColors", sender.indexOfSelectedItem == 1 ? "display_p3" : "srgb");
+    fc_app_preferences_changed();
+    fc_request_redraw();
 }
 
 - (void)turnAssistants:(bool)on {

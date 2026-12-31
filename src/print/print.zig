@@ -138,7 +138,7 @@ fn render(gpa: std.mem.Allocator, io: std.Io, first: ?*Start, w: *const Work) !R
 }
 
 fn renderColors(gpa: std.mem.Allocator, d: *Document, edit: Edit, w: *const Work) !Rendered {
-    var planes = try exporter.renderColors(gpa, &d.source, edit);
+    var planes = try exporter.renderColors(gpa, &d.source, edit, .srgb);
     defer for ([_]usize{ 0, 2 }) |i| gpa.free(planes[i].data);
     errdefer gpa.free(planes[1].data);
     for (&planes) |*image| {
