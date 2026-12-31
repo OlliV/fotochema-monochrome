@@ -145,7 +145,9 @@ fn buildLibRaw(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.
         .link_libc = true,
         .link_libcpp = true,
     });
-    const flags = &.{ "-std=c++17", "-w", "-DLIBRAW_NODLL", "-DLIBRAW_NOTHREADS", "-DNO_JASPER", "-DNO_JPEG", "-DNO_LCMS", "-fno-sanitize=undefined" };
+    // Never LIBRAW_NOTHREADS: with it decoders of different files share their
+    // state, and the app reads several files at once.
+    const flags = &.{ "-std=c++17", "-w", "-DLIBRAW_NODLL", "-DNO_JASPER", "-DNO_JPEG", "-DNO_LCMS", "-fno-sanitize=undefined" };
     mod.addIncludePath(dep.path(""));
     mod.addCSourceFiles(.{ .root = dep.path(""), .files = &libraw_sources, .flags = flags });
     mod.addCSourceFile(.{ .file = b.path("src/raw/libraw_shim.cpp"), .flags = flags });

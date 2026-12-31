@@ -621,4 +621,5 @@ test {
     _ = @import("platform/shaders.zig");
     _ = @import("simd.zig");
     _ = @import("parallel.zig");
+    _ = @import("raw/together.zig");
 }

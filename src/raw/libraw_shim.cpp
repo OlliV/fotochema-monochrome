@@ -1,5 +1,6 @@
 #include "libraw_shim.h"
 #include <time.h>
+#define LIBRAW_LIBRARY_BUILD // for the decoders' own functions, see Cosines
 #include "libraw/libraw.h"
 
 #include <atomic>
@@ -222,6 +223,24 @@ extern "C" bool fc_raw_scanned(const char *path, bool *scanner, int *film) {
     return true;
 }
 
+// LibRaw makes the table of cosines for lossy DNGs when the first one is
+// decoded, and all decoders share it. Another that starts meanwhile would take
+// a table that is half made for a finished one, so it is made here, before any.
+struct Cosines : LibRaw {
+    Cosines() {
+        // Codes of no bits: a block that reads nothing from a file.
+        ushort none[2] = {0, 0};
+        jhead block = {};
+        block.huff[0] = block.huff[16] = none;
+        ljpeg_idct(&block);
+    }
+};
+
+static bool make_cosines() {
+    std::unique_ptr<Cosines> made(new (std::nothrow) Cosines);
+    return made != nullptr;
+}
+
 static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
     snprintf(err, n, "%s", msg);
     delete raw;
@@ -229,7 +248,8 @@ static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
 }
 
 extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char *err, size_t n, uint32_t *done) {
-    FcRaw *raw = new (std::nothrow) FcRaw;
+    static const bool cosines = make_cosines(); // by one thread, while others wait
+    FcRaw *raw = cosines ? new (std::nothrow) FcRaw : nullptr;
     if (!raw) return fail(raw, err, n, "Out of memory");
     LibRaw &lib = raw->lib;
     lib.set_dataerror_handler(on_data_error, raw);
