@@ -36,7 +36,7 @@ Two steps leave FWG and come back. *Saturation*, *Color boost*, *Hue shift*, and
 
 ### Digital pictures
 
-*Temp* and *Tint* are turned into strengths of red and blue by the colors the camera sees (`src/white.zig`), and those are what the scan is multiplied by. The matrix to FWG goes by them as well, as cameras often have one matrix for warm light and one for cool, which are blended. Which matrices those are is up to the [process](guide.md#process): those in the file or of LibRaw, those measured for the camera, those of a `.dcp`, or one found with a color chart. Greys stay grey with all of them.
+*Temp* and *Tint* are turned into strengths of red and blue by the colors the camera sees (`src/white.zig`), and those are what the scan is multiplied by. The matrix to FWG goes by them as well, as cameras often have one matrix for warm light and one for cool, which are blended. Which matrices those are is up to the [process](guide.md#process-and-camera-profiles): those in the file or of LibRaw, those measured for the camera, those of a `.dcp`, or one found with a color chart. Greys stay grey with all of them.
 
 The *White point* only scales, and 1 is where the first channel is full if it is at 0. *Exposure* scales again after the process. What ends above 1 is not lost yet: the tables reach four stops above white, and *Roll-off* eases it back.
 

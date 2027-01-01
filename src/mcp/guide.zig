@@ -28,10 +28,13 @@ fn search(arena: std.mem.Allocator, all: []const u8, topic: []const u8) ![]const
 
     var parts: std.ArrayList(u8) = .empty;
     var title: []const u8 = "";
+    var top = true; // before the first part, where the contents are
     lines.reset();
     while (lines.next()) |line| {
         const deep = depth(line);
         if (deep > 0) title = std.mem.trim(u8, line[deep..], " ");
+        if (deep > 1) top = false;
+        if (top and std.mem.startsWith(u8, std.mem.trimStart(u8, line, " "), "- [")) continue;
         if (deep > 0 or std.ascii.findIgnoreCase(line, topic) == null or std.mem.startsWith(u8, line, "![")) continue;
         try parts.print(arena, "[{s}] {s}\n\n", .{ title, line });
     }
@@ -49,7 +52,7 @@ test "parts of the guide are found by heading, then by what they say" {
     var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer state.deinit();
     const a = state.allocator();
-    const small = "# G\n## One\nfirst\n### Sub\nmore\n## Two\nlast word\n";
+    const small = "# G\n- [One](#one)\n  - [Last](#last)\n## One\nfirst\n### Sub\nmore\n## Two\nlast word\n";
     try std.testing.expectEqualStrings("One\n  Sub\nTwo\n", try search(a, small, ""));
     try std.testing.expectEqualStrings("## One\nfirst\n### Sub\nmore\n", try search(a, small, "one"));
     try std.testing.expectEqualStrings("[Two] last word\n\n", try search(a, small, "Last"));

@@ -6,15 +6,16 @@
 //!
 //! The guide is one file, but the help has a page for each ## heading, as Help
 //! Viewer finds pages and not places in them. What comes before the first ##
-//! is index.html, whose list of links has to name every page in order. Each
-//! page starts with links to its ### sections. Links in the guide are to
-//! headings, `#paper-grades`, and to pictures, `images/name.jpg`.
+//! is index.html, whose list of links is the contents, and has to name every
+//! heading in order, those of sections indented under their page. Each page
+//! starts with links to its ### sections. Links in the guide are to headings,
+//! `#paper-grades`, and to pictures, `images/name.jpg`.
 //!
 //! It knows only the Markdown the guide uses, as GitHub shows it: headings,
-//! paragraphs, lists, tables, fenced code, emphasis, code spans, links,
-//! images and inline tags such as <kbd>. Anything else, a link to a heading
-//! that isn't there, or a page missing from the contents, fails the build, so
-//! the guide reads the same on GitHub and in the app.
+//! paragraphs, lists, also inside one another, tables, fenced code, emphasis,
+//! code spans, links, images and inline tags such as <kbd>. Anything else, a
+//! link to a heading that isn't there, or a heading missing from the contents,
+//! fails the build, so the guide reads the same on GitHub and in the app.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -86,6 +87,8 @@ const Guide = struct {
     pages: std.ArrayList(Page) = .empty,
     /// Where each anchor on GitHub is in the help, `grading.html#toning`.
     anchors: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Every heading but the title, in order, and where it is in the help.
+    contents: std.ArrayList(Heading) = .empty,
     /// The anchors, by the line of the heading.
     ids: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
     images: std.StringHashMapUnmanaged(void) = .empty,
@@ -99,6 +102,17 @@ const Guide = struct {
     }
 
     fn read(g: *Guide, text: []const u8) Error!void {
+        try g.parse(text);
+        const listed = g.pages.items[0].links.items;
+        g.line = 1;
+        for (g.contents.items, 0..) |h, i| {
+            if (i >= listed.len or !std.mem.eql(u8, listed[i], h.id))
+                return g.invalid("the contents don't have \"{s}\", or not in its place", .{h.title});
+        }
+        if (listed.len != g.contents.items.len) return g.invalid("the contents have more links than there are headings", .{});
+    }
+
+    fn parse(g: *Guide, text: []const u8) Error!void {
         var all: std.ArrayList([]const u8) = .empty;
         var split = std.mem.splitScalar(u8, text, '\n');
         while (split.next()) |l| try all.append(g.a, std.mem.trimEnd(u8, l, "\r"));
@@ -113,14 +127,6 @@ const Guide = struct {
             try r.blocks(lines[0..end], page.start + 1);
             page.body = html.written();
         }
-
-        const listed = g.pages.items[0].links.items;
-        g.line = 1;
-        for (g.pages.items[1..], 0..) |page, i| {
-            if (i >= listed.len or !std.mem.eql(u8, listed[i], page.file))
-                return g.invalid("the contents don't have \"{s}\", or not in its place", .{page.title});
-        }
-        if (listed.len != g.pages.items.len - 1) return g.invalid("the contents have more links than there are pages", .{});
     }
 
     /// Finds the pages and sections, and gives them the anchors GitHub does.
@@ -151,6 +157,7 @@ const Guide = struct {
                 if (level == 3) try page.sections.append(g.a, .{ .id = id, .title = title });
                 try g.anchors.put(g.a, id, try std.fmt.allocPrint(g.a, "{s}#{s}", .{ page.file, id }));
             }
+            if (level > 1) try g.contents.append(g.a, .{ .id = g.anchors.get(id).?, .title = title });
         }
         if (g.pages.items.len == 0) return g.invalid("the guide is empty", .{});
     }
@@ -220,7 +227,7 @@ const Render = struct {
             } else if (l[0] == '|' and i + 1 < lines.len and delimiter(lines[i + 1])) {
                 i = try r.table(lines, i);
             } else if (item(l) != null) {
-                i = try r.list(lines, i);
+                i = try r.list(lines, i, 0);
             } else if (l[0] == '>' or l[0] == ' ' or l[0] == '\t' or std.mem.startsWith(u8, l, "<!--")) {
                 return r.invalid("quotes, indented code and comments aren't supported", .{});
             } else {
@@ -276,27 +283,35 @@ const Render = struct {
         try r.w.writeAll("</tr>\n");
     }
 
-    fn list(r: *Render, lines: []const []const u8, start: usize) Error!usize {
-        const ordered = item(lines[start]).?.ordered;
+    /// A list whose items are indented by that many spaces, with the lists inside them.
+    fn list(r: *Render, lines: []const []const u8, start: usize, indent: usize) Error!usize {
+        const ordered = itemAt(lines[start], indent).?.ordered;
         try r.w.writeAll(if (ordered) "<ol>\n" else "<ul>\n");
         var i = start;
         while (i < lines.len) {
-            const first = item(lines[i]) orelse break;
+            const first = itemAt(lines[i], indent) orelse break;
             if (first.ordered != ordered) break;
             r.guide.line = i + 1;
             var parts: std.ArrayList([]const u8) = .empty;
             try parts.append(r.a, first.text);
             i += 1;
             // Lines that go on with the item, indented or not.
-            while (i < lines.len and !blank(lines[i]) and item(lines[i]) == null and !startsBlock(lines[i])) : (i += 1)
+            while (i < lines.len and !blank(lines[i]) and item(std.mem.trimStart(u8, lines[i], " ")) == null and !startsBlock(lines[i])) : (i += 1)
                 try parts.append(r.a, std.mem.trim(u8, lines[i], " \t"));
             try r.w.writeAll("<li>");
             try r.inlines(try std.mem.join(r.a, "\n", parts.items));
+            if (i < lines.len and spaces(lines[i]) > indent and !blank(lines[i])) {
+                // GitHub wants it under the text of the item it is in.
+                const under = lines[i - parts.items.len].len - first.text.len;
+                if (itemAt(lines[i], under) == null) return r.invalid("a list in a list is indented as far as the text above it", .{});
+                try r.w.writeByte('\n');
+                i = try r.list(lines, i, under);
+            }
             try r.w.writeAll("</li>\n");
             // A blank line between items keeps the list going.
             var next = i;
             while (next < lines.len and blank(lines[next])) next += 1;
-            if (next < lines.len and item(lines[next]) != null) i = next;
+            if (next < lines.len and itemAt(lines[next], indent) != null) i = next;
         }
         try r.w.writeAll(if (ordered) "</ol>\n" else "</ul>\n");
         return i;
@@ -457,7 +472,18 @@ fn headingLine(l: []const u8) ?struct { level: usize, text: []const u8 } {
     return .{ .level = n, .text = std.mem.trim(u8, l[n + 1 ..], " ") };
 }
 
-fn item(l: []const u8) ?struct { ordered: bool, text: []const u8 } {
+fn spaces(l: []const u8) usize {
+    return l.len - std.mem.trimStart(u8, l, " ").len;
+}
+
+const Item = struct { ordered: bool, text: []const u8 };
+
+/// An item of a list indented by that many spaces.
+fn itemAt(l: []const u8, indent: usize) ?Item {
+    return if (spaces(l) == indent) item(l[indent..]) else null;
+}
+
+fn item(l: []const u8) ?Item {
     if (std.mem.startsWith(u8, l, "- ") or std.mem.startsWith(u8, l, "* ")) return .{ .ordered = false, .text = l[2..] };
     var n: usize = 0;
     while (n < l.len and std.ascii.isDigit(l[n])) n += 1;
@@ -588,7 +614,7 @@ fn writeEscaped(s: []const u8, w: *Writer) Writer.Error!void {
 /// The page "Page" of a guide with this text on it.
 fn renderForTest(a: Allocator, text: []const u8) ![]const u8 {
     var guide: Guide = .{ .a = a };
-    try guide.read(try std.mem.concat(a, u8, &.{ "# Guide\n\n- [Page](#page)\n- [Grading](#grading)\n\n## Page\n\n", text, "\n\n## Grading\n\n### Paper grades\n" }));
+    try guide.parse(try std.mem.concat(a, u8, &.{ "# Guide\n\n## Page\n\n", text, "\n\n## Grading\n\n### Paper grades\n" }));
     return guide.pages.items[1].body;
 }
 
@@ -657,7 +683,9 @@ test "pages" {
         \\# Guide
         \\
         \\- [One](#one)
+        \\  - [Export](#export)
         \\- [Two more](#two-more)
+        \\  - [Export](#export-1)
         \\
         \\## One
         \\
@@ -683,10 +711,18 @@ test "pages" {
     );
     try std.testing.expectEqualStrings("<h2 id=\"export-1\">Export</h2>\n", pages[2].body);
 
-    // A page the contents leave out, or have in the wrong place.
+    try std.testing.expectEqualStrings(
+        "<ul>\n<li><a href=\"one.html\">One</a>\n<ul>\n<li><a href=\"one.html#export\">Export</a></li>\n</ul>\n</li>\n" ++
+            "<li><a href=\"two-more.html\">Two more</a>\n<ul>\n<li><a href=\"two-more.html#export-1\">Export</a></li>\n</ul>\n</li>\n</ul>\n",
+        pages[0].body,
+    );
+
+    // A heading the contents leave out, or have in the wrong place.
     for ([_][]const u8{
         "# Guide\n\n- [One](#one)\n\n## One\n\n## Two\n",
         "# Guide\n\n- [Two](#two)\n- [One](#one)\n\n## One\n\n## Two\n",
+        "# Guide\n\n- [One](#one)\n\n## One\n\n### Part\n",
+        "# Guide\n\n- [One](#one)\n    - [Part](#part)\n\n## One\n\n### Part\n",
     }) |text| {
         var bad: Guide = .{ .a = a };
         try std.testing.expectError(error.Invalid, bad.read(text));
