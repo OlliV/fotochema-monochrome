@@ -459,9 +459,21 @@ pub const Ui = struct {
     pub fn segmented(u: *Ui, r: Rect, names: []const []const u8, selected: usize) ?usize {
         u.box(r, theme.well, 5);
         const w = r.width() / @as(f32, @floatFromInt(names.len));
+        // All equally wide, unless a name needs more than that.
+        var words: f32 = 0;
+        var widest: f32 = 0;
+        for (names) |name| {
+            words += u.textWidth(.body, name);
+            widest = @max(widest, u.textWidth(.body, name));
+        }
+        const even = widest + 8 <= w;
+        const spare = (r.width() - words) / @as(f32, @floatFromInt(names.len));
+        var x = r.x0;
         var result: ?usize = null;
         for (names, 0..) |name, i| {
-            const cell = inset(rect(r.x0 + w * @as(f32, @floatFromInt(i)), r.y0, w, r.height()), 2);
+            const wide = if (even) w else u.textWidth(.body, name) + spare;
+            const cell = inset(rect(x, r.y0, wide, r.height()), 2);
+            x += wide;
             u.explain(cell, name);
             u.note(.{ .kind = .choice, .name = name, .at = cell, .on = i == selected });
             const who = id(name) ^ @as(u32, @bitCast(cell.y0));

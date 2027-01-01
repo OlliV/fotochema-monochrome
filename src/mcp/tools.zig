@@ -481,7 +481,7 @@ pub const Call = struct {
         const share = &app.scopes.share;
         var out: std.ArrayList(u8) = .empty;
         const a = call.arena;
-        try out.appendSlice(a, if (app.measuredArea(d.edit.geometry) != null) "Only inside the box drawn with Measure area; press:Whole picture is for all of it.\n" else "");
+        try out.appendSlice(a, if (app.measuredArea(d.edit.geometry) != null) "Only inside the box drawn with Measure area; press:Measure area takes the box away if that tool is in use, and starts the tool if not.\n" else "");
         try out.appendSlice(a, "Tones of the finished picture inside the crop, 0 is black and 100 white. So much of it is at least as dark as:\n");
         for ([_]f32{ 0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99 }) |part| {
             const tone = toneAt(share, part);

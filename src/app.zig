@@ -306,6 +306,9 @@ pub const App = struct {
     /// `in` had when it was drawn. Only for looking, so it isn't part of the edit.
     measured: ?struct { box: Rect, in: geo.Geometry } = null,
     shown_area: ?Rect = null,
+    /// Whether the settings of the scopes are open, and the row of buttons they hang from.
+    scope_menu: bool = false,
+    scope_row: Rect = .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 },
     /// Where the drag of it began in the frame, and the box then if that is moved.
     area_drag: ?struct { from: Vec, box: ?Rect, moved: bool = false } = null,
     // What the GPU currently holds, to know what needs refreshing.
@@ -2768,6 +2771,11 @@ pub const App = struct {
             if (a.bare or !a.keys.click(p)) a.show_keys = false;
             return;
         }
+        if (a.scope_menu and (e.type == c.FC_EVENT_DOWN or e.type == c.FC_EVENT_MENU) and (a.bare or !a.scopeMenuAt().contains(p))) {
+            a.scope_menu = false;
+            // The button that opened it would do so again.
+            if (!a.bare and scopeCells(a.scope_row).menu.contains(p)) return;
+        }
         switch (e.type) {
             c.FC_EVENT_DOWN => {
                 u.down = true;
@@ -3588,6 +3596,10 @@ pub const App = struct {
             a.show_keys = false;
             // Any other does what the overview says.
             if (k == c.FC_KEY_ESCAPE or k == c.FC_KEY_ENTER or k == c.FC_KEY_DELETE) return;
+        }
+        if (a.scope_menu and k == c.FC_KEY_ESCAPE) {
+            a.scope_menu = false;
+            return;
         }
         switch (k) {
             '0'...'5' => return a.rate(null, @intCast(k - '0')),
@@ -5310,7 +5322,9 @@ pub const App = struct {
         // The dialog has the mouse to itself.
         const mouse = u.mouse;
         const choosing: ?*clipboard.Form = if (a.form) |*f| f else null;
-        const covered = choosing != null or a.show_keys;
+        if (a.scope_menu and !a.hasScopeMenu()) a.scope_menu = false;
+        const over_menu = a.scope_menu and choosing == null and !a.show_keys and a.scopeMenuAt().contains(mouse);
+        const covered = choosing != null or a.show_keys or over_menu;
         if (covered) u.mouse = .{ .x = -1, .y = -1 };
         defer u.mouse = mouse;
         u.begin(if (covered) .{} else in);
@@ -5349,6 +5363,14 @@ pub const App = struct {
         }, opening)) |from_pane| {
             action = from_pane;
         };
+        if (a.scope_menu) {
+            if (over_menu) {
+                u.mouse = mouse;
+                u.in = in;
+                u.cursor = c.FC_CURSOR_ARROW;
+            }
+            a.scopeMenu();
+        }
         if (choosing) |form| {
             u.mouse = mouse;
             u.in = in;
@@ -8124,6 +8146,8 @@ pub const App = struct {
             const histogram = top.row(84);
             u.explain(histogram, "Histogram");
             a.drawHistogram(histogram);
+            // In color it is next to the other buttons.
+            if (a.doc != null and !inColor(a.doc.?)) a.areaButton(rect(histogram.x1 - 42, histogram.y0 + 5, 24, 20));
         }
         top.y += 8;
         const waveform = top.row(124);
@@ -8136,24 +8160,6 @@ pub const App = struct {
         if (a.doc != null and inColor(a.doc.?)) {
             top.y += 8;
             a.scopeButtons(top.row(24));
-            // The old ones have none.
-            if (scopes.wave != .grey or scopes.vectors) {
-                top.y += 4;
-                var choice = a.scopes_shown;
-                const limits = color_scopes.Shown;
-                if (u.slider(top.row(24), "Intensity", &choice.intensity, .{ .min = limits.min_intensity, .max = limits.max_intensity, .default = 1, .scale = 100, .decimals = 0, .unit = "%" })) a.chooseScopes(choice);
-            }
-        }
-        if (a.doc) |d| {
-            top.y += 8;
-            const row = top.row(24);
-            const some = a.measuredArea(a.shown(d).geometry) != null;
-            const halves = Column.cells(row, 2);
-            if (u.button(if (some) halves[0] else row, "Measure area", .{ .on = a.tool == .area })) a.setTool(if (a.tool == .area) .view else .area);
-            if (some and u.button(halves[1], "Whole picture", .{})) {
-                a.forgetArea();
-                if (a.tool == .area) a.setTool(.view);
-            }
         }
         top.y += 12;
         u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
@@ -9390,10 +9396,70 @@ pub const App = struct {
     fn scopeButtons(a: *App, row: Rect) void {
         const u = &a.ui;
         var choice = a.scopes_shown;
-        const middle = row.x0 + @round((row.width() - 8) * 0.66);
-        if (u.segmented(.{ .x0 = row.x0, .y0 = row.y0, .x1 = middle, .y1 = row.y1 }, &.{ "Parade", "RGB", "Waveform" }, @backingInt(choice.wave))) |i| choice.wave = @fromBackingInt(@intCast(i));
-        if (u.button(.{ .x0 = middle + 8, .y0 = row.y0, .x1 = row.x1, .y1 = row.y1 }, "Vectorscope", .{ .on = choice.vectors })) choice.vectors = !choice.vectors;
+        const cells = scopeCells(row);
+        a.scope_row = row;
+        if (u.segmented(cells.wave, &.{ "Parade", "RGB", "Waveform" }, @backingInt(choice.wave))) |i| choice.wave = @fromBackingInt(@intCast(i));
+        if (u.button(cells.vectors, "Vectorscope", .{ .on = choice.vectors })) choice.vectors = !choice.vectors;
         if (!std.meta.eql(choice, a.scopes_shown)) a.chooseScopes(choice);
+        a.areaButton(cells.area);
+        u.explain(cells.menu, "Scope settings");
+        if (u.button(cells.menu, "▾", .{ .enabled = a.hasScopeMenu() })) a.scope_menu = true;
+    }
+
+    fn scopeCells(row: Rect) struct { wave: Rect, vectors: Rect, area: Rect, menu: Rect } {
+        const gap = 4;
+        const h = row.height();
+        const more = rect(row.x1 - 18, row.y0, 18, h);
+        const area = rect(more.x0 - gap - 24, row.y0, 24, h);
+        const vectors = rect(area.x0 - gap - 78, row.y0, 78, h);
+        return .{ .wave = .{ .x0 = row.x0, .y0 = row.y0, .x1 = vectors.x0 - gap, .y1 = row.y1 }, .vectors = vectors, .area = area, .menu = more };
+    }
+
+    /// Like `toggleArea`, with an eyedropper on it.
+    fn areaButton(a: *App, r: Rect) void {
+        const u = &a.ui;
+        const on = a.tool == .area;
+        u.explain(r, "Measure area");
+        const pressed = u.button(r, "", .{ .on = on });
+        const ink = if (on) grey(0.05) else theme.text;
+        const m = r.center();
+        const at = struct {
+            fn at(o: Vec, x: f32, y: f32) Vec {
+                return .{ .x = o.x + x, .y = o.y + y };
+            }
+        }.at;
+        // The bulb, the collar, both sides of the glass, and the tip.
+        u.line(at(m, 2.5, -2.5), at(m, 4.5, -4.5), ink, 4);
+        u.line(at(m, -0.5, -3.5), at(m, 3.5, 0.5), ink, 1.5);
+        u.line(at(m, 0, -2), at(m, -5, 3), ink, 1);
+        u.line(at(m, 2, 0), at(m, -3, 5), ink, 1);
+        u.line(at(m, -5, 3), at(m, -5.5, 5.5), ink, 1);
+        u.line(at(m, -3, 5), at(m, -5.5, 5.5), ink, 1);
+        if (pressed) a.toggleArea();
+    }
+
+    /// The waveform and the histogram have nothing to set.
+    fn hasScopeMenu(a: *const App) bool {
+        const d = a.doc orelse return false;
+        return a.page == .edit and !a.solo and inColor(d) and (a.scopes_shown.wave != .grey or a.scopes_shown.vectors);
+    }
+
+    fn scopeMenuAt(a: *const App) Rect {
+        return rect(a.scope_row.x0, a.scope_row.y1 + 4, a.scope_row.width(), 40);
+    }
+
+    /// Over what is below the buttons.
+    fn scopeMenu(a: *App) void {
+        const u = &a.ui;
+        const r = a.scopeMenuAt();
+        u.box(rect(r.x0 - 1, r.y0 + 1, r.width() + 2, r.height() + 2), .{ 0, 0, 0, 0.35 }, 7);
+        u.box(r, grey(0.17), 6);
+        u.border(r, grey(0.32), 6, 1);
+        u.tips = &tips.top;
+        defer u.tips = &.{};
+        var choice = a.scopes_shown;
+        const limits = color_scopes.Shown;
+        if (u.slider(.{ .x0 = r.x0 + 10, .y0 = r.y0 + 8, .x1 = r.x1 - 10, .y1 = r.y1 - 8 }, "Intensity", &choice.intensity, .{ .min = limits.min_intensity, .max = limits.max_intensity, .default = 1, .scale = 100, .decimals = 0, .unit = "%" })) a.chooseScopes(choice);
     }
 
     fn drawColorWave(a: *App, r: Rect, parade: bool) void {

@@ -100,9 +100,9 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 
 ### Measuring an area
 
-*Measure area* under the scopes (<kbd>S</kbd>) lets you drag a box on the picture, and all scopes then show only what is inside it: the histogram with its dots for clipping, the waveform, and in color the parade and the vectorscope. Their left and right edges are those of the box. Use it to see whether a face is neutral, or how much room a sky has left, without the rest of the picture in the way.
+The button with the eyedropper, *Measure area* (<kbd>S</kbd>), lets you drag a box on the picture, and all scopes then show only what is inside it: the histogram with its dots for clipping, the waveform, and in color the parade and the vectorscope. Their left and right edges are those of the box. Use it to see whether a face is neutral, or how much room a sky has left, without the rest of the picture in the way. The button is on the histogram in monochrome, and next to *Vectorscope* in color.
 
-Drag the box to move it, or drag outside it for another one. <kbd>Enter</kbd> or <kbd>Esc</kbd> puts the tool away but keeps the box, so you can grade with other tools while watching that area. *Whole picture*, a click outside the box, or <kbd>S</kbd> while the tool is in use takes it away.
+Drag the box to move it, or drag outside it for another one. <kbd>Enter</kbd> or <kbd>Esc</kbd> puts the tool away but keeps the box, so you can grade with other tools while watching that area. A click outside the box takes it away, and so does the button or <kbd>S</kbd> while the tool is in use. If you have put the tool away, press twice.
 
 The box is only for looking: it isn't saved, and exports stay the same. It stays on the same part of the picture when you turn or flip it, and goes when you open another picture. Only what is inside the crop is measured. *Auto* in *Film* takes no notice of it.
 
@@ -199,7 +199,7 @@ With *Color*, the buttons under the scopes choose what they show, as in DaVinci 
 |---|---|
 | ![A vectorscope with an arm for each color of ball, above a parade of red, green, and blue](images/scopes-parade.jpg) | ![A histogram in grey, above a waveform of red, green, and blue on top of one another](images/scopes-rgb.jpg) |
 
-*Intensity* makes what they draw brighter or darker, but not the picture. More shows what there is little of, and less shows where most of it is. *Waveform* and the histogram don't change with it.
+*Intensity*, behind the small arrow at the end of the buttons, makes what they draw brighter or darker, but not the picture. More shows what there is little of, and less shows where most of it is. *Waveform* and the histogram don't change with it.
 
 They measure the cropped picture, or [an area](#measuring-an-area) of it, in the *Color space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. *Settings › General › Scopes and clipping for* can make them go by something else: *Generic* is how the app shows colors on your own screen, and *Monitoring (UltraStudio)* what a [video monitor](#a-video-monitor) gets, which is sRGB, or Display P3 with HDR. [*Show Clipping*](#clipping-and-zones) goes by the same. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
 
