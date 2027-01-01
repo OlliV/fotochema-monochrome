@@ -100,12 +100,13 @@ pub const Traces = struct {
         vectors: [side][side]@Vector(4, f32),
     };
 
-    /// `done` is the finished picture in small but for the vignette.
-    pub fn update(t: *Traces, done: *const [3]mono.Proxy, view: geo.View, vignette: Vignette, shown: Shown) void {
+    /// Of what is inside `area`, in the frame. `done` is the finished picture in
+    /// small but for the vignette.
+    pub fn update(t: *Traces, done: *const [3]mono.Proxy, view: geo.View, area: geo.Rect, vignette: Vignette, shown: Shown) void {
         const job: Job = .{
             .traces = t,
             .done = done,
-            .crop = view.geometry.crop,
+            .area = area,
             .map = view.mapping(),
             .edges = vignette.over(view.geometry.crop),
             .shown = shown,
@@ -119,7 +120,7 @@ pub const Traces = struct {
     const Job = struct {
         traces: *Traces,
         done: *const [3]mono.Proxy,
-        crop: geo.Rect,
+        area: geo.Rect,
         map: geo.Mapping,
         edges: Field,
         shown: Shown,
@@ -139,8 +140,8 @@ pub const Traces = struct {
         inline fn countLanes(j: *const Job, part: *Part, x: usize, y: usize) void {
             const sp = simd.splat;
             const at: simd.Vec = .{
-                .x = simd.lerp(sp(j.crop.x0), sp(j.crop.x1), simd.middles(x) / sp(wave_w)),
-                .y = sp(std.math.lerp(j.crop.y0, j.crop.y1, (@as(f32, @floatFromInt(y)) + 0.5) / lines)),
+                .x = simd.lerp(sp(j.area.x0), sp(j.area.x1), simd.middles(x) / sp(wave_w)),
+                .y = sp(std.math.lerp(j.area.y0, j.area.y1, (@as(f32, @floatFromInt(y)) + 0.5) / lines)),
             };
             const p = j.map.applyLanes(at);
             const small = &j.done[0];
@@ -302,13 +303,15 @@ test "eight samples at once are counted like one at a time" {
         waves.* = @splat(@splat(@splat(0)));
         vectors.* = @splat(@splat(0));
         const g = t.view.geometry;
+        // All of it, and a part.
+        const area: geo.Rect = if (shown.wave == .parade) g.crop else .lerp(g.crop, .{ .x0 = g.crop.x0, .y0 = g.crop.y0, .x1 = g.crop.x0, .y1 = g.crop.y0 }, 0.6);
         const map = t.view.mapping();
         const edges = vignette.over(g.crop);
         var off: usize = 0;
         for (0..Traces.lines) |y| for (0..Traces.wave_w) |x| {
             const at: geo.Vec = .{
-                .x = std.math.lerp(g.crop.x0, g.crop.x1, (@as(f32, @floatFromInt(x)) + 0.5) / Traces.wave_w),
-                .y = std.math.lerp(g.crop.y0, g.crop.y1, (@as(f32, @floatFromInt(y)) + 0.5) / Traces.lines),
+                .x = std.math.lerp(area.x0, area.x1, (@as(f32, @floatFromInt(x)) + 0.5) / Traces.wave_w),
+                .y = std.math.lerp(area.y0, area.y1, (@as(f32, @floatFromInt(y)) + 0.5) / Traces.lines),
             };
             const p = map.apply(at);
             var rgb: [3]f32 = undefined;
@@ -328,7 +331,7 @@ test "eight samples at once are counted like one at a time" {
         };
         try testing.expect(off > 1000);
 
-        traces.update(&t.small, t.view, vignette, shown);
+        traces.update(&t.small, t.view, area, vignette, shown);
         for (waves, 0..) |*wave, c| for (wave, 0..) |*row, y| for (row, 0..) |want, x| {
             var got: u32 = 0;
             for (&traces.parts) |*part| got += part.waves[c][y][x];
@@ -351,7 +354,7 @@ test "colors show where the marks are" {
     defer t.deinit();
     const traces = try testing.allocator.create(Traces);
     defer testing.allocator.destroy(traces);
-    traces.update(&t.small, t.view, .{}, .{});
+    traces.update(&t.small, t.view, t.view.geometry.crop, .{}, .{});
     const red = chromaOf(.{ 0.75, 0, 0 });
     // Red is above grey and a bit to the left.
     try testing.expect(red[0] < 0 and red[1] > 0);
@@ -379,7 +382,7 @@ test "intensity makes the traces brighter, and black stays black" {
     var last = [2]u64{ 0, 0 };
     var lit = [2]usize{ 0, 0 };
     for ([_]f32{ Shown.min_intensity, 1, Shown.max_intensity }, 0..) |intensity, i| {
-        traces.update(&t.small, t.view, .{}, .{ .intensity = intensity });
+        traces.update(&t.small, t.view, t.view.geometry.crop, .{}, .{ .intensity = intensity });
         var sum = [2]u64{ 0, 0 };
         var n = [2]usize{ 0, 0 };
         for ([_][]const u32{ @ptrCast(&traces.wave), @ptrCast(&traces.vectors) }, &sum, &n) |all, *s, *count| for (all) |v| {

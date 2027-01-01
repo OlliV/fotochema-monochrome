@@ -32,6 +32,7 @@ pub const Key = enum {
     hdr,
     clipping,
     zones,
+    area,
     scan,
     solo,
     undo,
@@ -117,6 +118,7 @@ fn info(k: Key) Info {
         .hdr => .{ .caps = "⇧P", .what = "Enable HDR" },
         .clipping => .{ .caps = "J", .what = "Mark pure black and white" },
         .zones => .{ .caps = "⇧J", .what = "Show the zones" },
+        .area => .{ .caps = "S", .what = "Measure an area with the scopes" },
         .scan => .{ .caps = "\\", .what = "Hold to see the untouched scan" },
         .solo => .{ .caps = "⌘F", .what = "Only the picture, full screen" },
 
@@ -218,7 +220,7 @@ fn title(g: Group) []const u8 {
 fn keysOf(g: Group) []const Key {
     return switch (g) {
         .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .reject, .open, .search, .browser, .@"export", .print, .trash, .preferences, .overview },
-        .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .hdr, .clipping, .zones, .scan, .solo },
+        .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .hdr, .clipping, .zones, .area, .scan, .solo },
         .settings => &.{ .undo, .copy, .paste, .version, .preset, .metadata, .fine },
         .grid => &.{ .move, .extend, .select_all, .select_none, .look, .trash_here },
         .loupe => &.{ .back, .trash_loupe },

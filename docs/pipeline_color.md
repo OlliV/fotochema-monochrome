@@ -201,6 +201,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 |---|---|---|
 | Zoom, pan | Nothing | A few numbers |
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
+| The box that the scopes measure | Scopes | Nothing |
 | Vignette | Scopes | A few numbers |
 | Grade, wheels, curves, *Roll-off*, *Saturation*, *Color boost* | The finish | Tables of 4097 values, three for the picture and for each mask, and a few numbers |
 | *White point*, film range, filters of the *Color head* | The finish; the layer for haze, if there is any; masks limited to some colors | The same, and that layer and those masks |

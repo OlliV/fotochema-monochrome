@@ -138,6 +138,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Toning | Toning table, and proof table while proofing | 256 colors, or twice that |
 | Proofing, its paper | Proof table | 256 colors |
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
+| The box that the scopes measure | Scopes | Nothing |
 | HDR | Nothing; tones without grain the first time | A few numbers; those tones the first time |
 | Vignette | Tone tables, scopes | A few numbers, and the tables |
 | Grade, point curve, film base, and range | Tone tables, scopes | Tables of 4096 values |

@@ -20,10 +20,10 @@ pub const Scopes = struct {
     clipped_black: f32 = 0, // fraction of the picture; in color, by the brightest channel
     clipped_white: f32 = 0,
 
-    /// In color, `colors` are the finished tones that `proxy` is how light they are.
-    pub fn update(s: *Scopes, proxy: *const Proxy, curves: *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, view: geo.View, vignette: Vignette, colors: ?*const [3]Proxy) void {
-        const g = view.geometry;
-        const edges = vignette.over(g.crop);
+    /// Of what is inside `area`, in the frame. In color, `colors` are the finished
+    /// tones that `proxy` is how light they are.
+    pub fn update(s: *Scopes, proxy: *const Proxy, curves: *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, view: geo.View, area: geo.Rect, vignette: Vignette, colors: ?*const [3]Proxy) void {
+        const edges = vignette.over(view.geometry.crop);
         var bins: [256]u32 = @splat(0);
         var wave: [wave_w * wave_h]u16 = @splat(0);
         const m = view.mapping();
@@ -31,8 +31,8 @@ pub const Scopes = struct {
         var ends: [2]u32 = @splat(0);
         for (0..lines) |row| for (0..columns) |col| {
             const at: geo.Vec = .{
-                .x = std.math.lerp(g.crop.x0, g.crop.x1, (@as(f32, @floatFromInt(col)) + 0.5) / columns),
-                .y = std.math.lerp(g.crop.y0, g.crop.y1, (@as(f32, @floatFromInt(row)) + 0.5) / lines),
+                .x = std.math.lerp(area.x0, area.x1, (@as(f32, @floatFromInt(col)) + 0.5) / columns),
+                .y = std.math.lerp(area.y0, area.y1, (@as(f32, @floatFromInt(row)) + 0.5) / lines),
             };
             const p = m.apply(at);
             const v = curves.finished(raster, layers, proxy.sample(p.x, p.y) orelse continue, p, .{}, &edges, at);
@@ -1006,10 +1006,32 @@ test "scopes follow the crop and the tone curve" {
     curves.bake(.{ .base = 0, .toe = 0, .shoulder = 0 }, .{}, .{}, &.{});
     var s: Scopes = .{};
     var g: geo.Geometry = .init(800, 800, 0);
-    s.update(&proxy, &curves, null, null, .{ .geometry = g }, .{}, null);
+    s.update(&proxy, &curves, null, null, .{ .geometry = g }, g.crop, .{}, null);
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), s.clipped_white, 0.01);
     g.crop.x0 = 0; // the clear half only
-    s.update(&proxy, &curves, null, null, .{ .geometry = g }, .{}, null);
+    s.update(&proxy, &curves, null, null, .{ .geometry = g }, g.crop, .{}, null);
+    try std.testing.expectEqual(@as(f32, 0), s.clipped_white);
+}
+
+test "scopes of an area leave out the rest, but the vignette stays that of the crop" {
+    const gpa = std.testing.allocator;
+    var proxy: Proxy = try .init(gpa, 800, 800);
+    defer proxy.deinit(gpa);
+    for (proxy.data, 0..) |*v, i| v.* = if (i % proxy.w < proxy.w / 2) 0.0001 else 0.9;
+    var curves: masks.Curves = .{};
+    curves.bake(.{ .base = 0, .toe = 0, .shoulder = 0 }, .{}, .{}, &.{});
+    var s: Scopes = .{};
+    const view: geo.View = .{ .geometry = .init(800, 800, 0) };
+    // White as it is in the middle, where nothing is burnt in.
+    const middle: geo.Rect = .{ .x0 = -60, .y0 = -40, .x1 = -20, .y1 = 40 };
+    const burnt: Vignette = .{ .edges = -2, .midpoint = 50 };
+    s.update(&proxy, &curves, null, null, view, middle, .{}, null);
+    try std.testing.expectEqual(@as(f32, 1), s.clipped_white);
+    s.update(&proxy, &curves, null, null, view, middle, burnt, null);
+    try std.testing.expectEqual(@as(f32, 1), s.clipped_white);
+    s.update(&proxy, &curves, null, null, view, .{ .x0 = -400, .y0 = -400, .x1 = -360, .y1 = -360 }, burnt, null);
+    try std.testing.expectEqual(@as(f32, 0), s.clipped_white);
+    s.update(&proxy, &curves, null, null, view, .{ .x0 = 20, .y0 = -40, .x1 = 60, .y1 = 40 }, .{}, null);
     try std.testing.expectEqual(@as(f32, 0), s.clipped_white);
 }
 
@@ -1032,11 +1054,11 @@ test "in color one full channel is clipped, but only black without any is" {
     curves.bake(.{ .base = 0, .toe = 0, .shoulder = 0 }, .{}, .{}, &.{});
     var s: Scopes = .{};
     const view: geo.View = .{ .geometry = .init(800, 800, 0) };
-    s.update(&planes[3], &curves, null, null, view, .{}, planes[0..3]);
+    s.update(&planes[3], &curves, null, null, view, view.geometry.crop, .{}, planes[0..3]);
     try std.testing.expectApproxEqAbs(@as(f32, 0.25), s.clipped_white, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 0.25), s.clipped_black, 0.01);
     // Burnt in, white isn't white any more.
-    s.update(&planes[3], &curves, null, null, view, .{ .edges = -2, .midpoint = 0 }, planes[0..3]);
+    s.update(&planes[3], &curves, null, null, view, view.geometry.crop, .{ .edges = -2, .midpoint = 0 }, planes[0..3]);
     try std.testing.expect(s.clipped_white < 0.2);
 }
 

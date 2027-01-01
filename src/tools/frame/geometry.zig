@@ -42,6 +42,11 @@ pub const Rect = struct {
     pub fn contains(r: Rect, p: Vec) bool {
         return p.x >= r.x0 and p.x < r.x1 and p.y >= r.y0 and p.y < r.y1;
     }
+    /// What both have in common, if anything.
+    pub fn overlap(a: Rect, b: Rect) ?Rect {
+        const r: Rect = .{ .x0 = @max(a.x0, b.x0), .y0 = @max(a.y0, b.y0), .x1 = @min(a.x1, b.x1), .y1 = @min(a.y1, b.y1) };
+        return if (r.x1 > r.x0 and r.y1 > r.y0) r else null;
+    }
     pub fn lerp(a: Rect, b: Rect, t: f32) Rect {
         const l = std.math.lerp;
         return .{ .x0 = l(a.x0, b.x0, t), .y0 = l(a.y0, b.y0, t), .x1 = l(a.x1, b.x1, t), .y1 = l(a.y1, b.y1, t) };
@@ -584,6 +589,17 @@ pub const Geometry = struct {
         return g.frameToSource().inverse().apply(p);
     }
 
+    /// The upright box around what `r` in the frame of `from` holds of the scan.
+    pub fn carried(g: Geometry, r: Rect, from: Geometry) Rect {
+        if (std.meta.eql(g, from)) return r;
+        var out: Rect = .{ .x0 = std.math.inf(f32), .y0 = std.math.inf(f32), .x1 = -std.math.inf(f32), .y1 = -std.math.inf(f32) };
+        for ([_]Vec{ .{ .x = r.x0, .y = r.y0 }, .{ .x = r.x1, .y = r.y0 }, .{ .x = r.x1, .y = r.y1 }, .{ .x = r.x0, .y = r.y1 } }) |corner| {
+            const p = g.toFrame(from.toSource(corner));
+            out = .{ .x0 = @min(out.x0, p.x), .y0 = @min(out.y0, p.y), .x1 = @max(out.x1, p.x), .y1 = @max(out.y1, p.y) };
+        }
+        return out;
+    }
+
     pub fn frameToSource(g: Geometry) Projection {
         const r = std.math.degreesToRadians(g.angle);
         const turn: Projection = .{ .a = @cos(r), .b = @sin(r), .c = -@sin(r), .d = @cos(r) };
@@ -794,6 +810,22 @@ test "orientation edits do what they look like on screen" {
         r.rotateCounterClockwise();
         if (tilted) try std.testing.expectApproxEqAbs(g.perspective.vertical, r.perspective.vertical, 1e-3) else try std.testing.expectEqual(g, r);
     };
+}
+
+test "a box stays on the same part of the scan when the frame turns" {
+    const from: Geometry = .init(600, 400, 0);
+    const box: Rect = .{ .x0 = -250, .y0 = -150, .x1 = -50, .y1 = -50 };
+    try std.testing.expectEqual(box, from.carried(box, from));
+    var g = from;
+    g.rotateClockwise();
+    const turned = g.carried(box, from);
+    // The top left is at the top right now.
+    for ([_]f32{ 50, -250, 150, -50 }, [_]f32{ turned.x0, turned.y0, turned.x1, turned.y1 }) |want, got| try std.testing.expectApproxEqAbs(want, got, 0.01);
+    g.rotateCounterClockwise();
+    g.flipHorizontal();
+    const mirrored = g.carried(box, from);
+    for ([_]f32{ 50, -150, 250, -50 }, [_]f32{ mirrored.x0, mirrored.y0, mirrored.x1, mirrored.y1 }) |want, got| try std.testing.expectApproxEqAbs(want, got, 0.01);
+    try std.testing.expectEqual(null, box.overlap(mirrored));
 }
 
 test "punching in keeps the shape and can be taken back" {

@@ -3,7 +3,7 @@
 Fotochema Monochrome edits, prints, and exports pictures on film that were scanned with a camera, and digital pictures straight from one. Both can be in monochrome or in color, and film can be negative or positive. Everything starts as a picture of film in monochrome; *Digital* and *Color*, above the tools, change that. Edits are saved next to the pictures, and the pictures themselves are never changed.
 
 - [Cameras and scanners](#cameras-and-scanners): which RAW files open, and what helps.
-- [Finding your way](#finding-your-way): the side panel, the file browser, searching all rolls, culling, before and after, and clipping and zones.
+- [Finding your way](#finding-your-way): the side panel, the file browser, searching all rolls, culling, before and after, clipping and zones, and measuring an area.
 - [From scan to positive](#from-scan-to-positive): film or digital, monochrome or color, camera profiles, inverting, flat fields, and lens profiles.
 - [Framing](#framing): turning, straightening, cropping, and perspective.
 - [Grading](#grading): test strips, paper grades, curves, masks, vignette, toning, and HDR.
@@ -97,6 +97,14 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 ![Statues under an arcade shown in flat greys, one for each zone, with the clouds under the pointer in red and Zone VII in the status bar](images/zones.jpg)
 
 *Show Zones with the pointer on the clouds: everything else in Zone VII is red too.*
+
+### Measuring an area
+
+*Measure area* under the scopes (<kbd>S</kbd>) lets you drag a box on the picture, and all scopes then show only what is inside it: the histogram with its dots for clipping, the waveform, and in color the parade and the vectorscope. Their left and right edges are those of the box. Use it to see whether a face is neutral, or how much room a sky has left, without the rest of the picture in the way.
+
+Drag the box to move it, or drag outside it for another one. <kbd>Enter</kbd> or <kbd>Esc</kbd> puts the tool away but keeps the box, so you can grade with other tools while watching that area. *Whole picture*, a click outside the box, or <kbd>S</kbd> while the tool is in use takes it away.
+
+The box is only for looking: it isn't saved, and exports stay the same. It stays on the same part of the picture when you turn or flip it, and goes when you open another picture. Only what is inside the crop is measured. *Auto* in *Film* takes no notice of it.
 
 ## From scan to positive
 
@@ -193,7 +201,7 @@ With *Color*, the buttons under the scopes choose what they show, as in DaVinci 
 
 *Intensity* makes what they draw brighter or darker, but not the picture. More shows what there is little of, and less shows where most of it is. *Waveform* and the histogram don't change with it.
 
-They measure the cropped picture in the *Color space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. *Settings › General › Scopes and clipping for* can make them go by something else: *Generic* is how the app shows colors on your own screen, and *Monitoring (UltraStudio)* what a [video monitor](#a-video-monitor) gets, which is sRGB, or Display P3 with HDR. [*Show Clipping*](#clipping-and-zones) goes by the same. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
+They measure the cropped picture, or [an area](#measuring-an-area) of it, in the *Color space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. *Settings › General › Scopes and clipping for* can make them go by something else: *Generic* is how the app shows colors on your own screen, and *Monitoring (UltraStudio)* what a [video monitor](#a-video-monitor) gets, which is sRGB, or Display P3 with HDR. [*Show Clipping*](#clipping-and-zones) goes by the same. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
 
 The status bar shows the color under the pointer as well, such as *R64 G61 B55 (sRGB)*: red, green, and blue from 0 to 100, in the *Color space* of exports, whatever the scopes go by. They are equal where the picture is grey. *Tone* is how light the color is. With digital pictures, there is also how many stops the light is below the *White point*, before grading, going by the fullest of the three colors.
 
@@ -773,6 +781,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>P</kbd> | As printed on paper |
 | <kbd>Shift</kbd>+<kbd>P</kbd> | Enable HDR, on or off |
 | <kbd>J</kbd>, <kbd>Shift</kbd>+<kbd>J</kbd> | Mark pure black and white, show the zones |
+| <kbd>S</kbd> | [Measure an area](#measuring-an-area) with the scopes, and the whole picture again |
 | <kbd>T</kbd> | Test strip of exposures or paper grades: vertical, horizontal, off (click a band to use it) |
 | <kbd>&#92;</kbd> (hold) | Show the untouched scan |
 | <kbd>Space</kbd> (hold) | Pan with any tool |

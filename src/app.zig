@@ -122,7 +122,7 @@ const Pending = struct {
     other: union(enum) { none, preset: masks.Name, default, version: u32 } = .none,
 };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb, chart, mask, pick_tone, pick_color, heal, guide, strip };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, chart, mask, pick_tone, pick_color, heal, guide, strip, area };
 /// Drawn over the picture to read its tones by. The numbers are the shader's.
 const Marks = enum(u8) { none = 0, clipping = 1, zones = 2 };
 
@@ -302,6 +302,12 @@ pub const App = struct {
     scopes_shown: color_scopes.Shown = .{},
     traces: ?*color_scopes.Traces = null,
     traces_stale: bool = true,
+    /// What the scopes measure instead of the whole crop: a box in the frame that
+    /// `in` had when it was drawn. Only for looking, so it isn't part of the edit.
+    measured: ?struct { box: Rect, in: geo.Geometry } = null,
+    shown_area: ?Rect = null,
+    /// Where the drag of it began in the frame, and the box then if that is moved.
+    area_drag: ?struct { from: Vec, box: ?Rect, moved: bool = false } = null,
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
     /// What the picture on the GPU was made for, if it is one in color.
@@ -744,6 +750,7 @@ pub const App = struct {
             a.shown_before = null;
             a.forgetBeforeColors();
             a.shown_view = null;
+            a.forgetArea();
             a.tool = .view;
             a.fitBoth();
             c.fc_set_title(std.fs.path.basename(doc.path).ptr, doc.path.ptr);
@@ -1885,6 +1892,7 @@ pub const App = struct {
         a.shown_before = null;
         a.forgetBeforeColors();
         a.shown_view = null;
+        a.forgetArea();
         a.tool = .view;
         a.lens_match = null;
         c.fc_set_title("Fotochema Monochrome", null);
@@ -3637,6 +3645,7 @@ pub const App = struct {
             'n' => if (a.tool == .heal) a.healAgain(),
             'h' => a.command(c.FC_CMD_HEAL),
             't' => a.cycleStrip(),
+            's' => a.toggleArea(),
             'a' => if (a.tool == .heal and a.canFind()) a.toggleDust(),
             'l' => if (a.tool == .heal) if (a.doc) |d| a.setHealing(modes.of(d.edit.medium).repairAfter(a.healing)),
             'o' => if (a.tool == .heal) {
@@ -4159,7 +4168,7 @@ pub const App = struct {
     /// Whether the picture has the tool section that a tool belongs to.
     fn hasTool(d: *const Document, tool: Tool) bool {
         return switch (tool) {
-            .view => true,
+            .view, .area => true,
             .crop => suits(d, .frame),
             .pick_base, .pick_white => suits(d, .film),
             .pick_wb => suits(d, .source),
@@ -4183,8 +4192,9 @@ pub const App = struct {
         a.mask_handle = .none;
         a.leveling = false;
         a.level_from = null;
+        a.area_drag = null;
         switch (tool) {
-            .view => {},
+            .view, .area => {},
             .crop => a.hide(.frame, false),
             .pick_base, .pick_white => a.hide(.film, false),
             .pick_wb => a.hide(.source, false),
@@ -4702,23 +4712,28 @@ pub const App = struct {
             a.shown_view = view;
             stale = true;
         }
+        const area = a.measuredArea(view.geometry) orelse view.geometry.crop;
+        if (a.shown_area == null or !std.meta.eql(a.shown_area.?, area)) {
+            a.shown_area = area;
+            stale = true;
+        }
         if (stale) {
             const coarse = a.layers.coarse();
-            a.scopes.update(d.seen() orelse &d.proxy, &a.curves, &a.raster, &coarse, view, params.vignette, if (inColor(d)) &d.colors.?.done else null);
+            a.scopes.update(d.seen() orelse &d.proxy, &a.curves, &a.raster, &coarse, view, area, params.vignette, if (inColor(d)) &d.colors.?.done else null);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
             a.traces_stale = true;
         }
-        if (inColor(d)) a.refreshTraces(d, view, params.vignette);
+        if (inColor(d)) a.refreshTraces(d, view, area, params.vignette);
     }
 
-    fn refreshTraces(a: *App, d: *const Document, view: geo.View, vignette: Vignette) void {
+    fn refreshTraces(a: *App, d: *const Document, view: geo.View, area: Rect, vignette: Vignette) void {
         const choice = a.scopes_shown;
         if (!a.traces_stale or choice.wave == .grey and !choice.vectors) return;
         const done = d.finished() orelse return;
         const Traces = color_scopes.Traces;
         if (a.traces == null) a.traces = a.gpa.create(Traces) catch return a.notify("Not enough memory for the scopes", .{});
         const t = a.traces.?;
-        t.update(done, view, vignette, choice);
+        t.update(done, view, area, vignette, choice);
         if (choice.wave != .grey) c.fc_upload_scope(c.FC_SCOPE_WAVE, &t.wave[0], Traces.wave_w, Traces.wave_h);
         if (choice.vectors) c.fc_upload_scope(c.FC_SCOPE_VECTORS, &t.vectors[0], Traces.side, Traces.side);
         a.traces_stale = false;
@@ -5389,6 +5404,7 @@ pub const App = struct {
             .loupe => .loupe,
             .edit => switch (a.tool) {
                 .view => null,
+                .area => .view,
                 .crop, .guide => .frame,
                 .pick_base, .pick_white, .pick_wb, .chart => .film,
                 .heal => .heal,
@@ -5720,6 +5736,10 @@ pub const App = struct {
                 "Drag a handle to resize · outside to rotate · " ++ cap(.straighten) ++ " drag a line to straighten · " ++ finish,
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
             .pick_white => if (d.edit.tone.invert) "Click the densest highlight" else "Click the darkest black",
+            .area => if (a.measured == null)
+                "Drag over what the scopes should measure · " ++ cap(.area) ++ " or " ++ cap(.done) ++ " done"
+            else
+                "Drag the box to move it, or outside it for another · click outside it or press " ++ cap(.area) ++ " for the whole picture · " ++ cap(.done) ++ " keep it and go on",
             .pick_wb => "Click something that should be neutral",
             .chart => if (a.chart_at == null) "Drag from one corner patch of the chart to the opposite one · `Esc` cancel" else "Drag the corners until each square lies inside its patch · `Enter` match · `Esc` cancel",
             .mask => a.maskHint(),
@@ -5798,7 +5818,8 @@ pub const App = struct {
         } else if (picking) {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
-        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .pick_color) a.colorPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .chart) a.chartPane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else a.cropOverlay(who);
+        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .pick_color) a.colorPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .chart) a.chartPane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else if (a.tool == .area) a.areaPane(v, who) else a.cropOverlay(who);
+        a.drawArea();
         const levelling = if (a.panel_turn) |t| t.shift == .down and (t.dial == .middle_ring or t.dial == .middle_ball) else false;
         if (a.show_grid or levelling) a.drawGrid();
         if (a.pointer) |p| if (v.contains(p)) for ([_]Vec{ .{ .x = 1, .y = 0 }, .{ .x = -1, .y = 0 }, .{ .x = 0, .y = 1 }, .{ .x = 0, .y = -1 } }) |to| {
@@ -6237,6 +6258,63 @@ pub const App = struct {
             u.box(tag, if (chosen) theme.accent else .{ 0, 0, 0, 0.65 }, 4);
             u.label(tag, text, .body, theme.text, .center);
         }
+    }
+
+    /// What the scopes measure in a frame, unless that is all of the crop.
+    pub fn measuredArea(a: *const App, g: geo.Geometry) ?Rect {
+        if (a.page != .edit) return null;
+        const m = a.measured orelse return null;
+        return g.carried(m.box, m.in).overlap(g.crop);
+    }
+
+    fn forgetArea(a: *App) void {
+        a.measured = null;
+        a.area_drag = null;
+    }
+
+    fn toggleArea(a: *App) void {
+        if (a.tool != .area) return a.setTool(.area);
+        a.forgetArea();
+        a.setTool(.view);
+    }
+
+    /// Drag a box for the scopes to measure, or move the one there is.
+    fn areaPane(a: *App, v: Rect, who: ui_mod.Id) void {
+        const u = &a.ui;
+        const g = a.shown(a.doc.?).geometry;
+        const at = a.toFrame(u.mouse);
+        const box = a.measuredArea(g);
+        const over = if (box) |b| b.contains(at) else false;
+        if (u.hot(v, who)) {
+            const moving = if (a.area_drag) |drag| drag.box != null else false;
+            u.cursor = if (moving) c.FC_CURSOR_GRAB else if (over and a.area_drag == null) c.FC_CURSOR_HAND else c.FC_CURSOR_CROSSHAIR;
+        }
+        if (u.grab(v, who)) {
+            a.area_drag = .{ .from = at, .box = if (over) box else null };
+        } else if (u.active == who) if (a.area_drag) |*drag| {
+            if (masks.length(masks.sub(u.mouse, a.toScreen(drag.from))) > 4) drag.moved = true;
+            if (drag.moved) {
+                if (drag.box) |b| {
+                    // Kept inside the crop, and its size.
+                    a.measured = .{ .in = g, .box = b.at(.{
+                        .x = @max(g.crop.x0 - b.x0, @min(g.crop.x1 - b.x1, at.x - drag.from.x)),
+                        .y = @max(g.crop.y0 - b.y0, @min(g.crop.y1 - b.y1, at.y - drag.from.y)),
+                    }) };
+                } else {
+                    const drawn: Rect = .{ .x0 = @min(drag.from.x, at.x), .y0 = @min(drag.from.y, at.y), .x1 = @max(drag.from.x, at.x), .y1 = @max(drag.from.y, at.y) };
+                    a.measured = if (drawn.overlap(g.crop)) |b| .{ .in = g, .box = b } else null;
+                }
+            } else if (u.in.released and drag.box == null) a.measured = null;
+            if (u.in.released) a.area_drag = null;
+            c.fc_request_redraw_in(0);
+        };
+    }
+
+    fn drawArea(a: *App) void {
+        if (a.solo or a.tool == .crop) return;
+        const r = a.rectToScreen(a.measuredArea(a.shown(a.doc.?).geometry) orelse return);
+        const corners = [_]Vec{ .{ .x = r.x0, .y = r.y0 }, .{ .x = r.x1, .y = r.y0 }, .{ .x = r.x1, .y = r.y1 }, .{ .x = r.x0, .y = r.y1 } };
+        for (corners, 0..) |p, i| outline(&a.ui, p, corners[(i + 1) % 4], 1, pale);
     }
 
     /// Off, then bands upright, then level, then off again.
@@ -8064,6 +8142,17 @@ pub const App = struct {
                 var choice = a.scopes_shown;
                 const limits = color_scopes.Shown;
                 if (u.slider(top.row(24), "Intensity", &choice.intensity, .{ .min = limits.min_intensity, .max = limits.max_intensity, .default = 1, .scale = 100, .decimals = 0, .unit = "%" })) a.chooseScopes(choice);
+            }
+        }
+        if (a.doc) |d| {
+            top.y += 8;
+            const row = top.row(24);
+            const some = a.measuredArea(a.shown(d).geometry) != null;
+            const halves = Column.cells(row, 2);
+            if (u.button(if (some) halves[0] else row, "Measure area", .{ .on = a.tool == .area })) a.setTool(if (a.tool == .area) .view else .area);
+            if (some and u.button(halves[1], "Whole picture", .{})) {
+                a.forgetArea();
+                if (a.tool == .area) a.setTool(.view);
             }
         }
         top.y += 12;
