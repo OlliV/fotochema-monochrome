@@ -1,4 +1,4 @@
-//! JPEG XL encoder, compiled from the pinned libjxl sources and the exact
+//! JPEG XL encoder and decoder, compiled from the pinned libjxl sources and the exact
 //! dependency commits that release uses.
 const std = @import("std");
 
@@ -59,6 +59,7 @@ pub fn build(b: *std.Build, app_target: std.Build.ResolvedTarget) *std.Build.Ste
     });
     mod.addCSourceFiles(.{ .root = brotli.path(""), .files = &brotli_sources, .flags = &.{ "-w", "-fno-sanitize=undefined" } });
     mod.addCSourceFile(.{ .file = b.path("src/export/jxl_shim.cpp"), .flags = cpp });
+    mod.addCSourceFile(.{ .file = b.path("src/raw/jxl_tile.cpp"), .flags = cpp });
     return b.addLibrary(.{ .name = "jxl", .linkage = .static, .root_module = mod });
 }
 

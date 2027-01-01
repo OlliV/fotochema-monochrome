@@ -101,14 +101,14 @@ test "a scanner's file has its three colors, and their average" {
         // Only known to be a scan by who wrote it.
         const scanner = from.ptr == software.ptr;
         try std.testing.expectEqual(scanner, info.scanner);
-        try std.testing.expectEqual(scanner, info.colors != null);
         // Thumbnails are told the same without decoding it.
         var finished = true;
         var quick: [2]bool = undefined;
         var polarity: c_int = undefined;
         try std.testing.expect(c.fc_raw_scanned(path.ptr, &quick[0], &polarity, &quick[1], &finished) and !finished);
-        try std.testing.expectEqual([2]bool{ scanner, scanner }, quick);
-        if (!scanner) continue;
+        try std.testing.expectEqual([2]bool{ scanner, true }, quick);
+        // Only a camera saw a scene, which its matrix is made for.
+        try std.testing.expectEqual(!scanner, info.from_xyz[0][0] != 0);
         for (0..h) |y| for (0..w) |x| for (0..3) |channel| {
             try std.testing.expectEqual(light(x, y, channel), info.colors[(y * w + x) * 3 + channel]);
         };
@@ -134,8 +134,8 @@ test "a file opens as what it was made to be, but old edits stay monochrome film
     const Case = struct { from: []const u8, saved: ?[]const u8 = null, medium: Medium };
     for ([_]Case{
         .{ .from = software, .medium = .color_film },
-        // Demosaiced by something else, which leaves no colors to go by.
-        .{ .from = "Converter", .medium = .digital },
+        // Demosaiced by something else.
+        .{ .from = "Converter", .medium = .color_digital },
         .{ .from = software, .saved = old, .medium = .film },
         .{ .from = "Converter", .saved = old, .medium = .film },
         // Only rated, so there is no edit that could look different.

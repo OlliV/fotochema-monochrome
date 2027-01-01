@@ -9336,7 +9336,7 @@ pub const App = struct {
     fn sourceSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.source;
-        if (d.source.info.mono and modes.of(d.edit.medium).channels == .one) return u.label(col.row(18), if (d.source.info.finished) (if (d.source.info.rgb) "A TIFF in color. Its colors are mixed." else "A TIFF in greyscale. Nothing to convert.") else if (d.source.info.rgb) "Scanned in color. The colors are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
+        if (d.source.info.mono and modes.of(d.edit.medium).channels == .one) return u.label(col.row(18), if (d.source.info.finished) (if (d.source.info.rgb) "A TIFF in color. Its colors are mixed." else "A TIFF in greyscale. Nothing to convert.") else if (d.source.info.rgb) (if (d.source.info.scanner) "Scanned in color. The colors are averaged." else "Already demosaiced. The colors are averaged.") else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
         const mode = modes.of(d.edit.medium);
         const monochrome = mode.monochrome;
         defer a.demosaicRow(col, d);

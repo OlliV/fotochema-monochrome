@@ -558,7 +558,7 @@ pub fn find(gpa: std.mem.Allocator, src: *const mono.Source, detail: f32, progre
     while (i > 0) {
         i -= 1;
         const l = &pyramid[i];
-        l.scales(src.info.finished, try l.strengths(gpa));
+        l.scales(src.info.mono, try l.strengths(gpa));
         before += l.w * l.h;
         const tiles_x = std.math.divCeil(usize, l.w, tile) catch unreachable;
         const tiles_y = std.math.divCeil(usize, l.h, tile) catch unreachable;
@@ -622,10 +622,11 @@ const Level = struct {
         return out;
     }
 
-    /// The noise of a sensor is known well from the finest level. That of a finished picture
-    /// may be of any size, as it was smoothed, sharpened, or made smaller.
-    fn scales(l: *Level, finished: bool, measured: [most]f32) void {
-        const range: [2]f32 = if (finished) .{ 0.3, 4 } else .{ 0.9, 1.15 };
+    /// The noise of a sensor is known well from the finest level. That of a finished picture,
+    /// or one that was demosaiced elsewhere, may be of any size, as it was smoothed,
+    /// sharpened, or made smaller.
+    fn scales(l: *Level, processed: bool, measured: [most]f32) void {
+        const range: [2]f32 = if (processed) .{ 0.3, 4 } else .{ 0.9, 1.15 };
         for (&l.sigma, measured) |*s, m| s.* = std.math.clamp(m, range[0], range[1]);
     }
 };

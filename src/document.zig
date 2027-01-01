@@ -425,7 +425,7 @@ pub const Document = struct {
         // was wanted.
         geometry.mirror = !info.scanner and !info.finished;
         // Nor does its lens need to be corrected again.
-        const lenses = if (info.finished) null else if (first) |f| &f.lenses else null;
+        const lenses = if (info.finished or info.corrected) null else if (first) |f| &f.lenses else null;
         var start: Edit = .{
             .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b, .demosaic = .newest },
             .geometry = geometry,

@@ -1,4 +1,5 @@
 #include "libraw_shim.h"
+#include "jxl_tile.h"
 #include "tiff.h"
 #include <time.h>
 #define LIBRAW_LIBRARY_BUILD // for the decoders' own functions, see Cosines
@@ -12,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <thread>
+#include <vector>
 
 // In millimetres, 0 if unknown.
 static float sensor_diagonal(const libraw_data_t &d) {
@@ -144,15 +147,62 @@ static Bytes read_whole(const char *path, size_t *size, uint32_t *done) {
     return data;
 }
 
+// LibRaw, with what it knows of DNGs that it can't decode by itself.
+struct Reader : LibRaw {
+    // Where the tiles or strips of the picture start, row by row.
+    struct Tiles {
+        uint32_t wide = 0, high = 0;
+        std::vector<uint64_t> from;
+    };
+
+    // Whether the picture is compressed as JPEG XL.
+    bool in_jxl() { return imgdata.idata.dng_version && libraw_internal_data.unpacker_data.tiff_compress == 52546; }
+
+    // False if the file doesn't say.
+    bool tiles(const uint8_t *bytes, size_t size, Tiles *out) {
+        const auto &u = libraw_internal_data.unpacker_data;
+        const auto &all = libraw_internal_data.identify_data;
+        const tiff_ifd_t *ifd = nullptr;
+        for (unsigned i = 0; i < all.tiff_nifds && !ifd; i++) {
+            const tiff_ifd_t &t = tiff_ifd[i];
+            if (t.comp == 52546 && t.offset == u.data_offset && t.t_width == imgdata.sizes.raw_width && t.t_height == imgdata.sizes.raw_height) ifd = &t;
+        }
+        if (!ifd || ifd->offset < 0) return false;
+        const uint32_t w = imgdata.sizes.raw_width, h = imgdata.sizes.raw_height;
+        if (ifd->strip_offsets_count > 1) {
+            out->wide = w;
+            out->high = uint32_t(ifd->rows_per_strip);
+            out->from.assign(ifd->strip_offsets, ifd->strip_offsets + ifd->strip_offsets_count);
+        } else if (ifd->t_tile_width > 0 && ifd->t_tile_length > 0) {
+            // `offset` is where the list of them is.
+            out->wide = uint32_t(ifd->t_tile_width);
+            out->high = uint32_t(ifd->t_tile_length);
+            const size_t n = size_t((w - 1) / out->wide + 1) * ((h - 1) / out->high + 1);
+            const size_t at = size_t(ifd->offset);
+            if (at > size || n > (size - at) / 4) return false;
+            const bool little = bytes[0] == 'I';
+            for (size_t i = 0; i < n; i++) {
+                const uint8_t *p = bytes + at + i * 4;
+                out->from.push_back(little ? p[0] | p[1] << 8 | p[2] << 16 | uint32_t(p[3]) << 24 : uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3]);
+            }
+        } else {
+            out->wide = w;
+            out->high = h;
+            out->from.push_back(uint64_t(ifd->offset));
+        }
+        return out->wide > 0 && out->high > 0 && out->from.size() >= size_t((w - 1) / out->wide + 1) * ((h - 1) / out->high + 1);
+    }
+};
+
 struct FcRaw {
     // Before `lib`, which has to go first.
     std::unique_ptr<Whole> file;
-    LibRaw lib;
+    Reader lib;
     std::atomic<bool> damaged{false};
     // Red, green and blue of a file that has all three at every pixel, such
     // as a film scanner's, averaged into one plane.
     std::unique_ptr<uint16_t[]> folded;
-    // The three as they were, for pictures in color. Only of a scanner's.
+    // The three as they were, for pictures in color.
     std::unique_ptr<uint16_t[]> colors;
     // What an ordinary TIFF holds, in color or not.
     std::unique_ptr<uint16_t, Free> finished;
@@ -169,17 +219,15 @@ static bool fold(FcRaw *raw, FcRawInfo *info) {
     const size_t pitch = d.sizes.raw_pitch / (four ? sizeof *four : sizeof *three);
     raw->folded.reset(new (std::nothrow) uint16_t[w * h]);
     if (!raw->folded) return false;
-    if (info->scanner) {
-        raw->colors.reset(new (std::nothrow) uint16_t[w * h * 3]);
-        if (!raw->colors) return false;
-    }
+    raw->colors.reset(new (std::nothrow) uint16_t[w * h * 3]);
+    if (!raw->colors) return false;
     for (size_t y = 0; y < h; y++) {
         const size_t row = (y + d.sizes.top_margin) * pitch + d.sizes.left_margin;
         uint16_t *out = &raw->folded[y * w];
         for (size_t x = 0; x < w; x++) {
             const uint16_t *p = four ? four[row + x] : three[row + x];
             out[x] = uint16_t((unsigned(p[0]) + p[1] + p[2] + 1) / 3);
-            if (raw->colors) memcpy(&raw->colors[(y * w + x) * 3], p, 3 * sizeof *p);
+            memcpy(&raw->colors[(y * w + x) * 3], p, 3 * sizeof *p);
         }
     }
     const libraw_colordata_t &c = d.rawdata.color;
@@ -193,6 +241,151 @@ static bool fold(FcRaw *raw, FcRawInfo *info) {
     info->colors = raw->colors.get();
     info->stride = uint32_t(w);
     return true;
+}
+
+// What OpcodeList2 of a DNG does to each channel, from 0 to 1 and with black at 0: lossy
+// DNGs are compressed with a curve, and this undoes it. Other kinds of operations are left
+// out, as LibRaw does. False if one can't be done.
+struct Polynomial {
+    int degree = -1; // none
+    double k[9];
+
+    double of(double x) const {
+        if (degree < 0) return x;
+        // Noise below black goes the same way, as in Adobe's DNG SDK.
+        double sum = 0;
+        for (int i = degree; i >= 1; i--) sum = sum * fabs(x) + k[i];
+        return k[0] + sum * x;
+    }
+};
+
+static bool polynomials(const libraw_dng_rawopcode_t &list, uint32_t w, uint32_t h, Polynomial out[3]) {
+    const uint8_t *p = static_cast<const uint8_t *>(list.data);
+    size_t left = p ? list.len : 0;
+    // Big-endian, whatever the file is.
+    const auto word = [&](size_t at) { return uint32_t(p[at]) << 24 | p[at + 1] << 16 | p[at + 2] << 8 | p[at + 3]; };
+    if (left < 4) return true;
+    uint32_t count = word(0);
+    p += 4, left -= 4;
+    for (; count > 0 && left >= 16; count--) {
+        const uint32_t id = word(0), size = word(12);
+        p += 16, left -= 16;
+        if (size > left) return false;
+        if (id == 8) {
+            if (size < 36) return false;
+            const uint32_t plane = word(16), planes = word(20), degree = word(32);
+            const bool whole = !word(0) && !word(4) && word(8) >= h && word(12) >= w && word(24) == 1 && word(28) == 1;
+            if (!whole || degree > 8 || size < 36 + 8 * (degree + 1)) return false;
+            for (uint32_t c = plane; c < 3 && c - plane < planes; c++) {
+                if (out[c].degree >= 0) return false; // one after the other
+                out[c].degree = int(degree);
+                for (uint32_t i = 0; i <= degree; i++) {
+                    const uint64_t bits = uint64_t(word(36 + i * 8)) << 32 | word(40 + i * 8);
+                    memcpy(&out[c].k[i], &bits, 8);
+                }
+            }
+        }
+        p += size, left -= size;
+    }
+    return true;
+}
+
+// Reads a DNG with red, green and blue at every pixel that is compressed as JPEG XL, which
+// LibRaw leaves to others. Returns what is wrong, or null. Afterwards `raw` has the
+// colors and their average, as light at 16 bits.
+static const char *read_jxl(FcRaw *raw, const uint8_t *bytes, size_t size, FcRawInfo *info, uint32_t *done) {
+    static const char *const damaged = "The file is damaged or incomplete";
+    const libraw_data_t &d = raw->lib.imgdata;
+    const libraw_colordata_t &c = d.color;
+    Reader::Tiles tiles;
+    if (!raw->lib.tiles(bytes, size, &tiles)) return damaged;
+    const size_t w = d.sizes.width, h = d.sizes.height, left = d.sizes.left_margin, top = d.sizes.top_margin;
+    const size_t raw_w = d.sizes.raw_width, raw_h = d.sizes.raw_height;
+    if (left + w > raw_w || top + h > raw_h) return damaged;
+
+    // To light, with a little room for noise below black.
+    Polynomial curves[3];
+    if (!polynomials(c.dng_levels.rawopcodes[1], uint32_t(raw_w), uint32_t(raw_h), curves)) return "This DNG has a tone curve of a kind that is not supported";
+    std::unique_ptr<uint16_t[]> tables(new (std::nothrow) uint16_t[3 * 65536]);
+    raw->folded.reset(new (std::nothrow) uint16_t[w * h]);
+    raw->colors.reset(new (std::nothrow) uint16_t[w * h * 3]);
+    if (!tables || !raw->folded || !raw->colors) return "Out of memory";
+    const auto light = [&](int i, int v) {
+        const double black = double(c.black) + c.cblack[i], white = c.dng_levels.dng_whitelevel[i] ? c.dng_levels.dng_whitelevel[i] : c.maximum;
+        return curves[i].of((c.curve[v] - black) / fmax(1, white - black));
+    };
+    double lowest = 0;
+    for (int i = 0; i < 3; i++) lowest = fmin(lowest, light(i, 0));
+    lowest = fmax(lowest, -0.25);
+    const double black = ceil(65535 * -lowest / (1 - lowest));
+    for (int i = 0; i < 3; i++) for (int v = 0; v < 65536; v++)
+        tables[size_t(i) * 65536 + v] = uint16_t(fmin(65535, fmax(0, black + light(i, v) * (65535 - black) + 0.5)));
+    // Where the file ends too early it stays black.
+    for (size_t i = 0; i < w * h; i++) raw->folded[i] = uint16_t(black);
+    for (size_t i = 0; i < w * h * 3; i++) raw->colors[i] = uint16_t(black);
+
+    const size_t across = (raw_w - 1) / tiles.wide + 1, count = across * ((raw_h - 1) / tiles.high + 1);
+    std::atomic<size_t> next{0}, read{0}, missing{0};
+    std::atomic<int> wrong{FC_JXL_READ};
+    const auto work = [&] {
+        uint16_t *pixels = nullptr;
+        size_t room = 0;
+        for (size_t i; wrong == FC_JXL_READ && (i = next++) < count;) {
+            uint32_t tile_w = 0, tile_h = 0;
+            const uint64_t from = tiles.from[i];
+            const FcJxlResult got = from >= size ? FC_JXL_CUT_SHORT : fc_jxl_decode(bytes + from, size - size_t(from), 3, &pixels, &room, &tile_w, &tile_h);
+            if (got == FC_JXL_CUT_SHORT) missing++;
+            else if (got != FC_JXL_READ) wrong = got;
+            const size_t x0 = i % across * tiles.wide, y0 = i / across * tiles.high;
+            const size_t x1 = std::min(x0 + std::min(tile_w, tiles.wide), left + w), y1 = std::min(y0 + std::min(tile_h, tiles.high), top + h);
+            if (got == FC_JXL_READ) for (size_t y = std::max(y0, top); y < y1; y++) for (size_t x = std::max(x0, left); x < x1; x++) {
+                const uint16_t *p = pixels + ((y - y0) * tile_w + (x - x0)) * 3;
+                const size_t to = (y - top) * w + (x - left);
+                unsigned sum = 1;
+                for (int k = 0; k < 3; k++) sum += raw->colors[to * 3 + k] = tables[size_t(k) * 65536 + p[k]];
+                raw->folded[to] = uint16_t(sum / 3);
+            }
+            const size_t n = ++read;
+            if (done) {
+                // Others may be further already.
+                const uint32_t now = uint32_t(Whole::for_reading + (1000 - Whole::for_reading) * uint64_t(n) / count);
+                uint32_t was = __atomic_load_n(done, __ATOMIC_RELAXED);
+                while (was < now && !__atomic_compare_exchange_n(done, &was, now, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+            }
+        }
+        free(pixels);
+    };
+    std::vector<std::thread> others;
+    try {
+        for (unsigned i = 1; i < std::min<size_t>(std::thread::hardware_concurrency(), count); i++) others.emplace_back(work);
+    } catch (...) {} // fewer will do
+    work();
+    for (std::thread &t : others) t.join();
+    if (wrong == FC_JXL_UNSUPPORTED) return "JPEG XL in this DNG is of a kind that is not supported";
+    if (wrong != FC_JXL_READ || missing == count) return damaged;
+    info->incomplete = missing > 0;
+
+    for (float &b : info->black) b = float(black);
+    for (float &b : info->colors_black) b = float(black);
+    info->white = 65535;
+    info->data = raw->folded.get();
+    info->colors = raw->colors.get();
+    info->stride = uint32_t(w);
+    return nullptr;
+}
+
+// Whether the lens was corrected when the file was made, by what Adobe's programs say in
+// the XMP. They write it as an attribute or as an element.
+static bool is_corrected(const libraw_iparams_t &p) {
+    if (!p.xmpdata) return false;
+    for (const char *name : {":DistortionCorrectionAlreadyApplied", ":IsMergedPanorama"}) {
+        const char *at = strstr(p.xmpdata, name);
+        if (!at) continue;
+        at += strlen(name);
+        at += strspn(at, "=>\"' \t\r\n");
+        if (!strncasecmp(at, "true", 4)) return true;
+    }
+    return false;
 }
 
 // LibRaw reports corrupt/truncated streams through this callback and then
@@ -299,7 +492,7 @@ extern "C" bool fc_raw_scanned(const char *path, bool *scanner, int *film, bool 
     *scanner = scanned(*lib);
     *film = *scanner ? polarity(*lib, path) : FC_POLARITY_UNKNOWN;
     const libraw_iparams_t &p = lib->imgdata.idata;
-    *colored = p.filters != 0 || (*scanner && p.colors >= 3);
+    *colored = p.filters != 0 || (p.colors >= 3 && (*scanner || !lib->is_sraw()));
     return true;
 }
 
@@ -452,7 +645,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     static const bool cosines = make_cosines(); // by one thread, while others wait
     FcRaw *raw = cosines ? new (std::nothrow) FcRaw : nullptr;
     if (!raw) return fail(raw, err, n, "Out of memory");
-    LibRaw &lib = raw->lib;
+    Reader &lib = raw->lib;
     lib.set_dataerror_handler(on_data_error, raw);
 
     size_t size = 0;
@@ -469,17 +662,29 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     if (!raw->file) return fail(raw, err, n, "Out of memory");
     int rc = lib.open_datastream(raw->file.get());
     if (rc != LIBRAW_SUCCESS) return fail(raw, err, n, libraw_strerror(rc));
-    raw->file->unpacking = true;
-    rc = lib.unpack();
+    // More than a texture can hold.
+    if (lib.imgdata.sizes.width > 16384 || lib.imgdata.sizes.height > 16384) return fail(raw, err, n, "Pictures more than 16384 pixels wide or high are not supported");
+    const bool jxl = lib.in_jxl();
+    if (jxl) {
+        if (lib.imgdata.idata.filters != 0 || lib.imgdata.idata.colors != 3)
+            return fail(raw, err, n, "DNGs compressed as JPEG XL are only supported with red, green and blue at every pixel so far");
+        *info = {};
+        const char *wrong = read_jxl(raw, static_cast<const uint8_t *>(bytes.get()), size, info, done);
+        if (wrong) return fail(raw, err, n, wrong);
+    } else {
+        raw->file->unpacking = true;
+        rc = lib.unpack();
+        if (rc == LIBRAW_IO_ERROR) return fail(raw, err, n, "The file is damaged or incomplete");
+        if (rc != LIBRAW_SUCCESS) return fail(raw, err, n, libraw_strerror(rc));
+        if (raw->damaged) return fail(raw, err, n, "The file is damaged or incomplete");
+        *info = {};
+    }
     bytes.reset(); // nothing reads from it after this
-    if (rc == LIBRAW_IO_ERROR) return fail(raw, err, n, "The file is damaged or incomplete");
-    if (rc != LIBRAW_SUCCESS) return fail(raw, err, n, libraw_strerror(rc));
-    if (raw->damaged) return fail(raw, err, n, "The file is damaged or incomplete");
 
     const libraw_data_t &d = lib.imgdata;
     // Scanners that look for dust may save what they saw in infrared as a fourth.
     const bool infrared = d.idata.filters == 0 && d.idata.colors == 4 && d.rawdata.color4_image && scanned(lib);
-    const bool rgb = infrared || (d.idata.filters == 0 && d.idata.colors == 3 && !lib.is_sraw() &&
+    const bool rgb = jxl || infrared || (d.idata.filters == 0 && d.idata.colors == 3 && !lib.is_sraw() &&
                                   (d.rawdata.color4_image || d.rawdata.color3_image));
     const bool mono = rgb || (d.idata.filters == 0 && d.idata.colors == 1 && d.rawdata.raw_image);
     const bool bayer = d.idata.filters >= 1000 && d.idata.colors == 3 && d.rawdata.raw_image;
@@ -487,14 +692,13 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
         return fail(raw, err, n, "Only RAW files from Bayer and monochrome sensors, and RGB scans, are supported so far");
 
     const unsigned pitch = d.sizes.raw_pitch / 2;
-    *info = {};
     info->mono = mono;
     info->width = d.sizes.width;
     info->height = d.sizes.height;
-    info->stride = pitch;
+    if (!rgb) info->stride = pitch;
     if (!rgb) info->data = d.rawdata.raw_image + size_t(d.sizes.top_margin) * pitch + d.sizes.left_margin;
 
-    const libraw_colordata_t &c = d.rawdata.color;
+    const libraw_colordata_t &c = jxl ? d.color : d.rawdata.color;
     for (int i = 0; i < 4; i++) {
         const int row = i >> 1, col = i & 1;
         // Without a pattern COLOR returns 6, which is no index into cblack.
@@ -503,13 +707,14 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
         float black = float(c.black) + float(c.cblack[color]);
         if (c.cblack[4] && c.cblack[5])
             black += float(c.cblack[6 + (row % c.cblack[4]) * c.cblack[5] + (col % c.cblack[5])]);
-        info->black[i] = black;
+        if (!jxl) info->black[i] = black;
     }
-    info->white = float(c.maximum);
+    if (!jxl) info->white = float(c.maximum);
     info->rgb = rgb;
     info->scanner = scanned(lib);
     info->polarity = info->scanner ? polarity(lib, path) : FC_POLARITY_UNKNOWN;
-    if (rgb && !fold(raw, info)) return fail(raw, err, n, "Out of memory");
+    info->corrected = is_corrected(d.idata);
+    if (rgb && !jxl && !fold(raw, info)) return fail(raw, err, n, "Out of memory");
     if (raw->file->made_up) {
         const uint32_t rows = black_out(raw, info);
         if (rows == info->height) return fail(raw, err, n, "The file is damaged or incomplete");
@@ -521,16 +726,22 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     const bool colored = !mono || info->colors;
     const float g = c.cam_mul[1] > 0 ? c.cam_mul[1] : 1.0f;
     for (int i = 0; i < 3; i++) info->as_shot[i] = colored && c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;
+    // The matrices are made for scenes, which a scanner never sees.
+    const bool scene = colored && !info->scanner;
+    // LibRaw makes up for black levels that differ, but each channel has its own here.
+    const float *neutral = c.dng_levels.asshotneutral;
+    if (scene && rgb && d.idata.dng_version && neutral[0] > 0 && neutral[1] > 0 && neutral[2] > 0)
+        for (int i = 0; i < 3; i++) info->as_shot[i] = neutral[1] / neutral[i];
 
     for (int i = 0; i < 9; i++) info->to_srgb[i] = colored ? c.rgb_cam[i / 3][i % 3] : float(i % 4 == 0);
     if (infrared) without_infrared(d.color, info->to_srgb);
 
     for (int k = 0; k < 2; k++) {
         info->light[k] = 5500;
-        for (int i = 0; i < 9; i++) info->from_xyz[k][i] = mono ? 0 : c.cam_xyz[i / 3][i % 3];
+        for (int i = 0; i < 9; i++) info->from_xyz[k][i] = !scene ? 0 : c.cam_xyz[i / 3][i % 3];
     }
-    if (!mono && d.idata.dng_version) own_colors(d.color, info);
-    else if (!mono && !strcasecmp(d.idata.make, "Leaf")) leaf_colors(d.color, info);
+    if (scene && d.idata.dng_version) own_colors(d.color, info);
+    else if (scene && !strcasecmp(d.idata.make, "Leaf")) leaf_colors(d.color, info);
 
     switch (d.sizes.flip) {
     case 3: info->orientation = 2; break;

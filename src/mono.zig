@@ -88,11 +88,11 @@ pub const Source = struct {
     }
 
     pub fn sensor(s: *const Source) Sensor {
-        return if (s.info.finished) .finished else if (s.info.scanner) .scan else if (s.info.mono) .mono else .color;
+        return if (s.info.finished) .finished else if (s.info.scanner) .scan else if (s.hasColors()) .color else .mono;
     }
 
-    /// Whether there is anything for the modes in color: color filters, or a scan
-    /// or TIFF with all three colors.
+    /// Whether there is anything for the modes in color: color filters, or a file with
+    /// all three colors at every pixel.
     pub fn hasColors(s: *const Source) bool {
         return !s.info.mono or s.info.colors != null;
     }
@@ -111,7 +111,8 @@ pub const Source = struct {
         return 1 / @max(1, s.info.white - s.info.black[0]);
     }
 
-    /// Sum of each channel over well-exposed 2x2 cells in a region.
+    /// Sum of each channel over well-exposed 2x2 cells in a region, or pixels if they
+    /// have all three.
     const Sums = struct { rgb: [3]f64 = @splat(0), cells: usize = 0 };
 
     fn sumRegion(s: *const Source, x0: usize, y0: usize, x1: usize, y1: usize, step: usize) Sums {
@@ -121,6 +122,20 @@ pub const Source = struct {
         const lo = range * 0.004;
         const hi = range * 0.95;
         var out: Sums = .{};
+        if (s.info.mono and s.info.colors != null) {
+            var y = y0;
+            while (y < y1) : (y += step) {
+                var x = x0;
+                while (x < x1) : (x += step) {
+                    var rgb: [3]f32 = undefined;
+                    for (&rgb, s.info.colors[(y * s.info.width + x) * 3 ..][0..3], s.info.colors_black) |*o, v, black| o.* = @as(f32, @floatFromInt(v)) - black;
+                    if (rgb[1] < lo or @max(rgb[0], rgb[1], rgb[2]) > hi) continue;
+                    for (&out.rgb, rgb) |*o, v| o.* += v;
+                    out.cells += 1;
+                }
+            }
+            return out;
+        }
         var y = y0 & ~@as(usize, 1);
         while (y + 1 < y1) : (y += step) {
             var x = x0 & ~@as(usize, 1);
@@ -253,6 +268,13 @@ pub const Source = struct {
         var out: Flattened = .{ .source = .{ .info = s.info }, .data = data };
         out.source.info.data = data.ptr;
         out.source.info.stride = s.info.width;
+        if (s.info.mono and s.info.colors != null) {
+            errdefer std.heap.page_allocator.free(data);
+            const colors = try std.heap.page_allocator.alloc(u16, data.len * 3);
+            parallel.rows(s.info.height, EvenColors{ .src = s, .map = &map, .out = colors }, EvenColors.run);
+            out.colors = colors;
+            out.source.info.colors = colors.ptr;
+        }
         out.source.fitGains();
         return out;
     }
@@ -278,8 +300,11 @@ pub const Source = struct {
 pub const Flattened = struct {
     source: Source,
     data: []u16,
+    /// Of a file with all three colors at every pixel.
+    colors: []u16 = &.{},
 
     pub fn deinit(f: Flattened) void {
+        std.heap.page_allocator.free(f.colors);
         std.heap.page_allocator.free(f.data);
     }
 };
@@ -300,6 +325,26 @@ const Even = struct {
                 const black = s.info.black[(y & 1) * 2 + (x & 1)];
                 o.* = @intFromFloat(std.math.clamp(@round(black + s.value(x, y) * gains[s.color(x, y)][x]), 0, 65535));
             }
+        }
+    }
+};
+
+const EvenColors = struct {
+    src: *const Source,
+    map: *const flat.Map,
+    out: []u16,
+
+    fn run(e: EvenColors, y0: usize, y1: usize) void {
+        const info = &e.src.info;
+        const w: usize = info.width;
+        var rows: flat.Rows = .{ .map = e.map };
+        var gains: [3][flat.Rows.widest * 4 + 4]f32 = undefined;
+        for (y0..y1) |y| {
+            rows.row(y, &.{ gains[0][0..w], gains[1][0..w], gains[2][0..w] });
+            for (&gains, info.colors_black, 0..) |*gain, black, k| for (gain[0..w], 0..) |g, x| {
+                const i = (y * w + x) * 3 + k;
+                e.out[i] = @intFromFloat(std.math.clamp(@round(black + (@as(f32, @floatFromInt(info.colors[i])) - black) * g), 0, 65535));
+            };
         }
     }
 };

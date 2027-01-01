@@ -127,7 +127,14 @@ The scans have to be RAW files, from a camera whose sensor is either of these:
 - **Bayer**: red, green, and blue filters in a pattern that repeats every two photosites. This is what nearly all cameras have.
 - **Monochrome**, with no color filters at all, such as the Leica Monochroms and the Pentax K-3 Mark III Monochrome.
 
-Raw files from film scanners open too: the DNGs that VueScan and SilverFast write, and the NEFs of Nikon Scan. A scan starts as *Film*, and in *Color* if it was made in color. For black-and-white film that was scanned in color, choose *Monochrome* above the tools, which averages the colors. If the scanner also saved an infrared channel, to find dust by, the app leaves it out. Scanners turn the picture the right way round themselves, so a scan isn't mirrored when it is opened, unlike a negative copied with a camera. Where SilverFast or Nikon Scan say whether the film is a negative or a positive, a scan starts as that, also when the default says otherwise; other scans of slides need *Positive* in *Film*. A scanner evens out its own light and has no lens profile, so *Flat field* and *Scanning lens* aren't shown for scans, and are never pasted or applied between a scan and a picture from a camera. DNGs that have already been demosaiced, such as those written by some converters, are read the same way as a scan in color, but are always *Monochrome*.
+Raw files from film scanners open too: the DNGs that VueScan and SilverFast write, and the NEFs of Nikon Scan. A scan starts as *Film*, and in *Color* if it was made in color. For black-and-white film that was scanned in color, choose *Monochrome* above the tools, which averages the colors. If the scanner also saved an infrared channel, to find dust by, the app leaves it out. Scanners turn the picture the right way round themselves, so a scan isn't mirrored when it is opened, unlike a negative copied with a camera. Where SilverFast or Nikon Scan say whether the film is a negative or a positive, a scan starts as that, also when the default says otherwise; other scans of slides need *Positive* in *Film*. A scanner evens out its own light and has no lens profile, so *Flat field* and *Scanning lens* aren't shown for scans, and are never pasted or applied between a scan and a picture from a camera.
+
+**DNGs that have already been demosaiced**, which are also called linear, open as well. Lightroom writes them for panoramas, and some converters for any picture. They start as *Digital* and in *Color*, and have the white balance and the colors of the camera like any other RAW. They differ in a few ways:
+
+- In *Monochrome* the three colors are averaged, as in a scan.
+- Noise reduction works, but only the standard way, as the AI needs a file that wasn't demosaiced.
+- Where the file says that the lens was corrected already, as in a panorama, no lens profile is used unless you turn it on.
+- The parts of a panorama that no picture covered are black.
 
 **TIFF files** open as well, whether another program, a scanner, or this app wrote them, in color or greyscale. They are finished pictures, so they differ a little from RAW files:
 
@@ -147,7 +154,8 @@ Not supported for now:
 - Sigma's **Foveon** sensors.
 - Reduced-size RAWs such as Canon's sRAW.
 - JPEG files.
-- Scans and TIFFs more than 16384 pixels wide or high.
+- DNGs compressed as JPEG XL that haven't been demosaiced, and those compressed as ordinary JPEG with some loss, as older versions of Lightroom wrote.
+- Pictures more than 16384 pixels wide or high.
 
 RAW files of those kinds are listed in the browser, but say why when you open them.
 
