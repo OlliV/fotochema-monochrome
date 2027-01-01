@@ -324,6 +324,8 @@ pub const App = struct {
     measured_colors: fwg.Gamut = .srgb,
     /// What the color under the pointer is given in: `preferences.exportColors`.
     export_colors: fwg.Gamut = .srgb,
+    /// Whether the grade of a picture in color takes anything above white, for HDR.
+    goes_above: bool = false,
     /// The table of the process that the GPU has, which may be none.
     shown_look: ?usize = null,
     /// The light set last with Temp and Tint, and what became of it.
@@ -4416,7 +4418,7 @@ pub const App = struct {
         a.pointer_zone = null;
         // Not going by `compare`, which is only held for a moment.
         c.fc_show_wide_color(a.screen_colors != .srgb and if (a.doc) |d| !a.inGrid() and modes.of(d.edit.medium).channels == .three else false);
-        c.fc_show_hdr(if (a.doc) |d| !a.inGrid() and a.shown(d).hdr.enabled else false);
+        c.fc_show_hdr(if (a.doc) |d| !a.inGrid() and a.shownHdr(d).enabled else false);
         if (a.browser.shown and !a.ui.down and a.panel_turn == null and !a.bare) a.updateThumb();
         a.layout(.{});
 
@@ -4497,6 +4499,12 @@ pub const App = struct {
             const guide = &a.raster.reading.guide;
             if (a.shown_layers[c.FC_LAYER_GUIDE]) image.hdr_smooth = .{ look.hdr.smooth, 0, g.src_w / (@as(f32, @floatFromInt(guide.w)) * guide.factor), g.src_h / (@as(f32, @floatFromInt(guide.h)) * guide.factor) };
             image.hdr_smooth[1] = hdr.dimming(look.hdr, room);
+            // In color the tables have the rest of it.
+            if (a.doc) |d| if (inColor(d)) {
+                const own = a.shownHdr(d);
+                if (own.enabled) image.hdr[2] = @log2(@max(room, 1));
+                image.hdr_smooth[1] = hdr.dimming(own, room);
+            };
         }
         const shape = a.curves.shape;
         const l = &a.layers;
@@ -4799,7 +4807,9 @@ pub const App = struct {
             changed = true;
         }
         const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
-        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors, .measured = a.measured_colors };
+        var finished = color.Finish.from(&d.source, &look, s.held.?.wb);
+        a.goes_above = finished.goesAbove();
+        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors, .measured = a.measured_colors, .stops = finished.hdr_stops };
         // Changes the scan, not the tables, but what the scopes show.
         const presence = wanted.key.presence;
         wanted.key.presence = .{};
@@ -4808,14 +4818,19 @@ pub const App = struct {
         if (a.shown_finish) |now| if (std.meta.eql(now, wanted)) return changed;
         // Large for the stack, and rarely needed.
         const bands = if (strip) |of| of.count() else 1;
-        const banded: []color.Curves = if (strip == null) &.{} else a.gpa.alloc(color.Curves, bands * (1 + look.masks.len)) catch {
+        const normal = bands * (1 + look.masks.len);
+        const above = finished.hdr_stops > 0;
+        const own: []color.Curves = if (strip == null and !above) &.{} else a.gpa.alloc(color.Curves, if (above) 2 * normal else normal) catch {
             a.notify("Not enough memory for color", .{});
             return changed;
         };
-        defer a.gpa.free(banded);
-        const curves = if (strip == null) s.curves else banded;
-        if (strip != null) parallel.rows(curves.len, ColorBands{ .curves = curves, .bands = bands, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
-        var finished = color.Finish.from(&d.source, &look, s.held.?.wb);
+        defer a.gpa.free(own);
+        const curves = if (own.len == 0) s.curves else own;
+        if (own.len > 0) {
+            if (strip == null) @memcpy(own[0..normal], s.curves);
+            const first = if (strip == null) normal else 0;
+            parallel.rows(own.len - first, ColorBands{ .curves = own, .first = first, .normal = normal, .bands = bands, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
+        }
         // A table is large, and stays while the sliders move.
         const look_at = if (finished.look) |*l| l.address() else 0;
         if (a.shown_look == null or a.shown_look.? != look_at) {
@@ -4836,9 +4851,13 @@ pub const App = struct {
         a.shown_finish = wanted;
         return true;
     }
-    const ShownFinish = struct { key: color.Key, strip: ?Strip, gamut: fwg.Gamut, measured: fwg.Gamut };
+    const ShownFinish = struct { key: color.Key, strip: ?Strip, gamut: fwg.Gamut, measured: fwg.Gamut, stops: f32 };
     const ColorBands = struct {
+        /// Those of the normal picture, then as many for HDR if it has that.
         curves: []color.Curves,
+        /// The first to make.
+        first: usize,
+        normal: usize,
         bands: usize,
         app: *const App,
         source: *const mono.Source,
@@ -4846,9 +4865,11 @@ pub const App = struct {
 
         fn bake(b: ColorBands, from: usize, to: usize) void {
             const each = 1 + b.look.masks.len;
-            for (b.curves[from..to], from..) |*curves, i| {
+            for (b.curves[b.first..][from..to], b.first + from..) |*curves, n| {
+                const i = n % b.normal;
                 const look = if (b.bands > 1) b.app.bandLook(b.look, i / each) else b.look.*;
-                curves.bakeOne(&.of(b.source, &look), i % each);
+                const finish: color.Finish = .of(b.source, &look);
+                if (n < b.normal) curves.bakeOne(&finish, i % each) else curves.bakeAbove(&finish, i % each);
             }
         }
     };
@@ -5114,6 +5135,7 @@ pub const App = struct {
         if (std.meta.eql(a.shown_before_finish, @as(?BeforeFinish, want))) return;
         a.shown_before_finish = null;
         var finish = color.Finish.from(&d.source, &b, held.wb);
+        finish.hdr_stops = -1; // no HDR, nor dimmed shadows
         finish.gamut = a.screen_colors;
         finish.measured = a.measured_colors;
         const failed = "Not enough memory to show before";
@@ -5258,6 +5280,11 @@ pub const App = struct {
     fn shown(a: *const App, d: *const Document) Edit {
         const e = a.unhidden(d);
         return if (inColor(d)) color.plain(e) else e;
+    }
+
+    /// With what color shows of it, which `shown` leaves out.
+    fn shownHdr(a: *const App, d: *const Document) hdr.Settings {
+        return if (suits(d, .hdr)) a.unhidden(d).hdr else .{};
     }
 
     fn unhidden(a: *const App, d: *const Document) Edit {
@@ -8844,8 +8871,11 @@ pub const App = struct {
         col.y += 4;
         const part: Ui.Slider = .{ .min = 0, .max = 1, .default = usual.smooth, .scale = 100, .decimals = 0, .unit = "%", .salt = 4 };
         _ = u.slider(col.row(24), "Above white", &s.stops, .{ .min = 0, .max = 3, .default = usual.stops, .decimals = 1, .unit = " EV" });
-        _ = u.slider(col.row(24), "Start", &s.start, .{ .min = 0.5, .max = 0.98, .default = usual.start, .scale = 100, .decimals = 0, .unit = "%" });
-        _ = u.slider(col.row(24), "Smooth grain", &s.smooth, part);
+        // Color goes by the grade, which begins to make room for what is above white
+        // where *Roll-off* does.
+        const in_color = inColor(d);
+        if (!in_color) _ = u.slider(col.row(24), "Start", &s.start, .{ .min = 0.5, .max = 0.98, .default = usual.start, .scale = 100, .decimals = 0, .unit = "%" });
+        if (!in_color) _ = u.slider(col.row(24), "Smooth grain", &s.smooth, part);
         _ = u.slider(col.row(24), "Dim shadows", &s.dim, .{ .min = 0, .max = 2, .default = usual.dim, .decimals = 1, .unit = " EV" });
         var best: f32 = 1;
         const now = @log2(c.fc_hdr_room(&best));
@@ -8856,12 +8886,14 @@ pub const App = struct {
             "Not shown with clipping or zones"
         else if (best < 1.05)
             "This screen can’t show HDR"
+        else if (in_color and !a.goes_above)
+            "Nothing is above white · raise Exposure or Gain"
         else if (now < @min(s.stops, @log2(best)) - 0.05)
             std.fmt.bufPrint(&buf, "Room for {d:.1} EV · more on a dimmer screen", .{now}) catch ""
         else
             std.fmt.bufPrint(&buf, "The screen has room for {d:.1} EV", .{now}) catch "";
         u.label(col.row(20), says, .body, theme.dim, .left);
-        u.label(col.row(20), "JPEG exports have it too, JPEG XL if asked", .body, theme.dim, .left);
+        u.label(col.row(20), if (in_color) "Exports in color don’t have it yet" else "JPEG exports have it too, JPEG XL if asked", .body, theme.dim, .left);
     }
 
     fn filmSection(a: *App, col: *Column, d: *Document) void {

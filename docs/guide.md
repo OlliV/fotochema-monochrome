@@ -122,7 +122,7 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 
 ### Monochrome or color
 
-*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. Everything starts as *Monochrome*. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*. *Toning*, *HDR*, and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
+*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. Everything starts as *Monochrome*. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, and for digital pictures also [HDR](#hdr). *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
 
 ![The editor with a digital picture in color: a vectorscope and a parade above the color wheels on the right, and colored balls in the picture](images/color.jpg)
 
@@ -392,9 +392,13 @@ It goes by how dense the film is, and dense film often holds differences that ha
 - *Smooth grain* goes by shapes rather than single grains, so that grain in a bright sky stands out less. Dust still stands out more than in the normal picture.
 - *Dim shadows* makes the deepest shadows up to 2 stops darker, for more contrast with the highlights. It does less in lighter shadows and nothing from the middle tones on. Pure black is as dark as the screen gets already.
 
+In color, HDR is there for digital pictures, and goes by your grade instead of the film. What the grade pushes above white runs into white in the normal picture, where it loses its color. In HDR it goes on above white, so the sky around a low sun keeps its color and glows. It begins where *Roll-off* does, so there is no *Start*, nor *Smooth grain*. Where the sensor was full, as in the sun itself, the picture is white whatever the grade.
+
+There has to be something above white for this: raise *Exposure* or *Gain* until the rest of the picture looks right. If there is nothing, it says so below the sliders.
+
 Below them is how much the screen has room for. It has more when its brightness is turned down. If there is less than you chose, highlights are only shown that bright, but your setting is kept.
 
-HDR is saved with each version, and can be copied and put in presets like the rest. JPEG files get it too, and JPEG XL files if you ask for it, see [Export](#export). TIFF files, prints, thumbnails, copied previews, the histogram, and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
+HDR is saved with each version, and can be copied and put in presets like the rest. Exported files of pictures in color don't have it yet. In monochrome, JPEG files get it too, and JPEG XL files if you ask for it, see [Export](#export). TIFF files, prints, thumbnails, copied previews, the histogram, and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
 
 ## Dust and scratches
 

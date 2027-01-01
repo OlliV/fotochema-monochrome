@@ -53,7 +53,7 @@ typedef struct {
     float strip[4];       // its number of bands, 0 for none, the light that each band adds, and how many tone tables each has of its own, 0 if they share those of the picture
     float strip_hdr[FC_BANDS][4]; // `hdr` for each band, if they have their own tables
     float mottle[4];      // stops to add for each one of mottle, to the picture and to the one before editing; from a position in the picture to one in the mottle
-    float hdr[4];         // log2 of the light from which on highlights are brightened, how much more makes a stop, the most stops, 0 for none, and the tone where it starts
+    float hdr[4];         // in color, only the third counts: how many stops above white there is room for; otherwise log2 of the light from which on highlights are brightened, how much more makes a stop, the most stops, 0 for none, and the tone where it starts
     float hdr_smooth[4];  // how far to go by the light without grain, 0 to 1, and how many stops to dim the shadows; from a position in the picture to one in that
 } FcImageView;
 
@@ -74,6 +74,7 @@ typedef struct {
     float tone_range[4]; // the fourth is the gamut that `screen` goes to, an fwg.Gamut
     float profile[4];   // of a profile of Lightroom: how much of the cooler light there is, and 1 to use its tone curve
     float measured[3][4]; // from Fotochema Wide Gamut to where clipping is marked
+    float above[4];     // HDR: how many stops above white it goes, 0 for none; from where to where a sensor that gets full loses its color; what is added to light before comparing it
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.
@@ -354,12 +355,12 @@ float fc_hdr_room(float *best);
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 // The same for a picture in color, until the next `fc_upload_image`: the scan in
 // the colors of the camera, with white balance. Of FcImageView, only the frame,
-// what Detail and Presence do, the vignette, the bands of the test strip, and which mask to show in red and
+// what Detail and Presence do, the vignette, the room for HDR and how much to dim the shadows, the bands of the test strip, and which mask to show in red and
 // where masks are, and marks for pure black and white, apply to it.
 bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
 // How to finish it. `tables` are color.Curves in src/color.zig: that of the picture,
-// then of each mask, and all of these for each band of the test strip. `count`
-// floats. `video` and `hdr` are
+// then of each mask, and all of these for each band of the test strip. If it has HDR,
+// as many for that follow. `count` floats. `video` and `hdr` are
 // the same for a video monitor.
 void fc_upload_color_finish(const FcColorFinish *finish, const FcColorFinish *video, const FcColorFinish *hdr, const float *tables, size_t count);
 // The table of a process, as Table.forShader in src/camera_profile.zig writes it, or

@@ -36,7 +36,7 @@ pub fn about(s: Section, medium: Medium) []const u8 {
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
-        .hdr => "Lets highlights shine brighter than white on screens that can show it. The rest of the picture stays as it is. JPEG files get it as well, and JPEG XL files if you choose so when exporting.",
+        .hdr => "Lets highlights shine brighter than white on screens that can show it. The rest stays as it is. In monochrome, JPEG files get it as well, and JPEG XL files if you choose so.",
         .defects => "Evens out flaws that are all over the film. For single specks, lines and patches there is Heal.",
         .heal => "Replaces dust and scratches with film from nearby, and takes away drying marks, spills and patches. The scan itself is not touched.",
         .masks => "Up to sixteen parts of the picture, each with a grade of its own on top of the main one.",
@@ -394,7 +394,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Feather", .text = "How gradually the edges change. 0 gives a hard line." },
         },
         .hdr => &.{
-            .{ .name = "Enable HDR", .text = "Brightens highlights, and dims shadows if you like. Goes by how dense the film is, so what printing squeezes into white can be told apart again.", .keys = cap(.hdr) },
+            .{ .name = "Enable HDR", .text = "Brightens highlights, and dims shadows if you like. What is squeezed into white can be told apart again: in monochrome by the density of the film, in color by your own grade.", .keys = cap(.hdr) },
             .{ .name = "Above white", .text = "How many stops brighter than usual highlights may get, as far as the screen has room." },
             .{ .name = "Start", .text = "The tone of the finished picture from which on it gets brighter. Lower takes in more of the picture." },
             .{ .name = "Smooth grain", .text = "Goes by shapes rather than single grains, so that grain in the highlights stands out less." },

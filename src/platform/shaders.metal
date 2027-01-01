@@ -93,7 +93,8 @@ static float vignette(constant ImageView &v, float x, float2 p) {
     if (v.vignette.z == 0) return x;
     float t = saturate((length((p - v.vignette_at.xy) * v.vignette_at.zw) - v.vignette.x) / (v.vignette.y - v.vignette.x));
     float gain = exp2(v.vignette.z / 2.2 * t * t * (3 - 2 * t));
-    return gain <= 1 ? x * gain : x * gain / (1 + x * (gain - 1));
+    // What is above white in HDR gets no brighter.
+    return gain <= 1 ? x * gain : x > 1 ? x : x * gain / (1 + x * (gain - 1));
 }
 
 // Which band of the test strip a point is in. Must match Strip.band in strip.zig.
@@ -223,7 +224,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in color -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range, profile, measured[3]; };
+struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range, profile, measured[3], above; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -364,18 +365,14 @@ static float3 color_curves(constant float *curves, float3 at, int3 i) {
 // in color.zig, whose tests run this and compare. `curves` has a table of
 // `color_size` + 1 for each channel of the picture, then for those of each mask,
 // and `cover` how much of each mask there is.
-static float3 color_finished(constant ColorFinish &f, constant float *curves, device const float *look, float3 scan, thread const float *cover, thread float &brightest) {
-    scan = min(scan * f.scale.xyz, f.scale.w);
-    float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));
-    wide = color_look(f, look, wide);
-    float3 at = saturate(sqrt(max(wide, 0)) / f.bend.z) * color_size;
-    int3 i = min(int3(at), color_size - 1);
-    wide = color_curves(curves, at, i);
+// The grade, by the tables from `curves` on, up to light of `most`.
+static float3 color_graded(constant ColorFinish &f, constant float *curves, float3 at, int3 i, thread const float *cover, float most) {
+    float3 wide = color_curves(curves, at, i);
     float2 chroma = f.chroma.xy;
     int count = int(f.chroma.w);
     if (count > 0) {
         // They add up in tones, which their tables have, as in Finish.pixel.
-        float3 plain = srgb_tone(saturate(wide)), sum = plain;
+        float3 plain = srgb_tone(clamp(wide, 0.0f, most)), sum = plain;
         bool any = false;
         for (int m = 0; m < count; m++) {
             if (cover[m] == 0) continue;
@@ -383,22 +380,50 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, de
             sum += cover[m] * (color_curves(curves + (m + 1) * 3 * (color_size + 1), at, i) - plain);
             chroma += cover[m] * f.mask_chroma[m].xy;
         }
-        if (any) wide = srgb_light(saturate(sum));
+        if (any) wide = srgb_light(clamp(sum, 0.0f, srgb_tone(float3(most)).x));
         chroma = clamp(chroma, -1.0f, 1.0f);
     }
-    wide = color_chroma(f, chroma, wide);
-    // Fitting leaves the brightest channel as it is, so this is the same as after it.
-    float3 measured = by_rows(f.measured, wide);
-    brightest = srgb_tone(float3(saturate(max3(measured.r, measured.g, measured.b)))).x;
+    return color_chroma(f, chroma, wide);
+}
+// To light in sRGB or Display P3. Colors they don't have are eased into them. Must
+// match fwg.Compressor.
+static float3 color_fitted(constant ColorFinish &f, float3 wide) {
     float3 rgb = by_rows(f.screen, wide);
-    // Colors that sRGB or Display P3 doesn't have are eased into it. Must match fwg.Compressor.
     float top = max3(rgb.r, rgb.g, rgb.b);
     if (top > 0) {
         float3 over = max((top - rgb) / top - f.bend.x, 0);
         float3 eased = f.bend.x + over / pow(1 + pow(over / f.knee.xyz, f.bend.y), 1 / f.bend.y);
         rgb = select(rgb, top - eased * top, over > 0);
     }
-    return srgb_tone(saturate(rgb));
+    return rgb;
+}
+
+// With room for HDR, `room` stops above white, tones go above 1. That has to match
+// Finish.pixelAbove. `above` has the tables for it.
+static float3 color_finished(constant ColorFinish &f, constant float *curves, constant float *above, float room, device const float *look, float3 scan, thread const float *cover, thread float &brightest) {
+    scan = min(scan * f.scale.xyz, f.scale.w);
+    float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));
+    wide = color_look(f, look, wide);
+    float3 at = saturate(sqrt(max(wide, 0)) / f.bend.z) * color_size;
+    int3 i = min(int3(at), color_size - 1);
+    wide = color_graded(f, curves, at, i, cover, 1);
+    // Fitting leaves the brightest channel as it is, so this is the same as after it.
+    float3 measured = by_rows(f.measured, wide);
+    brightest = srgb_tone(float3(saturate(max3(measured.r, measured.g, measured.b)))).x;
+    float3 rgb = saturate(color_fitted(f, wide));
+    if (f.above.x <= 0 || room <= 0) return srgb_tone(rgb);
+    float most = exp2(f.above.x);
+    float3 bright = color_graded(f, above, at, i, cover, most);
+    // A full sensor knows no color, and the grade would tint the sun.
+    float top = max3(bright.r, bright.g, bright.b);
+    float gain = log2(max(top, 1e-6) / max(max3(wide.r, wide.g, wide.b), 1e-6));
+    float least = min3(scan.r, scan.g, scan.b) / f.scale.w;
+    bright = mix(bright, float3(top), ramp(least, f.above.y, f.above.z) * ramp(gain, 0, 1));
+    bright = color_fitted(f, bright);
+    bright = max(bright * min(1.0f, most / max(max3(bright.r, bright.g, bright.b), 1e-6)), 0);
+    // With less room than that, in between, as with a gain map.
+    float3 from = rgb + f.above.w;
+    return srgb_tone(max(from * pow((bright + f.above.w) / from, min(1.0f, room / f.above.x)) - f.above.w, 0));
 }
 
 // What Detail and Presence do to the scan. These must match InColors in detail.zig. `a` is
@@ -496,9 +521,12 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     // Each band of the test strip has tables of its own, for exposure as well.
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
     float brightest;
-    float3 value = color_finished(finish, curves + band * (count + 1) * 3 * (color_size + 1), look, scan, cover, brightest);
+    int tables = (count + 1) * 3 * (color_size + 1);
+    float3 value = color_finished(finish, curves + band * tables, curves + (int(finish.knee.w) + band) * tables, v.hdr.z, look, scan, cover, brightest);
     value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
     brightest = vignette(v, brightest, in.point);
+    // As in image_fragment, but not before editing, which has no HDR.
+    if (v.hdr_smooth.y > 0 && finish.above.x >= 0) value = times(value, -v.hdr_smooth.y * (1 - ramp(max3(value.r, value.g, value.b), 0, 0.5)));
     // Steps on the finished picture go above this, where the values are those that exports
     // have. Below it only what is drawn over the picture, for the window. Every return
     // goes through `color_out`, or video gets tones for light.
@@ -529,7 +557,7 @@ kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant floa
     float k = in[i].w;
     if (v.detail.w > 0.5) scan = color_detail(v, finish, scan, v.mix_a[0], v.mix_b[0].x, float4(k - 0.5, 0.5 - k, 0.6 * k, 0.5 * k), 0.4 * k - 0.2, float3(k - 0.5, 0.3 * k, -0.2 * k));
     float brightest;
-    float3 value = color_finished(finish, curves, look, scan, cover, brightest);
+    float3 value = color_finished(finish, curves, curves + (int(finish.chroma.w) + 1) * 3 * (color_size + 1), v.hdr.z, look, scan, cover, brightest);
     out[i] = float4(value, brightest);
     if (v.proof.x > 0.5) out[i] = on_paper(finish, papers, out[i].rgb);
 }

@@ -22,7 +22,7 @@ These are the steps of the finish, `Finish` in `src/color.zig`, in order. "Light
 | Fitting | A matrix to sRGB or Display P3, then colors outside it are eased in | Light in sRGB or Display P3 |
 | Curve of sRGB | Both spaces have this one | Finished tones |
 
-The vignette comes after that, on the finished tones.
+The vignette comes after that, on the finished tones. With *HDR*, which only digital pictures have, all from the grade on is done [twice](#hdr).
 
 ### The wide space
 
@@ -64,6 +64,12 @@ Film and these four go into one table for each channel, `Curves`, of 4097 values
 Each mask has three tables more, as if it covered everything. They start from the same light as those of the picture, and hold tones: where a mask covers a pixel, the difference it makes is added in tones, by its coverage, and several masks add up. *Saturation* and *Color boost* can't be in the tables, as they mix the channels, so the shader gets those of each mask as numbers and adds them up before it applies them.
 
 Masks for some colors go by hue and saturation before the grade, with film already developed (`Finish.ungraded`). Masks for some tones go by the monochrome picture, see below.
+
+### HDR
+
+The grade runs a second time, `Finish.finishedAbove`, with tables of its own: *Roll-off* then goes to *Above white* instead of to 1, from the same knee, so what is below the knee is the same. Masks, *Saturation*, *Color boost*, and the fitting follow as above. Where the sensor is full in all channels, the light fades to white after that, or the grade would tint the sun. If the screen has less room than *Above white*, it shows something between both pictures, each channel by itself. *Dim shadows* comes last, after the vignette.
+
+It is left out while proofing or marking clipping, and the scopes know nothing of it. [Development](development.md#how-some-of-it-works) has the reasons.
 
 ## On the screen
 
@@ -161,7 +167,7 @@ flowchart TB
 
 ***Proof*** is a table with three sides, 33 colors along each, from finished colors to those in print. There is one for sRGB and one for Display P3. Exports know nothing of it.
 
-Toning, paper grades, HDR, mottle, fog, and zones are only there in monochrome.
+Toning, paper grades, mottle, fog, and zones are only there in monochrome.
 
 ## Exporting
 
@@ -204,6 +210,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | The box that the scopes measure | Scopes | Nothing |
 | Vignette | Scopes | A few numbers |
 | Grade, wheels, curves, *Roll-off*, *Saturation*, *Color boost* | The finish | Tables of 4097 values, three for the picture and for each mask, and a few numbers |
+| HDR, digital only | A second set of tables | The tables, and a few numbers |
 | *White point*, film range, filters of the *Color head* | The finish; the layer for haze, if there is any; masks limited to some colors | The same, and that layer and those masks |
 | Process | The finish; masks limited to some colors | The same, and the table or profile if it is another |
 | White balance, while dragging | The monochrome copy, the finish | The same |
@@ -234,6 +241,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Masks | `Finish.masked` in `src/color.zig`, `src/tools/masks/hues.zig` for those limited to some colors |
 | *Saturation* and *Color boost* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
 | FWG, its log, and fitting | `src/fwg.zig`: `toLog`, `Gamut`, and `Compressor` |
+| HDR | `Finish.pixelAbove` exactly, `Curves.bakeAbove` for the tables; `color_finished` in the shader |
 | All of the finish | `Finish.pixel` exactly, for one pixel; `Finish.run` by tables; `color_finished` in the shader |
 | Drawing | `color_fragment` in `src/platform/shaders.metal` |
 | Small copy | `Document.drawColors` |
