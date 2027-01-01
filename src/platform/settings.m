@@ -6,6 +6,7 @@
 #import "monitoring.h"
 #import "network.h"
 #import "platform.h"
+#import "text_keys.h"
 
 // In macos.m: the export options as the export dialogs start with them.
 NSView *fc_export_defaults_view(void);
@@ -407,6 +408,11 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _window.releasedWhenClosed = NO;
     _window.delegate = self;
     _window.frameAutosaveName = @"settings";
+    // A monitor rather than a window of its own class, as sheets have text as well.
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
+        NSResponder *first = NSApp.keyWindow.firstResponder;
+        return fc_settings_have_keys() && [first isKindOfClass:NSText.class] && textKey((NSText *)first, e) ? nil : e;
+    }];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:NSUserDefaultsDidChangeNotification object:nil];
     [self refresh];
     return self;
@@ -899,6 +905,12 @@ static SettingsController *make(void) {
 
 void fc_color_panel_changed(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:ColorPanelChanged object:nil]; });
+}
+
+bool fc_settings_have_keys(void) {
+    if (!settings) return false;
+    for (NSWindow *w = NSApp.keyWindow; w; w = w.sheetParent) if (w == settings.window) return true;
+    return false;
 }
 
 void fc_show_settings(void) { [make().window makeKeyAndOrderFront:nil]; }

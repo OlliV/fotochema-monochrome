@@ -496,6 +496,79 @@ extern "C" bool fc_raw_scanned(const char *path, bool *scanner, int *film, bool 
     return true;
 }
 
+// What LibRaw comes across while it looks for what it needs itself.
+struct Tags {
+    FcRawTagFn found;
+    void *context;
+    Bytes xmp;
+    size_t xmp_size = 0;
+
+    static const size_t most = 1 << 16, most_xmp = 1 << 24;
+
+    void add(int set, uint32_t directory, uint32_t tag, int type, int count, unsigned order, void *from) {
+        static const uint8_t sizes[] = {0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4, 0, 0, 8, 8, 8};
+        const size_t each = type == 129 ? 1 : type > 0 && size_t(type) < sizeof sizes ? sizes[type] : 0;
+        if (!each) return; // damaged
+        const bool packet = set == FC_TAGS_IMAGE && tag == 700;
+        size_t size = size_t(uint32_t(count)) * each;
+        const size_t limit = packet ? most_xmp : most;
+        if (size > limit) size = limit - limit % each;
+        Bytes bytes(calloc(size + 1, 1));
+        if (!bytes) return;
+        const int got = static_cast<LibRaw_abstract_datastream *>(from)->read(bytes.get(), 1, size);
+        if (got <= 0) size = 0;
+        else if (size_t(got) < size) size = size_t(got) - size_t(got) % each;
+        const FcRawTag t = {set, directory, tag, uint32_t(type), uint32_t(count), order == 0x4d4d, static_cast<uint8_t *>(bytes.get()), size};
+        found(context, &t);
+        if (packet && !xmp) {
+            xmp = std::move(bytes);
+            xmp_size = size;
+        }
+    }
+};
+
+// LibRaw tells them apart by the bits above the number of the tag.
+static void on_tag(void *ctx, int tag, int type, int count, unsigned order, void *from, INT64) {
+    int set = FC_TAGS_IMAGE;
+    const uint32_t directory = uint32_t(tag) >> 20;
+    if (!directory) switch (tag >> 16) {
+    case 0: set = FC_TAGS_EXIF; break;
+    case 2: set = FC_TAGS_KODAK; break;
+    case 3: set = FC_TAGS_PANASONIC; break;
+    case 4: set = FC_TAGS_INTEROP; break;
+    case 5: set = FC_TAGS_GPS; break;
+    // Blocks of Sony's that come under the number of what they are in, and whole
+    // ones of a CR3, whose tags come by themselves.
+    default: return;
+    }
+    else if (tag >> 16 & 15) return;
+    static_cast<Tags *>(ctx)->add(set, directory ? directory - 1 : 0, uint32_t(tag) & 0xffff, type, count, order, from);
+}
+static void on_maker_tag(void *ctx, int tag, int type, int count, unsigned order, void *from, INT64) {
+    static_cast<Tags *>(ctx)->add(FC_TAGS_MAKER, 0, uint32_t(tag), type, count, order, from);
+}
+
+extern "C" bool fc_raw_tags(const char *path, FcRawTagFn found, void *context, char **xmp, size_t *xmp_size) {
+    *xmp = nullptr;
+    *xmp_size = 0;
+    Tags tags = {found, context, nullptr};
+    std::unique_ptr<LibRaw> lib(new (std::nothrow) LibRaw);
+    if (!lib) return false;
+    lib->set_exifparser_handler(on_tag, &tags);
+    lib->set_makernotes_handler(on_maker_tag, &tags);
+    const int rc = lib->open_file(path);
+    // Ordinary TIFFs and cameras it doesn't know have tags all the same.
+    if (rc != LIBRAW_SUCCESS && rc != LIBRAW_FILE_UNSUPPORTED) return false;
+    const libraw_iparams_t &p = lib->imgdata.idata;
+    if (!tags.xmp && p.xmpdata && p.xmplen > 0) { // not in a tag in CR3 and RAF
+        tags.xmp.reset(malloc(p.xmplen));
+        if (tags.xmp) memcpy(tags.xmp.get(), p.xmpdata, tags.xmp_size = p.xmplen);
+    }
+    *xmp = static_cast<char *>(tags.xmp.release());
+    *xmp_size = tags.xmp_size;
+    return true;
+}
+
 // LibRaw makes the table of cosines for lossy DNGs when the first one is
 // decoded, and all decoders share it. Another that starts meanwhile would take
 // a table that is half made for a finished one, so it is made here, before any.

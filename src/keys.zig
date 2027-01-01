@@ -41,6 +41,7 @@ pub const Key = enum {
     version,
     preset,
     metadata,
+    raw_metadata,
     fine,
     move,
     extend,
@@ -128,6 +129,7 @@ fn info(k: Key) Info {
         .version => .{ .caps = "⌘'", .what = "New version" },
         .preset => .{ .caps = "⇧⌘N", .what = "Save a preset" },
         .metadata => .{ .caps = "⇧⌘I", .what = "Metadata" },
+        .raw_metadata => .{ .caps = "⌥⌘I", .what = "What is written in the RAW" },
         .fine => .{ .caps = "⇧", .what = "Hold to move a slider finely" },
 
         .move => .{ .caps = "← → ↑ ↓", .what = "Go to another picture" },
@@ -221,7 +223,7 @@ fn keysOf(g: Group) []const Key {
     return switch (g) {
         .general => &.{ .grid, .loupe, .edit, .rate, .rate_none, .reject, .open, .search, .browser, .@"export", .print, .trash, .preferences, .overview },
         .view => &.{ .neighbour, .zoom, .fit, .zoom_in_out, .pan, .split, .proof, .hdr, .clipping, .zones, .area, .scan, .solo },
-        .settings => &.{ .undo, .copy, .paste, .version, .preset, .metadata, .fine },
+        .settings => &.{ .undo, .copy, .paste, .version, .preset, .metadata, .raw_metadata, .fine },
         .grid => &.{ .move, .extend, .select_all, .select_none, .look, .trash_here },
         .loupe => &.{ .back, .trash_loupe },
         .film => &.{ .invert, .pick_base, .pick_highlight, .auto, .reset_grade, .strip },

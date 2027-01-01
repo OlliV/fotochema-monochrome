@@ -190,6 +190,19 @@ void fc_attend_fields(void);  // the user has to deal with it first
 void fc_close_fields(void);   // without telling the app
 bool fc_headless_fields(const char *png_path);
 
+// A window with what is written in the original file, under headings where `group`
+// changes. Everything is copied. With a note there are no rows, and it says why.
+// Showing it again replaces what is in it; `front` also brings it to the front.
+typedef struct {
+    const char *group, *name, *value;
+} FcInspectorRow;
+void fc_show_inspector(const char *title, const FcInspectorRow *rows, size_t count, const char *note, bool front);
+bool fc_inspector_open(void);  // until the user closes it
+bool fc_headless_inspector(const char *png_path);
+// The properties in an XMP packet, by their paths. Any thread.
+typedef void (*FcXmpFn)(void *context, const char *name, const char *value);
+void fc_xmp_tags(const char *packet, size_t size, FcXmpFn found, void *context);
+
 // Profiles of printers and papers.
 typedef struct { char path[1024], name[128]; } FcPaper;
 // Those that are installed, at most `max`. Returns how many.
@@ -248,6 +261,8 @@ bool fc_headless_export(const char *png_path, const char *preset);
 // The Settings window (src/platform/settings.m). Choices in it are kept with
 // fc_set_setting, or go to the app through fc_app_menu.
 void fc_show_settings(void);
+// Whether it has the keyboard, or a sheet of its own does.
+bool fc_settings_have_keys(void);
 // One of its tabs, by name ("General" if none matches), without showing it.
 bool fc_headless_settings(const char *png_path, const char *tab);
 void fc_show_settings_page(const char *title);
@@ -542,6 +557,7 @@ enum {
     FC_CMD_PROCESS_FOLDER, // show the imported ones in the Finder
     FC_CMD_SMART_LOOK,     // add one; the value is its name in src/tools/smart_looks/looks.zig
     FC_CMD_LENS_OWN,       // show the app's folder for lens profiles in the Finder
+    FC_CMD_INSPECT,        // show what is written in the original file
 };
 
 // A text field over the interface, for as long as it is asked for: the first

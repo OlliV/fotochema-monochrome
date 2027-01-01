@@ -2549,7 +2549,25 @@ bool fc_set_fullscreen(bool on) {
 }
 - (void)applicationDidResignActive:(NSNotification *)n { yieldPicture(); }
 - (void)command:(NSMenuItem *)item {
- fc_app_command((int)item.tag); view.dirty = YES; }
+    if (![self isAvailable:(int)item.tag]) return;
+    fc_app_command((int)item.tag);
+    view.dirty = YES;
+}
+/// While the Settings window is in front, only what changes no picture and no file,
+/// as a shortcut pressed there is hardly meant for the picture behind it.
+- (BOOL)isAvailable:(int)command {
+    if (!fc_settings_have_keys()) return YES;
+    switch (command) {
+    case FC_CMD_GRID: case FC_CMD_LOUPE: case FC_CMD_EDIT: case FC_CMD_PRINT_PAGE:
+    case FC_CMD_FIT: case FC_CMD_ACTUAL: case FC_CMD_ZOOM_IN: case FC_CMD_ZOOM_OUT:
+    case FC_CMD_SPLIT: case FC_CMD_PROOF: case FC_CMD_CLIPPING: case FC_CMD_ZONES:
+    case FC_CMD_FULLSCREEN: case FC_CMD_BROWSER: case FC_CMD_RESET_PANELS:
+    case FC_CMD_NEXT: case FC_CMD_PREVIOUS: case FC_CMD_INSPECT: case FC_CMD_KEYS:
+        return YES;
+    default:
+        return NO;
+    }
+}
 - (void)menuChoice:(NSMenuItem *)item {
     NSData *value = item.representedObject;
     fc_app_menu((int)item.tag, value.bytes);
@@ -2557,7 +2575,7 @@ bool fc_set_fullscreen(bool on) {
 }
 - (void)open:(id)sender { fc_show_open_dialog(); }
 - (void)settings:(id)sender { fc_show_settings(); }
-- (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action != @selector(command:) || fc_app_command_enabled((int)item.tag); }
+- (BOOL)validateMenuItem:(NSMenuItem *)item { return item.action != @selector(command:) || ([self isAvailable:(int)item.tag] && fc_app_command_enabled((int)item.tag)); }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (void)applicationDidBecomeActive:(NSNotification *)n {
     yieldPicture();
@@ -2654,6 +2672,7 @@ static void buildMenus(void) {
     addCommand(image, @"New Version", FC_CMD_VERSION_NEW, @"'", cmd);
     addCommand(image, @"Delete Version…", FC_CMD_VERSION_DELETE, @"", 0);
     addCommand(image, @"Edit Metadata…", FC_CMD_INFO, @"i", cmd | shift);
+    addCommand(image, @"Show RAW Metadata", FC_CMD_INSPECT, @"i", cmd | NSEventModifierFlagOption);
     addCommand(image, @"Measure as One Roll…", FC_CMD_ROLL, @"", 0);
     addCommand(image, @"Judge Exposure and Development…", FC_CMD_DEVELOPMENT, @"", 0);
     addCommand(image, @"Find Distortion of Taking Lens", FC_CMD_BEND, @"", 0);

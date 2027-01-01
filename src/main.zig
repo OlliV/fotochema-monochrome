@@ -36,6 +36,7 @@ export fn fc_app_event(e: *const c.FcEvent) void {
     app.event(e.*);
 }
 export fn fc_app_render(second: bool, w: f32, h: f32, scale: f32) void {
+    app.followInspector();
     app.render(second or script_second, w, h, scale);
     color_panel.show(app.panelLights());
 }
@@ -270,6 +271,12 @@ pub fn settle(io: std.Io, size: *const [3]f32, most: ?usize) !bool {
     return true;
 }
 
+/// Open the window with what is written in the RAW, and wait until it is read.
+fn inspect(io: std.Io) !void {
+    app.command(c.FC_CMD_INSPECT);
+    while (app.reading != null) if (!try wait(io)) return;
+}
+
 /// One step of a script, as in docs/development.md. What it says goes to stderr.
 /// `step_text` has to stay for as long as the app runs, which keeps parts of it.
 pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
@@ -277,7 +284,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
     var n: [7]f32 = @splat(0);
-    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.startsWith(u8, verb, "model") and !std.mem.startsWith(u8, verb, "process") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
+    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.startsWith(u8, verb, "model") and !std.mem.startsWith(u8, verb, "process") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.startsWith(u8, verb, "inspect") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
     }
@@ -442,6 +449,14 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "infoshot")) { // infoshot:out.png of the metadata window
         if (app.info == null) app.command(c.FC_CMD_INFO);
         if (!c.fc_headless_fields(arg.ptr)) return error.RenderFailed;
+    } else if (std.mem.eql(u8, verb, "inspect")) { // inspect:words prints what is written in the RAW, but for tags without them
+        try inspect(io);
+        for (app.inspectorRows()) |r| {
+            if (arg.len == 0 or std.ascii.findIgnoreCase(r.name, arg) != null or std.ascii.findIgnoreCase(r.value, arg) != null or std.ascii.findIgnoreCase(r.group, arg) != null) std.debug.print("{s} · {s}: {s}\n", .{ r.group, r.name, r.value });
+        }
+    } else if (std.mem.eql(u8, verb, "inspectshot")) { // inspectshot:out.png of the window for it
+        if (!c.fc_inspector_open()) try inspect(io);
+        if (!c.fc_headless_inspector(arg.ptr)) return error.RenderFailed;
     } else if (std.mem.eql(u8, verb, "setting")) { // setting:film=long for this run only, as if chosen in the Settings window
         const eq = std.mem.findScalar(u8, arg, '=') orelse return error.BadStep;
         var key: [64]u8 = undefined;
@@ -699,4 +714,5 @@ test {
     _ = @import("raw/scanned.zig");
     _ = @import("raw/linear.zig");
     _ = @import("raw/finished.zig");
+    _ = @import("raw/inspect.zig");
 }

@@ -42,6 +42,7 @@ const perspective = @import("tools/frame/perspective.zig");
 const settings = @import("settings.zig");
 const Format = @import("tools/lens/original.zig").Format;
 const metadata = @import("metadata.zig");
+const inspect = @import("raw/inspect.zig");
 const cameras = @import("cameras.zig");
 const Metadata = metadata.Metadata;
 const Recent = @import("recent.zig").Recent;
@@ -684,6 +685,15 @@ pub const App = struct {
     info: ?Metadata = null,
     /// The pictures it is for, if not the open one.
     info_for: ?InfoFor = null,
+    /// The file whose own metadata is being read, and the one that is shown.
+    reading: ?*inspect.Reading = null,
+    inspected: ?*inspect.Reading = null,
+    /// To be read after that.
+    inspect_next: ?[]u8 = null,
+    /// The picture that was the current one when last looked, as a hash of its path.
+    inspect_key: u64 = 0,
+    /// The one the window is for, likewise.
+    inspect_shown: u64 = 0,
     /// Whether to show where the film and its lens are.
     show_axis: bool = false,
     /// The same for automated checks.
@@ -797,6 +807,7 @@ pub const App = struct {
         if (a.exporting) |e| if (e.done.load(.acquire)) a.finishExport();
         if (a.measuring) |j| if (j.done.load(.acquire)) a.finishFlat(j);
         if (a.finding) |f| if (f.done.load(.acquire)) a.finishFinding(f);
+        if (a.reading) |r| if (r.done.load(.acquire)) a.finishReading(r);
         a.pollFog();
         a.pollNoise();
         a.pollParts();
@@ -818,6 +829,7 @@ pub const App = struct {
             a.forgetParts();
             if (a.doc) |old| old.close();
             a.doc = doc;
+            a.inspect_key = 0; // it may have been downloaded for this
             a.switching = null;
             a.other_paper = false;
             _ = doc.restart(&a.start); // if the default changed meanwhile
@@ -1249,6 +1261,7 @@ pub const App = struct {
             c.FC_CMD_COPY,
             c.FC_CMD_PASTE,
             c.FC_CMD_INFO,
+            c.FC_CMD_INSPECT,
             c.FC_CMD_ROLL,
             c.FC_CMD_DEVELOPMENT,
             c.FC_CMD_BEND,
@@ -2396,6 +2409,86 @@ pub const App = struct {
         if (wide and a.ui.button(three[2], "Metadata…", .{})) a.command(c.FC_CMD_INFO);
     }
 
+    // ---- what is written in the original file
+
+    /// For the picture a command is aimed at, or else the current one.
+    fn openInspector(a: *App) void {
+        var buf: [4096]u8 = undefined;
+        const now = a.currentPath(&buf);
+        a.inspect_key = pathKey(now);
+        a.inspectFile(if (a.aim.len > 0) a.aim else now orelse return, true);
+    }
+
+    /// Let the window show the picture that is now the current one. Before drawing.
+    pub fn followInspector(a: *App) void {
+        if (!c.fc_inspector_open()) return;
+        var buf: [4096]u8 = undefined;
+        const now = a.currentPath(&buf) orelse return;
+        if (a.inspect_key == pathKey(now)) return;
+        a.inspect_key = pathKey(now);
+        a.inspectFile(now, false);
+    }
+
+    fn pathKey(path: ?[]const u8) u64 {
+        return std.hash.Wyhash.hash(0, path orelse "");
+    }
+
+    fn currentPath(a: *const App, buf: []u8) ?[]const u8 {
+        if (!a.inGrid()) return (a.doc orelse return null).path;
+        const i = a.browser.current() orelse return null;
+        return if (a.browser.listing.?.items[i].folder) null else a.browser.pathOf(i, buf);
+    }
+
+    fn inspectFile(a: *App, path: []const u8, front: bool) void {
+        if (a.inspect_next) |p| a.gpa.free(p);
+        a.inspect_next = null;
+        a.inspect_shown = pathKey(path);
+        if (a.inspected) |old| old.destroy(a.gpa);
+        a.inspected = null;
+        var full: [4096]u8 = undefined;
+        const name = std.fmt.bufPrintSentinel(&full, "{s}", .{path}, 0) catch return;
+        var modified: i64 = 0;
+        var size: u64 = 0;
+        var offline = false;
+        // Only opening a picture downloads it.
+        if (c.fc_file_info(name.ptr, &modified, &size, &offline) and offline) return a.showInspector(path, &.{}, "This file is only in the cloud. Open the picture to download it.", front);
+        a.showInspector(path, &.{}, "Reading…", front);
+        if (a.reading != null) { // finish this one, then take the latest
+            a.inspect_next = a.gpa.dupe(u8, path) catch null;
+            return;
+        }
+        a.reading = inspect.Reading.start(a.gpa, path) catch return a.showInspector(path, &.{}, "Not enough memory", false);
+    }
+
+    fn finishReading(a: *App, r: *inspect.Reading) void {
+        a.reading = null;
+        if (a.inspect_next) |path| {
+            a.inspect_next = null;
+            defer a.gpa.free(path);
+            r.destroy(a.gpa);
+            return a.inspectFile(path, false);
+        }
+        // Closed meanwhile, which showing it would undo, or on to a file that isn't read.
+        if (!c.fc_inspector_open() or a.inspect_shown != pathKey(r.path)) return r.destroy(a.gpa);
+        a.inspected = r;
+        if (r.rows) |rows| a.showInspector(r.path, rows, "", false) else |_| a.showInspector(r.path, &.{}, "The metadata of this file can’t be read", false);
+    }
+
+    fn showInspector(a: *App, path: []const u8, rows: []const inspect.Row, note: [:0]const u8, front: bool) void {
+        var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const title = std.fmt.allocPrintSentinel(arena, "RAW Metadata · {s}", .{std.fs.path.basename(path)}, 0) catch return;
+        const list = arena.alloc(c.FcInspectorRow, rows.len) catch return;
+        for (rows, list) |r, *out| out.* = .{ .group = r.group.ptr, .name = r.name.ptr, .value = r.value.ptr };
+        c.fc_show_inspector(title.ptr, list.ptr, list.len, note.ptr, front);
+    }
+
+    /// What was read last, for scripts.
+    pub fn inspectorRows(a: *const App) []const inspect.Row {
+        return (a.inspected orelse return &.{}).rows catch &.{};
+    }
+
     // ---- metadata window
 
     fn openInfo(a: *App) void {
@@ -2453,7 +2546,7 @@ pub const App = struct {
     /// Whether a command has to wait for the metadata window.
     fn waitsForInfo(a: *const App, cmd: c_int) bool {
         return a.info != null and switch (cmd) {
-            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_INFO_LENS, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT, c.FC_CMD_PROOF, c.FC_CMD_CLIPPING, c.FC_CMD_ZONES => false,
+            c.FC_CMD_INFO, c.FC_CMD_INFO_RAW, c.FC_CMD_INFO_LENS, c.FC_CMD_INSPECT, c.FC_CMD_FIT, c.FC_CMD_ACTUAL, c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT, c.FC_CMD_PROOF, c.FC_CMD_CLIPPING, c.FC_CMD_ZONES => false,
             else => true,
         };
     }
@@ -2790,6 +2883,9 @@ pub const App = struct {
         a.freePaths(a.pending.paths);
         a.freePaths(a.to_export);
         if (a.info_for) |s| a.freePaths(s.paths);
+        if (a.reading) |r| r.destroy(a.gpa);
+        if (a.inspected) |r| r.destroy(a.gpa);
+        if (a.inspect_next) |p| a.gpa.free(p);
         a.recent.deinit();
         a.finishMend();
         a.stopFog();
@@ -4043,6 +4139,7 @@ pub const App = struct {
         }
         try m.add(if (many > 1) try std.fmt.allocPrint(arena, "Metadata of {d} Pictures…", .{many}) else "Metadata…", c.FC_CMD_INFO, path, null, false);
         m.disable(busy);
+        try m.add("Show RAW Metadata", c.FC_CMD_INSPECT, path, null, false);
         try m.add("Judge Exposure and Development…", c.FC_CMD_DEVELOPMENT, path, null, false);
         m.disable(busy);
         try m.separator();
@@ -4102,6 +4199,7 @@ pub const App = struct {
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
             c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_PRINT_PAGE, c.FC_CMD_CONFIRMED => return true,
+            c.FC_CMD_INSPECT => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
             c.FC_CMD_PRINT, c.FC_CMD_SAVE_PDF => return a.page != .print or a.print.count() > 0,
             c.FC_CMD_SELECT_ALL => return a.inGrid(),
             c.FC_CMD_DEFAULT_RESET => return a.start.preset != null,
@@ -4141,6 +4239,7 @@ pub const App = struct {
         if (a.form != null) return;
         if (a.waitsForInfo(cmd)) return c.fc_attend_fields();
         if (cmd == c.FC_CMD_KEYS) return a.toggleKeys();
+        if (cmd == c.FC_CMD_INSPECT) return a.openInspector();
         a.show_keys = false;
         a.endPanelTurn();
         a.finishMend();
@@ -4692,7 +4791,7 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.reading != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
     }
 
     /// Bring everything derived from the edit up to date.

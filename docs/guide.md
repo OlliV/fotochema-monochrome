@@ -103,6 +103,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
 - [Proofing for paper](#proofing-for-paper)
 - [Metadata and export](#metadata-and-export)
   - [Metadata](#metadata)
+  - [What is written in the RAW](#what-is-written-in-the-raw)
   - [Export folders and file names](#export-folders-and-file-names)
   - [Export](#export)
   - [Copying a preview](#copying-a-preview)
@@ -956,6 +957,12 @@ To fill in several pictures at once, such as the film and camera of a whole roll
 
 ![The Metadata window, with fields for the camera, lens, film, exposure, description, and copyright](images/metadata.jpg)
 
+### What is written in the RAW
+
+*Image > Show RAW Metadata* (<kbd>Option</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd>) opens a window with everything the original file says about itself: the camera and its settings, the exposure, the maker notes, and the XMP. It is there to be read only. What you fill in under [Metadata](#metadata) isn't in it, and neither are your edits. It is also in the right-click menu of a picture in the panel or the grid, and can stay open: it follows the picture you open or select. Files that are only in the cloud are not downloaded for it; open the picture first.
+
+Type in the field at the top to find a tag or a value, such as `lens`. Point at a value that is cut off to see all of it. <kbd>Cmd</kbd>+<kbd>C</kbd> copies the value of the selected tag, or tags and values if several are selected. Tags have the names of the TIFF, Exif, and DNG standards, and the number in the file stands in brackets after what it means. The makers of cameras don't publish what is in their maker notes, so those tags only have a number. Of long values only the start or the size is shown. *Directories* are the parts of the file, such as the picture itself and its previews.
+
 ### Export folders and file names
 
 One picture or many, exporting starts with the same window. *Export to* is a folder chosen afterwards, the folder of each RAW, or one folder kept with the settings. *Put in subfolder* adds a folder inside it, made if it isn't there, such as `Exports` next to each roll. *File name* is a pattern: text of your own, with names in braces that stand for something of the picture.
@@ -1019,6 +1026,8 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 ### Settings
 
 *Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, whether pictures in color are shown in sRGB or Display P3, whether their scopes and clipping go by the export, the screen, or a video monitor, and how many steps the test strip starts with and how far apart. *Paths* has the [folders for profiles](#folders-for-profiles). *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), *Panels* about [a color panel](#a-color-panel), *AI Models* downloads and removes the models for [noise reduction](#noise-reduction) with AI, and *Assistant* about [working with an assistant](#working-with-an-assistant).
+
+While this window is in front, shortcuts and menu commands that would change a picture or a file are off, so <kbd>Cmd</kbd>+<kbd>C</kbd> and <kbd>Cmd</kbd>+<kbd>V</kbd> there copy and paste text, not the settings of a picture. Those that only change the view, such as zooming, still work.
 
 ### Folders for profiles
 
@@ -1174,6 +1183,7 @@ If the app isn't open, it opens when the assistant first needs it.
 | <kbd>Cmd</kbd>+<kbd>'</kbd> | New version from the one in use, for all selected in the grid |
 | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | Save a preset |
 | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> | Metadata, for all selected in the grid |
+| <kbd>Option</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd> | [What is written in the RAW](#what-is-written-in-the-raw) |
 | <kbd>Cmd</kbd>+<kbd>E</kbd> | Export |
 | <kbd>Cmd</kbd>+<kbd>P</kbd> | Print |
 | <kbd>←</kbd> <kbd>→</kbd> (Print page) | Turn the pages |

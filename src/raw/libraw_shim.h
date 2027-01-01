@@ -68,6 +68,24 @@ bool fc_raw_scanned(const char *path, bool *scanner, int *polarity, bool *colore
 // Reads the start of the file, which downloads one that is only in the cloud.
 bool fc_raw_in_tiff(const char *path);
 
+// One tag of the file's metadata, as it is in the file. Only valid during the call.
+enum { FC_TAGS_IMAGE, FC_TAGS_EXIF, FC_TAGS_GPS, FC_TAGS_INTEROP, FC_TAGS_MAKER, FC_TAGS_PANASONIC, FC_TAGS_KODAK };
+typedef struct {
+    int set;              // FC_TAGS_, as the same number means something else in each
+    uint32_t directory;   // of FC_TAGS_IMAGE: which one, from 0
+    uint32_t tag;
+    uint32_t type, count; // as in TIFF
+    bool big_endian;
+    const uint8_t *bytes;
+    size_t size;          // of `bytes`, which has only the start of long values
+} FcRawTag;
+typedef void (*FcRawTagFn)(void *context, const FcRawTag *tag);
+
+// Goes through all metadata without decoding the picture, also of files that can't
+// be opened otherwise. `xmp` gets the XMP packet, to be freed with free(), or null.
+// False if the file can't be read.
+bool fc_raw_tags(const char *path, FcRawTagFn found, void *context, char **xmp, size_t *xmp_size);
+
 #ifdef __cplusplus
 }
 #endif
