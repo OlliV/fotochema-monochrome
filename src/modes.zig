@@ -27,7 +27,7 @@ pub const Tool = union(enum) {
 };
 
 pub const Mode = struct {
-    /// How many colours the picture has from the RAW to the end: 1, or 3 for red,
+    /// How many colors the picture has from the RAW to the end: 1, or 3 for red,
     /// green and blue. Those of 3 have a pipeline of their own, in `color.zig`.
     channels: enum(u2) { one = 1, three = 3 },
     /// As in "only suits pictures of film".
@@ -39,11 +39,11 @@ pub const Mode = struct {
 
     /// The picture may be a negative.
     polarity: bool,
-    /// The light that came through the film had no colour, so that every photosite
+    /// The light that came through the film had no color, so that every photosite
     /// measures the same. Not that the picture is: a digital one is made
-    /// monochrome from its colours.
+    /// monochrome from its colors.
     monochrome: bool,
-    /// How the colour of the light is set: by the strengths of red and blue, by
+    /// How the color of the light is set: by the strengths of red and blue, by
     /// kelvin and tint, or by the filters of an enlarger.
     light: enum { strengths, kelvin, filters },
     /// There is a piece of film in the scan: its base and frame can be found, it
@@ -52,7 +52,7 @@ pub const Mode = struct {
     /// What black and white go by: one pair for the picture, set by hand or picked in it,
     /// or a pair for each channel, which are only ever measured, with their balance.
     levels: enum { one, each },
-    /// Prints as on variable-contrast paper. Colour paper has no grades.
+    /// Prints as on variable-contrast paper. Color paper has no grades.
     grades: bool,
     /// The lens may have been shifted, as on a technical camera. One that copies
     /// film is in front of it.
@@ -98,7 +98,7 @@ pub const Mode = struct {
         if (!m.grades) set.remove(.printing);
         // Nothing is mixed.
         if (m.channels == .three) set.remove(.method) else set = set.differenceWith(.initMany(&.{ .wheels, .channel_curves, .chroma, .roll_off }));
-        // Film has colours of its own, which the matrices of cameras are not made for.
+        // Film has colors of its own, which the matrices of cameras are not made for.
         if (m.light != .kelvin) set.remove(.process);
         // The light behind the film is what it is.
         set.remove(if (m.light == .filters) .white_balance else .filters);
@@ -159,7 +159,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
     },
     .color_film = .{
         .channels = .three,
-        .pictures = "pictures of colour film",
+        .pictures = "pictures of color film",
         .tools = colorTools("Color head", .usual, .{ .named = "Scanning lens" }, .usual),
         .repairs = color_repairs,
         .polarity = true,
@@ -173,7 +173,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
     },
     .color_digital = .{
         .channels = .three,
-        .pictures = "digital pictures in colour",
+        .pictures = "digital pictures in color",
         .tools = colorTools("White balance", .{ .named = "White point" }, .{ .named = "Taking lens" }, .none),
         .repairs = color_repairs,
         .polarity = false,
@@ -187,7 +187,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
     },
 });
 
-/// Until they exist for colour, most tools are left out.
+/// Until they exist for color, most tools are left out.
 fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool) std.EnumArray(Section, Tool) {
     return .init(.{
         .source = .{ .named = source },
@@ -211,7 +211,7 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool) std.En
     });
 }
 
-/// Film in colour has drying marks and spills as well, but they can't be repaired there yet.
+/// Film in color has drying marks and spills as well, but they can't be repaired there yet.
 const color_repairs: std.EnumArray(Repair, bool) = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = true, .rectangle = true });
 
 const parts_of: std.EnumArray(Medium, settings.Set) = blk: {
@@ -230,7 +230,7 @@ pub fn parts(medium: Medium) settings.Set {
     return parts_of.get(medium);
 }
 
-/// The one for film or not, in colour or not.
+/// The one for film or not, in color or not.
 pub fn find(film: bool, in_color: bool) Medium {
     for (std.enums.values(Medium)) |m| if (of(m).film == film and (of(m).channels == .three) == in_color) return m;
     unreachable;

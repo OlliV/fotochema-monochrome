@@ -26,7 +26,7 @@ pub const side: u32 = c.FC_THUMB_SIZE;
 pub const Thumb = struct {
     w: u32,
     h: u32,
-    /// Colours the pixels when they are shown.
+    /// Colors the pixels when they are shown.
     toning: Toning = .{},
     /// Display-encoded grey, `w` by `h`, packed.
     pixels: [side * side]u8,
@@ -113,7 +113,7 @@ fn at(i: usize, n: usize) f32 {
     return (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(n));
 }
 
-/// Of an open picture, which has to be drawn if it is in colour. `raster` may be
+/// Of an open picture, which has to be drawn if it is in color. `raster` may be
 /// given if the masks have been drawn already.
 pub fn fromDocument(gpa: std.mem.Allocator, out: *Thumb, d: *const document.Document, raster: ?*const masks.Raster) !void {
     if (modes.of(d.edit.medium).channels == .three) return fromColors(gpa, out, d.finished() orelse return error.NotDrawn, &color.plain(d.edit));
@@ -134,7 +134,7 @@ fn fromColors(gpa: std.mem.Allocator, out: *Thumb, colors: *const [3]mono.Proxy,
 /// The weights that `ui_fragment` in the shader gets green back with.
 const weights = [3]f32{ 0.2126, 0.7152, 0.0722 };
 
-/// One thumbnail in colour of the greys of each channel.
+/// One thumbnail in color of the greys of each channel.
 pub fn combine(out: *Thumb, planes: *const [3]Thumb) void {
     out.w = planes[0].w;
     out.h = planes[0].h;
@@ -213,7 +213,7 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
         if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
         document.filmFromFile(&edit, polarity);
     }
-    // Only grey for now, but without the tools that are left out in colour.
+    // Only grey for now, but without the tools that are left out in color.
     if (modes.of(edit.medium).channels == .three) {
         const invert = edit.tone.invert;
         edit = color.plain(edit);
@@ -341,7 +341,7 @@ test "cached thumbnails are only used for the same version of a file" {
     try std.testing.expectEqualSlices([2]u8, &t.tints, &got.tints);
 }
 
-test "a thumbnail in colour gives the colours back" {
+test "a thumbnail in color gives the colors back" {
     const gpa = std.testing.allocator;
     const planes = try gpa.alloc(Thumb, 4);
     defer gpa.free(planes);

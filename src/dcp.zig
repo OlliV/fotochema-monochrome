@@ -1,10 +1,10 @@
-//! Camera profiles of Lightroom and Camera Raw (.dcp): how one camera sees colours,
+//! Camera profiles of Lightroom and Camera Raw (.dcp): how one camera sees colors,
 //! in a warmer and a cooler light. The DNG specification describes them.
 //!
-//! A matrix for the light takes the colours of the camera to real ones. Then come,
+//! A matrix for the light takes the colors of the camera to real ones. Then come,
 //! in linear ProPhoto RGB, a table that corrects what the matrix can't, also for the
 //! light, a table for the look, and if it is wanted a tone curve. The tables turn hues and
-//! make colours stronger and lighter, and leave greys alone.
+//! make colors stronger and lighter, and leave greys alone.
 //!
 //! How much lighter a profile asks the picture to be isn't used, nor is
 //! a third light, which few have.
@@ -57,7 +57,7 @@ pub const Map = struct {
     }
 };
 
-/// Colours, 0 to 1, by one map or between two of the same size.
+/// Colors, 0 to 1, by one map or between two of the same size.
 fn mapped(a: *const Map, b: *const Map, cool: f32, rgb: [3]f32) [3]f32 {
     var hsv = toHsv(rgb);
     if (a.encoded) hsv[2] = srgb.toTone(hsv[2]);
@@ -121,7 +121,7 @@ pub const Profile = struct {
         const over = @max(1, @max(light[0], light[1], light[2]));
         var done: [3]f32 = undefined;
         for (&done, light) |*o, v| o.* = std.math.clamp(v / over, 0, 1);
-        // Colours that ProPhoto doesn't have keep what is below 0.
+        // Colors that ProPhoto doesn't have keep what is below 0.
         var rest: [3]f32 = undefined;
         for (&rest, light, done) |*o, v, inside| o.* = v / over - inside;
         if (p.hues) |*pair| done = mapped(&pair[0], &pair[1], cool, done);
@@ -284,7 +284,7 @@ const File = struct {
 
     fn matrix(f: *const File, tag: Tag) Error!?fwg.Matrix {
         const v = try f.find(tag) orelse return null;
-        // Some cameras have four colours.
+        // Some cameras have four colors.
         if (v.count != 9) return error.Unsupported;
         var out: fwg.Matrix = undefined;
         var any = false;

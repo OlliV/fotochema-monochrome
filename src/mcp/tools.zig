@@ -492,7 +492,7 @@ pub const Call = struct {
         for (zones, curve.zones) |part, name| try out.print(a, " {s} {d:.0}%", .{ name, part * 100 });
         const t = d.edit.tone;
         if (modes.of(d.edit.medium).channels == .three) {
-            try out.appendSlice(a, "\nIn colour. The tones are how light the colours are.");
+            try out.appendSlice(a, "\nIn color. The tones are how light the colors are.");
         } else if (t.invert) {
             try out.print(a, "\nNegative. In use: film base {d:.2} D, range {d:.2} D.", .{ -t.base, t.range });
             if (try analysis.measureFilm(d.gpa, &d.proxy, d.edit.view())) |f| {

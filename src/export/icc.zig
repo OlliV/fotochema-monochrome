@@ -1,5 +1,5 @@
 //! ICC profiles with the sRGB tone curve, which is how the pipeline encodes its
-//! output: greyscale, and sRGB or Display P3 for colours. The system's own grey
+//! output: greyscale, and sRGB or Display P3 for colors. The system's own grey
 //! profiles use a plain 2.2 gamma, which would shift the deep shadows.
 const std = @import("std");
 
@@ -115,7 +115,7 @@ test "tags lie within the profiles" {
     }
 }
 
-test "the primaries are those of the colour spaces" {
+test "the primaries are those of the color spaces" {
     const fwg = @import("../fwg.zig");
     for ([_]fwg.Gamut{ .srgb, .display_p3 }, [_][3][3]u32{ .{ red, green, blue }, .{ red_p3, green_p3, blue_p3 } }) |gamut, columns| {
         const want = fwg.product(fwg.to_xyz_d50, fwg.inverse(gamut.matrix()));

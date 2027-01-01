@@ -67,7 +67,7 @@ test parseLight {
     try std.testing.expectEqual(100, parseLight("300"));
 }
 
-/// The colours that pictures in colour are shown with: setting `screenColors`,
+/// The colors that pictures in color are shown with: setting `screenColors`,
 /// `srgb` or `display_p3`.
 pub fn screenColors() fwg.Gamut {
     var buf: [16]u8 = @splat(0);
@@ -75,7 +75,7 @@ pub fn screenColors() fwg.Gamut {
     return std.meta.stringToEnum(fwg.Gamut, std.mem.sliceTo(&buf, 0)) orelse .srgb;
 }
 
-/// What the scopes of pictures in colour measure in, and clipping is marked in: setting
+/// What the scopes of pictures in color measure in, and clipping is marked in: setting
 /// `measureColors`. `generic` is as on the screen, `monitoring` as the video monitor gets it.
 pub const Measure = enum { @"export", generic, monitoring };
 
@@ -102,7 +102,7 @@ test parseMeasure {
     try std.testing.expectEqual(.@"export", parseMeasure("paper"));
 }
 
-/// The colours that pictures in colour are exported in, as last chosen in the export window:
+/// The colors that pictures in color are exported in, as last chosen in the export window:
 /// its settings `exportGamut` and `exportColor`. Those in greyscale are in sRGB.
 pub fn exportColors() fwg.Gamut {
     var color: [8]u8 = @splat(0);
@@ -125,7 +125,7 @@ test parseExport {
     try std.testing.expectEqual(.srgb, parseExport("1", "1"));
 }
 
-/// The scopes of pictures in colour, which are chosen below them: setting `scopes`.
+/// The scopes of pictures in color, which are chosen below them: setting `scopes`.
 pub fn scopes() color_scopes.Shown {
     var buf: [32]u8 = @splat(0);
     c.fc_get_setting("scopes", &buf, buf.len);

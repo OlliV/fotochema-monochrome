@@ -1,6 +1,6 @@
-//! Keeping masks to some colours, as with the qualifier of DaVinci Resolve.
+//! Keeping masks to some colors, as with the qualifier of DaVinci Resolve.
 //!
-//! Colours are told apart by hue and saturation in Oklab, in the light before
+//! Colors are told apart by hue and saturation in Oklab, in the light before
 //! grading, so that a mask stays on the same things whatever is done to the
 //! picture afterwards. How light something is makes no difference; that is for
 //! `masks.Tones`.
@@ -13,7 +13,7 @@ const fwg = @import("../../fwg.zig");
 const srgb = @import("../../srgb.zig");
 const Vec = geo.Vec;
 
-/// A colour without its lightness: Oklab's a and b as shares of its l.
+/// A color without its lightness: Oklab's a and b as shares of its l.
 pub const Tint = [2]f32;
 
 /// In degrees, 0 to 360.
@@ -21,7 +21,7 @@ pub fn hueOf(t: Tint) f32 {
     return @mod(std.math.radiansToDegrees(std.math.atan2(t[1], t[0])), 360);
 }
 
-/// 0 for grey to 1 for the strongest there are. By the root, as most colours in
+/// 0 for grey to 1 for the strongest there are. By the root, as most colors in
 /// pictures are weak.
 pub fn saturationOf(t: Tint) f32 {
     return @min(1, @sqrt(@sqrt(t[0] * t[0] + t[1] * t[1]) / strongest));
@@ -68,7 +68,7 @@ pub const Limit = struct {
         return v * smooth(s / nearly_grey) * l.coverHue(hueOf(t));
     }
 
-    /// The colours like those that were picked, which are put in another order.
+    /// The colors like those that were picked, which are put in another order.
     /// The few that stand out are left out. How it fades stays.
     pub fn around(l: Limit, picked: []Tint) Limit {
         var out = l;
@@ -116,7 +116,7 @@ pub const Limit = struct {
     }
 };
 
-/// The colours of the picture without grain and fine detail, but with their
+/// The colors of the picture without grain and fine detail, but with their
 /// contours, as `detail.Guide` has the tones.
 pub const Guide = struct {
     data: [2][]f32 = .{ &.{}, &.{} },
@@ -125,7 +125,7 @@ pub const Guide = struct {
     /// Source pixels per sample.
     factor: f32 = 1,
 
-    /// From the scan in the colours of the camera, `w` wide, with an average of
+    /// From the scan in the colors of the camera, `w` wide, with an average of
     /// `step` by `step` pixels for each sample. Each pixel is `size` of the source.
     pub fn of(gpa: std.mem.Allocator, f: *const color.Finish, comptime T: type, planes: [3][]const T, w: usize, step: usize, size: f32) !Guide {
         const h = planes[0].len / w;
@@ -177,14 +177,14 @@ pub const Guide = struct {
     }
 };
 
-/// Differences in colour below the root of this count as grain.
+/// Differences in color below the root of this count as grain.
 const detail_size = 0.0002;
 
-/// The lightness, in Oklab, at which colours count half as much.
+/// The lightness, in Oklab, at which colors count half as much.
 const half_dark = 0.15;
 
 /// Of linear light in FWG. In the deepest shadows, where noise has the strongest
-/// colours, they count for less.
+/// colors, they count for less.
 fn tintOf(wide: [3]f32) Tint {
     var roots = fwg.times(fwg.to_cones, wide);
     for (&roots) |*v| v.* = std.math.cbrt(v.*);
@@ -194,7 +194,7 @@ fn tintOf(wide: [3]f32) Tint {
     return .{ @floatCast(lab[1] * by), @floatCast(lab[2] * by) };
 }
 
-/// Finished tones of a colour, to show it in a control.
+/// Finished tones of a color, to show it in a control.
 pub fn sample(hue: f32, saturation: f32) [3]f32 {
     const l = 0.72;
     const size = l * strongest * saturation * saturation;
@@ -217,7 +217,7 @@ fn tint(hue: f32, saturation: f32) Tint {
     return .{ size * @cos(angle), size * @sin(angle) };
 }
 
-test "a limit to colours goes round through red, and leaves out greys" {
+test "a limit to colors goes round through red, and leaves out greys" {
     const l: Limit = .{ .on = true, .hue = 5, .width = 40, .hue_soft = 10, .from = 0.3 };
     for ([_][2]f32{ .{ 5, 1 }, .{ 24, 1 }, .{ 346, 1 }, .{ 340, 0.5 }, .{ 30, 0.5 }, .{ 330, 0 }, .{ 180, 0 } }) |v| try testing.expectApproxEqAbs(v[1], l.cover(tint(v[0], 0.6)), 1e-3);
     try testing.expectApproxEqAbs(0.5, l.cover(tint(5, 0.25)), 1e-3);
@@ -228,7 +228,7 @@ test "a limit to colours goes round through red, and leaves out greys" {
     try testing.expectEqual(1, (Limit{ .on = true, .to = 0.2 }).cover(.{ 0, 0 }));
 }
 
-test "picking takes the colours that are there" {
+test "picking takes the colors that are there" {
     var one = [_]Tint{tint(250, 0.5)};
     const l = (Limit{ .hue_soft = 7 }).around(&one);
     try testing.expectApproxEqAbs(250, l.hue, 0.01);
@@ -236,7 +236,7 @@ test "picking takes the colours that are there" {
     try testing.expectApproxEqAbs(0.35, l.from, 1e-3);
     try testing.expectApproxEqAbs(0.65, l.to, 1e-3);
     try testing.expectEqual(7, l.hue_soft);
-    // An area on both sides of 0, with one colour that doesn't belong.
+    // An area on both sides of 0, with one color that doesn't belong.
     var many: [41]Tint = undefined;
     for (many[0..40], 0..) |*t, i| t.* = tint(@as(f32, @floatFromInt(i)) - 20, 0.5);
     many[40] = tint(180, 0.5);
@@ -251,7 +251,7 @@ test "picking takes the colours that are there" {
     try testing.expect(none.cover(tint(200, 0.5)) == 0);
 }
 
-test "a colour stays the same in any light" {
+test "a color stays the same in any light" {
     const wide = fwg.fromOklab(0.7, 0.08, -0.05);
     const bright = tintOf(wide);
     const dark = tintOf(.{ wide[0] / 4, wide[1] / 4, wide[2] / 4 });

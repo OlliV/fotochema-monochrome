@@ -1,4 +1,4 @@
-//! Colour film: from the light that comes through a negative or a slide to a
+//! Color film: from the light that comes through a negative or a slide to a
 //! finished picture in Fotochema Wide Gamut.
 //!
 //! This is no model of the dyes. Each channel is stretched between the thinnest
@@ -126,14 +126,14 @@ pub const Balance = struct {
         return std.math.clamp(1 - 0.01 * v, 0.5, 2);
     }
 
-    /// What colour negatives need on average: green and blue get steeper
+    /// What color negatives need on average: green and blue get steeper
     /// towards the shadows than red. From eight pictures on several films.
     const typical: Balance = .{ .green = 8, .blue = 18 };
 };
 
-/// How many pixels there are of each stretched colour, to find the balance that
+/// How many pixels there are of each stretched color, to find the balance that
 /// makes the greys grey. Only what is nearly grey counts: averages of all
-/// colours take green leaves or red walls for a cast.
+/// colors take green leaves or red walls for a cast.
 const Greys = struct {
     const n = 32;
     counts: [n][n][n]u32 = @splat(@splat(@splat(0))),
@@ -146,10 +146,10 @@ const Greys = struct {
         return @min(n - 1, @as(usize, @intFromFloat(unit(v) * n)));
     }
 
-    /// Which colours are nearly grey depends on the balance, so it goes from
+    /// Which colors are nearly grey depends on the balance, so it goes from
     /// what is typical towards what fits, a step at a time.
     fn balance(g: *const Greys) Balance {
-        // How far from grey a colour can be, as a standard deviation.
+        // How far from grey a color can be, as a standard deviation.
         const width = 0.08;
         // How much the typical balance counts, as a share of all pixels.
         const hold = 0.1;
@@ -199,7 +199,7 @@ const Greys = struct {
 
 pub const Measured = struct {
     levels: Levels,
-    /// None for a positive, which has the colours it was meant to have.
+    /// None for a positive, which has the colors it was meant to have.
     balance: Balance = .{},
 
     /// `scan` is linear light in FWG, in rows of `w`: a small copy of the picture
@@ -221,8 +221,8 @@ pub const Measured = struct {
 
 // ---- developing
 
-/// The filters in the colour head of an enlarger, in hundredths of density. For a
-/// negative, filter makes the print have less of its own colour, and density
+/// The filters in the color head of an enlarger, in hundredths of density. For a
+/// negative, filter makes the print have less of its own color, and density
 /// makes it lighter; for a slide it is the other way round.
 pub const Filters = struct {
     cyan: f32 = 0,
@@ -485,7 +485,7 @@ test "levels" {
     try expect(Levels.of(&.{}, .negative) == null);
 }
 
-/// What a scan of a colour negative lets through, for light of the scene: an
+/// What a scan of a color negative lets through, for light of the scene: an
 /// orange mask, and layers of different contrast.
 fn negative(scene: [3]f32) [3]f32 {
     const base = [3]f32{ 0.05, 0.2, 0.35 };
@@ -498,7 +498,7 @@ fn negative(scene: [3]f32) [3]f32 {
 }
 
 test "a negative becomes a picture" {
-    // Greys of nine stops, with a border of bare light and some coloured things.
+    // Greys of nine stops, with a border of bare light and some colored things.
     const w = 100;
     const scan = try std.testing.allocator.alloc([3]f32, w * w);
     defer std.testing.allocator.free(scan);

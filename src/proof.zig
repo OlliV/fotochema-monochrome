@@ -1,8 +1,8 @@
 //! Soft proofing: what the finished picture would look like on paper. Only for
 //! the screen: the edit, and so saving and exporting, never goes through here.
 //!
-//! Every tone has one colour once it is toned, so all that a paper does to the
-//! picture fits in a table of the same kind as that of toning. Colours need a table with
+//! Every tone has one color once it is toned, so all that a paper does to the
+//! picture fits in a table of the same kind as that of toning. Colors need a table with
 //! three sides, `InColors`.
 const std = @import("std");
 const c = @import("c");
@@ -109,8 +109,8 @@ pub const Table = struct {
             const light = toning.lightOf(absolute[i]);
             out.printed[i] = encode(light);
             out.lost[i] = lightness(srgb.toLight(v)) >= 1 and lightness(light) - darkest < 1;
-            const colour = if (key.choice.warnings and out.lost[i]) mark else [3]f32{ encode(shown[i][0]), encode(shown[i][1]), encode(shown[i][2]) };
-            out.data[i] = .{ colour[0] - v, colour[1] - v, colour[2] - v, 0 };
+            const color = if (key.choice.warnings and out.lost[i]) mark else [3]f32{ encode(shown[i][0]), encode(shown[i][1]), encode(shown[i][2]) };
+            out.data[i] = .{ color[0] - v, color[1] - v, color[2] - v, 0 };
         }
         return out;
     }
@@ -123,14 +123,14 @@ pub const Table = struct {
     }
 };
 
-/// What paper makes of each finished colour: for a grid of them what is seen in print,
+/// What paper makes of each finished color: for a grid of them what is seen in print,
 /// display-encoded like they are, with what lies between worked out by the shader.
 pub const InColors = struct {
-    /// Colours along each side.
+    /// Colors along each side.
     pub const size = 33;
     pub const nodes = size * size * size;
-    /// The fourth is above 0 for colours that the paper can't show: shadows that look like
-    /// its black, and colours it has no ink for.
+    /// The fourth is above 0 for colors that the paper can't show: shadows that look like
+    /// its black, and colors it has no ink for.
     pub const Grid = [nodes][4]f32;
 
     /// For pictures finished in each `fwg.Gamut`, one after the other.
@@ -142,8 +142,8 @@ pub const InColors = struct {
 
     /// The lightest tone that counts as black already, and gets no warning.
     pub const black = 12.92 / 903.3;
-    /// How far off a colour may be in print, as the eye sees it (CIE94). Profiles are about
-    /// half of that off for colours that fit.
+    /// How far off a color may be in print, as the eye sees it (CIE94). Profiles are about
+    /// half of that off for colors that fit.
     const far_off = 4;
 
     /// Fails if the profile is gone or can't be used.
@@ -170,7 +170,7 @@ pub const InColors = struct {
         if (paper.kind == .profile) {
             @memcpy(wanted, seen);
             white = try throughProfile(paper, paper.intent, gamut, seen, relative);
-            // Whether the paper has a colour shows when it isn't fitted into those it has.
+            // Whether the paper has a color shows when it isn't fitted into those it has.
             _ = try throughProfile(paper, .relative, gamut, wanted, got);
         } else {
             const s = sheet(paper.kind);
@@ -197,7 +197,7 @@ pub const InColors = struct {
         return @as(f32, @floatFromInt(i)) / (size - 1);
     }
 
-    /// A finished colour in print. Must match `on_paper` in shaders.metal.
+    /// A finished color in print. Must match `on_paper` in shaders.metal.
     pub fn apply(t: *const InColors, gamut: fwg.Gamut, rgb: [3]f32) [4]f32 {
         const grid = &t.grids[@backingInt(gamut)];
         var part: [3]f32 = undefined;
@@ -225,7 +225,7 @@ pub const InColors = struct {
         return out;
     }
 
-    /// How light a finished colour in sRGB is in print, as `Table.lightOf`.
+    /// How light a finished color in sRGB is in print, as `Table.lightOf`.
     pub fn lightOf(t: *const InColors, rgb: [3]f32) f32 {
         return encode(t.hidden_white * toning.lightOf(decode(t.apply(.srgb, rgb)[0..3].*)));
     }
@@ -260,7 +260,7 @@ fn labOf(xyz: [3]f32) [3]f32 {
 fn distance(a: [3]f32, b: [3]f32) f32 {
     return @sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
 }
-/// How different two colours look, by CIE94: strong ones may differ more.
+/// How different two colors look, by CIE94: strong ones may differ more.
 fn differs(a: [3]f32, b: [3]f32) f32 {
     const l = a[0] - b[0];
     const strong = std.math.hypot(a[1], a[2]);
@@ -272,7 +272,7 @@ fn differs(a: [3]f32, b: [3]f32) f32 {
     return @sqrt(l * l + by_chroma * by_chroma + hue / (by_hue * by_hue));
 }
 
-/// Colours with the tone curve of sRGB through the paper and back. With the relative
+/// Colors with the tone curve of sRGB through the paper and back. With the relative
 /// intent `in` becomes what was asked of the paper, its black being the darkest.
 /// Returns the white of the paper as XYZ relative to a perfect one.
 fn throughProfile(paper: *const Paper, intent: Intent, gamut: fwg.Gamut, in: [][3]f32, out: [][3]f32) error{BadProfile}![3]f32 {
@@ -400,7 +400,7 @@ test "a printer profile" {
     try std.testing.expectError(error.BadProfile, Table.of(.{ .choice = choice, .toning = .{} }));
 }
 
-test "colours on papers without a profile are those of the tones" {
+test "colors on papers without a profile are those of the tones" {
     for ([_]Kind{ .matte, .glossy, .baryta }) |kind| for ([_]bool{ true, false }) |white| {
         const choice: Choice = .{ .paper = .{ .kind = kind }, .white = white };
         const t: *InColors = try .of(std.testing.allocator, &choice);
@@ -418,7 +418,7 @@ test "colours on papers without a profile are those of the tones" {
     };
 }
 
-test "colours through a printer profile, and those it has no ink for" {
+test "colors through a printer profile, and those it has no ink for" {
     const gpa = std.testing.allocator;
     var choice: Choice = .{ .paper = .{ .kind = .profile, .path = Text(1024).from("/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc").? } };
     for (std.enums.values(Intent)) |intent| {
@@ -430,26 +430,26 @@ test "colours through a printer profile, and those it has no ink for" {
         for (std.enums.values(fwg.Gamut)) |gamut| {
             const into = spaceOf(gamut);
             const back = narrow(fwg.inverse(widen(into)));
-            var colours: [2000][3]f32 = undefined;
-            for (&colours) |*rgb| for (rgb) |*v| {
+            var colors: [2000][3]f32 = undefined;
+            for (&colors) |*rgb| for (rgb) |*v| {
                 v.* = random.random().float(f32);
             };
-            var asked = colours;
-            var out: [colours.len][3]f32 = undefined;
+            var asked = colors;
+            var out: [colors.len][3]f32 = undefined;
             const white = try throughProfile(&choice.paper, intent, gamut, &asked, &out);
             var sum: f32 = 0;
-            for (colours, out) |rgb, r| for (t.apply(gamut, rgb)[0..3], onPaper(&into, &back, r, white)) |a, b| {
+            for (colors, out) |rgb, r| for (t.apply(gamut, rgb)[0..3], onPaper(&into, &back, r, white)) |a, b| {
                 sum += @abs(a - encode(b));
                 try std.testing.expectApproxEqAbs(encode(b), a, 0.05);
             };
-            try expect(sum / (3 * colours.len) < 1.0 / 255.0);
+            try expect(sum / (3 * colors.len) < 1.0 / 255.0);
             for ([_]f32{ 0.3, 0.5, 0.7, 0.9 }) |v| try expect(t.apply(gamut, @splat(v))[3] <= 0);
             // No ink is as green or as blue as a screen.
             for ([_][3]f32{ .{ 0, 1, 0 }, .{ 0, 0, 1 }, .{ 0.1, 1, 0.2 } }) |rgb| try expect(t.apply(gamut, rgb)[3] > 0);
             // A skin tone is no trouble.
             try expect(t.apply(gamut, .{ 0.78, 0.6, 0.5 })[3] <= 0);
         }
-        // The same colour looks the same, whatever it is finished in.
+        // The same color looks the same, whatever it is finished in.
         const inside = [3]f32{ 0.6, 0.5, 0.4 };
         const wide = narrow(fwg.product(fwg.Gamut.matrix(.display_p3), fwg.inverse(fwg.Gamut.matrix(.srgb))));
         var in_p3 = times(wide, decode(inside));

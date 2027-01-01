@@ -43,9 +43,9 @@ The keys are dark until a program lights them: first `0a 01`, then `03 p p`. Any
 
 There is no command to reset the panel. To leave it as it was found, the app sends `04` with all bits off, `03 00 00`, and `0a 00`.
 
-Ten keys also have a light of a fixed colour, which shows whatever the white light is. The bits of report `04`:
+Ten keys also have a light of a fixed color, which shows whatever the white light is. The bits of report `04`:
 
-| Bit | Key | Colour | Bit | Key | Colour |
+| Bit | Key | Color | Bit | Key | Color |
 |---:|---|---|---:|---|---|
 | 0 | BYPASS | red | 5 | SHIFT DOWN | green |
 | 1 | USER | green | 6 | PLAY STILL | green |
@@ -53,7 +53,7 @@ Ten keys also have a light of a fixed colour, which shows whatever the white lig
 | 3 | DISABLE | red | 8 | H/LITE | green |
 | 4 | SHIFT UP | green | 10 | CURSOR | green |
 
-All ten are `04 ff 05 00 00 00 00`. No other key can be coloured, and none can change its colour.
+All ten are `04 ff 05 00 00 00 00`. No other key can be colored, and none can change its color.
 
 The white light can't be set for single keys, so keys that do nothing at the moment can't be darkened. Tried over USB: report `02` with the bits of some or all keys changes nothing, with the white light on or off, and with the two numbers of `03` different all keys still go on and off together.
 
@@ -103,7 +103,7 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | MID DETAIL | Clarity | Texture | Sharpening |
 | COLOR BOOST | Balance of the toning | Blending of its shadows and highlights | With *Tritone* that of its midtones |
 | SHADOWS | Shadows | Toe | – |
-| HIGHLIGHTS | Highlights | Shoulder, or Roll-off in colour | – |
+| HIGHLIGHTS | Highlights | Shoulder, or Roll-off in color | – |
 | SATURATION | Amounts of the toning, with *Tritone* of the midtones too if they have one | – | – |
 | HUE | All hues of the toning | – | – |
 | LUM MIX | Exposure | – | – |
@@ -111,15 +111,15 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | Middle ball | Those of the shadows and highlights together, or with *Tritone* of the midtones | Proportions of the mask | – |
 | Right ball | Hue and amount of the highlight toning | Place of the mask | – |
 
-For colour film Y LIFT, Y GAMMA and Y GAIN are the cyan, magenta and yellow filters of the *Color head*, in that order. The rings and the other knobs of the grade work in colour as well, and COLOR BOOST and SATURATION are the sliders of those names. MID DETAIL works as in monochrome, while HUE does nothing there yet, nor does CONTRAST with SHIFT UP, as colour paper has no grades. The balls move the wheels of Lift, Gamma and Gain (`color.Wheel.push`), whose colours lie as on those of the toning. With a mask chosen, all of these are for the mask, and Y LIFT, Y GAMMA and Y GAIN are its lift, gamma and gain for colour film too, as a mask has no filters of its own. With OFFSET on, the balls do nothing, and the left and middle rings do nothing for colour film, which has a base and a range for each colour.
+For color film Y LIFT, Y GAMMA and Y GAIN are the cyan, magenta and yellow filters of the *Color head*, in that order. The rings and the other knobs of the grade work in color as well, and COLOR BOOST and SATURATION are the sliders of those names. MID DETAIL works as in monochrome, while HUE does nothing there yet, nor does CONTRAST with SHIFT UP, as color paper has no grades. The balls move the wheels of Lift, Gamma and Gain (`color.Wheel.push`), whose colors lie as on those of the toning. With a mask chosen, all of these are for the mask, and Y LIFT, Y GAMMA and Y GAIN are its lift, gamma and gain for color film too, as a mask has no filters of its own. With OFFSET on, the balls do nothing, and the left and middle rings do nothing for color film, which has a base and a range for each color.
 
 With OFFSET on, the left ring is the film base, the middle one the range, and the right one Exposure, and the right ball moves the tints of the shadows and highlights, which is all of the picture alike. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop, and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
 
-A ball moves a tint over the plane of Oklab, turned by 90° so that the colours lie as on a vectorscope (`dials.push`), and so do the wheels in *Toning* (`wheel_color` in `shaders.metal`). *Settings › Panels* only reverses the balls for masks, as here a direction stands for a colour.
+A ball moves a tint over the plane of Oklab, turned by 90° so that the colors lie as on a vectorscope (`dials.push`), and so do the wheels in *Toning* (`wheel_color` in `shaders.metal`). *Settings › Panels* only reverses the balls for masks, as here a direction stands for a color.
 
 Rolling a ball also moves its ring a little, by up to about 57,000 in all, and turning a ring can move the ball. `Wheel` in `src/color_panel.zig` goes by the one that moves more until both have rested for half a second or the other clearly takes over. In a picture without toning a ball has to move further before it counts.
 
-What the keys do is in `App.panelPress`, and in the [guide](guide.md#a-color-panel). The coloured lights follow what the app shows, however that came about: `App.panelLights` is compared after each redraw, and sent if it changed. On other pages than *Edit* they are off, and only the two keys that lead to the grid do anything, to lead back.
+What the keys do is in `App.panelPress`, and in the [guide](guide.md#a-color-panel). The colored lights follow what the app shows, however that came about: `App.panelLights` is compared after each redraw, and sent if it changed. On other pages than *Edit* they are off, and only the two keys that lead to the grid do anything, to lead back.
 
 While a mask is being worked on, the knobs and rings change its grade instead, which has no pivot, toe, shoulder, or toning. With SHIFT UP the rings and the middle and right ball shape the mask itself, in `App.panelShape`, by the directions on the screen. Without SHIFT UP the balls are ignored without a word then, as they are easily touched while turning a ring. A mask follows the hand, unless *Reverse them when adjusting masks* is on in *Settings › Panels*.
 
@@ -129,7 +129,7 @@ How far a turn goes is worked out in `Pace`. Up to 150,000 a second, 360,000 of 
 
 What Resolve uses the controls for, from Blackmagic's guide, as people who have the panel are used to it:
 
-- The balls set the colour balance of lift, gamma, and gain, and the rings their level. The three RESET keys above reset both; with SHIFT UP only the colour, with SHIFT DOWN only the level.
+- The balls set the color balance of lift, gamma, and gain, and the rings their level. The three RESET keys above reset both; with SHIFT UP only the color, with SHIFT DOWN only the level.
 - Pressing a knob resets what it changes.
 - OFFSET, lit green, turns the rings into temperature, tint, and exposure.
 - BYPASS shows the picture without any grade, and DISABLE without the current node. Both are lit red meanwhile.
@@ -139,5 +139,5 @@ What Resolve uses the controls for, from Blackmagic's guide, as people who have 
 ## Sources
 
 - [Quick Start Guide](https://documents.blackmagicdesign.com/uk/InstallationGuides/DaVinciMicroColorPanelQSG.pdf) by Blackmagic Design, April 2024
-- [xymm/davinci-resolve-micro-color-panel-protocol](https://github.com/xymm/davinci-resolve-micro-color-panel-protocol), where the bits of the coloured lights come from
+- [xymm/davinci-resolve-micro-color-panel-protocol](https://github.com/xymm/davinci-resolve-micro-color-panel-protocol), where the bits of the colored lights come from
 - [ra100/micro-color-panel-controller](https://github.com/ra100/micro-color-panel-controller) and [donutinit/esp-color-panel](https://github.com/donutinit/esp-color-panel)

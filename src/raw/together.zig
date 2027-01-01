@@ -34,7 +34,7 @@ const Made = struct {
             .{ 257, 4, 1, h },
             .{ 258, 3, 1, 12 },
             .{ 259, 3, 1, 1 }, // not compressed
-            .{ 262, 3, 1, 32803 }, // colour filters
+            .{ 262, 3, 1, 32803 }, // color filters
             .{ 273, 4, 1, start },
             .{ 277, 3, 1, 1 },
             .{ 278, 4, 1, h },

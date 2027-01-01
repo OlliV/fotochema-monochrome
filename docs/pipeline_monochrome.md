@@ -4,7 +4,7 @@ How a scan becomes a picture, and what runs where. Blue is the CPU, orange the G
 
 The slow, rarely changing work is done on the CPU, over the whole scan. What the controls change most of the time is only a few numbers and small tables, which the GPU applies to every pixel each time it draws. Exports go through the same steps on the CPU alone, with the same tables.
 
-It is for both modes in monochrome, film and digital. [Colour](pipeline_color.md) has a pipeline of its own.
+It is for both modes in monochrome, film and digital. [Color](pipeline_color.md) has a pipeline of its own.
 
 ## On the screen
 
@@ -15,7 +15,7 @@ flowchart TB
 
     subgraph cpu1["CPU, whole scan, all cores"]
         decode["Decode<br/>LibRaw"]
-        light["Flat field, colour error,<br/>to monochrome,<br/>vignetting"]
+        light["Flat field, color error,<br/>to monochrome,<br/>vignetting"]
         mottle["Even out mottle"]
         heal["Repairs"]
         dust["Find dust or drying marks<br/>only when asked"]
@@ -101,11 +101,11 @@ flowchart TB
     source[("Decoded RAW and Edit")]
     light["Light through the film<br/>as for the screen<br/>16-bit float"]
     tones["Detail, fog, and tone<br/>with masks<br/>32-bit float"]
-    frame["Crop, turn, straighten,<br/>perspective, distortion,<br/>then vignette<br/>16-bit grey"]
+    frame["Crop, turn, straighten,<br/>perspective, distortion,<br/>then vignette<br/>16-bit integer, grey"]
     size["Resize"]
     sharpen["Sharpen for<br/>screen or paper"]
     toned{"Toned?"}
-    rgb["Toning<br/>16-bit RGB"]
+    rgb["Toning<br/>16-bit integer, RGB"]
     encode["Encode and add metadata<br/>TIFF, JPEG: ImageIO<br/>JPEG XL: libjxl"]
     file(["File"])
 
@@ -135,8 +135,8 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Change | Done again on the CPU | Sent to the GPU |
 |---|---|---|
 | Zoom, pan | Nothing | A few numbers |
-| Toning | Toning table, and proof table while proofing | 256 colours, or twice that |
-| Proofing, its paper | Proof table | 256 colours |
+| Toning | Toning table, and proof table while proofing | 256 colors, or twice that |
+| Proofing, its paper | Proof table | 256 colors |
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
 | HDR | Nothing; tones without grain the first time | A few numbers; those tones the first time |
 | Vignette | Tone tables, scopes | A few numbers, and the tables |
@@ -152,7 +152,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Hiding repairs, showing them again, undo, and redo of them | Copying film back; the rest as for a repair | As for a repair |
 | Find fog and bands | The search; then as for new masks | Those masks, tables |
 | Find dust or drying marks, its sensitivity, leaving a mark alone | The search, only for the first of these | The outlines |
-| Channel mix, white balance, flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |
+| Channel mix, white balance, flat field, vignetting of either lens, lateral color error | Everything except decoding | Everything |
 
 ## Where to find it
 

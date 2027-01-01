@@ -36,7 +36,7 @@ pub const Grade = struct {
     fog: f32 = 0,
     /// Printed on another grade of paper than the rest, if any.
     printing: ?tone.Printing = null,
-    /// Only in colour, where `color.Finish.masked` adds all of it up.
+    /// Only in color, where `color.Finish.masked` adds all of it up.
     wheels: color.Wheels = .{},
     chroma: color.Chroma = .{},
 
@@ -252,14 +252,14 @@ pub const Tones = struct {
     }
 };
 
-/// What tones and colours there are where, for masks that are limited to some.
+/// What tones and colors there are where, for masks that are limited to some.
 pub const Reading = struct {
     /// Empty if none of the masks needs it. The raster frees it.
     guide: local.Guide = .{},
     tone: tone.Params = .{},
     /// Counts up whenever the guide changes.
     stamp: u32 = 0,
-    /// The same for colours. Always empty in monochrome.
+    /// The same for colors. Always empty in monochrome.
     hues: hues.Guide = .{},
     hues_stamp: u32 = 0,
 
@@ -292,12 +292,12 @@ pub const Mask = struct {
     /// Everything but what is covered.
     invert: bool = false,
     tones: Tones = .{},
-    /// Only in colour. In monochrome a mask limited to some covers nothing, as
+    /// Only in color. In monochrome a mask limited to some covers nothing, as
     /// it would be all over the picture without.
     colors: hues.Limit = .{},
     grade: Grade = .{},
 
-    /// Whether it is nowhere but where the tones or colours say.
+    /// Whether it is nowhere but where the tones or colors say.
     pub fn onlyLimits(m: *const Mask) bool {
         return (m.tones.on or m.colors.on) and m.invert and m.shape == .brush and m.strokes.len == 0;
     }
@@ -1179,13 +1179,13 @@ test "tones are the same as those the picture is made from" {
     }
 }
 
-test "a mask can be kept to some colours" {
+test "a mask can be kept to some colors" {
     var r: Raster = .init(testing.allocator, 64, 32, 4);
     defer r.deinit();
     var list: List = .{};
     _ = list.append(.{ .invert = true, .colors = .{ .on = true, .hue = 90, .width = 40 } });
     try testing.expect(list.items[0].onlyLimits() and list.readsColors());
-    // Without colours, as in monochrome, there is nothing in it.
+    // Without colors, as in monochrome, there is nothing in it.
     try r.drawAll(&list);
     try testing.expectEqual(0, r.sample(0, p2(10, 10)));
     // Green on the right, and red on the left.

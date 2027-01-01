@@ -114,7 +114,7 @@ pub const Curve = struct {
     }
 };
 
-/// Curves for red, green and blue, each on its own. Only in colour, after the one for all
+/// Curves for red, green and blue, each on its own. Only in color, after the one for all
 /// three.
 pub const Channels = struct {
     red: Curve = .{},

@@ -1,10 +1,10 @@
-//! How the camera's colours become those of Fotochema Wide Gamut: what the app
-//! calls the process of a digital picture in colour.
+//! How the camera's colors become those of Fotochema Wide Gamut: what the app
+//! calls the process of a digital picture in color.
 //!
 //! A matrix does most of it: the one that comes with the RAW, or several that
-//! were measured for a camera, blended by the colour of the light. A table
+//! were measured for a camera, blended by the color of the light. A table
 //! from a file can follow, for a look. Or the matrix is one that was found with a
-//! picture of a colour chart, from a file as well. A profile of Lightroom (`dcp.zig`)
+//! picture of a color chart, from a file as well. A profile of Lightroom (`dcp.zig`)
 //! has matrices and tables of its own. All of them leave greys grey.
 //!
 //! `docs/fwg/spec.html` has the rules for camera matrices.
@@ -18,7 +18,7 @@ const natural = @import("natural.zig");
 const dcp = @import("dcp.zig");
 const Text = @import("tools/lens/correction.zig").Text;
 
-/// Row by row, for camera colours with white balance.
+/// Row by row, for camera colors with white balance.
 pub const Matrix = [3][3]f32;
 
 pub const Settings = struct {
@@ -71,7 +71,7 @@ fn measuredFor(info: *const c.FcRawInfo) ?*const Measured {
     return null;
 }
 
-/// `gains` are the strengths of red and blue that the colours have by now.
+/// `gains` are the strengths of red and blue that the colors have by now.
 pub fn matrixFor(info: *const c.FcRawInfo, gains: [2]f32, s: *const Settings) Matrix {
     if (chartFor(s)) |chart| if (chart.suits(info)) return chart.matrix;
     if (dcpFor(s)) |p| if (suits(s, info)) return embedded(&p.camera, gains);
@@ -101,7 +101,7 @@ fn embedded(camera: *const white.Camera, gains: [2]f32) Matrix {
     var neutral = white.neutralOf(gains);
     var light = fwg.column(to_xyz, neutral);
     // Strange white balances ask for light that can't be. Greys stay grey all the
-    // same, with the colours as in usual light.
+    // same, with the colors as in usual light.
     const least = 0.05;
     if (@min(light[0], light[2]) < least * light[1] or light[1] <= 0) {
         light = fwg.d50;
@@ -171,7 +171,7 @@ const x1d2: Measured = .{
 /// To add one, put its kelvin and matrix in order beside this.
 ///
 /// The matrix the back writes into MOS files, which is `ForwardMatrix2` in DNGs
-/// made of them, and then what a colour chart was matched with; a test has both.
+/// made of them, and then what a color chart was matched with; a test has both.
 const aptus_ii_5: Measured = .{
     .kelvins = &.{5800},
     .matrices = &.{
@@ -185,21 +185,21 @@ const aptus_ii_5: Measured = .{
 
 // ---- charts
 
-/// What a picture of a colour chart told about a camera in one light. Saved as JSON.
+/// What a picture of a color chart told about a camera in one light. Saved as JSON.
 pub const Chart = struct {
     version: u32 = 1,
     make: []const u8,
     model: []const u8,
     /// The strengths of red and blue that make its greys grey.
     white_balance: [2]f32,
-    /// The camera's colours, with that white balance, to linear light in FWG.
+    /// The camera's colors, with that white balance, to linear light in FWG.
     matrix: Matrix,
     /// How far the patches are off on average, in CIEDE2000.
     off: f32 = 0,
 
     pub const extension = ".fcchart";
 
-    /// Each camera sees colours in its own way.
+    /// Each camera sees colors in its own way.
     pub fn suits(chart: *const Chart, info: *const c.FcRawInfo) bool {
         return std.mem.eql(u8, chart.make, std.mem.sliceTo(&info.make, 0)) and std.mem.eql(u8, chart.model, std.mem.sliceTo(&info.model, 0));
     }
@@ -223,9 +223,9 @@ fn readChart(arena: std.mem.Allocator, bytes: []const u8) Error!Chart {
 
 // ---- tables
 
-/// A three-dimensional table of colours, from a file.
+/// A three-dimensional table of colors, from a file.
 pub const Table = struct {
-    /// Colours at even steps, blue the fastest and red the slowest.
+    /// Colors at even steps, blue the fastest and red the slowest.
     grid: []const [3]f32,
     n: usize,
     /// What the ends of the table stand for.
@@ -395,7 +395,7 @@ fn read(gpa: std.mem.Allocator, name: []const u8, bytes: []const u8) Error!Table
     return if (isCube(name)) readCube(gpa, bytes) else readXmp(gpa, bytes);
 }
 
-/// As Resolve and others write them. The file doesn't say what colours they are
+/// As Resolve and others write them. The file doesn't say what colors they are
 /// for: they are taken to be those of Rec.709, in and out. `Settings.gamma` has
 /// the curve.
 fn readCube(gpa: std.mem.Allocator, bytes: []const u8) Error!Table {
@@ -453,7 +453,7 @@ fn three(first: []const u8, rest: anytype) Error![3]f32 {
     return out;
 }
 
-/// A profile of Lightroom and Camera Raw. Only its table of colours is used: the
+/// A profile of Lightroom and Camera Raw. Only its table of colors is used: the
 /// app has no counterpart for sliders that a profile may move as well.
 fn readXmp(gpa: std.mem.Allocator, bytes: []const u8) Error!Table {
     const id = property(bytes, "crs:RGBTable") orelse return error.NoTable;
@@ -836,7 +836,7 @@ fn isCalled(info: *const c.FcRawInfo, name: []const u8) bool {
     const make = std.mem.sliceTo(&info.make, 0);
     const model = std.mem.sliceTo(&info.model, 0);
     // Hasselblad's are named by sensor and coating. LibRaw adds what came after it, like
-    // "-II", but has the same colours for these. Adobe has one profile for all.
+    // "-II", but has the same colors for these. Adobe has one profile for all.
     var sensor: []const u8 = std.mem.sliceTo(&info.known_as[0], 0);
     if (std.mem.find(u8, sensor, "-Coated")) |i| {
         if (std.mem.findScalarPos(u8, sensor, i + 1, '-')) |end| sensor = sensor[0..end];
@@ -946,7 +946,7 @@ test "the matrix of the RAW takes its white to grey, and other light to D50" {
     for ([_][2]f32{ .{ 1, 1 }, .{ 1.713, 2.206 }, .{ 2.9, 1.25 }, .{ 0.3, 6 }, .{ 6, 0.3 } }) |gains| {
         try expectNear(@splat(1), times(&embedded(&hasselblad, gains), @splat(1)), 1e-5);
     }
-    // In D50 nothing has to be adapted, so a colour is just what the camera saw.
+    // In D50 nothing has to be adapted, so a color is just what the camera saw.
     const xyz = [3]f64{ 0.3, 0.2, 0.1 };
     const grey = fwg.column(from_xyz, fwg.d50);
     const seen = fwg.column(from_xyz, xyz);
@@ -1008,7 +1008,7 @@ test "only the camera it was measured for has Film" {
 }
 
 test "the matrix of the Aptus is that of the back and then the one for flash" {
-    // What a colour chart was matched with in Resolve is a matrix of linear light
+    // What a color chart was matched with in Resolve is a matrix of linear light
     // in Rec. 709. It made greys warmer and lighter as well, for the white balance
     // and exposure of that one picture, which is left out here.
     const aptus_flash: fwg.Matrix = .{ .{ 1.062313, 0.116835, -0.179148 }, .{ -0.012168, 1.147161, -0.134993 }, .{ 0.016843, -0.202061, 1.185218 } };
@@ -1047,7 +1047,7 @@ test "a table that changes nothing changes nothing, and highlights pass it" {
 }
 
 test "red is the fastest in a cube, and what isn't one is refused" {
-    // Only full red is another colour.
+    // Only full red is another color.
     const t = try readCube(testing.allocator, "LUT_3D_SIZE 2\r\n0 0 0\r\n0.5 0.25 0\r\n0 1 0\r\n1 1 0\r\n0 0 1\r\n1 0 1\r\n0 1 1\r\n1 1 1\r\n");
     defer testing.allocator.free(t.grid);
     try expectNear(.{ 0.5, 0.25, 0 }, t.look(.{ 1, 0, 0 }), 1e-6);

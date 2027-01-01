@@ -79,7 +79,7 @@ pub const Options = struct {
     sharpen: finish.Medium = .off,
     strength: finish.Strength = .standard,
     color: Color = .if_toned,
-    /// Of pictures in colour. Toned ones are in sRGB, which has all of their colours.
+    /// Of pictures in color. Toned ones are in sRGB, which has all of their colors.
     gamut: fwg.Gamut = .srgb,
     /// JPEG only, for pictures that have it on: a gain map next to the picture.
     hdr: bool = true,
@@ -226,7 +226,7 @@ fn renderBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, wa
     return .{ .image = image, .bright = .{ .w = image.w, .h = image.h, .data = bright }, .limit = limit, .dim = job.dim };
 }
 
-/// Render the cropped picture in colour, as an image for each of red, green and blue.
+/// Render the cropped picture in color, as an image for each of red, green and blue.
 pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, gamut: fwg.Gamut) ![3]Image {
     const pages = std.heap.page_allocator;
     const w: usize = source.info.width;
@@ -269,7 +269,7 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
     return out;
 }
 
-/// A picture in colour for what only knows grey.
+/// A picture in color for what only knows grey.
 fn inGrey(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !Image {
     const rgb = try renderColors(gpa, source, edit, .srgb);
     defer for (rgb[1..]) |image| gpa.free(image.data);
@@ -636,8 +636,8 @@ inline fn catmullRomLanes(t: simd.F) [4]simd.F {
     };
 }
 
-/// The colours of a toned picture, three samples per pixel, or null if grey is
-/// all there is to it. Pictures in colour have none, whatever is left over
+/// The colors of a toned picture, three samples per pixel, or null if grey is
+/// all there is to it. Pictures in color have none, whatever is left over
 /// from when they were monochrome.
 pub fn colored(gpa: std.mem.Allocator, image: Image, edit: *const Edit, color: Color) !?[]u16 {
     if (color == .never or !modes.of(edit.medium).has(.toning) or edit.toning.isNeutral()) return null;
@@ -668,7 +668,7 @@ const Tone = struct {
     }
 };
 
-/// Three samples per pixel, of an image for each colour.
+/// Three samples per pixel, of an image for each color.
 pub fn interleaved(gpa: std.mem.Allocator, rgb: *const [3]Image) ![]u16 {
     const out = try gpa.alloc(u16, 3 * rgb[0].data.len);
     for (rgb, 0..) |image, channel| for (image.data, 0..) |v, i| {
@@ -677,7 +677,7 @@ pub fn interleaved(gpa: std.mem.Allocator, rgb: *const [3]Image) ![]u16 {
     return out;
 }
 
-/// `run` for a picture in colour.
+/// `run` for a picture in color.
 fn runColors(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
     var rgb = try renderColors(gpa, source, edit, options.gamut);
     defer for (rgb) |image| gpa.free(image.data);
@@ -843,7 +843,7 @@ test "straightened export reproduces a smooth ramp" {
     };
 }
 
-test "only a toned picture is exported in colour" {
+test "only a toned picture is exported in color" {
     const gpa = std.testing.allocator;
     var data = [_]u16{ 0, 20000, 40000, 65535 };
     const image: Image = .{ .w = 2, .h = 2, .data = &data };

@@ -1,22 +1,22 @@
 //! Photosites -> linear transmittance: a single channel, or red, green and blue
-//! for the modes in colour.
+//! for the modes in color.
 //!
-//! A silver negative on a light panel is colourless: every photosite, whatever
+//! A silver negative on a light panel is colorless: every photosite, whatever
 //! its filter, measures the same film density up to a constant channel gain.
 //! So in `neutral` mode there is nothing to demosaic. We equalise the channel
 //! gains and use every photosite as a true luminance sample, at full sensor
-//! resolution and with no interpolation or colour artefacts.
+//! resolution and with no interpolation or color artefacts.
 //!
 //! The gains are measured from the scan itself. They vary by about a percent
-//! across the frame (lens and panel colour cast), so they are fitted as a
+//! across the frame (lens and panel color cast), so they are fitted as a
 //! coarse grid rather than as one global white balance.
 //!
 //! `color` mode is for film that is NOT neutral (pyro stain, tinted base): a
 //! real demosaic followed by white balance and a channel mix.
 //!
-//! A monochrome sensor has no filters, so there are neither gains nor colours:
+//! A monochrome sensor has no filters, so there are neither gains nor colors:
 //! its photosites are what `neutral` mode makes of the others. They count as
-//! green here, which is the colour everything else is measured against.
+//! green here, which is the color everything else is measured against.
 const std = @import("std");
 const c = @import("c");
 const parallel = @import("parallel.zig");
@@ -36,10 +36,10 @@ pub const Settings = struct {
     sensor: Sensor = .color,
     /// Always neutral for a monochrome sensor, whatever this says.
     mode: Mode = .neutral,
-    /// White balance multipliers relative to green (colour mode).
+    /// White balance multipliers relative to green (color mode).
     wb_r: f32 = 1,
     wb_b: f32 = 1,
-    /// Channel mix (colour mode), normalised by its sum.
+    /// Channel mix (color mode), normalised by its sum.
     mix: [3]f32 = .{ 0.3, 0.5, 0.2 },
 };
 
@@ -90,7 +90,7 @@ pub const Source = struct {
 
     fn sumRegion(s: *const Source, x0: usize, y0: usize, x1: usize, y1: usize, step: usize) Sums {
         // Very dark cells are the film holder or flare and carry their own
-        // colour; clipped cells have lost theirs.
+        // color; clipped cells have lost theirs.
         const range = s.info.white - s.info.black[0];
         const lo = range * 0.004;
         const hi = range * 0.95;
@@ -180,13 +180,13 @@ pub const Source = struct {
     }
 
     /// Render to full-resolution linear transmittance (1 = sensor saturation),
-    /// with light falloff and lateral colour error corrected.
+    /// with light falloff and lateral color error corrected.
     pub fn render(s: *const Source, gpa: std.mem.Allocator, settings: Settings, optics: Optics, out: []f16) !void {
         return s.renderTo(1, gpa, settings, optics, .{out});
     }
 
     /// The same for red, green and blue apart: the camera's own, with white
-    /// balance. Only for a sensor with colour filters.
+    /// balance. Only for a sensor with color filters.
     pub fn renderColors(s: *const Source, gpa: std.mem.Allocator, settings: Settings, optics: Optics, out: [3][]f16) !void {
         std.debug.assert(!s.info.mono);
         return s.renderTo(3, gpa, settings, optics, out);
@@ -197,7 +197,7 @@ pub const Source = struct {
         for (out) |plane| std.debug.assert(plane.len == count);
         if (optics.ca and !s.info.mono) {
             // Realign the red and blue photosites first; everything after that
-            // works on the mosaic as if the lens had no colour error.
+            // works on the mosaic as if the lens had no color error.
             const aligned = try gpa.alloc(u16, count);
             defer gpa.free(aligned);
             parallel.rows(s.info.height, Align{ .src = s, .optics = optics, .out = aligned }, Align.run);
@@ -206,7 +206,7 @@ pub const Source = struct {
             copy.info.stride = s.info.width;
             copy.convert(channels, settings, out);
         } else s.convert(channels, settings, out);
-        // Light falls off alike in all colours.
+        // Light falls off alike in all colors.
         for (out) |plane| {
             if (optics.vignetting != 0 or optics.manual != 0) parallel.rows(s.info.height, Falloff.init(optics, s.info.width, s.info.height, plane), Falloff.run);
             if (optics.film.active) parallel.rows(s.info.height, FilmFalloff.init(optics.film, s.info.width, plane), FilmFalloff.run);
@@ -214,7 +214,7 @@ pub const Source = struct {
     }
 
     /// The same scan as if the light had been even. Null if there is nothing to
-    /// do. Better before anything else: the colours are evened out as well.
+    /// do. Better before anything else: the colors are evened out as well.
     pub fn flatten(s: *const Source, gpa: std.mem.Allocator, use: flat.Use) !?Flattened {
         if (use.light.text.len == 0) return null;
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -358,7 +358,7 @@ const FilmFalloff = struct {
 };
 
 /// Lateral CA: the lens images red and blue at a slightly different size than
-/// green. Each red and blue photosite is replaced by what its own colour shows
+/// green. Each red and blue photosite is replaced by what its own color shows
 /// at the place where green would have been.
 const Align = struct {
     src: *const Source,
@@ -384,7 +384,7 @@ const Align = struct {
         };
     }
 
-    /// Bicubic over the photosites of one colour, which are two pixels apart.
+    /// Bicubic over the photosites of one color, which are two pixels apart.
     /// The offset is in that lattice's steps.
     fn sample(a: Align, x: usize, y: usize, ox: f32, oy: f32) f32 {
         const fx = @floor(ox);
@@ -406,7 +406,7 @@ const Align = struct {
         return sum + 0.5;
     }
 
-    /// Clamp to the image in steps of two, to stay on the same colour.
+    /// Clamp to the image in steps of two, to stay on the same color.
     inline fn lattice(p: isize, size: usize) usize {
         const parity = p & 1;
         const last = @as(isize, @intCast(size)) - 1;
@@ -425,7 +425,7 @@ pub inline fn catmullRom(t: f32) [4]f32 {
     };
 }
 
-/// For one plane, mixed from the colours or not, or for three of them.
+/// For one plane, mixed from the colors or not, or for three of them.
 fn Job(comptime channels: usize) type {
     return struct {
         src: *const Source,
@@ -470,7 +470,7 @@ fn Job(comptime channels: usize) type {
         }
 
         /// Malvar-He-Cutler gradient-corrected demosaic, mixed on the fly unless
-        /// the colours are kept.
+        /// the colors are kept.
         fn color(j: Planar, y0: usize, y1: usize) void {
             const s = j.src;
             const w: usize = s.info.width;
@@ -644,7 +644,7 @@ test "a monochrome sensor is used as it is, whatever the settings say" {
     }
 }
 
-test "colour mode with matching white balance agrees on neutral film" {
+test "color mode with matching white balance agrees on neutral film" {
     var scan: TestScan = .{};
     const src: Source = .init(scan.fill(.{ 0.5, 0.8 }), null);
     var out: [TestScan.w * TestScan.h]f16 = undefined;
@@ -656,7 +656,7 @@ test "colour mode with matching white balance agrees on neutral film" {
     try std.testing.expectApproxEqRel(@as(f32, 1.25), wb[1], 0.02);
 }
 
-test "in colour, each channel is what a mix of it alone gives" {
+test "in color, each channel is what a mix of it alone gives" {
     var scan: TestScan = .{};
     const src: Source = .init(scan.fill(.{ 0.5, 0.8 }), null);
     const n = TestScan.w * TestScan.h;

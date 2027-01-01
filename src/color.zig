@@ -1,15 +1,15 @@
-//! Pictures in colour: from the RAW to finished tones of red, green and blue.
+//! Pictures in color: from the RAW to finished tones of red, green and blue.
 //!
 //! Apart from the pipeline for monochrome, which knows nothing of it, but made
 //! of the same parts wherever they work on one plane at a time: decoding, light
-//! falloff, reframing, resizing. The three colours are planes of their own for
+//! falloff, reframing, resizing. The three colors are planes of their own for
 //! that reason.
 //!
 //! The steps: demosaic and white balance (`mono.Source.renderColors`), the
-//! camera's colours to Fotochema Wide Gamut (by `camera_profile` for a digital
+//! camera's colors to Fotochema Wide Gamut (by `camera_profile` for a digital
 //! picture), then `color_film` for film, or the white point and a table if there
 //! is one for a digital picture, then the grade and the curve on each channel of
-//! that, how strong the colours are, and last sRGB. The planes hold the scan, up to the white balance. The
+//! that, how strong the colors are, and last sRGB. The planes hold the scan, up to the white balance. The
 //! rest is `Finish`: on the GPU for the screen, and here for exports and small
 //! copies. Both go by the same tables.
 const std = @import("std");
@@ -37,8 +37,8 @@ const Edit = @import("document.zig").Edit;
 pub const Planes = [3][]f16;
 pub const Filters = film.Filters;
 
-/// What was measured in a scan of colour film. Saved with the edit, so that
-/// cropping doesn't change the colours.
+/// What was measured in a scan of color film. Saved with the edit, so that
+/// cropping doesn't change the colors.
 pub const Measured = struct {
     /// Without it the scan is shown as it is.
     measured: bool = false,
@@ -64,7 +64,7 @@ fn gradeOf(e: *const Edit) grading.Params {
     return out;
 }
 
-/// What a wheel adds to each colour of *Lift*, *Gamma* or *Gain*, in the units of
+/// What a wheel adds to each color of *Lift*, *Gamma* or *Gain*, in the units of
 /// those: -2..2.
 pub const Wheel = struct {
     red: f32 = 0,
@@ -117,12 +117,12 @@ pub const Wheels = struct {
     gain: Wheel = .{},
 };
 
-/// How strong the colours are, after the grade. Both are 0 for no change, and
-/// scale the distance from grey in Oklab, so that how light a colour is and its
+/// How strong the colors are, after the grade. Both are 0 for no change, and
+/// scale the distance from grey in Oklab, so that how light a color is and its
 /// hue stay. Greys stay grey.
 pub const Chroma = struct {
     saturation: f32 = 0, // -1..1: from grey to twice as strong
-    /// The same, but less the stronger a colour is already.
+    /// The same, but less the stronger a color is already.
     boost: f32 = 0, // -1..1
 
     /// The strength at which *Color boost* does half of what it does near grey.
@@ -134,7 +134,7 @@ pub const Chroma = struct {
         for (&roots) |*v| v.* = std.math.cbrt(v.*);
         const lab = fwg.times(fwg.oklab_of_roots, roots);
         const far = (lab[1] * lab[1] + lab[2] * lab[2]) / (half * half);
-        // Never lets a weaker colour overtake a stronger one.
+        // Never lets a weaker color overtake a stronger one.
         const by = (1 + s.saturation) * (1 + s.boost / (1 + far));
         for (&roots) |*v| v.* = fwg.cube(lab[0] + by * (v.* - lab[0]));
         return fwg.times(fwg.of_cones, roots);
@@ -179,7 +179,7 @@ const Ends = struct { white: RollOff = .{}, lift: RollOff = .{} };
 /// Eases what the grade has pushed above white back under it, as the shoulder of
 /// film does, rather than cutting it off. In FWG Log with white at 1. Tones below
 /// the knee stay, and so does everything if nothing is above white. The three
-/// colours share it, so that bright ones run into white one after the other.
+/// colors share it, so that bright ones run into white one after the other.
 const RollOff = struct {
     knee: f32 = 1,
     /// How fast it bends, 0 for not at all.
@@ -199,7 +199,7 @@ const RollOff = struct {
     /// `amount` is half or more, and some of the picture is always left.
     fn ofLift(amount: f32) RollOff {
         if (amount <= 0) return .{};
-        // 2 is all of a wheel and of one of its colours together.
+        // 2 is all of a wheel and of one of its colors together.
         return .between(@max(0.5, 1 - amount), 2, 1 - 0.3 * @min(1, amount));
     }
 
@@ -236,7 +236,7 @@ pub const Scan = struct {
     }
 };
 
-/// All that finished colours depend on.
+/// All that finished colors depend on.
 pub const Key = struct {
     scan: Scan,
     process: camera_profile.Settings.Kind,
@@ -265,7 +265,7 @@ pub const Key = struct {
     }
 };
 
-/// All that the colours before grading depend on, which masks may go by.
+/// All that the colors before grading depend on, which masks may go by.
 pub const Origin = struct {
     /// What the planes were made for, and what is wanted.
     held: Scan,
@@ -288,7 +288,7 @@ pub const Origin = struct {
     }
 };
 
-/// The edit without the tools that colour doesn't have yet, whose settings
+/// The edit without the tools that color doesn't have yet, whose settings
 /// are kept but do nothing, and without those that finished tones have in them.
 /// These pass through its tone unchanged, if they are given as `asLight`.
 pub fn plain(e: Edit) Edit {
@@ -405,7 +405,7 @@ pub fn asLight(tone: f32) f32 {
     return std.math.pow(f32, tone, 2.2);
 }
 
-/// The tone of a grey as light as these finished colours.
+/// The tone of a grey as light as these finished colors.
 const grey_weights = [3]f32{ 0.2126, 0.7152, 0.0722 };
 pub fn greyOf(rgb: [3]f32) f32 {
     var sum: f32 = 0;
@@ -413,7 +413,7 @@ pub fn greyOf(rgb: [3]f32) f32 {
     return srgb.toTone(sum);
 }
 
-/// The camera's colours with white balance and falloff corrected. `source` has
+/// The camera's colors with white balance and falloff corrected. `source` has
 /// its light evened out already.
 pub fn scan(gpa: std.mem.Allocator, source: *const mono.Source, e: *const Edit, out: Planes) void {
     var optics = e.optics();
@@ -428,13 +428,13 @@ pub fn scan(gpa: std.mem.Allocator, source: *const mono.Source, e: *const Edit, 
 /// Display P3 has, and to video light with the primaries of the monitor.
 pub const Output = enum { window, video, hdr_video };
 
-/// From the camera's colours to finished tones in sRGB or Display P3. What the shader makes of
+/// From the camera's colors to finished tones in sRGB or Display P3. What the shader makes of
 /// `forShader` and `Curves` has to match `pixel`; a test runs it.
 pub const Finish = struct {
     /// For planes with another white balance than that of the edit.
     scale: [3]f32 = @splat(1),
     /// Where the first channel is full, with white balance. More than that has
-    /// lost its colour.
+    /// lost its color.
     full: f32,
     /// Camera to FWG, relative to white.
     matrix: [3][3]f32,
@@ -505,7 +505,7 @@ pub const Finish = struct {
         var out: detail.InColors.Tones = .{ .invert = d.kind == .negative };
         for (&out.base, &out.range, thin, dense) |*base, *range, clear, dark| {
             base.* = @log2(@as(f32, @floatCast(@max(clear, 1e-5))));
-            // The levels of three channels together may be no colour the camera can see.
+            // The levels of three channels together may be no color the camera can see.
             range.* = std.math.clamp(base.* - @log2(@as(f32, @floatCast(@max(dark, 1e-7)))), 0.5, 12);
         }
         return out;
@@ -537,7 +537,7 @@ pub const Finish = struct {
         return out;
     }
 
-    /// How strong the colours are where the masks cover this much.
+    /// How strong the colors are where the masks cover this much.
     fn chromaUnder(f: *const Finish, cover: []const f32) Chroma {
         var out = f.chroma;
         for (f.masks[0..cover.len], cover) |*m, k| {
@@ -563,7 +563,7 @@ pub const Finish = struct {
         return if (f.look) |*look| look.apply(out) else out;
     }
 
-    /// The colours of the picture before grading, with film developed: what masks
+    /// The colors of the picture before grading, with film developed: what masks
     /// may go by. Linear light in FWG.
     pub fn ungraded(f: *const Finish, camera: [3]f32) [3]f32 {
         var out = f.light(camera);
@@ -636,7 +636,7 @@ pub const Finish = struct {
         return tonesOf(f.finished(f.light(camera)));
     }
 
-    /// With what the wheels add for one of the colours.
+    /// With what the wheels add for one of the colors.
     fn gradeFor(f: *const Finish, k: usize) grading.Params {
         var own = f.grade;
         own.lift += f.wheels.lift.of()[k];
@@ -865,7 +865,7 @@ fn timesLanes(comptime m: fwg.Matrix, v: [3]simd.F) [3]simd.F {
     return out;
 }
 
-/// How light finished colours are, for `Document.seen`: `asLight` of `greyOf`, by tables.
+/// How light finished colors are, for `Document.seen`: `asLight` of `greyOf`, by tables.
 /// `gamut` is what they are in.
 pub fn see(done: *const [3]mono.Proxy, gamut: fwg.Gamut, out: *mono.Proxy) void {
     const size = 4096;
@@ -907,7 +907,7 @@ const Tables = struct {
     /// Of the picture, then of each mask.
     curves: []const Curves,
     reach: f32,
-    /// How far a colour is from grey, beyond where compressing begins, to how far
+    /// How far a color is from grey, beyond where compressing begins, to how far
     /// it is after that, for each channel.
     closer: [3]Table,
     compressor: fwg.Compressor,
@@ -917,7 +917,7 @@ const Tables = struct {
 
     const size = 2048;
     const Table = [size + 1]f32;
-    /// Colours further from grey than this are rare enough to calculate.
+    /// Colors further from grey than this are rare enough to calculate.
     const far_off = 4;
 
     fn of(f: *const Finish, curves: []const Curves) Tables {
@@ -930,7 +930,7 @@ const Tables = struct {
             out.tone[i] = srgb.toTone(t * t);
             out.light[i] = srgb.toLight(t);
             for (&out.closer, 0..) |*table, k| {
-                // Of a colour whose lightest channel is 1.
+                // Of a color whose lightest channel is 1.
                 var rgb: [3]f32 = @splat(1);
                 rgb[k] = 1 - t * far_off;
                 table[i] = 1 - out.compressor.apply(rgb)[k];
@@ -1133,7 +1133,7 @@ test "greys of a digital picture stay grey, and white is where the sensor is ful
     try testing.expect(red[0] > red[1] + 0.2 and red[0] > red[2] + 0.2);
 }
 
-test "colours that sRGB doesn't have are eased into it, not cut off" {
+test "colors that sRGB doesn't have are eased into it, not cut off" {
     const source = testSource();
     const f: Finish = .of(&source, &.{ .medium = .color_digital, .tone = .{ .invert = false, .toe = 0, .shoulder = 0 } });
     // Two reds outside it, one further than the other, stay apart.
@@ -1186,7 +1186,7 @@ fn sampleCover(k: f32) [masks.max]f32 {
     return out;
 }
 
-test "the tables give the colours of the exact maths" {
+test "the tables give the colors of the exact maths" {
     const source = testSource();
     var random: std.Random.DefaultPrng = .init(1);
     const curves = try testing.allocator.alloc(Curves, 1 + masks.max);
@@ -1234,7 +1234,7 @@ test "eight pixels at once are what they are one at a time" {
     };
 }
 
-test "how light colours are, by tables" {
+test "how light colors are, by tables" {
     const gpa = testing.allocator;
     var random: std.Random.DefaultPrng = .init(4);
     var done: [3]mono.Proxy = undefined;
@@ -1250,7 +1250,7 @@ test "how light colours are, by tables" {
         const want = greyOf(.{ done[0].data[i], done[1].data[i], done[2].data[i] });
         try testing.expectApproxEqAbs(want, std.math.pow(f32, v, 1.0 / 2.2), 0.2 / 255.0);
     }
-    // The same colours are as light in Display P3, which has all of those in sRGB.
+    // The same colors are as light in Display P3, which has all of those in sRGB.
     for (0..done[0].data.len) |i| {
         var light: [3]f32 = undefined;
         for (&light, &done) |*o, *p| o.* = srgb.toLight(p.data[i]);
@@ -1263,7 +1263,7 @@ test "how light colours are, by tables" {
     for (out.data, before) |v, want| try testing.expectApproxEqAbs(std.math.pow(f32, want, 1.0 / 2.2), std.math.pow(f32, v, 1.0 / 2.2), 0.5 / 255.0);
 }
 
-test "the shader gives the colours of the exact maths" {
+test "the shader gives the colors of the exact maths" {
     const unproofed: [4]f32 = @splat(0);
     const gpa = testing.allocator;
     const n = 5000;
@@ -1275,7 +1275,7 @@ test "the shader gives the colours of the exact maths" {
     const out = try gpa.alloc([4]f32, n);
     defer gpa.free(out);
     var random: std.Random.DefaultPrng = .init(2);
-    // A process whose table mixes the colours, on a grid that isn't the whole range.
+    // A process whose table mixes the colors, on a grid that isn't the whole range.
     const grid = try gpa.alloc([3]f32, 9 * 9 * 9);
     defer gpa.free(grid);
     for (grid, 0..) |*rgb, i| {
@@ -1356,7 +1356,7 @@ test "the shader gives the colours of the exact maths" {
     try testing.expect(beyond * 10_000 <= (mixes.len * samples.len + 2) * 2 * n);
 }
 
-test "colours in Display P3 are the same but for what sRGB lacks" {
+test "colors in Display P3 are the same but for what sRGB lacks" {
     const source = testSource();
     var e = samples[1];
     e.wheels = .{};
@@ -1378,7 +1378,7 @@ test "colours in Display P3 are the same but for what sRGB lacks" {
         var shown: [3]f32 = undefined;
         for (&shown, back) |*o, row| o.* = row[0] * light[0] + row[1] * light[1] + row[2] * light[2];
         if (@min(shown[0], shown[1], shown[2]) < 0) beyond += 1;
-        // Only colours far from grey are eased in differently, and white cuts off others.
+        // Only colors far from grey are eased in differently, and white cuts off others.
         const top = @max(want[0], want[1], want[2]);
         const least = srgb.toLight(@min(want[0], want[1], want[2])) / @max(srgb.toLight(top), 1e-6);
         if (least > 0.25 and top < 0.98) for (want, shown) |a, b| try testing.expectApproxEqAbs(a, srgb.toTone(@max(b, 0)), 0.002);
@@ -1432,7 +1432,7 @@ test Chroma {
     const weak: [3]f32 = .{ 0.22, 0.2, 0.19 };
     const strong: [3]f32 = .{ 0.5, 0.1, 0.15 };
     for ([_][3]f32{ weak, strong }) |rgb| {
-        // Twice as strong, and grey as light as the colour was.
+        // Twice as strong, and grey as light as the color was.
         try near(2 * fwg.chroma(rgb), fwg.chroma((Chroma{ .saturation = 1 }).apply(rgb)), 1e-4);
         const grey = (Chroma{ .saturation = -1 }).apply(rgb);
         for (grey) |v| try near(grey[0], v, 1e-5);
@@ -1440,7 +1440,7 @@ test Chroma {
     const boost: Chroma = .{ .boost = 1 };
     const more = [2]f32{ fwg.chroma(boost.apply(weak)) / fwg.chroma(weak), fwg.chroma(boost.apply(strong)) / fwg.chroma(strong) };
     try testing.expect(more[0] > 1.9 and more[1] > 1 and more[1] < 1.4);
-    // The order of colours stays, at both ends.
+    // The order of colors stays, at both ends.
     for ([_]f32{ -1, 1 }) |v| {
         var last: f32 = -1;
         for (0..60) |i| {
@@ -1500,7 +1500,7 @@ test "lift never makes all of the picture white, unless it is to be cut off" {
 }
 
 test "no lift, gamma and gain turn tones around" {
-    // Up to the ends of a wheel and of one of its colours together.
+    // Up to the ends of a wheel and of one of its colors together.
     const all = [_]f32{ -4, -2, -0.5, 0, 0.5, 2, 4 };
     for (all) |lift| for (all) |gamma| for (all) |gain| {
         const p: grading.Params = .{ .toe = 0, .shoulder = 0, .lift = lift, .gamma = gamma, .gain = gain };
@@ -1566,7 +1566,7 @@ test "a mask grades where it is, brings back what was clipped, and does nothing 
     for (f.pixel(bright, &.{1})) |v| try testing.expectApproxEqAbs(srgb.toTone(0.6), v, 0.002);
     const half = f.pixel(bright, &.{0.5})[0];
     try testing.expect(half < 0.97 and half > srgb.toTone(0.6) + 0.03);
-    // Its colours, and only there.
+    // Its colors, and only there.
     m.grade = .{ .chroma = .{ .saturation = -1 } };
     const grey: Finish = .of(&source, &e);
     const red: [3]f32 = .{ 0.1, 0.03, 0.03 };
@@ -1575,7 +1575,7 @@ test "a mask grades where it is, brings back what was clipped, and does nothing 
     try testing.expect(grey.pixel(red, &.{0})[0] > without[0] + 0.05);
 }
 
-test "masks go by the colours of the finished picture without its grade" {
+test "masks go by the colors of the finished picture without its grade" {
     const source = testSource();
     var random: std.Random.DefaultPrng = .init(3);
     for ([_]usize{ 0, 2, 4 }) |which| {
@@ -1596,7 +1596,7 @@ test "masks go by the colours of the finished picture without its grade" {
     }
 }
 
-test "the shader shows colours on paper as the table says" {
+test "the shader shows colors on paper as the table says" {
     const gpa = testing.allocator;
     const proof = @import("proof.zig");
     const n = 5000;

@@ -420,7 +420,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         var path: [1024]u8 = undefined;
         const out = try std.fmt.bufPrintSentinel(&path, "{s}", .{arg[0..comma]}, 0);
         if (!c.fc_headless_settings(out.ptr, arg[@min(comma + 1, arg.len)..].ptr)) return error.RenderFailed;
-    } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength[,colour[,hdr[,colour space]]]]]]] or export:out.jpg,preset name
+    } else if (std.mem.eql(u8, verb, "export")) { // export:out.jxl[,quality|,lossless[,metadata bits[,resize,size[,medium,strength[,color[,hdr[,color space]]]]]]] or export:out.jpg,preset name
         var it = std.mem.splitScalar(u8, arg, ',');
         const path = it.first();
         const format = exporter.Format.fromPath(path) orelse return error.BadStep;
@@ -481,7 +481,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "slide")) { // slide:Grade/Contrast=20 drags a slider to where it shows that
         const eq = std.mem.findScalarLast(u8, arg, '=') orelse return error.BadStep;
         try by_name.slide(&app, size.*, arg[0..eq], try std.fmt.parseFloat(f32, arg[eq + 1 ..]));
-    } else if (std.mem.eql(u8, verb, "panel")) { // panel:contrast=36000,10 turns a knob or ring by that much in each of 10 reports, and panel:right_ball=36000,-36000,10 rolls a ball; panel:undo presses, panel:+shift_up holds and panel:-shift_up lets go; panel:lights prints the coloured ones that are lit
+    } else if (std.mem.eql(u8, verb, "panel")) { // panel:contrast=36000,10 turns a knob or ring by that much in each of 10 reports, and panel:right_ball=36000,-36000,10 rolls a ball; panel:undo presses, panel:+shift_up holds and panel:-shift_up lets go; panel:lights prints the colored ones that are lit
         try panelStep(io, size.*, arg);
     } else if (std.mem.eql(u8, verb, "text")) { // text:what was typed into the open text field
         c.fc_type_text(arg.ptr);

@@ -21,7 +21,7 @@ pub const Params = struct {
     exposure: f32 = 0, // stops
     contrast: f32 = 0, // -1..1
     pivot: f32 = 0.5,
-    lift: f32 = 0, // -1..1, and twice that in colour, as gamma and gain
+    lift: f32 = 0, // -1..1, and twice that in color, as gamma and gain
     gamma: f32 = 0,
     gain: f32 = 0,
     shadows: f32 = 0,
@@ -207,11 +207,11 @@ pub fn lightOf(p: Params, x: f32) f32 {
 }
 
 /// What the grade and the curve make of a tone, without exposure, film base and
-/// range. Only of monochrome: colour has a `graded` of its own in `color.zig`.
+/// range. Only of monochrome: color has a `graded` of its own in `color.zig`.
 fn grade(p: Params, in: f32) f32 {
     var x = in;
     if (!p.printing.isNeutral()) x = p.printing.print(x);
-    // A picture that was in colour may have more of these.
+    // A picture that was in color may have more of these.
     const black = std.math.clamp(p.lift, -1, 1) * 0.5;
     const white = 1 + std.math.clamp(p.gain, -1, 1) * 0.5;
     x = black + x * (white - black);
@@ -220,7 +220,7 @@ fn grade(p: Params, in: f32) f32 {
     return shape(p, x);
 }
 
-/// The rest of the grade, from *Shadows* to the curve, which is the same in colour.
+/// The rest of the grade, from *Shadows* to the curve, which is the same in color.
 pub fn shape(p: Params, in: f32) f32 {
     var x = in;
     // Each bump is monotonic on its own over its whole slider range, so

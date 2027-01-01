@@ -6,7 +6,7 @@
 //! without blurring the noise of one picture ends up in all the others. So the
 //! light is taken apart here:
 //!
-//!   shade  what varies slowly, for each colour on its own. It is fitted to the
+//!   shade  what varies slowly, for each color on its own. It is fitted to the
 //!          lit part only, and goes on smoothly under the holder.
 //!   spots  what else there is, such as shadows of dust, but only where it
 //!          stands out from the noise.
@@ -104,9 +104,9 @@ pub const Mosaic = struct {
     stride: usize,
     w: usize,
     h: usize,
-    /// The sensor has no colour filters.
+    /// The sensor has no color filters.
     mono: bool = false,
-    /// Colour (0 red, 1 green, 2 blue) and black level at (row & 1) * 2 + (col & 1).
+    /// Color (0 red, 1 green, 2 blue) and black level at (row & 1) * 2 + (col & 1).
     cfa: [4]u8,
     black: [4]f32,
     white: f32,
@@ -214,10 +214,10 @@ pub const Field = struct {
         }
     };
 
-    /// Brightness of a colour at a place, 0 to 1 across and down.
-    pub fn shadeAt(f: *const Field, colour: usize, x: f32, y: f32) f32 {
+    /// Brightness of a color at a place, 0 to 1 across and down.
+    pub fn shadeAt(f: *const Field, color: usize, x: f32, y: f32) f32 {
         const g = f.shade[0].at(x, y);
-        return switch (colour) {
+        return switch (color) {
             0 => g + f.shade[1].at(x, y),
             2 => g + f.shade[2].at(x, y),
             else => g,
@@ -408,7 +408,7 @@ pub fn measure(gpa: std.mem.Allocator, m: Mosaic) Problem!Field {
     return f;
 }
 
-/// Average of each colour over the cells, 0 to 1.
+/// Average of each color over the cells, 0 to 1.
 const Average = struct {
     m: Mosaic,
     planes: [3][]f32,
@@ -687,7 +687,7 @@ fn findSpots(tmp: std.mem.Allocator, a: std.mem.Allocator, f: *Field, electrons:
             return x / block < w and y / block < h and l[(y / block) * w + x / block];
         }
     }.at;
-    // Dust takes away from all colours alike. Together they have less noise.
+    // Dust takes away from all colors alike. Together they have less noise.
     const Rest = struct {
         f: *const Field,
         planes: [3][]f32,
@@ -814,11 +814,11 @@ const TestLight = struct {
     const h = 768;
     data: [w * h]u16,
 
-    fn light(colour: usize, x: f32, y: f32) f32 {
+    fn light(color: usize, x: f32, y: f32) f32 {
         const u = x / w - 0.4;
         const v = y / h - 0.5;
         const all = 1 - 0.2 * (u * u + v * v);
-        return all * switch (colour) {
+        return all * switch (color) {
             0 => 0.5 * (1 + 0.2 * u),
             2 => 0.6 * (1 - 0.1 * v),
             else => 1,
@@ -858,7 +858,7 @@ const TestLight = struct {
     }
 };
 
-test "the light is found up to the holder, for each colour, with the dust" {
+test "the light is found up to the holder, for each color, with the dust" {
     const gpa = std.testing.allocator;
     const t = try gpa.create(TestLight);
     defer gpa.destroy(t);
@@ -896,7 +896,7 @@ test "the light is found up to the holder, for each colour, with the dust" {
     try std.testing.expectEqual(0, other.tiles.len);
 }
 
-test "light on a sensor without colour filters has no colour" {
+test "light on a sensor without color filters has no color" {
     const gpa = std.testing.allocator;
     const t = try gpa.create(TestLight);
     defer gpa.destroy(t);

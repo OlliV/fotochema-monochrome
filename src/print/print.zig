@@ -30,9 +30,9 @@ pub const Entry = struct {
 
 /// A picture rendered for the sheet.
 const Rendered = struct {
-    /// Grey, display-encoded. Of a picture in colour only its green.
+    /// Grey, display-encoded. Of a picture in color only its green.
     image: finish.Image,
-    /// The same in colour, three samples a pixel, if it is toned or in colour.
+    /// The same in color, three samples a pixel, if it is toned or in color.
     rgb: ?[]u16,
     thumb: *thumbnail.Thumb,
     info: Metadata,

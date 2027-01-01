@@ -11,7 +11,7 @@ enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3,
 // For FC_KIND_SCOPE, in `width` of the instance.
 enum { FC_SCOPE_WAVE, FC_SCOPE_VECTORS, FC_SCOPES };
 
-// One UI primitive. Coordinates are in points; colours are display-encoded.
+// One UI primitive. Coordinates are in points; colors are display-encoded.
 typedef struct {
     float rect[4];   // x0 y0 x1 y1
     float uv[4];     // texture rect, or line end points
@@ -47,7 +47,7 @@ typedef struct {
     float mix_b[FC_MASKS + 1][4];    // dehaze, fog; the first says whether there is any fog
     float vignette_at[4]; // its centre, in points, and what makes a distance from there relative
     float vignette[4];    // where it begins and ends, and its stops
-    float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then; in colour the second is 1 to mark what the paper can't show
+    float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then; in color the second is 1 to mark what the paper can't show
     float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones, in monochrome only; the zone to show in red, or -1
     float strip_line[4];  // test strip: its darkest or softest and its lightest or hardest end, as shares of the crop
     float strip[4];       // its number of bands, 0 for none, the light that each band adds, and how many tone tables each has of its own, 0 if they share those of the picture
@@ -57,18 +57,18 @@ typedef struct {
     float hdr_smooth[4];  // how far to go by the light without grain, 0 to 1, and how many stops to dim the shadows; from a position in the picture to one in that
 } FcImageView;
 
-// How the shader finishes a picture in colour. Made by Finish.forShader in src/color.zig.
+// How the shader finishes a picture in color. Made by Finish.forShader in src/color.zig.
 typedef struct {
-    float camera[3][4]; // from the colours of the camera to Fotochema Wide Gamut, by rows
+    float camera[3][4]; // from the colors of the camera to Fotochema Wide Gamut, by rows
     float screen[3][4]; // from there to sRGB or Display P3
     float window[3][4]; // and from that to what `bend` says
-    float scale[4];     // of the channels, for another white balance than the scan has; the most light that still has colour
-    float knee[4];      // fitting colours into that: how slowly each channel gets there; the number of bands there are tables for
+    float scale[4];     // of the channels, for another white balance than the scan has; the most light that still has color
+    float knee[4];      // fitting colors into that: how slowly each channel gets there; the number of bands there are tables for
     float bend[4];      // where that begins, its power, the root of the brightest light in the tables, and what comes out: 0 for tones as they are, 1 for tones in sRGB beyond 0 and 1, 2 for light, for video
     float to_cones[3][4]; // Oklab: from Fotochema Wide Gamut to the cones, back, and from the cube roots of the cones
     float of_cones[3][4];
     float oklab[3][4];
-    float chroma[4];    // saturation, colour boost, how strong a colour is that gets half of the boost, and the number of masks
+    float chroma[4];    // saturation, color boost, how strong a color is that gets half of the boost, and the number of masks
     float mask_chroma[FC_MASKS][4]; // what each mask adds to the first two
     float tone_base[4]; // InColors.Tones in src/tools/detail.zig; the fourth is 1 for a negative
     float tone_range[4]; // the fourth is the gamut that `screen` goes to, an fwg.Gamut
@@ -196,9 +196,9 @@ size_t fc_installed_papers(FcPaper *out, size_t max);
 bool fc_paper_name(const char *path, char *name, size_t size);
 // Asks for one; leads to fc_app_menu(command, path).
 void fc_choose_paper(int command, const char *message);
-// The same for a table of colours: .cube, or a profile of Lightroom.
+// The same for a table of colors: .cube, or a profile of Lightroom.
 void fc_choose_process(int command, const char *message);
-// What `count` colours look like in print, with the paper as white. Both are
+// What `count` colors look like in print, with the paper as white. Both are
 // display-encoded sRGB, or Display P3 if `wide`, three numbers each, and may be the same memory. `white`
 // becomes the XYZ of the paper. Any thread. False if the profile can't be used.
 bool fc_proof(const char *path, bool relative, bool wide, const float *rgb, size_t count, float *out, float *white);
@@ -224,7 +224,7 @@ typedef struct {
     bool enlarge;
     int sharpen, strength;  // low, standard, high
     int color;
-    int gamut;       // of pictures in colour
+    int gamut;       // of pictures in color
     bool hdr;        // JPEG only, for pictures that have it on
     int jxl_hdr;     // JPEG XL, the same
     int place;
@@ -291,7 +291,7 @@ typedef struct {
     const FcPdfText *texts;
     size_t text_count;
 } FcPdfPage;
-// Writes pages of `width` by `height` points. Grey pixels are in the colours of
+// Writes pages of `width` by `height` points. Grey pixels are in the colors of
 // `grey_icc`, RGB ones in those of `rgb_icc`. Any thread. False if it fails.
 bool fc_write_pdf(const char *path, float width, float height, const FcPdfPage *pages, size_t count,
                   const uint8_t *grey_icc, size_t grey_len, const uint8_t *rgb_icc, size_t rgb_len, const char *title);
@@ -341,7 +341,7 @@ enum { FC_FORMAT_TIFF, FC_FORMAT_JXL, FC_FORMAT_JPEG };
 uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, int format, float quality,
                          const uint8_t *icc, size_t icc_len, size_t *out_len);
 
-// Lets the window show colours that sRGB doesn't have, which are below 0 or above 1
+// Lets the window show colors that sRGB doesn't have, which are below 0 or above 1
 // there. macOS converts them for the screen, and cuts off what that doesn't have.
 void fc_show_wide_color(bool on);
 // Lets the window show more than white, on screens that can.
@@ -352,8 +352,8 @@ void fc_show_hdr(bool on);
 float fc_hdr_room(float *best);
 
 bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
-// The same for a picture in colour, until the next `fc_upload_image`: the scan in
-// the colours of the camera, with white balance. Of FcImageView, only the frame,
+// The same for a picture in color, until the next `fc_upload_image`: the scan in
+// the colors of the camera, with white balance. Of FcImageView, only the frame,
 // what Detail and Presence do, the vignette, the bands of the test strip, and which mask to show in red and
 // where masks are, and marks for pure black and white, apply to it.
 bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
@@ -363,9 +363,9 @@ bool fc_upload_colors(const void *red, const void *green, const void *blue, uint
 // the same for a video monitor.
 void fc_upload_color_finish(const FcColorFinish *finish, const FcColorFinish *video, const FcColorFinish *hdr, const float *tables, size_t count);
 // The table of a process, as Table.forShader in src/camera_profile.zig writes it, or
-// Table.none. Must come before the first picture in colour.
+// Table.none. Must come before the first picture in color.
 void fc_upload_color_look(const float *values, size_t count);
-// For tests: what the shader makes of `n` colours of the camera, four floats
+// For tests: what the shader makes of `n` colors of the camera, four floats
 // each. The fourth is how much there is of every other mask, the first included;
 // of the rest there is what is left. With `detail` in `view`, that is applied as well,
 // with layers made up from the fourth, and with `proof` the paper, whose fourth value comes out too. Without it the fourth is the
@@ -381,7 +381,7 @@ void fc_upload_curve(const float *values, size_t count);
 // The same for the picture before editing. Null pixels free the memory.
 bool fc_upload_before(const void *half_floats, uint32_t width, uint32_t height);
 void fc_upload_before_curve(const float *values, size_t count);
-// The same in colour: how to finish it, as for `fc_upload_color_finish`, with the
+// The same in color: how to finish it, as for `fc_upload_color_finish`, with the
 // table of its process, and the scan without repairs, if the picture has any. Null
 // frees the memory. Without the first there is no split, except beside a print.
 void fc_upload_before_finish(const FcColorFinish *finish, const FcColorFinish *video, const FcColorFinish *hdr, const float *tables, size_t count, const float *look, size_t look_count);
@@ -390,11 +390,11 @@ bool fc_upload_before_colors(const void *red, const void *green, const void *blu
 void fc_upload_toning(const float *values, size_t count);
 // The same to show the picture as in print, toning included.
 void fc_upload_proof(const float *values, size_t count);
-// What paper makes of colours: InColors.grids in src/proof.zig.
+// What paper makes of colors: InColors.grids in src/proof.zig.
 void fc_upload_color_proof(const float *values, size_t count);
 // What local contrast (four 16-bit floats per sample), sharpening and blur
 // (one per pixel) are made of, mottle, and log2 of the light without grain.
-// Null frees the memory. A picture in colour has the first three as well, of which
+// Null frees the memory. A picture in color has the first three as well, of which
 // SOFT is for red, and the last two.
 enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYER_SOFT_GREEN, FC_LAYER_SOFT_BLUE, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
@@ -419,7 +419,7 @@ int fc_test_layer(const char *shaders, const FcLayerRecipe *recipe, const void *
 // have to be uploaded again.
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t width, uint32_t height);
 // Thumbnails share one texture, divided into square slots. `pixels` are 8-bit
-// grey, packed, at most FC_THUMB_SIZE either way. `palette` has the colour of
+// grey, packed, at most FC_THUMB_SIZE either way. `palette` has the color of
 // each of the 256 tones, as RGBA. `tints` is null for those, or how much more red
 // and blue there is, 128 for none, in pairs, FC_TINT_SIZE either way for the slot.
 enum { FC_THUMB_SIZE = 512, FC_THUMB_ACROSS = 16, FC_THUMB_SLOTS = 256, FC_TINT_SIZE = 128 };

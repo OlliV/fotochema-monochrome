@@ -90,30 +90,30 @@ pub const Mending = struct {
 const Toning = @import("tools/toning.zig").Toning;
 
 /// What the camera took the picture of: film, to be turned into the picture on
-/// it, or the scene itself. The last two are in colour. The names are saved.
+/// it, or the scene itself. The last two are in color. The names are saved.
 pub const Medium = enum { film, digital, color_film, color_digital };
 
 pub const Edit = struct {
     /// Files from before there was a choice are all of film.
     medium: Medium = .film,
     source: mono.Settings = .{},
-    /// What makes colours of what the camera saw, in digital pictures in colour. The
+    /// What makes colors of what the camera saw, in digital pictures in color. The
     /// app calls it the process.
     camera_profile: camera_profile.Settings = .{},
     flat: flat.Settings = .{},
     tone: tone.Params = .{},
-    /// What was measured in colour film. Monochrome has `tone.base` and `tone.range`.
+    /// What was measured in color film. Monochrome has `tone.base` and `tone.range`.
     colors: color.Measured = .{},
-    /// How far the filters for colour film are from those in `colors`.
+    /// How far the filters for color film are from those in `colors`.
     filtration: color.Filters = .{},
-    /// On top of `tone.lift`, `gamma` and `gain`, for each colour. Only in colour.
+    /// On top of `tone.lift`, `gamma` and `gain`, for each color. Only in color.
     wheels: color.Wheels = .{},
-    /// After `tone.curve`, for each colour. Only in colour.
+    /// After `tone.curve`, for each color. Only in color.
     channel_curves: curve.Channels = .{},
-    /// How strong the colours are. Only in colour.
+    /// How strong the colors are. Only in color.
     chroma: color.Chroma = .{},
     /// How gently what the grade pushes above white runs into it, 0..1. Only in
-    /// colour, in place of `tone.shoulder`.
+    /// color, in place of `tone.shoulder`.
     roll_off: f32 = 0.5,
     geometry: geo.Geometry = .{},
     /// Of the lens that made the scan...
@@ -213,10 +213,10 @@ pub const Change = struct {
     paper: ?Paper = null,
 };
 
-/// The picture in colour, next to `Document.pixels`, which stay monochrome for
+/// The picture in color, next to `Document.pixels`, which stay monochrome for
 /// all that looks for film, lines and the like.
 const Colors = struct {
-    /// The scan in the colours of the camera, for the GPU to finish.
+    /// The scan in the colors of the camera, for the GPU to finish.
     planes: color.Planes,
     /// What it was made for.
     held: ?color.Scan = null,
@@ -311,14 +311,14 @@ pub const Document = struct {
     /// The part of `pixels` that changed since `takeChanged`.
     changed: heal.Area = .{},
     proxy: mono.Proxy,
-    /// Only once it was looked at in colour.
+    /// Only once it was looked at in color.
     colors: ?Colors = null,
     edit: Edit,
     /// The factory settings, with the measured film values, and those for a
     /// picture that isn't of film. Use `origin`.
     initial: Edit,
     digital: Edit,
-    /// The same in colour. The film is measured once it is needed.
+    /// The same in color. The film is measured once it is needed.
     color_film: Edit,
     color_digital: Edit,
     /// `initial` with the user's default preset.
@@ -486,7 +486,7 @@ pub const Document = struct {
         };
     }
 
-    /// Scanners only ever see film, and only colour filters tell colours apart.
+    /// Scanners only ever see film, and only color filters tell colors apart.
     pub fn allows(d: *const Document, m: Medium) bool {
         const mode = modes.of(m);
         return (mode.film or d.source.sensor() != .scan) and (mode.channels == .one or d.source.sensor() == .color);
@@ -502,10 +502,10 @@ pub const Document = struct {
         if (modes.of(to).levels == .each) d.measureOrigin() catch {};
         const from = d.originFor(e.medium);
         const new = d.originFor(to);
-        // They start elsewhere in colour.
+        // They start elsewhere in color.
         if (!settings.differences(e, from).contains(.toe_shoulder)) settings.keep(e, new, .initOne(.toe_shoulder));
         if (modes.of(e.medium).film == modes.of(to).film) {
-            // Only in colour or not. Each has levels of its own.
+            // Only in color or not. Each has levels of its own.
             if (!modes.of(to).film and !settings.differences(e, from).contains(.white_balance)) settings.keep(e, new, .initOne(.white_balance));
             settings.keep(e, new, .initOne(.medium));
             if (modes.of(to).film) settings.keep(e, new, .initMany(&.{ .method, .white_balance }));
@@ -671,7 +671,7 @@ pub const Document = struct {
         s.drawn_in = gamut;
     }
 
-    /// The scan in colour with its repairs, unless it is there.
+    /// The scan in color with its repairs, unless it is there.
     fn scanColors(d: *Document, e: *const Edit, quick: bool) !*Colors {
         const w = d.source.info.width;
         const h = d.source.info.height;
@@ -696,20 +696,20 @@ pub const Document = struct {
         return s;
     }
 
-    /// The colours that masks go by, for an edit that was drawn.
+    /// The colors that masks go by, for an edit that was drawn.
     pub fn huesOf(d: *const Document, gpa: std.mem.Allocator, e: *const Edit) !hues.Guide {
         const s = &d.colors.?;
         const step = masks.Raster.detail;
         return .of(gpa, &.from(&d.source, e, s.held.?.wb), f16, .{ s.planes[0], s.planes[1], s.planes[2] }, d.source.info.width, step, 1);
     }
 
-    /// The finished tone, as light as the colours are, at a place in the source,
+    /// The finished tone, as light as the colors are, at a place in the source,
     /// for an edit that may be another than the one drawn. Null in monochrome.
     pub fn toneOfColors(d: *const Document, e: *const Edit, x: f32, y: f32) ?f32 {
         return color.greyOf(d.finishedColor(e, x, y) orelse return null);
     }
 
-    /// The finished colour there, in sRGB.
+    /// The finished color there, in sRGB.
     pub fn finishedColor(d: *const Document, e: *const Edit, x: f32, y: f32) ?[3]f32 {
         const s = if (d.colors) |*s| s else return null;
         const i = s.small[0].index(x, y) orelse return null;
@@ -720,7 +720,7 @@ pub const Document = struct {
     }
 
     /// Find the white balance and the matrix with a chart that is in this place in the
-    /// source. Null while there is no scan in colour.
+    /// source. Null while there is no scan in color.
     pub fn matchChart(d: *const Document, quad: chart.Quad) ?chart.Error!chart.Match {
         const s = if (d.colors) |*s| s else return null;
         const held = s.held orelse return null;
@@ -738,7 +738,7 @@ pub const Document = struct {
         return f.channelsOf(s.lightAt(e, &f, s.coverAt(e, &room, x, y), i, x, y))[channel];
     }
 
-    /// What the picture in colour looks like from afar, for scopes and
+    /// What the picture in color looks like from afar, for scopes and
     /// thumbnails: to be shown with `color.plain`. Null in monochrome.
     pub fn seen(d: *const Document) ?*const mono.Proxy {
         if (modes.of(d.edit.medium).channels == .one) return null;
@@ -750,12 +750,12 @@ pub const Document = struct {
         if (modes.of(to).levels == .each and d.allows(to)) d.measureOrigin() catch {};
     }
 
-    /// Whether the picture in colour is drawn as this edit has it.
+    /// Whether the picture in color is drawn as this edit has it.
     pub fn showsColors(d: *const Document, e: *const Edit) bool {
         return if (d.colors) |*s| std.meta.eql(s.drawn, @as(?color.Key, .of(e))) and std.meta.eql(s.held, @as(?color.Scan, .of(e))) else false;
     }
 
-    /// The finished picture in small, one copy for each colour. Null in
+    /// The finished picture in small, one copy for each color. Null in
     /// monochrome, or if it isn't drawn.
     pub fn finished(d: *const Document) ?*const [3]mono.Proxy {
         if (modes.of(d.edit.medium).channels == .one) return null;
@@ -766,7 +766,7 @@ pub const Document = struct {
         if (!d.color_film.colors.measured) try d.measureColors(&d.color_film);
     }
 
-    /// The levels and balance of colour film, inside the crop.
+    /// The levels and balance of color film, inside the crop.
     fn measureColors(d: *Document, e: *Edit) !void {
         // The start of a picture has often been measured just before.
         const known = &d.color_film;
@@ -1103,7 +1103,7 @@ pub const Document = struct {
         if (e.medium == .film) d.measureLevels(&then) catch {};
         const measured = modes.of(e.medium).levels == .each or then.tone.base == e.tone.base and then.tone.range == e.tone.range;
         e.tone.invert = invert;
-        // In colour, a slide begins and ends elsewhere, and needs no balance.
+        // In color, a slide begins and ends elsewhere, and needs no balance.
         if (measured) try d.measureLevels(e);
     }
 
@@ -1411,12 +1411,12 @@ pub const Document = struct {
     }
 };
 
-/// How a picture that isn't of film starts: in the colours the camera saw, the
+/// How a picture that isn't of film starts: in the colors the camera saw, the
 /// right way round, and white where the sensor is full.
 fn digitalFrom(film: *const Edit, source: *const mono.Source) Edit {
     var e = film.*;
     e.medium = .digital;
-    // Photosites of different colours only agree on film without any.
+    // Photosites of different colors only agree on film without any.
     e.source.mode = .color;
     e.source.wb_r = source.info.as_shot[0];
     e.source.wb_b = source.info.as_shot[2];
@@ -1437,7 +1437,7 @@ pub fn filmFromFile(e: *Edit, polarity: c_int) void {
     }
 }
 
-test "switching to colour and back changes nothing else" {
+test "switching to color and back changes nothing else" {
     var d: Document = undefined;
     d.source = .{ .info = std.mem.zeroes(c.FcRawInfo) };
     d.source.info.as_shot = .{ 2, 1, 1.5 };
@@ -1458,7 +1458,7 @@ test "switching to colour and back changes nothing else" {
     try std.testing.expect(e.tone.toe == color.soft_end and e.tone.contrast == 0.3);
     d.setMedium(&e, .digital);
     try std.testing.expectEqual(was, e);
-    // Neither a scanner nor a monochrome sensor has colours to show.
+    // Neither a scanner nor a monochrome sensor has colors to show.
     d.source.info.mono = true;
     d.setMedium(&e, .color_digital);
     try std.testing.expectEqual(.digital, e.medium);

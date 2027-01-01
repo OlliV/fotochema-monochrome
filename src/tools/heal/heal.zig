@@ -77,7 +77,7 @@ pub fn fitted(arena: std.mem.Allocator, list: List, from: Vec, to: Vec) !List {
     for (out) |*s| {
         s.radius *= f.k;
         s.points = try f.points(arena, s.points);
-        // Even, so that photosites of the same colour replace each other.
+        // Even, so that photosites of the same color replace each other.
         for (&s.from) |*v| v.* = 2 * @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(v.*)) * f.k / 2)));
     }
     return out;
@@ -258,8 +258,8 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
 
 /// The same repair in red, green and blue. What is copied comes from the same place in
 /// all of them, and fits what surrounds it in each. A patch has its outline in the
-/// spot, and is evened out by what it did to each colour. The others find their
-/// outline by themselves, which three times might leave coloured edges, so
+/// spot, and is evened out by what it did to each color. The others find their
+/// outline by themselves, which three times might leave colored edges, so
 /// green says what to do.
 pub fn applyColors(gpa: std.mem.Allocator, planes: [3][]f16, w: usize, s: Spot) ![3]Patch {
     var out: [3]Patch = undefined;
@@ -291,7 +291,7 @@ fn follow(gpa: std.mem.Allocator, plane: []f16, other: []const f16, w: usize, do
     return .{ .spot = done.spot, .area = area, .before = before, .found = done.found };
 }
 
-/// The repairs that were made in the three planes of a picture in colour.
+/// The repairs that were made in the three planes of a picture in color.
 pub const InColors = struct {
     made: std.ArrayList([3]Patch) = .empty,
     /// As `Document.undone`: taken back, the next one to make last.
@@ -523,7 +523,7 @@ pub fn findSource(gpa: std.mem.Allocator, pixels: []const f16, w: usize, s: Spot
     var best_score = std.math.inf(f32);
     for ([_]f32{ 2.2, 3, 4, 5.5, 8 }) |far| next: for (0..16) |turn| {
         const angle = (@as(f32, @floatFromInt(turn)) + far) / 16 * std.math.tau;
-        // Even, so that photosites of one colour are copied to the same colour.
+        // Even, so that photosites of one color are copied to the same color.
         const from = [2]i32{
             2 * @as(i32, @intFromFloat(@round(far * radius * @cos(angle) / 2))),
             2 * @as(i32, @intFromFloat(@round(far * radius * @sin(angle) / 2))),
@@ -698,13 +698,13 @@ fn testColors(gpa: std.mem.Allocator, all: []f16) ![3][]f16 {
     return .{ all[0..n], all[n..][0..n], all[2 * n ..][0..n] };
 }
 
-test "repairs keep the colour of what is around them" {
+test "repairs keep the color of what is around them" {
     const gpa = std.testing.allocator;
     const n = TestFilm.w * TestFilm.h;
     const all = try gpa.alloc(f16, 3 * n);
     defer gpa.free(all);
     const planes = try testColors(gpa, all);
-    // Copied from film of another colour: the red of it falls off to the right.
+    // Copied from film of another color: the red of it falls off to the right.
     for (planes[0], 0..) |*v, i| v.* = @floatCast(@as(f32, v.*) * @exp2(-0.004 * @as(f32, @floatFromInt(i % TestFilm.w))));
     const s: Spot = .{ .radius = 12, .from = .{ 60, 0 }, .points = .{ .xy = &.{.{ 200, 150 }} } };
     for (planes) |plane| TestFilm.dust(plane, s, 9);
@@ -722,7 +722,7 @@ test "repairs keep the colour of what is around them" {
     for (sums) |sum| try std.testing.expectApproxEqAbs(0, sum / count, 0.015);
 }
 
-test "repairs in colour are taken back and made again exactly" {
+test "repairs in color are taken back and made again exactly" {
     const gpa = std.testing.allocator;
     const n = TestFilm.w * TestFilm.h;
     const all = try gpa.alloc(f16, 3 * n);
@@ -745,7 +745,7 @@ test "repairs in colour are taken back and made again exactly" {
     defer r.deinit(gpa);
     try r.bring(gpa, planes, TestFilm.w, &list);
     try std.testing.expect(r.made.items[0][1].found);
-    // Alike in all colours, or it would have a coloured edge.
+    // Alike in all colors, or it would have a colored edge.
     const done = r.made.items[0];
     for (done[0].before, done[1].before, 0..) |red, green, i| {
         const at = (done[0].area.y0 + i / done[0].area.width()) * TestFilm.w + done[0].area.x0 + i % done[0].area.width();

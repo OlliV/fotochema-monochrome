@@ -130,7 +130,7 @@ const Device *named(const char *name) {
 
 BMDPixelFormat formatOf(bool rgb) { return rgb ? bmdFormat10BitRGB : bmdFormat10BitYUV; }
 
-// What the frame says about its colours, for the monitor to follow.
+// What the frame says about its colors, for the monitor to follow.
 void describe(IDeckLinkMutableVideoFrame *frame, const DlSetup &s) {
     Ref<IDeckLinkVideoFrameMutableMetadataExtensions> m = ask<IDeckLinkVideoFrameMutableMetadataExtensions>(frame, IID_IDeckLinkVideoFrameMutableMetadataExtensions);
     if (!m) return;

@@ -153,8 +153,8 @@ struct FcRaw {
     std::unique_ptr<uint16_t[]> folded;
 };
 
-// Silver film has no colour, so the three colours of a scan only differ by the
-// colour of the light, and their average is as linear as each of them. It is
+// Silver film has no color, so the three colors of a scan only differ by the
+// color of the light, and their average is as linear as each of them. It is
 // also less noisy than any one of them.
 static bool fold(FcRaw *raw, FcRawInfo *info) {
     const libraw_data_t &d = raw->lib.imgdata;
@@ -195,7 +195,7 @@ static void on_data_error(void *ctx, const char *, INT64) {
 // Makes the rows black that a decoder made up at the end, and returns how many.
 // They would spoil what is measured from the scan, while black is taken for the
 // film's holder. Without data they come out as copies of the row of the same
-// colours above, which real ones never are because of noise.
+// colors above, which real ones never are because of noise.
 static uint32_t black_out(FcRawInfo *info) {
     uint16_t *data = const_cast<uint16_t *>(info->data);
     const size_t w = info->width, stride = info->stride;
@@ -217,7 +217,7 @@ static uint32_t black_out(FcRawInfo *info) {
 }
 
 // Whether a film scanner made it rather than a camera. They name themselves
-// in different places, so any of these will do. A file with colour filters
+// in different places, so any of these will do. A file with color filters
 // came from a camera, whatever wrote it: FlexColor also took pictures with
 // Hasselblad and Imacon backs.
 static bool scanned(LibRaw &lib) {
@@ -342,7 +342,7 @@ static void own_colors(const libraw_colordata_t &c, FcRawInfo *info) {
     }
 }
 
-// The matrix that Leaf's backs write into MOS files, white balanced colours to
+// The matrix that Leaf's backs write into MOS files, white balanced colors to
 // ProPhoto. LibRaw reads it but goes by a table of its own; it has it for sRGB.
 static void leaf_colors(const libraw_colordata_t &c, FcRawInfo *info) {
     static const float to_d50[3][3] = {{0.4360747f, 0.3850649f, 0.1430804f}, {0.2225045f, 0.7168786f, 0.0606169f}, {0.0139322f, 0.0971045f, 0.7141733f}};
@@ -461,7 +461,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->has_gps = gps.gpsparsed && (gps.latref == 'N' || gps.latref == 'S') && (gps.longref == 'E' || gps.longref == 'W');
     info->latitude = (gps.latitude[0] + gps.latitude[1] / 60.0 + gps.latitude[2] / 3600.0) * (gps.latref == 'S' ? -1 : 1);
     info->longitude = (gps.longitude[0] + gps.longitude[1] / 60.0 + gps.longitude[2] / 3600.0) * (gps.longref == 'W' ? -1 : 1);
-    // Everything needed is copied, and the four colours of a scan would take
+    // Everything needed is copied, and the four colors of a scan would take
     // four times the memory of the plane made from them.
     if (rgb) lib.recycle();
     *out = raw;

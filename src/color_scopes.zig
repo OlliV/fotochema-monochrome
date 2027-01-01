@@ -1,4 +1,4 @@
-//! Scopes for pictures in colour, like those of DaVinci Resolve: a waveform of red,
+//! Scopes for pictures in color, like those of DaVinci Resolve: a waveform of red,
 //! green and blue, next to each other or on top of one another, and a vectorscope.
 //! From ScopesCore of https://github.com/OlliV/lrc-scopes, for eight samples at once.
 //!
@@ -12,7 +12,7 @@ const parallel = @import("parallel.zig");
 const Vignette = @import("tools/vignette.zig").Vignette;
 const Field = @import("tools/vignette.zig").Field;
 
-/// What the panel shows of pictures in colour: setting `scopes`.
+/// What the panel shows of pictures in color: setting `scopes`.
 pub const Shown = struct {
     wave: Wave = .parade,
     /// The vectorscope in place of the histogram.
@@ -55,7 +55,7 @@ pub fn chromaOf(rgb: [3]f32) [2]f32 {
     return .{ (rgb[2] - y) / (2 * (1 - kb)), (rgb[0] - y) / (2 * (1 - kr)) };
 }
 
-/// The colours of bars for testing, which scopes have marks for.
+/// The colors of bars for testing, which scopes have marks for.
 pub const Target = struct { name: []const u8, rgb: [3]f32 };
 pub const targets = [_]Target{
     .{ .name = "R", .rgb = .{ 1, 0, 0 } },
@@ -66,7 +66,7 @@ pub const targets = [_]Target{
     .{ .name = "Yl", .rgb = .{ 1, 1, 0 } },
 };
 
-/// Where skin of any colour lies, in degrees from +Cb towards +Cr.
+/// Where skin of any color lies, in degrees from +Cb towards +Cr.
 pub const skin_angle = 123.0;
 
 /// How far from grey the edge of the vectorscope is. Green and magenta, the
@@ -96,7 +96,7 @@ pub const Traces = struct {
     const Part = struct {
         /// How many samples of red, green and blue there are at each tone.
         waves: [3][wave_h][wave_w]u16,
-        /// The sum of the colours in each place, and how many they are.
+        /// The sum of the colors in each place, and how many they are.
         vectors: [side][side]@Vector(4, f32),
     };
 
@@ -223,7 +223,7 @@ pub const Traces = struct {
                         out[x..][0..simd.n].* = @splat(opaque_black);
                         continue;
                     }
-                    // The colour there as light as it gets, so that dark ones show as well,
+                    // The color there as light as it gets, so that dark ones show as well,
                     // with some white.
                     const top = @max(sum[0], sum[1], sum[2]);
                     const dark = top <= sum[3] * sp(1e-4);
@@ -237,7 +237,7 @@ pub const Traces = struct {
     };
 
     const opaque_black = 0xff000000;
-    /// Not pure colours: pure blue is too dark to read.
+    /// Not pure colors: pure blue is too dark to read.
     const tints = [3][3]f32{ .{ 1, 0.22, 0.20 }, .{ 0.25, 1, 0.25 }, .{ 0.30, 0.45, 1 } };
 
     /// How bright a place with `n` samples is. The root lifts single ones, as on a scope
@@ -346,7 +346,7 @@ fn redBars(i: usize) [3]f32 {
     return if (i % 2 == 0) .{ 0.75, 0, 0 } else .{ 0.5, 0.5, 0.5 };
 }
 
-test "colours show where the marks are" {
+test "colors show where the marks are" {
     var t: TestPicture = try .init(redBars);
     defer t.deinit();
     const traces = try testing.allocator.create(Traces);

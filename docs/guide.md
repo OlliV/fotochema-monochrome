@@ -19,9 +19,9 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
 The scans have to be RAW files, from a camera whose sensor is either of these:
 
 - **Bayer**: red, green, and blue filters in a pattern that repeats every two photosites. This is what nearly all cameras have.
-- **Monochrome**, with no colour filters at all, such as the Leica Monochroms and the Pentax K-3 Mark III Monochrome.
+- **Monochrome**, with no color filters at all, such as the Leica Monochroms and the Pentax K-3 Mark III Monochrome.
 
-Raw files from film scanners open too: the DNGs that VueScan and SilverFast write, and the NEFs of Nikon Scan. A scan in colour is made greyscale by averaging its colours. Scanners turn the picture the right way round themselves, so a scan isn't mirrored when it is opened, unlike a negative copied with a camera. Where SilverFast or Nikon Scan say whether the film is a negative or a positive, a scan starts as that, also when the default says otherwise; other scans of slides need *Positive* in *Film*. A scanner evens out its own light and has no lens profile, so *Flat field* and *Scanning lens* aren't shown for scans, and are never pasted or applied between a scan and a picture from a camera. DNGs that have already been demosaiced, such as those written by some converters, are read the same way as a scan in colour.
+Raw files from film scanners open too: the DNGs that VueScan and SilverFast write, and the NEFs of Nikon Scan. A scan in color is made greyscale by averaging its colors. Scanners turn the picture the right way round themselves, so a scan isn't mirrored when it is opened, unlike a negative copied with a camera. Where SilverFast or Nikon Scan say whether the film is a negative or a positive, a scan starts as that, also when the default says otherwise; other scans of slides need *Positive* in *Film*. A scanner evens out its own light and has no lens profile, so *Flat field* and *Scanning lens* aren't shown for scans, and are never pasted or applied between a scan and a picture from a camera. DNGs that have already been demosaiced, such as those written by some converters, are read the same way as a scan in color.
 
 Not supported for now:
 
@@ -92,7 +92,7 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 
 ### Clipping and zones
 
-*View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. In color, red also marks where only one or two of red, green, and blue are full, as anything brighter is cut off there, and blue only what has no color left at all. The marks go by the same colours as the [scopes](#scopes-for-color), usually those of exports. There are no zones in color. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails, and saved edits are not affected.
+*View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. In color, red also marks where only one or two of red, green, and blue are full, as anything brighter is cut off there, and blue only what has no color left at all. The marks go by the same colors as the [scopes](#scopes-for-color), usually those of exports. There are no zones in color. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails, and saved edits are not affected.
 
 ![Statues under an arcade shown in flat greys, one for each zone, with the clouds under the pointer in red and Zone VII in the status bar](images/zones.jpg)
 
@@ -114,9 +114,9 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 
 ### Monochrome or color
 
-*Monochrome* and *Color*, beside them, say whether the picture keeps its colours. Everything starts as *Monochrome*. In color there are the colour of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*. *Toning*, *HDR*, and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
+*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. Everything starts as *Monochrome*. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*. *Toning*, *HDR*, and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
 
-![The editor with a digital picture in color: a vectorscope and a parade above the color wheels on the right, and coloured balls in the picture](images/color.jpg)
+![The editor with a digital picture in color: a vectorscope and a parade above the color wheels on the right, and colored balls in the picture](images/color.jpg)
 
 *The pictures of color tools here show a generated scene.*
 
@@ -128,21 +128,21 @@ The first tools are not the same for film and for digital pictures:
 
 What each does:
 
-- With *Film*, a negative is inverted and its orange mask taken away. Black, white and the balance of the colours are measured in the scan once. Crop to the picture and press *Auto* in *Film* to measure it better, as the light around the film counts as well otherwise. Choose *Positive* for slides. A slide in its mount is measured without the mount and the light around it, but cropping to the picture first is still surer.
-- *Color head* has the dials of an enlarger for film: *Cyan*, *Magenta*, *Yellow*, and *Density*, in hundredths of density. They work as in the darkroom. For a negative, adding a filter takes its own colour away from the picture, and adding density makes it lighter; for a slide it is the other way round. They start at what the film was measured to need, on the scale of real enlargers: about 50 magenta and 50 yellow for film with an orange mask, and more for film without one. No paper or enlarger is quite like another, so take the numbers as a guide. *Density* is lower for thick negatives, which need more light. If you copy the *Color head* to another picture, it gets the same numbers. Change magenta and yellow first, and leave cyan at 0.
+- With *Film*, a negative is inverted and its orange mask taken away. Black, white and the balance of the colors are measured in the scan once. Crop to the picture and press *Auto* in *Film* to measure it better, as the light around the film counts as well otherwise. Choose *Positive* for slides. A slide in its mount is measured without the mount and the light around it, but cropping to the picture first is still surer.
+- *Color head* has the dials of an enlarger for film: *Cyan*, *Magenta*, *Yellow*, and *Density*, in hundredths of density. They work as in the darkroom. For a negative, adding a filter takes its own color away from the picture, and adding density makes it lighter; for a slide it is the other way round. They start at what the film was measured to need, on the scale of real enlargers: about 50 magenta and 50 yellow for film with an orange mask, and more for film without one. No paper or enlarger is quite like another, so take the numbers as a guide. *Density* is lower for thick negatives, which need more light. If you copy the *Color head* to another picture, it gets the same numbers. Change magenta and yellow first, and leave cyan at 0.
 - With *Digital*, *White point* says how light the picture is. *Auto* there makes its lightest part white.
 - *White balance* has *Temp* in kelvin and *Tint* for digital pictures. A higher temperature makes the picture warmer, and a higher tint more magenta. Other programs may give slightly different numbers for the same light. *As shot* goes back to what the camera has written into the file. The Leaf Aptus-II 5 writes the same there whatever the light, so its pictures start in daylight, and the button is called *Daylight*.
-- *Process* above them says how what the camera saw becomes colours, for digital pictures. See [below](#process).
-- *Lift*, *Gamma*, and *Gain* in *Grade* are colour wheels, as in DaVinci Resolve. Drag on a wheel towards a colour to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colours up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome. All of them go to 200, twice as far as in monochrome.
-- *Saturation* makes all colours stronger or weaker, down to greys at −100. *Color boost* does it mostly to weak colours, so it can liven up a dull picture without making strong ones garish. Both leave how light a colour is.
+- *Process* above them says how what the camera saw becomes colors, for digital pictures. See [below](#process).
+- *Lift*, *Gamma*, and *Gain* in *Grade* are color wheels, as in DaVinci Resolve. Drag on a wheel towards a color to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colors up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome. All of them go to 200, twice as far as in monochrome.
+- *Saturation* makes all colors stronger or weaker, down to greys at −100. *Color boost* does it mostly to weak colors, so it can liven up a dull picture without making strong ones garish. Both leave how light a color is.
 - [Masks](#masks) have the same wheels, *Saturation* and *Color boost* on top of the main ones, with *Exposure*, *Contrast*, *Shadows*, *Highlights*, and all of *Presence* and *Detail*, so a sky can be cooler than the rest, or everything but a face grey. *Limit to tones* works as well, by how light things are, and [*Limit to colors*](#masks-for-some-colors) by hue and saturation. What masks have besides in monochrome is kept, but does nothing in color.
 - [Heal](#heal) has *Dust* and *Patches*. What it copies is matched to its surroundings in red, green, and blue each. *Drying marks* and *Spills* can't be repaired in color yet; those you repaired in monochrome stay repaired.
-- *Roll-off* is there instead of *Shoulder*. When the *White point*, *Exposure*, *Contrast*, or the wheels put something above white, it eases that back, as the shoulder of film does, so bright parts keep their detail and bright colours run gently into white. Higher values begin at darker tones, and 0 cuts everything above white off. It also slows *Lift* down above 100, so that some of the picture is left even at 200. Otherwise it changes nothing as long as nothing is above white.
-- The rest of *Grade*, and *Point curve* with the white circle, work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as colour paper has none.
+- *Roll-off* is there instead of *Shoulder*. When the *White point*, *Exposure*, *Contrast*, or the wheels put something above white, it eases that back, as the shoulder of film does, so bright parts keep their detail and bright colors run gently into white. Higher values begin at darker tones, and 0 cuts everything above white off. It also slows *Lift* down above 100, so that some of the picture is left even at 200. Otherwise it changes nothing as long as nothing is above white.
+- The rest of *Grade*, and *Point curve* with the white circle, work on red, green, and blue alike, so greys stay grey. More contrast also makes colors stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as color paper has none.
 - Pictures in color are shown in sRGB, or in Display P3 if you choose it under *Settings › General*. Display P3 has stronger reds, oranges, and greens, if your screen can show them. [Exports](#export) have a choice of their own, so choose the same for both to see what the file will look like.
-- The [scopes](#scopes-for-color) show the colours as well.
-- Exported files and pages from *Print* are in colour, unless the export options say greyscale.
-- [*Proof*](#proofing-for-paper) works in color too, and can also warn of colours the paper can’t show.
+- The [scopes](#scopes-for-color) show the colors as well.
+- Exported files and pages from *Print* are in color, unless the export options say greyscale.
+- [*Proof*](#proofing-for-paper) works in color too, and can also warn of colors the paper can’t show.
 - [*Show Clipping*](#clipping-and-zones) works in color too. *Show Zones* is only there in monochrome.
 
 What was set in tools that are only for monochrome is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
@@ -157,7 +157,7 @@ For a negative or a slide:
 
 1. Choose *Film* and *Color*, and for a slide *Positive* in *Film*.
 2. Crop to the picture in *Frame*, then press *Auto* in *Film*, so that only the picture is measured.
-3. Set how light it is with *Density* in *Color head*, then take away what is left of a colour cast with *Magenta* and *Yellow*. In the *Parade*, something grey is equally high in all three colours.
+3. Set how light it is with *Density* in *Color head*, then take away what is left of a color cast with *Magenta* and *Yellow*. In the *Parade*, something grey is equally high in all three colors.
 4. Grade it with the wheels, *Contrast*, and *Saturation*, then go on to *Masks* and *Heal*.
 
 For a digital picture:
@@ -173,24 +173,24 @@ To do the same to more pictures, [copy and paste](#copy-and-paste) the settings,
 
 With *Color*, the buttons under the scopes choose what they show, as in DaVinci Resolve. The choice is kept.
 
-- *Parade* shows the tones of red, green, and blue next to each other, each from the left to the right of the picture, with black at 0 and white at 1023. Where all three are alike, the picture is grey, so a colour cast shows as one that is higher or lower than the others.
+- *Parade* shows the tones of red, green, and blue next to each other, each from the left to the right of the picture, with black at 0 and white at 1023. Where all three are alike, the picture is grey, so a color cast shows as one that is higher or lower than the others.
 - *RGB* shows the same three on top of one another. They are white where the picture is grey.
-- *Waveform* is the one from monochrome, which shows only how light the colours are.
-- *Vectorscope* shows the hues, in place of the histogram. The direction from the middle is the hue, and the further out, the stronger the colour; grey is in the middle. The small boxes are where colour bars of 75% are, for red (*R*), magenta (*Mg*), blue (*B*), cyan (*Cy*), green (*G*), and yellow (*Yl*). Skin of any colour lies near the slanted line. *2×* shows the middle at twice the size, for colours that aren't strong. Press *Vectorscope* again for the histogram, which shows only how light the colours are.
+- *Waveform* is the one from monochrome, which shows only how light the colors are.
+- *Vectorscope* shows the hues, in place of the histogram. The direction from the middle is the hue, and the further out, the stronger the color; grey is in the middle. The small boxes are where color bars of 75% are, for red (*R*), magenta (*Mg*), blue (*B*), cyan (*Cy*), green (*G*), and yellow (*Yl*). Skin of any color lies near the slanted line. *2×* shows the middle at twice the size, for colors that aren't strong. Press *Vectorscope* again for the histogram, which shows only how light the colors are.
 
 | *Parade* and *Vectorscope* | *RGB* and the histogram |
 |---|---|
-| ![A vectorscope with an arm for each colour of ball, above a parade of red, green, and blue](images/scopes-parade.jpg) | ![A histogram in grey, above a waveform of red, green, and blue on top of one another](images/scopes-rgb.jpg) |
+| ![A vectorscope with an arm for each color of ball, above a parade of red, green, and blue](images/scopes-parade.jpg) | ![A histogram in grey, above a waveform of red, green, and blue on top of one another](images/scopes-rgb.jpg) |
 
 *Intensity* makes what they draw brighter or darker, but not the picture. More shows what there is little of, and less shows where most of it is. *Waveform* and the histogram don't change with it.
 
-They measure the cropped picture in the *Colour space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. *Settings › General › Scopes and clipping for* can make them go by something else: *Generic* is how the app shows colours on your own screen, and *Monitoring (UltraStudio)* what a [video monitor](#a-video-monitor) gets, which is sRGB, or Display P3 with HDR. [*Show Clipping*](#clipping-and-zones) goes by the same. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
+They measure the cropped picture in the *Color space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. *Settings › General › Scopes and clipping for* can make them go by something else: *Generic* is how the app shows colors on your own screen, and *Monitoring (UltraStudio)* what a [video monitor](#a-video-monitor) gets, which is sRGB, or Display P3 with HDR. [*Show Clipping*](#clipping-and-zones) goes by the same. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
 
 ### Process
 
-Every camera sees colours in its own way, and *Process* is how they are turned into real ones. It is in *White balance* of digital pictures in color.
+Every camera sees colors in its own way, and *Process* is how they are turned into real ones. It is in *White balance* of digital pictures in color.
 
-- *Embedded* goes by the colour data that comes with the RAW file. It is there for every camera, and what pictures start with.
+- *Embedded* goes by the color data that comes with the RAW file. It is there for every camera, and what pictures start with.
 - *Film* is only offered for select cameras.
 - *Match color chart* makes one for your camera and your light, with a picture of a chart.
 - *Import…* adds a camera profile (`.dcp`), a 3D LUT (`.cube`), or a Lightroom profile (`.xmp`) and uses it. A camera profile takes the place of *Embedded*. The other two work on top of it, after *White point*, and highlights brighter than white pass through them as they are.
@@ -198,9 +198,9 @@ Every camera sees colours in its own way, and *Process* is how they are turned i
 The app keeps a copy of what you import in `~/Library/Application Support/Fotochema Monochrome/Processes`, so the original can go. *Show in Finder* opens the folder: delete a file there to remove it, or put more in, also without *Import…*. They are in the menu the next time you open it, but not those in folders inside. What is made for another camera than the one that took the picture isn't in the menu: camera profiles, color charts, and Lightroom profiles that are limited to a camera. If a picture has one all the same, for example pasted from another, the app says so and uses *Embedded*. A picture only remembers the name of the file. If it is gone, the picture is shown with *Embedded* and says so.
 
 - A camera profile, as Lightroom and Camera Raw use them, is made for one camera. Lightroom keeps its own in `/Library/Application Support/Adobe/CameraRaw/CameraProfiles`. Those in *Camera* imitate the picture styles of the camera.
-- *Tone curve* is offered if the camera profile has one, and adds the contrast it was made to have. It is off to begin with, so that you only get the colours. It comes before the whole grade, so set the brightness with *White point* first: the profile changes dark and light colours differently. *Adobe Standard* has no curve in its file, as Lightroom adds its own.
-- A `.cube` file doesn't say what it is made for, so choose it under *Process*: *Gamma 2.4*, as video is graded for, or *Rec. 709*, the curve of video cameras. Both take the colours to be those of Rec. 709, in and out. The choice is saved with the picture. Tables that expect log footage come out wrong.
-- Of a Lightroom profile (`.xmp`) only the table of colours is used. Sliders and curves in it are left out, and a profile without a table can't be imported.
+- *Tone curve* is offered if the camera profile has one, and adds the contrast it was made to have. It is off to begin with, so that you only get the colors. It comes before the whole grade, so set the brightness with *White point* first: the profile changes dark and light colors differently. *Adobe Standard* has no curve in its file, as Lightroom adds its own.
+- A `.cube` file doesn't say what it is made for, so choose it under *Process*: *Gamma 2.4*, as video is graded for, or *Rec. 709*, the curve of video cameras. Both take the colors to be those of Rec. 709, in and out. The choice is saved with the picture. Tables that expect log footage come out wrong.
+- Of a Lightroom profile (`.xmp`) only the table of colors is used. Sliders and curves in it are left out, and a profile without a table can't be imported.
 
 #### Matching a color chart
 
@@ -211,7 +211,7 @@ For pictures taken in a studio, or anywhere the light stays the same. You need a
 3. Drag from one corner patch of the chart to the opposite one, then drag the corners until each square lies inside its patch. It doesn't matter which way up the chart is. Drag inside to move it all.
 4. Press *Match* or `Enter`.
 
-The app sets the white balance by the grey patches, finds the colours by the others, and saves both as a process named after the picture. It says how far the patches are still off in CIEDE2000, where 1 is a difference you can just see side by side. About 2 to 4 is usual. If it is much more, look for glare, uneven light, or a square that isn't inside its patch.
+The app sets the white balance by the grey patches, finds the colors by the others, and saves both as a process named after the picture. It says how far the patches are still off in CIEDE2000, where 1 is a difference you can just see side by side. About 2 to 4 is usual. If it is much more, look for glare, uneven light, or a square that isn't inside its patch.
 
 In the other pictures from the studio, choose it under *Process*. That sets the white balance too, and you can still change it. For many pictures at once, copy the process and the white balance from one and paste them to the others. Exposure isn't matched.
 
@@ -219,7 +219,7 @@ It only works for pictures from the same camera. With another one the picture is
 
 ### RAW to monochrome
 
-Silver film on a light panel has no colour, so red, green, and blue photosites all measure the same density apart from a channel gain. *Every photosite* measures those gains from the scan and uses each photosite directly: no demosaic, and no white balance to set. *Channel mix* does a normal demosaic with white balance and a mixer, for stained or tinted film. With a monochrome camera there is nothing to convert, so neither is offered.
+Silver film on a light panel has no color, so red, green, and blue photosites all measure the same density apart from a channel gain. *Every photosite* measures those gains from the scan and uses each photosite directly: no demosaic, and no white balance to set. *Channel mix* does a normal demosaic with white balance and a mixer, for stained or tinted film. With a monochrome camera there is nothing to convert, so neither is offered.
 
 ### Tone
 
@@ -233,11 +233,11 @@ Evens out the light panel and the falloff of the lens with a picture of the ligh
 
 Reads Adobe's `.lcp` files: the ones installed with Lightroom or Camera Raw, your own in `~/Library/Application Support/Adobe/CameraRaw/LensProfiles/1.0` or in `~/Library/Application Support/Fotochema Monochrome/Lens Profiles`, which *Show My Profiles in Finder* in the lens tool’s menu opens, and those in one extra folder, chosen in *Settings* or from the lens tool’s menu. The lens named in the RAW is matched automatically; any other is picked by hand. Correction is on from the start when a profile matches. Pictures that already have saved edits stay as they were saved. The focus distance starts at the closest the profile was measured at, since negatives are copied close up. The correction is stored with the edit, so it looks the same if the profile later disappears. Fisheye profiles, and those made for JPEGs, are left out.
 
-For a technical camera, *Centre X* and *Centre Y* of the *Taking lens* in *Digital* say how far the lens was shifted, in millimetres on the sensor, as on the scales of the camera. The profile, the colour fringes, and *Vignetting* then go around that point, and a cross shows it while you drag. The sliders are there once a profile or *Vignetting* is in use. The picture on the sensor is upside down, so a lens raised by 10 mm has its centre 10 mm below the middle of the picture, and one moved to the right, as seen from behind the camera, has it to the left. A back that was moved goes the other way: lowering it is like raising the lens. In a stitched panorama every frame has a centre of its own.
+For a technical camera, *Centre X* and *Centre Y* of the *Taking lens* in *Digital* say how far the lens was shifted, in millimetres on the sensor, as on the scales of the camera. The profile, the color fringes, and *Vignetting* then go around that point, and a cross shows it while you drag. The sliders are there once a profile or *Vignetting* is in use. The picture on the sensor is upside down, so a lens raised by 10 mm has its centre 10 mm below the middle of the picture, and one moved to the right, as seen from behind the camera, has it to the left. A back that was moved goes the other way: lowering it is like raising the lens. In a stitched panorama every frame has a centre of its own.
 
 - A shifted lens shows parts of its picture that the profile may never have been measured for. Vignetting and fringes are corrected there as at the edge of what is known, and distortion is estimated. Use *Vignetting* for what is left.
 - The size of the sensor is known for full frame, Hasselblad's X and H systems and most of its CFV backs, and most Leaf backs, among others. Where it isn't, it is taken for 36 × 24 mm, and a line below the sliders says so. For another size, enter the shift multiplied by 43.3 and divided by the diagonal of the sensor in millimetres.
-- Tilt and swing move the plane of focus, which can't be changed afterwards. Set the centre to where the lens pointed and that takes care of most of the rest; for a tilted back use *Perspective* as well. Uneven colour or light from strong movements is best evened out by a *Flat field* taken with the same movements.
+- Tilt and swing move the plane of focus, which can't be changed afterwards. Set the centre to where the lens pointed and that takes care of most of the rest; for a tilted back use *Perspective* as well. Uneven color or light from strong movements is best evened out by a *Flat field* taken with the same movements.
 
 ### Two lenses
 
@@ -299,13 +299,13 @@ As in the darkroom, a split grade over the whole picture looks much like a singl
 
 A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph, or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
-In [color](#monochrome-or-color), the circles above the graph choose what the curve is for: white for red, green, and blue together, or one of them alone. Raise the curve of red for more red and lower it for more cyan; with green the other colour is magenta, and with blue it is yellow. In the left part of the graph that tints the dark tones, in the right part the light ones. The curves of the single colours come after the white one. Those that do something have a dot in their circle and show faintly behind the one you work on. Double-click a circle to make its curve straight again.
+In [color](#monochrome-or-color), the circles above the graph choose what the curve is for: white for red, green, and blue together, or one of them alone. Raise the curve of red for more red and lower it for more cyan; with green the other color is magenta, and with blue it is yellow. In the left part of the graph that tints the dark tones, in the right part the light ones. The curves of the single colors come after the white one. Those that do something have a dot in their circle and show faintly behind the one you work on. Double-click a circle to make its curve straight again.
 
 ### Presence and detail
 
 *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
 
-In [color](#monochrome-or-color), *Texture*, *Clarity* and *Sharpening* go by how light things are and leave their colours alone, so contours get no coloured fringes. *Blur* softens the colours too, and with them coloured noise. *Dehaze* takes away the grey that haze puts over everything, so colours get stronger as well; if they become too strong, lower *Saturation*.
+In [color](#monochrome-or-color), *Texture*, *Clarity* and *Sharpening* go by how light things are and leave their colors alone, so contours get no colored fringes. *Blur* softens the colors too, and with them colored noise. *Dehaze* takes away the grey that haze puts over everything, so colors get stronger as well; if they become too strong, lower *Saturation*.
 
 ### Masks
 
@@ -348,19 +348,19 @@ Burns in or lightens the edges of the finished picture, as under an enlarger. It
 
 ### Toning
 
-Tints the shadows and the highlights of the finished picture separately. That is *Split toning*. *Tritone* adds a third tint for the midtones, on top of the other two; switching back leaves it out but remembers it. *Balance* sets where the tints meet, and *Blending* how far those of the shadows and highlights reach into each other. At 50 they mix in the middle tones. Towards 0 each keeps to its own tones, for a strong split. Towards 100 the shadows fade out all the way to white and the highlights all the way to black, as Lift and Gain do in DaVinci Resolve. *Mid blending* does the same for the midtones. It starts at 100, where their tint reaches nearly all tones as Gamma does, strongest a little below middle grey; lower it to keep the tint to the middle tones. With both at 0 the picture has three separate colours. Each tint has a colour wheel: drag the dot towards a colour, and further from the middle for more of it. Hold <kbd>Shift</kbd> for fine steps, and double-click the wheel or click ↺ to take the tint off. The numbers below are its hue and amount, and can be dragged sideways. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue*, and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds colour: lightness, pure black, and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
+Tints the shadows and the highlights of the finished picture separately. That is *Split toning*. *Tritone* adds a third tint for the midtones, on top of the other two; switching back leaves it out but remembers it. *Balance* sets where the tints meet, and *Blending* how far those of the shadows and highlights reach into each other. At 50 they mix in the middle tones. Towards 0 each keeps to its own tones, for a strong split. Towards 100 the shadows fade out all the way to white and the highlights all the way to black, as Lift and Gain do in DaVinci Resolve. *Mid blending* does the same for the midtones. It starts at 100, where their tint reaches nearly all tones as Gamma does, strongest a little below middle grey; lower it to keep the tint to the middle tones. With both at 0 the picture has three separate colors. Each tint has a color wheel: drag the dot towards a color, and further from the middle for more of it. Hold <kbd>Shift</kbd> for fine steps, and double-click the wheel or click ↺ to take the tint off. The numbers below are its hue and amount, and can be dragged sideways. *Selenium*, *Sepia*, *Gold*, *Copper*, *Iron blue*, and *Split* are starting points; click one again to remove it. Toning comes after all other tones and only adds color: lightness, pure black, and pure white stay as they were, so the histogram and waveform apply with or without it. Everything before it is greyscale.
 
 | Untoned | Selenium | Sepia | Split |
 |---|---|---|---|
-| ![A statue with raised hands in a tall stone arch, in neutral greys](images/toning-none.jpg) | ![The same picture with plum-coloured shadows and almost neutral stone](images/toning-selenium.jpg) | ![The same picture in warm yellowish brown](images/toning-sepia.jpg) | ![The same picture with cream-coloured stone and plum-brown shadows](images/toning-split.jpg) |
+| ![A statue with raised hands in a tall stone arch, in neutral greys](images/toning-none.jpg) | ![The same picture with plum-colored shadows and almost neutral stone](images/toning-selenium.jpg) | ![The same picture in warm yellowish brown](images/toning-sepia.jpg) | ![The same picture with cream-colored stone and plum-brown shadows](images/toning-split.jpg) |
 
 | Gold | Iron blue | Copper | Sepia and blue |
 |---|---|---|---|
-| ![The same picture in slightly bluish greys](images/toning-gold.jpg) | ![The same picture in strong blue, deepest in the shadows](images/toning-iron-blue.jpg) | ![The same picture in reddish brown](images/toning-copper.jpg) | ![The same picture with cream-coloured stone and dark blue shadows](images/toning-sepia-blue.jpg) |
+| ![The same picture in slightly bluish greys](images/toning-gold.jpg) | ![The same picture in strong blue, deepest in the shadows](images/toning-iron-blue.jpg) | ![The same picture in reddish brown](images/toning-copper.jpg) | ![The same picture with cream-colored stone and dark blue shadows](images/toning-sepia-blue.jpg) |
 
 *One picture with each of the buttons, and nothing else changed. The last one has no button: it is set by hand, as if toned in sepia first and then in blue, with* Shadows *at 250° and* Highlights *at 76°, both with an* Amount *of 40, and* Balance *at +10.*
 
-On paper the colour depends as much on the paper, its developer, and the time in the bath as on the toner. Selenium hardly shows on many neutral papers and turns warm ones purplish brown, and sepia goes from yellow to a cold brown. Go by a print you like, and set the *Amount* and hue to match. Toners change the density a little too, which these don’t: selenium and blue deepen the blacks and sepia lightens the print, so change the *Exposure* or grade if you want that as well.
+On paper the color depends as much on the paper, its developer, and the time in the bath as on the toner. Selenium hardly shows on many neutral papers and turns warm ones purplish brown, and sepia goes from yellow to a cold brown. Go by a print you like, and set the *Amount* and hue to match. Toners change the density a little too, which these don’t: selenium and blue deepen the blacks and sepia lightens the print, so change the *Exposure* or grade if you want that as well.
 
 ### HDR
 
@@ -466,7 +466,7 @@ Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) 
 
 ### Copy and paste
 
-*Copy…* lists the tools of the picture and their parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs, and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. Between a colour and a monochrome camera, *RAW to monochrome* and *Flat field* are left out, as they only suit the sensor they were made for; the same goes for presets. Between film and digital pictures, the conversion, *Film*, and both lenses are left out, unless *Film or digital* is ticked and the picture becomes the same kind. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
+*Copy…* lists the tools of the picture and their parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs, and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. Between a color and a monochrome camera, *RAW to monochrome* and *Flat field* are left out, as they only suit the sensor they were made for; the same goes for presets. Between film and digital pictures, the conversion, *Film*, and both lenses are left out, unless *Film or digital* is ticked and the picture becomes the same kind. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
 
 ### Measuring a roll
 
@@ -520,7 +520,7 @@ In the grid, <kbd>Cmd</kbd>+<kbd>'</kbd> starts a new version of every selected 
 
 While it is on, the paper is chosen above the *Version* menu in the side panel. The list has the printer profiles installed on the Mac, and *Choose a Profile…* takes any other `.icc` or `.icm` file for a printer and paper. *Matte*, *Glossy*, and *Baryta* are for when you have no profile. They are typical papers, not yours, so take them as a rough guide. For a profile, choose *Perceptual* or *Relative* as you will when printing; *Relative* is with black point compensation.
 
-*Paper white* shows how dark and tinted the paper is. The picture looks dull at first, until your eyes get used to it. *Warnings* marks shadows in red that differ in the picture but will look the same as black in print. What is pure black already isn't marked. In color, and with a profile, it also marks colours that the printer has no ink for and that will look clearly different, such as strong blues and greens. The approximate papers only know how light and dark a print gets, so they mark shadows alone. With the pointer on the picture, the status bar also shows how light that spot will be in print.
+*Paper white* shows how dark and tinted the paper is. The picture looks dull at first, until your eyes get used to it. *Warnings* marks shadows in red that differ in the picture but will look the same as black in print. What is pure black already isn't marked. In color, and with a profile, it also marks colors that the printer has no ink for and that will look clearly different, such as strong blues and greens. The approximate papers only know how light and dark a print gets, so they mark shadows alone. With the pointer on the picture, the status bar also shows how light that spot will be in print.
 
 With *Compare* on as well, the line divides the edited picture on the left from the print on the right.
 
@@ -554,13 +554,13 @@ One picture or many, exporting starts with the same window. *Export to* is a fol
 
 *Insert* adds them for you, and the line below shows what the first picture will be called. `{folder}_{seq:3} {film}` gives `Roll 12_007 HP5 Plus.jpg`. When a name has nothing to put in, the space or dash after it goes too, and a name that comes out empty is the RAW's. A picture with several versions gets `-v2` and so on unless the pattern has `{version}`. *If it exists* says what happens when a file of that name is there: a number is added to the new one, it is replaced, the picture is skipped, or, with *Ask each time*, the export waits and asks you which. When exporting several, the answer can count for the rest of them too. Pictures of one export never replace each other.
 
-![The export window: where files go, the file name, and what the first one will be called, then format, quality, colour, size, sharpening, and metadata](images/export.jpg)
+![The export window: where files go, the file name, and what the first one will be called, then format, quality, color, size, sharpening, and metadata](images/export.jpg)
 
 ### Export
 
-16-bit TIFF, 16-bit JPEG XL (lossy or lossless), and 8-bit JPEG. *Size* sets the long or short edge, megapixels, or percent, and never enlarges unless told to. *Sharpen for* a screen, matte, or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the window keeps all of its choices under a name, *Where files go* as well as *Files*; the four presets that come with the app set only *Files*, and the line under the menu says which kind is chosen. After changing a preset's settings, *Update* saves them into it. *Save as Preset…* needs a name no preset has. Presets are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Colour: Always greyscale* leaves the toning out instead.
+16-bit TIFF, 16-bit JPEG XL (lossy or lossless), and 8-bit JPEG. *Size* sets the long or short edge, megapixels, or percent, and never enlarges unless told to. *Sharpen for* a screen, matte, or glossy paper comes last, at the final size, and is separate from the sharpening in the edit. The *Preset* menu in the window keeps all of its choices under a name, *Where files go* as well as *Files*; the four presets that come with the app set only *Files*, and the line under the menu says which kind is chosen. After changing a preset's settings, *Update* saves them into it. *Save as Preset…* needs a name no preset has. Presets are files in the same folder as the other presets. Files are greyscale, with a single channel and the sRGB tone curve. Only a picture with toning becomes an RGB file, in sRGB; *Color: Always greyscale* leaves the toning out instead.
 
-[Pictures in color](#monochrome-or-color) are RGB files, and *Colour space* says in which colours. *sRGB* looks right everywhere, but has no very strong reds, oranges, and greens. *Display P3* keeps more of them, for phones and screens that show them. The file says which it is, but a program that doesn’t read that shows Display P3 too dull. Pictures in monochrome are always in sRGB, toned ones as well.
+[Pictures in color](#monochrome-or-color) are RGB files, and *Color space* says in which colors. *sRGB* looks right everywhere, but has no very strong reds, oranges, and greens. *Display P3* keeps more of them, for phones and screens that show them. The file says which it is, but a program that doesn’t read that shows Display P3 too dull. Pictures in monochrome are always in sRGB, toned ones as well.
 
 JPEG files of pictures with [HDR](#hdr) on hold the normal picture and a gain map (ISO 21496-1, also readable as Ultra HDR), which says how much brighter or darker each part of it gets in HDR. Preview and other programs that know gain maps show HDR where the screen can, up to all of *Above white*, whatever your own screen had room for. Everything else shows the normal picture. These files are always RGB, even without toning, and somewhat larger. Turn off *HDR* in the export options for files without the map.
 
@@ -585,15 +585,15 @@ With a Blackmagic UltraStudio, such as the UltraStudio Monitor 3G, or a DeckLink
 The monitor shows the whole cropped picture on black, however far you have zoomed in, and follows every change. *Before*, the test strip, proofing, clipping, and zones show there too, but not the window or its controls. In the grid it keeps showing the open picture.
 
 - *Resolution* and *Frame rate* list what your device can do, from 1080p to 4K. The UltraStudio Monitor 3G goes up to 1080p and 2K. The frame rate only matters for what the monitor accepts, and for how soon it follows.
-- *Signal*: *10-bit YCbCr 4:2:2* works with nearly every monitor. *10-bit RGB 4:4:4* keeps the full detail of colour, which only toned pictures and those in color have, and some devices offer it only at lower frame rates.
-- *Range*: *Standard, Rec. 709* for the normal picture. *HDR, PQ in Rec. 2020* also shows the highlights of pictures with [HDR](#hdr) on brighter than white, on monitors that can, even if your own screen can't. White is at 203 nits. Pictures in color also show stronger colours in this range, those of P3, while the standard range has those of Rec. 709, which are the same as in sRGB. What you chose for your own screen makes no difference here.
+- *Signal*: *10-bit YCbCr 4:2:2* works with nearly every monitor. *10-bit RGB 4:4:4* keeps the full detail of color, which only toned pictures and those in color have, and some devices offer it only at lower frame rates.
+- *Range*: *Standard, Rec. 709* for the normal picture. *HDR, PQ in Rec. 2020* also shows the highlights of pictures with [HDR](#hdr) on brighter than white, on monitors that can, even if your own screen can't. White is at 203 nits. Pictures in color also show stronger colors in this range, those of P3, while the standard range has those of Rec. 709, which are the same as in sRGB. What you chose for your own screen makes no difference here.
 - *Monitor gamma*, for the standard range, and *Peak brightness*, for HDR: set these to what the monitor is set to, or the tones come out too light or too dark.
 
 Only one program can use the device at a time. If another has it, such as DaVinci Resolve, the page says so; quit that program and come back. To give the device to another program, turn the monitor off or quit this app. If the device is unplugged, the picture returns once it is connected again.
 
 ### A color panel
 
-The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. The trackballs [tone](#toning) the picture, or move the colour wheels of a picture in color, and, with *Shift Up* held, move and shape a mask together with the rings.
+The app can use the DaVinci Resolve Micro Color Panel from Blackmagic Design. Its knobs and the rings around the trackballs change the sliders on the *Edit* page. Many of its keys work there too. The trackballs [tone](#toning) the picture, or move the color wheels of a picture in color, and, with *Shift Up* held, move and shape a mask together with the rings.
 
 Connect the panel with a USB cable, or press the Bluetooth button on its back and pick *Micro Color Panel* in the Bluetooth settings of macOS. Then turn on *Use the panel* in *Settings › Panels*. The app finds the panel by itself, whichever way it is connected and also if that happens later, and the page says how it is connected. *Battery* shows how full its battery is while the panel is on. If it is connected both ways, USB is used.
 
@@ -609,12 +609,12 @@ Turn a knob to change what is printed on it, and press it to go back to where it
 | *Shadows* | *Shadows* | *Toe* |
 | *Highlights* | *Highlights* | *Shoulder*, or *Roll-off* in color |
 | *Saturation* | How strong the toning is, in the shadows and highlights together, and with *Tritone* in the midtones if they have a tint | |
-| *Hue* | The colour of the toning, in all of them together | |
+| *Hue* | The color of the toning, in all of them together | |
 | *Lum Mix* | *Exposure* | |
 
 In [color](#monochrome-or-color), *Y Lift*, *Y Gamma*, and *Y Gain* are *Cyan*, *Magenta*, and *Yellow* of the *Color head* for film. The rings are *Lift*, *Gamma*, and *Gain* as ever, and the other knobs for *Grade* work too. The trackballs move the dots on the wheels of *Lift*, *Gamma*, and *Gain*, and the *Reset* key above each resets its wheel. *Color Boost* and *Saturation* are the sliders of the same names. *Mid Detail* works as in monochrome. *Hue* does nothing in color yet.
 
-In monochrome, the trackballs tone the picture: the left one to the shadows, the right one to the highlights, and the middle one to both, or with *Tritone* to the midtones. Roll towards a colour on the wheels of *Toning* to push the tint that way; they come into view when you begin. The further you roll, the stronger the tint, and rolling back takes it away. A light touch does nothing to a picture without toning.
+In monochrome, the trackballs tone the picture: the left one to the shadows, the right one to the highlights, and the middle one to both, or with *Tritone* to the midtones. Roll towards a color on the wheels of *Toning* to push the tint that way; they come into view when you begin. The further you roll, the stronger the tint, and rolling back takes it away. A light touch does nothing to a picture without toning.
 
 While you work on a [mask](#masks), the panel changes that mask, and the status bar begins with its name. *Previous Node* and *Next Node* step from the whole picture through its masks, in the order of the list. <kbd>Esc</kbd> also goes back to the whole picture.
 
@@ -645,7 +645,7 @@ Hold *Shift Down* to frame the picture:
 
 | Key | Does | With *Shift Up* | With *Shift Down* |
 |---|---|---|---|
-| *Reset Lift*, *Gamma*, *Gain* | Reset what the ring and the trackball below change | Only the toning, or the colour of the wheel | Only *Lift*, *Gamma*, or *Gain* |
+| *Reset Lift*, *Gamma*, *Gain* | Reset what the ring and the trackball below change | Only the toning, or the color of the wheel | Only *Lift*, *Gamma*, or *Gain* |
 | *Undo*, *Redo* | As in the menu. One turn is one step | | |
 | *Auto Color* | Measures film base and range, as *Auto* in *Film* | | |
 | *Copy* | Copies the settings ticked last under *Copy…*, without asking | | |
@@ -696,7 +696,7 @@ If the app isn't open, it opens when the assistant first needs it.
 
 The *Print* page, next to *Edit* at the top, prints contact sheets or single pictures. *File › Print…* (<kbd>Cmd</kbd>+<kbd>P</kbd>) goes there too, and opens the print dialog as soon as the pictures are ready. The side pane shows the pictures of the folder, to choose what to print: click one to print it alone, <kbd>Cmd</kbd> or <kbd>Shift</kbd> click for more, and click beside them to choose none, which puts all of them on a contact sheet. It is the same selection as in the grid. Each picture is rendered at full quality, as for an export, at the size it is printed; this takes a second or so for each, and the progress shows at the bottom. Meanwhile the page shows the thumbnails from the grid, except on a *Straight* sheet, where they would show the edits. Later changes only render again the pictures that changed.
 
-The paper is A4, A3, Letter, Tabloid, 8 × 10, or 11 × 14 inches, upright or on its side. *Sharpen for* matte or glossy paper sharpens at the printed size, as exporting does. *Save as PDF…* writes every page, with the pictures at 300 pixels per inch. *Print…* opens the print dialog; choose the same paper size there, and let the printer manage colour, as the PDF says what its greys and colours are. <kbd>←</kbd> and <kbd>→</kbd> turn the pages.
+The paper is A4, A3, Letter, Tabloid, 8 × 10, or 11 × 14 inches, upright or on its side. *Sharpen for* matte or glossy paper sharpens at the printed size, as exporting does. *Save as PDF…* writes every page, with the pictures at 300 pixels per inch. *Print…* opens the print dialog; choose the same paper size there, and let the printer manage color, as the PDF says what its greys and colors are. <kbd>←</kbd> and <kbd>→</kbd> turn the pages.
 
 ### Contact sheets
 

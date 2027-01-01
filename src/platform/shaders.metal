@@ -220,14 +220,14 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     return float4(inside ? value : mix(v.background.rgb, value, v.outside), 1);
 }
 
-// ---- a picture in colour -------------------------------------------------------
+// ---- a picture in color -------------------------------------------------------
 
 // FcColorFinish in platform.h.
 struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range, profile, measured[3]; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
-// `look_steps` + 1 floats for each of two curves, then the colours of the grid.
+// `look_steps` + 1 floats for each of two curves, then the colors of the grid.
 struct ColorLook { float4 in[3], out[3], low, high; }; // low.w is the steps of the grid each way, or 0 for no table
 constant int look_steps = 2048; // of its curves; checked by shaders.zig
 
@@ -360,7 +360,7 @@ static float3 color_curves(constant float *curves, float3 at, int3 i) {
     return out;
 }
 
-// From the colours of the camera to finished tones. Must match color.Finish.pixel
+// From the colors of the camera to finished tones. Must match color.Finish.pixel
 // in color.zig, whose tests run this and compare. `curves` has a table of
 // `color_size` + 1 for each channel of the picture, then for those of each mask,
 // and `cover` how much of each mask there is.
@@ -391,7 +391,7 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, de
     float3 measured = by_rows(f.measured, wide);
     brightest = srgb_tone(float3(saturate(max3(measured.r, measured.g, measured.b)))).x;
     float3 rgb = by_rows(f.screen, wide);
-    // Colours that sRGB or Display P3 doesn't have are eased into it. Must match fwg.Compressor.
+    // Colors that sRGB or Display P3 doesn't have are eased into it. Must match fwg.Compressor.
     float top = max3(rgb.r, rgb.g, rgb.b);
     if (top > 0) {
         float3 over = max((top - rgb) / top - f.bend.x, 0);
@@ -432,7 +432,7 @@ static float4 color_out(constant ColorFinish &f, float4 value) {
 
 // What is left is to frame it, the masks and the vignette. Apart from `image_fragment`, so
 // that monochrome pays nothing for it. The place is found in the same way.
-// What paper makes of a finished colour, and above 0 if it can't show it. Must match
+// What paper makes of a finished color, and above 0 if it can't show it. Must match
 // InColors.apply in proof.zig; `paper_black` is InColors.black.
 constant int paper_size = 33;
 constant float paper_black = 0.0143031;
@@ -512,7 +512,7 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         value = sign(light) * srgb_tone(abs(light));
     }
     // By the brightest channel: what is above white is cut off there, and black has none.
-    // In the colour space that the scopes measure in; Scopes.update counts the same.
+    // In the color space that the scopes measure in; Scopes.update counts the same.
     if (v.marks.x > 0.5) value = marked(v, brightest, value);
     if (v.overlay > 0.5) value = mix(value, marked_red, 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return color_out(finish, float4(inside ? value : mix(v.background.rgb, value, v.outside), 1));
@@ -552,7 +552,7 @@ static float3 video_signal(constant Video &o, float3 value) {
     return pow((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375);
 }
 
-// Video levels, 64 to 940, and 64 to 960 for colour.
+// Video levels, 64 to 940, and 64 to 960 for color.
 static float3 video_ycc(constant Video &o, float3 v) {
     float3 k = o.peak > 0 ? float3(0.2627, 0.6780, 0.0593) : float3(0.2126, 0.7152, 0.0722);
     float y = dot(v, k);
@@ -567,7 +567,7 @@ kernel void video_rgb(texture2d<float, access::read> image [[texture(0)]], const
     out[at.y * (o.row / 4) + at.x] = x << 24 | (x << 8 & 0xff0000) | (x >> 8 & 0xff00) | x >> 24;
 }
 
-// v210: six pixels in four times 32 bits, with colour for every other one.
+// v210: six pixels in four times 32 bits, with color for every other one.
 kernel void video_yuv(texture2d<float, access::read> image [[texture(0)]], constant Video &o [[buffer(0)]],
                       device uint *out [[buffer(1)]], uint2 at [[thread_position_in_grid]]) {
     float3 p[7]; // from the pixel before the six
@@ -575,7 +575,7 @@ kernel void video_yuv(texture2d<float, access::read> image [[texture(0)]], const
     uint y[6];
     uint2 c[3];
     for (int i = 0; i < 6; i++) y[i] = uint(round(p[i + 1].x));
-    // Colour sits on the first of each two.
+    // Color sits on the first of each two.
     for (int i = 0; i < 3; i++) c[i] = uint2(round((p[i * 2].yz + 2 * p[i * 2 + 1].yz + p[i * 2 + 2].yz) / 4));
     device uint *to = out + at.y * (o.row / 4) + at.x * 4;
     to[0] = c[0].x | y[0] << 10 | c[0].y << 20;
@@ -631,7 +631,7 @@ static float star(float2 p, float r) {
     return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
 }
 
-// The colour of a tint in the direction p from the middle, as on a
+// The color of a tint in the direction p from the middle, as on a
 // vectorscope: Oklab turned by 90 degrees. `dials.push` turns it the same way.
 static float3 wheel_color(float2 p, float light, float chroma) {
     float2 ab = float2(-p.y, -p.x) * chroma;
@@ -674,13 +674,13 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
         // A row for each slot of the atlas, 16 by 16.
         float4 tone = palettes.sample(smooth, float2((thumb * 255 + 0.5) / 256, (slot.y * 16 + slot.x + 0.5) / 256));
         if (tone.a > 0.5) return float4(tone.rgb, 1);
-        // In colour; see `combine` in thumbnail.zig.
+        // In color; see `combine` in thumbnail.zig.
         float2 rb = thumb + (tint * 255 - 128) / 127;
         return float4(saturate(float3(rb.x, (thumb - 0.2126 * rb.x - 0.0722 * rb.y) / 0.7152, rb.y)), 1);
     }
     case kind_star: alpha = saturate(0.5 - star(in.point - (i.rect.xy + i.rect.zw) * 0.5, (i.rect.z - i.rect.x) * 0.5) * s.scale); break;
     case kind_wheel: {
-        // From the outside: a dark edge, a thin ring of the colours, and a
+        // From the outside: a dark edge, a thin ring of the colors, and a
         // dark plate with only a hint of them, not to bias the eye.
         float2 p = in.point - (i.rect.xy + i.rect.zw) * 0.5;
         float r = length(p), outer = (i.rect.z - i.rect.x) * 0.5, rim = outer - 4, plate = rim - 2.5;
@@ -703,7 +703,7 @@ struct LayerRecipe { float4 weights; float full, reach, box, pad, bell[40]; };
 
 static float layer_light(constant LayerRecipe &l, texture2d<float> red, texture2d<float> green, texture2d<float> blue, int2 at) {
     float3 v = 0;
-    // Blur is of one colour, as all is in monochrome, and needn't read the others.
+    // Blur is of one color, as all is in monochrome, and needn't read the others.
     if (l.weights.x > 0) v.r = red.read(uint2(at)).r;
     if (l.weights.y > 0) v.g = green.read(uint2(at)).r;
     if (l.weights.z > 0) v.b = blue.read(uint2(at)).r;

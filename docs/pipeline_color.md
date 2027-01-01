@@ -1,6 +1,6 @@
-# The pipeline in colour
+# The pipeline in color
 
-How a RAW file becomes a picture in colour, what runs where, and which colour space the picture is in at each step. It is for both modes in colour: film, negative or positive, and digital. [Monochrome](pipeline_monochrome.md) has a pipeline of its own.
+How a RAW file becomes a picture in color, what runs where, and which color space the picture is in at each step. It is for both modes in color: film, negative or positive, and digital. [Monochrome](pipeline_monochrome.md) has a pipeline of its own.
 
 The CPU makes the *scan*: three planes with the red, green, and blue of the camera. That is slow, and only done again when the light, the flat field, a lens, or a repair changes. Everything from there to the finished picture is the *finish*. It is a few matrices and tables, which the CPU makes from the edit and the GPU applies to every pixel each time it draws. So moving a slider of the grade only makes new tables. Exports do the same on the CPU alone, with the same tables.
 
@@ -10,25 +10,25 @@ These are the steps of the finish, `Finish` in `src/color.zig`, in order. "Light
 
 | Step | What it does | The picture is then in |
 |---|---|---|
-| The scan | Demosaiced, with white balance, flat field, and lenses corrected, and with repairs | Light, in the camera's own colours |
+| The scan | Demosaiced, with white balance, flat field, and lenses corrected, and with repairs | Light, in the camera's own colors |
 | Presence and detail | Texture, clarity, dehaze, sharpening, and blur, with masks | The same |
-| Cut at full | No channel counts as more than where the first of them is full, or blown highlights would get a colour | The same |
+| Cut at full | No channel counts as more than where the first of them is full, or blown highlights would get a color | The same |
 | Matrix | From the camera to the wide space. It has the *White point* in it too, or for film the gain that was measured | Light in FWG |
 | Process, digital only | The table of a `.cube` or Lightroom profile, or the maps of a `.dcp` | Light in FWG |
 | Film, film only | Each channel is stretched and bent, then the filters of the *Color head* | Tones in FWG's primaries |
 | Exposure, grade, and curves | Each channel on its own, see [below](#the-grade) | Light in FWG, 0 to 1 |
 | Masks | What each adds to the grade, by how much it covers | The same |
 | *Saturation* and *Color boost* | Scale the distance from grey in Oklab. Between the process and the fitting, only this mixes the channels | The same, maybe a little outside 0 to 1 |
-| Fitting | A matrix to sRGB or Display P3, then colours outside it are eased in | Light in sRGB or Display P3 |
+| Fitting | A matrix to sRGB or Display P3, then colors outside it are eased in | Light in sRGB or Display P3 |
 | Curve of sRGB | Both spaces have this one | Finished tones |
 
 The vignette comes after that, on the finished tones.
 
 ### The wide space
 
-Colour is worked out in Fotochema Wide Gamut (FWG): linear light relative to a white of D65, with primaries wide enough to hold sRGB, Display P3, Adobe RGB, Rec. 2020, ProPhoto RGB, and ACEScg without negative numbers. [Its specification](fwg/spec.html) has the numbers and the reasons, and `src/fwg.zig` the code. Three things of it are used here:
+Color is worked out in Fotochema Wide Gamut (FWG): linear light relative to a white of D65, with primaries wide enough to hold sRGB, Display P3, Adobe RGB, Rec. 2020, ProPhoto RGB, and ACEScg without negative numbers. [Its specification](fwg/spec.html) has the numbers and the reasons, and `src/fwg.zig` the code. Three things of it are used here:
 
-- **The primaries**, so that strong colours of a camera survive until the end. Nothing is fitted into a smaller space before the last step.
+- **The primaries**, so that strong colors of a camera survive until the end. Nothing is fitted into a smaller space before the last step.
 - **FWG Log**, in which lift, gamma, gain, and contrast work. Each stop is 1/16 there and middle grey is at 0.375, but it goes straight through black, so there is no lowest stop to cut off.
 - **The gamut compressor**, for the fitting. It looks at how far each channel is below the strongest one. Up to 80% of the way to the edge of the space nothing changes, and what is further is eased in, so two strong reds stay apart instead of both being cut off. The strongest channel stays as it is.
 
@@ -36,7 +36,7 @@ Two steps leave FWG and come back. *Saturation* and *Color boost* go by Oklab. T
 
 ### Digital pictures
 
-*Temp* and *Tint* are turned into strengths of red and blue by the colours the camera sees (`src/white.zig`), and those are what the scan is multiplied by. The matrix to FWG goes by them as well, as cameras often have one matrix for warm light and one for cool, which are blended. Which matrices those are is up to the [process](guide.md#process): those in the file or of LibRaw, those measured for the camera, those of a `.dcp`, or one found with a colour chart. Greys stay grey with all of them.
+*Temp* and *Tint* are turned into strengths of red and blue by the colors the camera sees (`src/white.zig`), and those are what the scan is multiplied by. The matrix to FWG goes by them as well, as cameras often have one matrix for warm light and one for cool, which are blended. Which matrices those are is up to the [process](guide.md#process): those in the file or of LibRaw, those measured for the camera, those of a `.dcp`, or one found with a color chart. Greys stay grey with all of them.
 
 The *White point* only scales, and 1 is where the first channel is full if it is at 0. *Exposure* scales again after the process. What ends above 1 is not lost yet: the tables reach four stops above white, and *Roll-off* eases it back.
 
@@ -52,7 +52,7 @@ The matrix is that of LibRaw, as the matrices of cameras are made for scenes, an
 
 ### The grade
 
-`Finish.finished` is done to each channel on its own. Greys therefore stay grey unless a wheel, or the curve of a channel, moves the channels apart, and more contrast also makes colours stronger. In order:
+`Finish.finished` is done to each channel on its own. Greys therefore stay grey unless a wheel, or the curve of a channel, moves the channels apart, and more contrast also makes colors stronger. In order:
 
 1. *Exposure*.
 2. In FWG Log, with black at 0 and white at 1: *Lift*, *Gamma*, and *Gain*, each with what its wheel adds for the channel, then *Contrast*, then *Roll-off*. *Roll-off* knows how far the brightest white has been pushed, for all three channels together, and brings exactly that back to 1.
@@ -63,7 +63,7 @@ Film and these four go into one table for each channel, `Curves`, of 4097 values
 
 Each mask has three tables more, as if it covered everything. They start from the same light as those of the picture, and hold tones: where a mask covers a pixel, the difference it makes is added in tones, by its coverage, and several masks add up. *Saturation* and *Color boost* can't be in the tables, as they mix the channels, so the shader gets those of each mask as numbers and adds them up before it applies them.
 
-Masks for some colours go by hue and saturation before the grade, with film already developed (`Finish.ungraded`). Masks for some tones go by the monochrome picture, see below.
+Masks for some colors go by hue and saturation before the grade, with film already developed (`Finish.ungraded`). Masks for some tones go by the monochrome picture, see below.
 
 ## On the screen
 
@@ -77,7 +77,7 @@ flowchart TB
     subgraph cpu1["CPU, whole scan, all cores"]
         decode["Decode<br/>LibRaw"]
         flat["Flat field"]
-        ca["Lateral colour error"]
+        ca["Lateral color error"]
         demosaic["Demosaic and<br/>white balance"]
         falloff["Vignetting of<br/>both lenses"]
         heal["Repairs<br/>in each plane"]
@@ -85,11 +85,11 @@ flowchart TB
     end
 
     mono[("Monochrome copy<br/>only to look for<br/>film, dust, and lines,<br/>and for masks")]
-    scan[("Scan<br/>three planes, full size,<br/>16-bit float,<br/>camera's colours")]
+    scan[("Scan<br/>three planes, full size,<br/>16-bit float,<br/>camera's colors")]
 
     subgraph cpu2["CPU, prepared from it"]
         layers["Detail layers<br/>1/4 size"]
-        raster["Masks drawn<br/>at 1/4 size,<br/>limited to their<br/>tones and colours"]
+        raster["Masks drawn<br/>at 1/4 size,<br/>limited to their<br/>tones and colors"]
     end
 
     subgraph cpu3["CPU, prepared from the edit"]
@@ -147,7 +147,7 @@ flowchart TB
     class cpu1,cpu2,cpu3,small,gpu group
 ```
 
-**The monochrome copy.** `Document.pixels` are made in colour too, as in monochrome and with the same repairs. What looks for the film, for dust, or for lines only knows that one, and masks for some tones read it. It isn't what is drawn.
+**The monochrome copy.** `Document.pixels` are made in color too, as in monochrome and with the same repairs. What looks for the film, for dust, or for lines only knows that one, and masks for some tones read it. It isn't what is drawn.
 
 **White balance** is in the scan, so a change would mean making it again. While it is dragged, the GPU scales the scan it has instead (`FcColorFinish.scale`), and the scan is made anew on release.
 
@@ -159,24 +159,24 @@ flowchart TB
 
 ***Before and after*** draws each side on its own. The left has its own numbers, tables, and process, but the same scan, whose white balance is scaled back. Only if there are repairs does it need a scan of its own, which is the picture's with the repairs taken back.
 
-***Proof*** is a table with three sides, 33 colours along each, from finished colours to those in print. There is one for sRGB and one for Display P3. Exports know nothing of it.
+***Proof*** is a table with three sides, 33 colors along each, from finished colors to those in print. There is one for sRGB and one for Display P3. Exports know nothing of it.
 
 Toning, paper grades, HDR, mottle, fog, and zones are only there in monochrome.
 
 ## Exporting
 
-All of it on the CPU, on a worker thread, again from the decoded RAW and at full size. As in monochrome, colours are finished before the picture is turned and straightened. From there on each colour is a picture of its own, until they are put together at the end.
+All of it on the CPU, on a worker thread, again from the decoded RAW and at full size. As in monochrome, colors are finished before the picture is turned and straightened. From there on each color is a picture of its own, until they are put together at the end.
 
 ```mermaid
 flowchart TB
     source[("Decoded RAW and Edit")]
-    scan["Scan with repairs<br/>as for the screen<br/>16-bit float, camera's colours"]
+    scan["Scan with repairs<br/>as for the screen<br/>16-bit float, camera's colors"]
     detail["Presence and detail<br/>with masks"]
-    finish["Finish, with masks,<br/>in the colour space<br/>of the export<br/>32-bit float"]
-    frame["Crop, turn, straighten,<br/>perspective, distortion,<br/>then vignette<br/>16 bits, each colour"]
+    finish["Finish, with masks,<br/>in the color space<br/>of the export<br/>32-bit float"]
+    frame["Crop, turn, straighten,<br/>perspective, distortion,<br/>then vignette<br/>16-bit integer, each color"]
     size["Resize,<br/>then sharpen for<br/>screen or paper"]
     grey{"Always<br/>greyscale?"}
-    light["How light<br/>each colour is"]
+    light["How light<br/>each color is"]
     encode["Encode, with ICC profile<br/>and metadata<br/>TIFF, JPEG: ImageIO<br/>JPEG XL: libjxl"]
     file(["File"])
 
@@ -203,17 +203,17 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
 | Vignette | Scopes | A few numbers |
 | Grade, wheels, curves, *Roll-off*, *Saturation*, *Color boost* | The finish | Tables of 4097 values, three for the picture and for each mask, and a few numbers |
-| *White point*, film range, filters of the *Color head* | The finish; the layer for haze, if there is any; masks limited to some colours | The same, and that layer and those masks |
-| Process | The finish; masks limited to some colours | The same, and the table or profile if it is another |
+| *White point*, film range, filters of the *Color head* | The finish; the layer for haze, if there is any; masks limited to some colors | The same, and that layer and those masks |
+| Process | The finish; masks limited to some colors | The same, and the table or profile if it is another |
 | White balance, while dragging | The monochrome copy, the finish | The same |
 | White balance, on release | The scan with all repairs, and all that is made from it | Everything |
-| Flat field, vignetting of either lens, lateral colour error | Everything except decoding | Everything |
+| Flat field, vignetting of either lens, lateral color error | Everything except decoding | Everything |
 | Repair | The film around it in each plane and in the monochrome copy, layers in use, the finish | That part of the scan, and the layers |
 | Mask: its grade | The finish | Tables and a few numbers |
-| Mask: its shape, strokes, tones, or colours | That mask, the finish | That mask, and the tables |
+| Mask: its shape, strokes, tones, or colors | That mask, the finish | That mask, and the tables |
 | Texture, clarity, dehaze | The finish; layers the first time | A few numbers, and the tables; layers the first time |
 | Sharpening and blur | Layers the first time | A few numbers; the GPU makes the layers of single pixels itself |
-| Proofing, its paper | Proof tables | Two tables of 35,937 colours |
+| Proofing, its paper | Proof tables | Two tables of 35,937 colors |
 | sRGB or Display P3 for the window | Nothing | A few numbers, and the tables |
 | What scopes and clipping go by | The finish | A few numbers, and the tables |
 
@@ -230,7 +230,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Developing film | `Development` in `src/color_film.zig` |
 | Grade | `graded`, `balanced`, and `RollOff` in `src/color.zig`, `shape` in `src/tone.zig` |
 | Tables | `Curves` in `src/color.zig` |
-| Masks | `Finish.masked` in `src/color.zig`, `src/tools/masks/hues.zig` for those limited to some colours |
+| Masks | `Finish.masked` in `src/color.zig`, `src/tools/masks/hues.zig` for those limited to some colors |
 | *Saturation* and *Color boost* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
 | FWG, its log, and fitting | `src/fwg.zig`: `toLog`, `Gamut`, and `Compressor` |
 | All of the finish | `Finish.pixel` exactly, for one pixel; `Finish.run` by tables; `color_finished` in the shader |

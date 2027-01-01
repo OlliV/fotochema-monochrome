@@ -222,7 +222,7 @@ pub const usual: Set = blk: {
     break :blk set;
 };
 
-/// What only means something for the kind of sensor it was made for: colour, or
+/// What only means something for the kind of sensor it was made for: color, or
 /// monochrome.
 pub const sensor_bound: Set = Section.parts(.source).differenceWith(.initOne(.medium)).unionWith(Section.parts(.flat));
 
@@ -548,8 +548,8 @@ test "each part is copied on its own" {
     const initial: Edit = .{ .geometry = .init(300, 200, 1), .tone = .{ .base = -0.4 } };
     const from = changed(initial);
     // Whether it is of film decides what else can be copied, so it has a test
-    // of its own. The filters are only for colour film, the process only for
-    // digital pictures in colour, the wheels, the curves of the channels and saturation only for colour, and the centre of a
+    // of its own. The filters are only for color film, the process only for
+    // digital pictures in color, the wheels, the curves of the channels and saturation only for color, and the centre of a
     // shifted lens is nothing that film has.
     const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .roll_off });
     try std.testing.expectEqual(Set.full.differenceWith(apart), differences(&initial, &from));
@@ -572,7 +572,7 @@ test "each part is copied on its own" {
     try std.testing.expect(copy.masks.items[0].strokes[0].points.xy.ptr != from.masks.items[0].strokes[0].points.xy.ptr);
 }
 
-test "curves of the channels are copied and reset in colour only" {
+test "curves of the channels are copied and reset in color only" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const initial: Edit = .{ .medium = .color_digital, .geometry = .init(300, 200, 0) };
@@ -604,7 +604,7 @@ test "what has no effect in a picture does not count" {
     try std.testing.expectEqual(@as(f32, 1), e.source.wb_r);
 }
 
-test "what is made for a colour sensor stays away from a monochrome one" {
+test "what is made for a color sensor stays away from a monochrome one" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const color = changed(.{ .geometry = .init(300, 200, 0) });
@@ -693,7 +693,7 @@ test "what is made for film stays away from other pictures, unless they become f
     try std.testing.expect(scan.medium == .film and scan.tone.invert);
 }
 
-test "the filters go from one colour film to another, and stay out of the rest" {
+test "the filters go from one color film to another, and stay out of the rest" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const from: Edit = .{ .medium = .color_film, .geometry = .init(300, 200, 0), .filtration = .{ .yellow = 20 } };

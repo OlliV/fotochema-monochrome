@@ -138,7 +138,7 @@ test "the shaders agree on the numbers they share" {
     inline for (kinds) |k| try std.testing.expectEqual(@as(f64, k[1]), try constant(k[0]));
 }
 
-test "finished colours are turned into those of the window or of video last" {
+test "finished colors are turned into those of the window or of video last" {
     const start = std.mem.indexOf(u8, source, "fragment float4 color_fragment(") orelse return error.NotFound;
     const body = source[start..][0 .. std.mem.indexOf(u8, source[start..], "\n}") orelse return error.NotFound];
     var returns = std.mem.splitSequence(u8, body, "return ");
@@ -161,7 +161,7 @@ test "the layers are the textures the shader reads them from" {
         const rest = source[at + ("texture2d<float> " ++ l[0] ++ " [[texture(").len ..];
         try std.testing.expectEqual(3 + l[1], try std.fmt.parseInt(c_int, rest[0..std.mem.indexOfScalar(u8, rest, ')').?], 10));
     }
-    // For a picture in colour, to texture 4 + i.
+    // For a picture in color, to texture 4 + i.
     const in_color = .{ .{ "color_bands", c.FC_LAYER_BANDS }, .{ "color_fine", c.FC_LAYER_FINE }, .{ "soft_red", c.FC_LAYER_SOFT }, .{ "soft_green", c.FC_LAYER_SOFT_GREEN }, .{ "soft_blue", c.FC_LAYER_SOFT_BLUE } };
     inline for (in_color) |l| {
         var buffer: [80]u8 = undefined;

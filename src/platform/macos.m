@@ -31,9 +31,9 @@ static NSPasteboard *pasteboard; // nil for the usual one
 static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, tintTexture, paletteTexture, beforeTexture;
 static id<MTLTexture> greenTexture, blueTexture; // with imageTexture as red, or nil in monochrome
 static id<MTLTexture> layerTextures[FC_LAYERS];
-static id<MTLTexture> scopeTextures[FC_SCOPES]; // of pictures in colour
+static id<MTLTexture> scopeTextures[FC_SCOPES]; // of pictures in color
 static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer, colorProof;
-static id<MTLBuffer> colorCurves; // for pictures in colour, with
+static id<MTLBuffer> colorCurves; // for pictures in color, with
 static FcColorFinish colorFinish, videoFinish, hdrVideoFinish;
 static id<MTLBuffer> colorLook; // and the table of the process
 // The same before editing. The scan is only another one if repairs were made.
@@ -785,7 +785,7 @@ static bool haveKeys(void) { return view.window.keyWindow || pictureView.window.
     CAMetalLayer *_metal;
     CADisplayLink *_link;
     NSTimer *_roomTimer; // while showing HDR
-    BOOL _wideColor; // while showing colours that sRGB lacks
+    BOOL _wideColor; // while showing colors that sRGB lacks
     CGFloat _drawnRoom;
 }
 
@@ -1617,8 +1617,8 @@ static void copyText(char *to, size_t size, NSString *s) {
         @[ NSGridCell.emptyContentView, heading(@"FILES") ],
         @[ name(@"Format:"), row(@[ _format, _lossless ]) ],
         @[ name(@"Quality:"), row(@[ _quality, _qualityLabel ]) ],
-        @[ name(@"Colour:"), _color ],
-        @[ name(@"Colour space:"), _gamut ],
+        @[ name(@"Color:"), _color ],
+        @[ name(@"Color space:"), _gamut ],
         @[ name(@"HDR:"), row(@[ _hdr, _jxlHdr ]) ],
         @[ name(@"Size:"), row(@[ _resize, _size, _unit, _enlarge ]) ],
         @[ name(@"Sharpen for:"), row(@[ _sharpen, _strength ]) ],
@@ -2268,8 +2268,8 @@ static CGImageRef pdfImage(const FcPdfImage *m, CGColorSpaceRef grey, CGColorSpa
 
 static void pdfText(CGContextRef pdf, const FcPdfText *t, float height) {
     CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, t->size, NULL);
-    CGColorRef colour = CGColorCreateGenericGray(t->grey, 1);
-    NSDictionary *attributes = @{(id)kCTFontAttributeName : (__bridge id)font, (id)kCTForegroundColorAttributeName : (__bridge id)colour};
+    CGColorRef color = CGColorCreateGenericGray(t->grey, 1);
+    NSDictionary *attributes = @{(id)kCTFontAttributeName : (__bridge id)font, (id)kCTForegroundColorAttributeName : (__bridge id)color};
     NSAttributedString *text = [[NSAttributedString alloc] initWithString:@(t->text) attributes:attributes];
     CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
     if (t->width > 0 && CTLineGetTypographicBounds(line, NULL, NULL, NULL) > t->width) {
@@ -2288,7 +2288,7 @@ static void pdfText(CGContextRef pdf, const FcPdfText *t, float height) {
     CGContextSetTextPosition(pdf, x, height - t->y);
     CTLineDraw(line, pdf);
     CFRelease(line);
-    CGColorRelease(colour);
+    CGColorRelease(color);
     CFRelease(font);
 }
 

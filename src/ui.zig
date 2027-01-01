@@ -491,7 +491,7 @@ pub const Ui = struct {
         if (u.active != who or !u.in.released or !over) return null;
         return if (under == rating) 0 else under;
     }
-    /// Only the stars of a rating, in one colour, to look at rather than click.
+    /// Only the stars of a rating, in one color, to look at rather than click.
     pub fn starRow(u: *Ui, x: f32, y: f32, size: f32, rating: u8, color: Color) void {
         const step = stars_width(size) / 5;
         for (0..rating) |i| u.push(c.FC_KIND_STAR, rect(x + step * @as(f32, @floatFromInt(i)), y - size / 2, size, size), .{ 0, 0, 0, 0 }, color, 0, 0);
@@ -548,7 +548,7 @@ pub const Ui = struct {
         return r.width() / 2 - 6.5;
     }
 
-    /// The colours to tint with, round a dark plate, and a dot on it at `at`:
+    /// The colors to tint with, round a dark plate, and a dot on it at `at`:
     /// to the right and up, up to 1 from the middle.
     pub fn wheel(u: *Ui, r: Rect, at: Vec, lit: bool) void {
         u.push(c.FC_KIND_WHEEL, r, @splat(0), grey(0.03), 0, 0);
@@ -563,7 +563,7 @@ pub const Ui = struct {
         u.box(rect(p.x - size, p.y - size, 2 * size, 2 * size), if (lit) theme.accent else grey(0.86), size);
     }
 
-    /// The edge of a wheel that is turned sideways, as below the colour wheels of
+    /// The edge of a wheel that is turned sideways, as below the color wheels of
     /// Resolve. Its ridges move with the value.
     pub fn jog(u: *Ui, r: Rect, name: []const u8, v: *f32, s: Slider, lit: bool) void {
         const reach = 150 * (s.max - s.min); // as fast for any limits

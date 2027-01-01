@@ -15,18 +15,18 @@ const geo = @import("tools/frame/geometry.zig");
 // ---- the limits
 
 pub const part: Slider = .{ .min = -1, .max = 1, .default = 0, .scale = 100, .decimals = 0, .signed = true };
-/// Of *Lift*, *Gamma* and *Gain* in colour, together and for each colour.
+/// Of *Lift*, *Gamma* and *Gain* in color, together and for each color.
 pub const wheel: Slider = .{ .min = -2, .max = 2, .default = 0, .scale = 100, .decimals = 0, .signed = true };
 pub const exposure: Slider = .{ .min = -3, .max = 3, .default = 0, .signed = true };
 pub const pivot: Slider = .{ .min = 0.1, .max = 0.9, .default = 0.5, .scale = 100, .decimals = 0, .unit = "%" };
 pub const soft_end: Slider = .{ .min = 0, .max = 1, .default = 0.1, .scale = 100, .decimals = 0 };
-/// Of *Toe* and *Shoulder*, which start elsewhere in colour.
+/// Of *Toe* and *Shoulder*, which start elsewhere in color.
 pub fn softEnd(medium: Medium) Slider {
     var out = soft_end;
     if (modes.of(medium).channels == .three) out.default = color.soft_end;
     return out;
 }
-/// In colour, in place of *Shoulder*.
+/// In color, in place of *Shoulder*.
 pub const roll_off: Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100, .decimals = 0 };
 pub const sharpening: Slider = .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 };
 pub const amount: Slider = .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 };
@@ -34,7 +34,7 @@ pub const blending: Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100
 pub const midtone_blending: Slider = .{ .min = 0, .max = 1, .default = 1, .scale = 100, .decimals = 0 };
 pub const hue: Slider = .{ .min = 0, .max = 360, .default = 0, .decimals = 0, .unit = "°" };
 
-/// Of the colour head for film, in hundredths of density. The value is how far
+/// Of the color head for film, in hundredths of density. The value is how far
 /// it is from what was measured.
 pub fn filter(measured: f32) Slider {
     return .{ .min = -measured, .max = color.Filters.most - measured, .default = 0, .zero = measured, .decimals = 0 };
@@ -88,14 +88,14 @@ pub const Target = union(enum) {
     toning_amount: *toning.Toning,
     toning_hue: *toning.Toning,
     tints: struct { of: *toning.Toning, part: Part },
-    /// Of the grade in colour. The name is that of its ring.
+    /// Of the grade in color. The name is that of its ring.
     wheel: struct { name: []const u8, of: *color.Wheel, most: f32 = wheel.max },
     /// Why nothing happens, for the status bar.
     nothing: []const u8,
 };
 
 /// Which tints a ball changes. `both` are the shadows and the highlights, which
-/// colour all of the picture alike without the midtones.
+/// color all of the picture alike without the midtones.
 pub const Part = enum {
     shadows,
     midtones,
@@ -153,7 +153,7 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
         .saturation => return plain(shift, "Saturation", &e.chroma.saturation, part),
         .highlights => if (shift == .up) return slider("Roll-off", &e.roll_off, roll_off),
         .hue => return not_yet,
-        .contrast => if (shift == .up) return .{ .nothing = "Colour paper has no grades" },
+        .contrast => if (shift == .up) return .{ .nothing = "Color paper has no grades" },
         else => {},
     };
     if (offset) |initial| if (ofOffset(dial, e, mask, initial)) |found| return if (shift == .none) found else none;
@@ -263,7 +263,7 @@ fn ofMaskInColor(dial: Dial, shift: Shift, g: *masks.Grade, offset: bool) Target
         .right_ball => if (shift == .none) .{ .wheel = .{ .name = "Gain", .of = &g.wheels.gain } } else none,
         .color_boost => plain(shift, "Color boost", &g.chroma.boost, p),
         .saturation => plain(shift, "Saturation", &g.chroma.saturation, p),
-        .contrast => if (shift == .up) .{ .nothing = "Colour paper has no grades" } else plain(shift, "Contrast", &g.contrast, p),
+        .contrast => if (shift == .up) .{ .nothing = "Color paper has no grades" } else plain(shift, "Contrast", &g.contrast, p),
         .highlights => if (shift == .up) .{ .nothing = "Masks have no roll-off of their own" } else plain(shift, "Highlights", &g.highlights, p),
         .hue => not_yet,
         .shadows, .lum_mix, .pivot, .mid_detail => ofMask(dial, shift, g),
@@ -271,7 +271,7 @@ fn ofMaskInColor(dial: Dial, shift: Shift, g: *masks.Grade, offset: bool) Target
 }
 
 const not_yet: Target = .{ .nothing = "Does nothing in color yet" };
-const no_base = "Colour film has a base and a range for each colour";
+const no_base = "Color film has a base and a range for each color";
 const none: Target = .{ .nothing = "Does nothing together with Shift" };
 
 fn slider(name: []const u8, value: *f32, limits: Slider) Target {
@@ -290,8 +290,8 @@ fn tints(shift: Shift, t: *toning.Toning, which: Part) Target {
 
 // ---- toning, which one knob changes for all of the picture
 
-/// Pushes tints towards a colour, `by` to the right and away from the user.
-/// The colours lie as on a vectorscope and the wheels in Resolve: red up and a
+/// Pushes tints towards a color, `by` to the right and away from the user.
+/// The colors lie as on a vectorscope and the wheels in Resolve: red up and a
 /// little to the left, yellow left, green down left, blue right. That is Oklab
 /// turned by 90 degrees, give or take 35.
 pub fn push(t: *toning.Toning, which: Part, by: [2]f32) void {
@@ -315,7 +315,7 @@ pub fn pushTint(t: *toning.Tint, by: [2]f32) void {
 
 test push {
     var t: toning.Toning = .{};
-    // Left is yellow, however the hue stood while there was no colour.
+    // Left is yellow, however the hue stood while there was no color.
     push(&t, .shadows, .{ -0.3, 0 });
     try std.testing.expectApproxEqAbs(90, t.shadows.hue, 0.01);
     try std.testing.expectApproxEqAbs(0.3, t.shadows.amount, 1e-4);
@@ -341,7 +341,7 @@ pub fn turnAmount(t: *toning.Toning, by: f32) void {
     for ([_]*f32{ &t.shadows.amount, &t.highlights.amount }) |v| v.* = std.math.clamp(v.* + by, 0, 1);
 }
 
-/// All the way round and on. Without an amount choosing a colour would show nothing.
+/// All the way round and on. Without an amount choosing a color would show nothing.
 pub fn turnHue(t: *toning.Toning, by: f32) void {
     for (parts) |p| if (p != .midtones or t.mode == .tritone) {
         const v = &tintOf(t, p).hue;
@@ -456,7 +456,7 @@ test "shaping masks" {
     try std.testing.expectApproxEqAbs(5, l.linear.to.x, 0.01);
 }
 
-test "the three knobs on the left are the filters for colour film" {
+test "the three knobs on the left are the filters for color film" {
     var e: Edit = .{ .medium = .color_film };
     const dialled = [_]struct { Dial, *f32 }{ .{ .y_lift, &e.filtration.cyan }, .{ .y_gamma, &e.filtration.magenta }, .{ .y_gain, &e.filtration.yellow } };
     for (dialled) |d| {
@@ -485,7 +485,7 @@ test "the three knobs on the left are the filters for colour film" {
         try std.testing.expectEqual(2, found.limits.max);
     }
     try std.testing.expectEqual(&e.roll_off, target(.highlights, .up, &e, null, null).slider.value);
-    // The balls have the colour of what their rings have the level of.
+    // The balls have the color of what their rings have the level of.
     try std.testing.expectEqual(&e.wheels.gamma, target(.middle_ball, .none, &e, null, null).wheel.of);
     try std.testing.expect(target(.middle_ball, .none, &e, null, &e) == .nothing);
     e.medium = .color_digital;
@@ -493,7 +493,7 @@ test "the three knobs on the left are the filters for colour film" {
     try std.testing.expect(target(.left_ring, .none, &e, null, &e) == .film_base);
 }
 
-test "in colour the panel grades the chosen mask, and nothing of the picture" {
+test "in color the panel grades the chosen mask, and nothing of the picture" {
     var e: Edit = .{ .medium = .color_film };
     var g: masks.Grade = .{};
     try std.testing.expectEqual(&g.wheels.gain, target(.right_ball, .none, &e, &g, null).wheel.of);

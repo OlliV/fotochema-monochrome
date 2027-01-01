@@ -17,10 +17,10 @@ pub const Scopes = struct {
     histogram: [256]f32 = @splat(0), // 0..1, normalised for display
     waveform: [wave_w * wave_h]u8 = @splat(0), // row 0 is white
     share: [256]f32 = @splat(0), // fraction of the picture with each tone
-    clipped_black: f32 = 0, // fraction of the picture; in colour, by the brightest channel
+    clipped_black: f32 = 0, // fraction of the picture; in color, by the brightest channel
     clipped_white: f32 = 0,
 
-    /// In colour, `colors` are the finished tones that `proxy` is how light they are.
+    /// In color, `colors` are the finished tones that `proxy` is how light they are.
     pub fn update(s: *Scopes, proxy: *const Proxy, curves: *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, view: geo.View, vignette: Vignette, colors: ?*const [3]Proxy) void {
         const g = view.geometry;
         const edges = vignette.over(g.crop);
@@ -1013,7 +1013,7 @@ test "scopes follow the crop and the tone curve" {
     try std.testing.expectEqual(@as(f32, 0), s.clipped_white);
 }
 
-test "in colour one full channel is clipped, but only black without any is" {
+test "in color one full channel is clipped, but only black without any is" {
     const gpa = std.testing.allocator;
     var planes: [4]Proxy = undefined;
     var made: usize = 0;

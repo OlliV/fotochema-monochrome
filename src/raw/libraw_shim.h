@@ -16,22 +16,22 @@ typedef struct {
     uint32_t width, height;  // active area, in photosites
     uint32_t stride;         // in uint16_t elements
     const uint16_t *data;    // first active photosite, black NOT subtracted
-    bool mono;               // the sensor has no colour filters; cfa is all green
+    bool mono;               // the sensor has no color filters; cfa is all green
     bool rgb;                // and mono: red, green and blue at every pixel, averaged
     bool scanner;            // made by a film scanner, not a camera
     bool incomplete;         // the file ends before its picture does, and the rest is black
     int polarity;            // FC_NEGATIVE or FC_POSITIVE if the scanner says so
-    uint8_t cfa[4];          // colour (0=R 1=G 2=B) at (row&1)*2 + (col&1)
+    uint8_t cfa[4];          // color (0=R 1=G 2=B) at (row&1)*2 + (col&1)
     float black[4];          // black level for the same four positions
     float white;             // saturation level, same scale as data
     float as_shot[3];        // camera white balance multipliers, G = 1
-    float to_srgb[9];        // from its colours, white balanced, to linear sRGB; row by row
-    // What is known of its colours in two kinds of light, the warmer one first; both
+    float to_srgb[9];        // from its colors, white balanced, to linear sRGB; row by row
+    // What is known of its colors in two kinds of light, the warmer one first; both
     // are the same if there is only one. From a DNG that has it, or else LibRaw's own.
     // MOS files of Leaf only have `to_xyz`.
     float light[2];          // kelvin
-    float from_xyz[2][9];    // from XYZ to its colours as they are; all 0 if unknown
-    float to_xyz[2][9];      // from its colours, white balanced, to XYZ in D50; all 0 if not in the file
+    float from_xyz[2][9];    // from XYZ to its colors as they are; all 0 if unknown
+    float to_xyz[2][9];      // from its colors, white balanced, to XYZ in D50; all 0 if not in the file
     int32_t orientation;     // clockwise quarter turns needed to display upright
     float iso, shutter, aperture, focal;
     float sensor_diagonal;   // mm, 0 if unknown

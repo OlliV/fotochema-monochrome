@@ -1,4 +1,4 @@
-//! Finds how a camera sees colours from a picture of a chart with 24 patches, such as
+//! Finds how a camera sees colors from a picture of a chart with 24 patches, such as
 //! a ColorChecker or SpyderCheckr: the white balance that makes its greys grey, and the matrix that
 //! brings the other patches as near as it can to what they are.
 const std = @import("std");
@@ -20,7 +20,7 @@ const Chart = struct {
 
     /// In XYZ, against the greys rather than a perfect white. Those of some charts
     /// have a tint, but everybody expects them to come out grey.
-    fn colours(chart: *const Chart) [count][3]f64 {
+    fn colors(chart: *const Chart) [count][3]f64 {
         var out: [count][3]f64 = undefined;
         for (&out, chart.lab) |*o, lab| o.* = xyzOf(lab);
         var grey: [3]f64 = @splat(0);
@@ -267,7 +267,7 @@ pub const Error = error{
 pub const Match = struct {
     /// The strengths of red and blue that make the greys grey.
     gains: [2]f32,
-    /// The camera's colours with that white balance to FWG. Greys stay grey.
+    /// The camera's colors with that white balance to FWG. Greys stay grey.
     matrix: [3][3]f32,
     /// How far the patches are off after that, in CIEDE2000: on average, and the
     /// furthest.
@@ -298,7 +298,7 @@ pub fn match(planes: [3][]const f16, w: usize, gains: [2]f32, quad: Quad) Error!
 const most_off = 7;
 
 fn fit(chart: *const Chart, seen: *const Seen) Error!Match {
-    const reference = chart.colours();
+    const reference = chart.colors();
     var full: usize = 0;
     for (seen) |s| full += @intFromBool(s == null);
     // White alone is no loss.
@@ -375,7 +375,7 @@ const Patches = struct {
     /// Lightness counts for half: a chart is hardly ever lit evenly.
     const lightness = 0.5;
 
-    /// How far off each patch is. Strong colours are allowed more, as in CIEDE2000.
+    /// How far off each patch is. Strong colors are allowed more, as in CIEDE2000.
     fn miss(s: *const Patches, m: *const Model, out: *[count][3]f64) f64 {
         var sum: f64 = 0;
         for (out, s.rgb, s.there, s.want) |*o, rgb, there, b| {
@@ -480,7 +480,7 @@ fn xyzOf(lab: [3]f64) [3]f64 {
     return out;
 }
 
-/// CIEDE2000, how different two colours look: 1 can just be seen side by side. As in
+/// CIEDE2000, how different two colors look: 1 can just be seen side by side. As in
 /// Open Light Master.
 fn difference(one: [3]f64, two: [3]f64) f64 {
     const wide = struct {
@@ -546,7 +546,7 @@ test "differences are those published with CIEDE2000" {
 fn picture(planes: [3][]f16, w: usize, chart: *const Chart, q: Quad, matrix: fwg.Matrix, gains: [2]f64, exposure: f64) void {
     for (planes) |p| @memset(p, 0.02);
     const from_wide = fwg.product(fwg.inverse(matrix), fwg.inverse(fwg.to_xyz_d50));
-    for (chart.colours(), 0..) |xyz, i| {
+    for (chart.colors(), 0..) |xyz, i| {
         const rgb = fwg.column(from_wide, xyz);
         const seen = [3]f64{ rgb[0] / gains[0], rgb[1], rgb[2] / gains[1] };
         for (0..400) |y| for (0..400) |x| {

@@ -1,10 +1,10 @@
 //! Toning: tints for the dark, the middle and the light parts of the finished
 //! picture. The dark and the light ones are as chemical toners give them.
 //!
-//! It comes last and only adds colour, never changing how light anything is.
+//! It comes last and only adds color, never changing how light anything is.
 //! So all before it, and exported files without toning, stay greyscale.
 //!
-//! Colours are worked out in Fotochema Wide Gamut and only fitted into sRGB as
+//! Colors are worked out in Fotochema Wide Gamut and only fitted into sRGB as
 //! they go into the table.
 const std = @import("std");
 const fwg = @import("../fwg.zig");
@@ -80,7 +80,7 @@ pub const Table = struct {
     pub const size = 256;
     /// Red, green, blue, and nothing.
     data: [size][4]f32 = @splat(@splat(0)),
-    /// There is no colour in it.
+    /// There is no color in it.
     neutral: bool = true,
 
     pub fn of(t: Toning) Table {
@@ -170,7 +170,7 @@ fn ramp(l: f32, middle: f32, soft: f32) f32 {
 fn tint(t: Toning, v: f32) [4]f32 {
     const light = toLight(v);
     const l = std.math.cbrt(light);
-    // Pure black and white have no room for colour, and paper has none there.
+    // Pure black and white have no room for color, and paper has none there.
     const low = 1 - std.math.pow(f32, 1 - @min(l / 0.4, 1), 2);
     const high = 1 - std.math.pow(f32, @max(l - 0.6, 0) / 0.4, 3);
     const share = shares(t, v, l);
@@ -186,26 +186,26 @@ fn tint(t: Toning, v: f32) [4]f32 {
         a += middling * @cos(hm);
         b += middling * @sin(hm);
     }
-    const rgb = colour(light, l, a, b);
+    const rgb = color(light, l, a, b);
     return .{ toTone(rgb[0]) - v, toTone(rgb[1]) - v, toTone(rgb[2]) - v, 0 };
 }
 
 /// Linear sRGB with exactly the given light, as close as it gets to an Oklab
-/// colour.
+/// color.
 ///
-/// Where there is more colour than fits, mixing it with grey keeps the most of
+/// Where there is more color than fits, mixing it with grey keeps the most of
 /// it but turns the hue: yellow goes brown in the shadows, and red purple. Less
 /// of it in Oklab keeps the hue, but makes dark blue dull. So the hue is kept
-/// as far as that costs hardly any colour. `fwg.Compressor` would make strong
+/// as far as that costs hardly any color. `fwg.Compressor` would make strong
 /// tints lighter.
-fn colour(light: f32, l: f32, a: f32, b: f32) [3]f32 {
+fn color(light: f32, l: f32, a: f32, b: f32) [3]f32 {
     const wide = lit(light, l, a, b) orelse return @splat(light);
     if (inside(wide)) |rgb| return rgb;
     const strong = greyed(light, wide);
     const true_hue = weakened(light, l, a, b);
     const most = chromaOf(strong);
     if (most < 1e-4) return strong;
-    // All of the hue if none of the colour is lost, nothing from 30% on.
+    // All of the hue if none of the color is lost, nothing from 30% on.
     const keep = ramp(chromaOf(true_hue) / most, 0.85, 0.15);
     // Both have the same light and fit, and so does what lies between.
     var out: [3]f32 = undefined;
@@ -213,7 +213,7 @@ fn colour(light: f32, l: f32, a: f32, b: f32) [3]f32 {
     return out;
 }
 
-/// The colour in the wide space, brought to the given light.
+/// The color in the wide space, brought to the given light.
 fn lit(light: f32, l: f32, a: f32, b: f32) ?[3]f32 {
     var wide = fwg.fromOklab(l, a, b);
     const got = fwg.lightOf(wide);
@@ -273,7 +273,7 @@ pub fn lightOf(rgb: [3]f32) f32 {
 pub fn swatch(hue: f32) [4]f32 {
     const h = std.math.degreesToRadians(hue);
     const l = 0.72;
-    const rgb = colour(l * l * l, l, strongest * @cos(h), strongest * @sin(h));
+    const rgb = color(l * l * l, l, strongest * @cos(h), strongest * @sin(h));
     return .{ toTone(rgb[0]), toTone(rgb[1]), toTone(rgb[2]), 1 };
 }
 
@@ -281,7 +281,7 @@ pub fn swatch(hue: f32) [4]f32 {
 
 const expect = std.testing.expect;
 
-test "without an amount nothing gets a colour" {
+test "without an amount nothing gets a color" {
     const none: Table = .of(.{ .shadows = .{ .hue = 200 }, .balance = 0.7 });
     try expect(none.neutral);
     for ([_]f32{ 0, 0.013, 0.5, 1 }) |v| try std.testing.expectEqual([3]f32{ v, v, v }, none.apply(v));
@@ -418,7 +418,7 @@ test "split toning looks as it always did" {
     }
 }
 
-test "the strongest tints keep their hue, or else their colour" {
+test "the strongest tints keep their hue, or else their color" {
     // Three full ones of the same hue, most of which don't fit into sRGB.
     // Pictures toned like this must not change.
     for ([_]struct { f32, [3][3]f32 }{
@@ -434,14 +434,14 @@ test "the strongest tints keep their hue, or else their colour" {
             for (rgb, t.data[i][0..3]) |x, got| try std.testing.expectApproxEqAbs(x, got, 5e-5);
         }
     }
-    // Yellow loses no colour by keeping its hue, so it does; dark blue would.
+    // Yellow loses no color by keeping its hue, so it does; dark blue would.
     const l = 0.28;
     const light = l * l * l;
     for ([_]struct { f32, f32, bool }{ .{ 100, strongest, true }, .{ 260, 2.5 * strongest, false } }) |x| {
         const h = std.math.degreesToRadians(x[0]);
         const a = x[1] * @cos(h);
         const b = x[1] * @sin(h);
-        const got = colour(light, l, a, b);
+        const got = color(light, l, a, b);
         const other = if (x[2]) weakened(light, l, a, b) else greyed(light, lit(light, l, a, b).?);
         for (other, got) |want, y| try std.testing.expectApproxEqAbs(want, y, 1e-3);
     }

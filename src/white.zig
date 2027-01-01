@@ -1,6 +1,6 @@
-//! White balance as a colour of light: kelvin and tint, for the strengths of red
+//! White balance as a color of light: kelvin and tint, for the strengths of red
 //! and blue that are saved. Which light goes with which strengths depends on the
-//! colours the camera sees.
+//! colors the camera sees.
 //!
 //! Kelvin is that of the nearest glowing body, by Krystek's formula in the CIE
 //! 1960 chart. Tint is how far the light is from that, greener if plus, by 3000 to
@@ -17,13 +17,13 @@ const coldest = 15000.0;
 const warmest = 1000.0;
 const tint_scale = 3000.0;
 
-/// What is known of the colours a camera sees, in a warmer and a cooler light.
+/// What is known of the colors a camera sees, in a warmer and a cooler light.
 /// They are the same if it is known only for one.
 pub const Camera = struct {
     kelvins: [2]f64,
-    /// From XYZ to its own colours.
+    /// From XYZ to its own colors.
     from_xyz: [2]fwg.Matrix,
-    /// From its colours, white balanced, to XYZ in D50, if the file says so.
+    /// From its colors, white balanced, to XYZ in D50, if the file says so.
     to_xyz: ?[2]fwg.Matrix,
 
     /// One that LibRaw doesn't know counts as one that sees sRGB.
@@ -72,7 +72,7 @@ pub const Camera = struct {
 };
 
 /// Leaf Aptus-II 5. That of LibRaw, with red and blue scaled so that the greys of a
-/// colour chart in the light of a flash, a Godox AD200 Pro II, are at 5800 K with no
+/// color chart in the light of a flash, a Godox AD200 Pro II, are at 5800 K with no
 /// tint. As it is, that light would have a tint of -20, and one of +68 by the
 /// matrices that Adobe's programs write into DNGs.
 const aptus_ii_5: fwg.Matrix = .{ .{ 0.8583, 0.1534, -0.1291 }, .{ -0.8777, 1.6582, 0.2280 }, .{ -0.2861, 0.4687, 0.5661 } };
@@ -88,7 +88,7 @@ pub fn isMeasured(info: *const c.FcRawInfo) bool {
     return !(isAptus(info) and @abs(info.as_shot[0] - always[0]) < 0.001 and @abs(info.as_shot[2] - always[1]) < 0.001);
 }
 
-/// The strengths a digital picture in colour starts with: those in the file, or
+/// The strengths a digital picture in color starts with: those in the file, or
 /// daylight if they mean nothing.
 pub fn startOf(info: *const c.FcRawInfo) [2]f32 {
     if (isMeasured(info)) return .{ info.as_shot[0], info.as_shot[2] };

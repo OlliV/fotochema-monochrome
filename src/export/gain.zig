@@ -206,7 +206,7 @@ fn describe(arena: Allocator, encoded: []const u8, m: Map) ![]u8 {
     try marked(arena, &out, 0xe2, &.{ iso_mark, try numbers(&buf, m) });
     var at: usize = 2;
     while (segment(encoded, at)) |s| : (at += s.len) {
-        // It has no colours of its own, nor metadata.
+        // It has no colors of its own, nor metadata.
         if (s[1] >= 0xe0 and s[1] <= 0xef) continue;
         try out.appendSlice(arena, s);
     }
@@ -218,7 +218,7 @@ fn describe(arena: Allocator, encoded: []const u8, m: Map) ![]u8 {
 /// bare codestream.
 pub fn bundle(arena: Allocator, encoded: []const u8, m: Map) ![]u8 {
     var buf: [numbers_len]u8 = undefined;
-    // The version, then the numbers with their length, then the colours and
+    // The version, then the numbers with their length, then the colors and
     // the profile of the picture in HDR, which are those of the normal one.
     return std.mem.concat(arena, u8, &.{ "\x00\x00" ++ .{numbers_len}, try numbers(&buf, m), "\x00" ++ "\x00\x00\x00\x00", encoded });
 }
@@ -228,7 +228,7 @@ const numbers_len = 61;
 /// What the map means, by ISO 21496-1.
 fn numbers(buf: *[numbers_len]u8, m: Map) ![]const u8 {
     var w: std.Io.Writer = .fixed(buf);
-    // Versions; one channel, in the colours of the picture.
+    // Versions; one channel, in the colors of the picture.
     try w.writeAll("\x00\x00\x00\x00\x40");
     // What each is for: a screen that shows only white, and one that shows it
     // all. Then least, most, gamma and what was added to the light of either.

@@ -286,30 +286,30 @@ pub const App = struct {
     ahead: f32 = 0,
     /// The pixels changed since they were made.
     layers_stale: bool = true,
-    /// The same for a picture in colour, and the scan they were made from.
+    /// The same for a picture in color, and the scan they were made from.
     color_layers: detail.InColors,
     color_layers_of: ?u32 = null,
     /// The radii that the GPU has made its layers of single pixels for, in monochrome too.
     made_radii: [c.FC_LAYERS]f32 = @splat(0),
     /// Whether what masks limited to some tones go by is out of date.
     guide_stale: bool = true,
-    /// What the colours that masks go by were read from.
+    /// What the colors that masks go by were read from.
     hues_of: ?color.Origin = null,
-    /// Where picking a colour began on the screen, while dragging over more.
+    /// Where picking a color began on the screen, while dragging over more.
     color_from: ?Vec = null,
     scopes: analysis.Scopes = .{},
-    /// The scopes of pictures in colour, and what they look like. Only there once needed.
+    /// The scopes of pictures in color, and what they look like. Only there once needed.
     scopes_shown: color_scopes.Shown = .{},
     traces: ?*color_scopes.Traces = null,
     traces_stale: bool = true,
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
-    /// What the picture on the GPU was made for, if it is one in colour.
+    /// What the picture on the GPU was made for, if it is one in color.
     shown_colors: ?color.Scan = null,
     /// How the GPU finishes it.
     shown_finish: ?ShownFinish = null,
     shown_presence: ?detail.Presence = null,
-    /// For pictures in colour. Chosen in the Settings window.
+    /// For pictures in color. Chosen in the Settings window.
     screen_colors: fwg.Gamut = .srgb,
     /// What the scopes measure in, and clipping is marked in: `preferences.measuredColors`.
     measured_colors: fwg.Gamut = .srgb,
@@ -325,7 +325,7 @@ pub const App = struct {
     shown_before: ?Rendered = null,
     before_curve: masks.Curves = .{},
     before_tone: ?tone.Params = null,
-    /// The same in colour: how it is finished, and the scan without repairs.
+    /// The same in color: how it is finished, and the scan without repairs.
     shown_before_finish: ?BeforeFinish = null,
     shown_before_scan: ?color.Scan = null,
     shown_toning: ?toning.Toning = null,
@@ -333,7 +333,7 @@ pub const App = struct {
     /// What `proof_table` was made from. There is no table if that failed.
     shown_proof: ?proof.Key = null,
     proof_table: ?proof.Table = null,
-    /// The same for pictures in colour, made from `shown_color_proof`.
+    /// The same for pictures in color, made from `shown_color_proof`.
     color_proof: ?*proof.InColors = null,
     shown_color_proof: ?proof.Choice = null,
 
@@ -399,14 +399,14 @@ pub const App = struct {
     spill_sense: f32 = dust_usual,
     /// The point of the curve being dragged.
     curve_point: ?usize = null,
-    /// The curve being shown: for all channels, or in colour for red, green or blue.
+    /// The curve being shown: for all channels, or in color for red, green or blue.
     curve_channel: usize = 0,
     /// Lines that should be upright or level.
     guides: [perspective.most_guides]perspective.Guide = undefined,
     guide_count: usize = 0,
     /// The one being drawn, or an end of one being moved.
     guide_drag: ?struct { line: usize, second: bool } = null,
-    /// Where the colour chart is in the source, and what of that is being dragged: a
+    /// Where the color chart is in the source, and what of that is being dragged: a
     /// corner, or all of it from where the pointer was.
     chart_at: ?chart.Quad = null,
     chart_drag: ?union(enum) { corner: usize, all: Vec, new: Vec } = null,
@@ -1221,7 +1221,7 @@ pub const App = struct {
         const name = std.fs.path.basename(path);
         const l = camera_profile.library() orelse return a.notify("There is no folder to keep processes in", .{});
         const kept = l.import(arena.allocator(), path) catch |e| return switch (e) {
-            error.NoTable => a.notify("{s} has no table of colours, so there is nothing to import", .{name}),
+            error.NoTable => a.notify("{s} has no table of colors, so there is nothing to import", .{name}),
             error.Damaged => a.notify("{s} is damaged or incomplete", .{name}),
             error.Unsupported => a.notify("{s} has a kind of table or matrix that isn’t supported", .{name}),
             else => a.notify("{s} could not be imported ({s})", .{ name, @errorName(e) }),
@@ -2120,7 +2120,7 @@ pub const App = struct {
         } else if (unfit.count() > 0) {
             const from = what.from.?;
             const kind = if (from.medium != d.edit.medium) modes.of(from.medium).pictures else switch (from.source.sensor) {
-                .color => "a colour sensor",
+                .color => "a color sensor",
                 .mono => "a monochrome sensor",
                 .scan => "a scanner",
             };
@@ -2793,7 +2793,7 @@ pub const App = struct {
     /// From the first movement of a knob or ring until it rests, which is one
     /// step to undo.
     /// A movement of a ball that begins to change something, and one that
-    /// begins to tone a picture without any colour, which shouldn't happen by
+    /// begins to tone a picture without any color, which shouldn't happen by
     /// touching it. Slow rolls get to about 40,000.
     const ball_starts = 10_000;
     const toning_starts = 80_000;
@@ -3214,18 +3214,18 @@ pub const App = struct {
         a.finishMend();
         const shift = a.panelShift();
         const level = a.panelTarget(ring, .none);
-        const colour = a.panelTarget(ball, .none);
-        if (shift == .up and colour == .nothing) return a.panelSays(colour);
+        const aim = a.panelTarget(ball, .none);
+        if (shift == .up and aim == .nothing) return a.panelSays(aim);
         if (shift != .up) a.setBack(level);
         var toned = false;
-        if (colour == .tints) for (dials.parts) |p| {
-            if (colour.tints.part.has(p) and dials.tintOf(colour.tints.of, p).amount > 0) toned = true;
+        if (aim == .tints) for (dials.parts) |p| {
+            if (aim.tints.part.has(p) and dials.tintOf(aim.tints.of, p).amount > 0) toned = true;
         };
-        if (colour == .wheel) toned = !std.meta.eql(colour.wheel.of.*, .{});
-        if (shift != .down) a.setBack(colour);
-        a.panelSays(if (shift == .up) colour else level);
+        if (aim == .wheel) toned = !std.meta.eql(aim.wheel.of.*, .{});
+        if (shift != .down) a.setBack(aim);
+        a.panelSays(if (shift == .up) aim else level);
         if (shift == .none and toned) switch (level) {
-            .slider, .film_base => |s| a.notify("{s} and its {s} reset", .{ s.name, if (colour == .wheel) "colour" else "toning" }),
+            .slider, .film_base => |s| a.notify("{s} and its {s} reset", .{ s.name, if (aim == .wheel) "color" else "toning" }),
             else => {},
         };
         a.commit();
@@ -3294,8 +3294,8 @@ pub const App = struct {
         const target = a.panelTarget(dial, shift);
         const frames = shift == .down and dial != .left_ball;
         const shapes = shift == .up and dial != .left_ball and mask != null;
-        const colours = target == .tints or target == .wheel;
-        if (!colours and !frames and !shapes) return;
+        const colors = target == .tints or target == .wheel;
+        if (!colors and !frames and !shapes) return;
         const untouched = switch (target) {
             .tints => |t| t.of.isNeutral(),
             .wheel => |w| std.meta.eql(w.of.*, .{}),
@@ -3304,7 +3304,7 @@ pub const App = struct {
         const least: f32 = if (untouched) toning_starts else ball_starts;
         if (!wheel.takes(dial, path, at, least)) return;
         const goes_on = if (a.panel_turn) |t| t.dial == dial else false;
-        if (colours and !goes_on) a.reveal(if (mask != null) .masks else if (target == .wheel) .grade else .toning); // to see where the ball leads
+        if (colors and !goes_on) a.reveal(if (mask != null) .masks else if (target == .wheel) .grade else .toning); // to see where the ball leads
         const turn = a.beginPanelTurn(dial, shift, mask);
         defer a.waitForRest(turn);
         const by = turn.pace.roll(dial, x, y, at);
@@ -4081,7 +4081,7 @@ pub const App = struct {
         };
         const d = a.doc orelse return;
         // Keys get here without asking.
-        if (inColor(d) and !a.commandEnabled(cmd)) return a.notify("Not there for pictures in colour yet", .{});
+        if (inColor(d) and !a.commandEnabled(cmd)) return a.notify("Not there for pictures in color yet", .{});
         const g = &d.edit.geometry;
         switch (cmd) {
             c.FC_CMD_UNDO => {
@@ -4168,7 +4168,7 @@ pub const App = struct {
     }
 
     fn setTool(a: *App, tool: Tool) void {
-        if (!hasTool(a.doc orelse return, tool)) return a.notify("Not there for pictures in colour yet", .{});
+        if (!hasTool(a.doc orelse return, tool)) return a.notify("Not there for pictures in color yet", .{});
         // Tools need the panels around the picture.
         if (a.solo and tool != .view) a.setSolo(false);
         if (a.page == .loupe and tool != .view) a.setPage(.edit);
@@ -4539,7 +4539,7 @@ pub const App = struct {
     }
 
     /// The same whole picture as large as it gets in the middle of a frame of
-    /// video. Black around it, or the colour of the paper while proofing. Goes
+    /// video. Black around it, or the color of the paper while proofing. Goes
     /// by what the last `render` brought up to date.
     pub fn videoPicture(a: *const App, w: f32, h: f32) ?Whole {
         const d = a.doc orelse return null;
@@ -4636,7 +4636,7 @@ pub const App = struct {
             const part = d.takeChanged();
             const whole = part.width() == d.source.info.width and part.height() == d.source.info.height;
             if (inColor(d)) {
-                // It gets the colours, below.
+                // It gets the colors, below.
             } else if (a.shown_source == null or whole) {
                 if (!c.fc_upload_image(d.pixels.ptr, d.source.info.width, d.source.info.height)) return;
             } else if (!part.isEmpty()) c.fc_update_image(d.pixels.ptr, @intCast(part.x0), @intCast(part.y0), @intCast(part.width()), @intCast(part.height()));
@@ -4682,7 +4682,7 @@ pub const App = struct {
             a.shown_toning = tint;
         }
         if (a.proofing) a.refreshProof(look.toning);
-        // In colour the tones are finished with them already, but the shader needs
+        // In color the tones are finished with them already, but the shader needs
         // to know where they are.
         const placed: masks.List = if (inColor(d)) a.finishedLook(d).masks else local;
         if (!a.compare) a.refreshGuide(d, &placed, look.hdr.enabled and look.hdr.smooth > 0);
@@ -4739,13 +4739,13 @@ pub const App = struct {
         a.showScopes(choice);
     }
 
-    /// Returns whether the picture in colour is another one now.
+    /// Returns whether the picture in color is another one now.
     fn refreshColors(a: *App, d: *Document) bool {
         if (a.proofing) a.refreshColorProof();
         const look = a.finishedLook(d);
         const dragging = a.gradual and (a.ui.down or a.panel_turn != null);
         d.drawColors(&look, dragging, a.measured_colors) catch {
-            a.notify("Not enough memory for colour", .{});
+            a.notify("Not enough memory for color", .{});
             return false;
         };
         const s = &d.colors.?;
@@ -4772,7 +4772,7 @@ pub const App = struct {
         // Large for the stack, and rarely needed.
         const bands = if (strip) |of| of.count() else 1;
         const banded: []color.Curves = if (strip == null) &.{} else a.gpa.alloc(color.Curves, bands * (1 + look.masks.len)) catch {
-            a.notify("Not enough memory for colour", .{});
+            a.notify("Not enough memory for color", .{});
             return changed;
         };
         defer a.gpa.free(banded);
@@ -4784,7 +4784,7 @@ pub const App = struct {
         if (a.shown_look == null or a.shown_look.? != look_at) {
             if (finished.look) |*t| {
                 const values = t.forShader(a.gpa) catch {
-                    a.notify("Not enough memory for colour", .{});
+                    a.notify("Not enough memory for color", .{});
                     return changed;
                 };
                 defer a.gpa.free(values);
@@ -4816,7 +4816,7 @@ pub const App = struct {
         }
     };
 
-    /// The edit that finishes the picture in colour on the screen. While
+    /// The edit that finishes the picture in color on the screen. While
     /// comparing, that is the scan as it came from the camera.
     fn finishedLook(a: *const App, d: *const Document) Edit {
         var look = a.unhidden(d);
@@ -4839,7 +4839,7 @@ pub const App = struct {
         var out = look.*;
         switch (a.strip.tests) {
             .exposure => out.tone.exposure += a.strip.offset(i),
-            .grade => {}, // not in colour
+            .grade => {}, // not in color
         }
         return out;
     }
@@ -4937,7 +4937,7 @@ pub const App = struct {
         a.sendLayer(c.FC_LAYER_GUIDE, small.ptr, true, true, g.w, g.h);
     }
 
-    /// The colours that masks limited to some go by.
+    /// The colors that masks limited to some go by.
     fn refreshHues(a: *App, d: *const Document, list: *const masks.List) void {
         const r = &a.raster.reading;
         if (!inColor(d) or !list.readsColors()) {
@@ -5000,7 +5000,7 @@ pub const App = struct {
         return did.bands;
     }
 
-    /// The layers of a picture in colour. The scopes have small ones of their own, from
+    /// The layers of a picture in color. The scopes have small ones of their own, from
     /// `Document.drawColors`.
     fn refreshColorLayers(a: *App, d: *const Document) void {
         const l = &a.color_layers;
@@ -5148,7 +5148,7 @@ pub const App = struct {
         return a.marks;
     }
 
-    /// The colour of the paper, if the picture is shown on one now.
+    /// The color of the paper, if the picture is shown on one now.
     fn printed(a: *const App) ?[3]f32 {
         if (!a.proofing or a.compare or a.tool == .crop or a.inGrid()) return null;
         if (a.doc) |d| if (inColor(d)) return if (a.color_proof) |t| t.paper else null;
@@ -5217,7 +5217,7 @@ pub const App = struct {
     }
 
     /// The edit as it is on the screen, without the tools that are hidden, or
-    /// that the mode doesn't have. In colour, tones are finished before this.
+    /// that the mode doesn't have. In color, tones are finished before this.
     fn shown(a: *const App, d: *const Document) Edit {
         const e = a.unhidden(d);
         return if (inColor(d)) color.plain(e) else e;
@@ -5791,7 +5791,7 @@ pub const App = struct {
         a.fit = false;
     }
 
-    /// Keep the mask to the colours under the pointer, or in the box dragged so far.
+    /// Keep the mask to the colors under the pointer, or in the box dragged so far.
     fn colorPane(a: *App, v: Rect, who: ui_mod.Id) void {
         const u = &a.ui;
         if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
@@ -6670,7 +6670,7 @@ pub const App = struct {
     }
 
     /// The outline of a repair or, dashed, of what it is made with.
-    fn drawHeal(a: *App, s: heal.Spot, source: bool, strength: f32, colour: ui_mod.Color) void {
+    fn drawHeal(a: *App, s: heal.Spot, source: bool, strength: f32, ink: ui_mod.Color) void {
         const u = &a.ui;
         const xy = s.points.xy;
         if (xy.len == 0) return;
@@ -6684,20 +6684,20 @@ pub const App = struct {
             last = end;
             for (patching.outline(s)) |q| {
                 const p = a.sourceToScreen(masks.vec(q));
-                outline(u, last, p, strength, colour);
+                outline(u, last, p, strength, ink);
                 last = p;
             }
             return;
         }
         if (xy.len == 1 and !v.contains(last)) return;
-        if (xy.len == 1) return arc(u, last, r, 0, std.math.tau, source, strength, colour);
+        if (xy.len == 1) return arc(u, last, r, 0, std.math.tau, source, strength, ink);
         for (xy[1..], 0..) |q, i| {
             const p = a.sourceToScreen(add(masks.vec(q), by));
             const along = masks.sub(p, last);
             const len = masks.length(along);
             if (len < 1) continue;
             const side = scaled(.{ .x = -along.y, .y = along.x }, r / len);
-            if (!source or i % 2 == 0) for ([_]f32{ -1, 1 }) |k| outline(u, add(last, scaled(side, k)), add(p, scaled(side, k)), strength, colour);
+            if (!source or i % 2 == 0) for ([_]f32{ -1, 1 }) |k| outline(u, add(last, scaled(side, k)), add(p, scaled(side, k)), strength, ink);
             last = p;
         }
         const first = a.sourceToScreen(add(masks.vec(xy[0]), by));
@@ -6705,8 +6705,8 @@ pub const App = struct {
         const before = a.sourceToScreen(add(masks.vec(xy[xy.len - 2]), by));
         const a0 = std.math.atan2(first.y - second.y, first.x - second.x);
         const a1 = std.math.atan2(end.y - before.y, end.x - before.x);
-        arc(u, first, r, a0 - std.math.pi / 2.0, a0 + std.math.pi / 2.0, source, strength, colour);
-        arc(u, end, r, a1 - std.math.pi / 2.0, a1 + std.math.pi / 2.0, source, strength, colour);
+        arc(u, first, r, a0 - std.math.pi / 2.0, a0 + std.math.pi / 2.0, source, strength, ink);
+        arc(u, end, r, a1 - std.math.pi / 2.0, a1 + std.math.pi / 2.0, source, strength, ink);
     }
 
     fn defectsSection(a: *App, col: *Column, d: *Document) void {
@@ -6874,7 +6874,7 @@ pub const App = struct {
     fn redMask(a: *const App, look: *const Edit) ?usize {
         if (a.page != .edit or a.compare) return null;
         const i = a.mask orelse return null;
-        // What finishes the picture in colour isn't in `look`.
+        // What finishes the picture in color isn't in `look`.
         const d = a.doc orelse return null;
         const list = if (inColor(d)) &d.edit.masks else &look.masks;
         if (i >= list.len) return null;
@@ -6922,7 +6922,7 @@ pub const App = struct {
         a.reveal(.masks);
     }
 
-    /// The same for some of its colours.
+    /// The same for some of its colors.
     fn newColors(a: *App) void {
         const d = a.doc orelse return;
         const i = d.edit.masks.append(.{ .invert = true, .colors = .{ .on = true, .hue = 250, .width = 60, .from = 0.25 } }) orelse return;
@@ -7571,7 +7571,7 @@ pub const App = struct {
         _ = u.slider(col.row(24), "Fade", &t.soft, soft);
     }
 
-    /// Which colours a mask keeps to.
+    /// Which colors a mask keeps to.
     fn hueSliders(a: *App, col: *Column, m: *masks.Mask) void {
         const u = &a.ui;
         const l = &m.colors;
@@ -7999,7 +7999,7 @@ pub const App = struct {
         var top: Column = .{ .x = x + 14, .w = inspector_w - 28, .y = toolbar_h + 12 };
         u.tips = &tips.top;
         defer u.tips = &.{};
-        // Those of colour are for pictures in colour only.
+        // Those of color are for pictures in color only.
         const scopes: color_scopes.Shown = if (a.doc != null and inColor(a.doc.?)) a.scopes_shown else .{ .wave = .grey, .vectors = false };
         if (scopes.vectors) {
             const r = top.row(184);
@@ -8151,7 +8151,7 @@ pub const App = struct {
         if (u.button(col.row(24), "New version for this paper", .{ .enabled = !made_for })) a.command(c.FC_CMD_PAPER_VERSION);
     }
 
-    /// Film or digital, and in colour or not: only what the file can be.
+    /// Film or digital, and in color or not: only what the file can be.
     fn modeButtons(a: *App, top: *Column, d: *const Document) void {
         const u = &a.ui;
         const now = modes.of(if (a.switching) |t| t.to else d.edit.medium);
@@ -8382,7 +8382,7 @@ pub const App = struct {
     fn sourceSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.source;
-        if (d.source.info.mono) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in colour. The colours are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
+        if (d.source.info.mono) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in color. The colors are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
         const mode = modes.of(d.edit.medium);
         const monochrome = mode.monochrome;
         if (mode.light == .kelvin) a.processRow(col, d);
@@ -8407,7 +8407,7 @@ pub const App = struct {
         } else {
             const b = Column.cells(col.row(24), 3);
             if (u.button(b[0], "Pick neutral", .{ .on = a.tool == .pick_wb })) a.setTool(.pick_wb);
-            // Of film, which has no colours of its own.
+            // Of film, which has no colors of its own.
             if (monochrome and u.button(b[1], "Measured", .{})) {
                 s.wb_r = d.source.gain_r;
                 s.wb_b = d.source.gain_b;
@@ -8888,21 +8888,21 @@ pub const App = struct {
 
     const wheel_size = 90;
 
-    /// The wheels and how strong the colours are: of the picture, or of a mask,
+    /// The wheels and how strong the colors are: of the picture, or of a mask,
     /// with a salt. `level` has lift, gamma and gain.
     fn colorSliders(a: *App, col: *Column, level: anytype, w: *color.Wheels, chroma: *color.Chroma, salt: u64) void {
         const u = &a.ui;
         const cells = Column.cells(col.row(24 + wheel_size + 8 + 16 + 6 + 24 + 2 + 24), 3);
-        a.colorWheel(cells[0], &level.lift, &w.lift, salt, .{ "Lift", "Lift colour", "Lift wheel", "Lift red", "Lift green", "Lift blue", "Reset lift" });
-        a.colorWheel(cells[1], &level.gamma, &w.gamma, salt, .{ "Gamma", "Gamma colour", "Gamma wheel", "Gamma red", "Gamma green", "Gamma blue", "Reset gamma" });
-        a.colorWheel(cells[2], &level.gain, &w.gain, salt, .{ "Gain", "Gain colour", "Gain wheel", "Gain red", "Gain green", "Gain blue", "Reset gain" });
+        a.colorWheel(cells[0], &level.lift, &w.lift, salt, .{ "Lift", "Lift color", "Lift wheel", "Lift red", "Lift green", "Lift blue", "Reset lift" });
+        a.colorWheel(cells[1], &level.gamma, &w.gamma, salt, .{ "Gamma", "Gamma color", "Gamma wheel", "Gamma red", "Gamma green", "Gamma blue", "Reset gamma" });
+        a.colorWheel(cells[2], &level.gain, &w.gain, salt, .{ "Gain", "Gain color", "Gain wheel", "Gain red", "Gain green", "Gain blue", "Reset gain" });
         col.y += 6;
         const part = dials.salted(dials.part, salt);
         _ = u.slider(col.row(24), "Saturation", &chroma.saturation, part);
         _ = u.slider(col.row(24), "Color boost", &chroma.boost, part);
     }
 
-    /// As in Resolve: the colour on the wheel, the level on the ring under it,
+    /// As in Resolve: the color on the wheel, the level on the ring under it,
     /// and their numbers.
     fn colorWheel(a: *App, cell: Rect, level: *f32, w: *color.Wheel, salt: u64, names: [7][]const u8) void {
         const u = &a.ui;
@@ -8935,10 +8935,10 @@ pub const App = struct {
         const y = plate.y1 + 30;
         const reach = 75 * (limits.max - limits.min);
         _ = u.number(rect(r.x0, y, size, 24), names[0], level, limits, reach, theme.dim);
-        const colours = [_]f32{ 25, 145, 265 };
+        const colors = [_]f32{ 25, 145, 265 };
         // Close together, for -100 to fit.
         const each = (size - 4) / 3;
-        for (0.., [_]*f32{ &w.red, &w.green, &w.blue }, names[3..6], colours) |i, v, name, hue| {
+        for (0.., [_]*f32{ &w.red, &w.green, &w.blue }, names[3..6], colors) |i, v, name, hue| {
             const box = rect(r.x0 + @as(f32, @floatFromInt(i)) * (each + 2), y + 26, each, 24);
             _ = u.number(box, name, v, limits, reach, toning.swatch(hue));
         }
@@ -9006,16 +9006,16 @@ pub const App = struct {
             const two = Column.cells(row, 2);
             break :blk .{ two[0], undefined, two[1] };
         };
-        a.tintWheel(wheels[0], size, &t.shadows, usual.shadows, .{ "Shadows", "Shadow colour", "Shadow hue", "Shadow amount", "Reset shadow toning" });
-        if (three) a.tintWheel(wheels[1], size, &t.midtones, usual.midtones, .{ "Midtones", "Midtone colour", "Midtone hue", "Midtone amount", "Reset midtone toning" });
-        a.tintWheel(wheels[2], size, &t.highlights, usual.highlights, .{ "Highlights", "Highlight colour", "Highlight hue", "Highlight amount", "Reset highlight toning" });
+        a.tintWheel(wheels[0], size, &t.shadows, usual.shadows, .{ "Shadows", "Shadow color", "Shadow hue", "Shadow amount", "Reset shadow toning" });
+        if (three) a.tintWheel(wheels[1], size, &t.midtones, usual.midtones, .{ "Midtones", "Midtone color", "Midtone hue", "Midtone amount", "Reset midtone toning" });
+        a.tintWheel(wheels[2], size, &t.highlights, usual.highlights, .{ "Highlights", "Highlight color", "Highlight hue", "Highlight amount", "Reset highlight toning" });
         col.y += 6;
         _ = u.slider(col.row(24), "Blending", &t.blending, dials.blending);
         if (three) _ = u.slider(col.row(24), "Mid blending", &t.midtone_blending, dials.midtone_blending);
         _ = u.slider(col.row(24), "Balance", &t.balance, dials.part);
     }
 
-    /// A tint as on the colour wheels of Resolve, for what the trackballs of
+    /// A tint as on the color wheels of Resolve, for what the trackballs of
     /// its panel do: a title, the wheel, and its hue and amount below.
     fn tintWheel(a: *App, cell: Rect, size: f32, t: *toning.Tint, usual: toning.Tint, names: [5][]const u8) void {
         const u = &a.ui;
@@ -9043,7 +9043,7 @@ pub const App = struct {
         const numbers = Column.cells(rect(r.x0 + 1, w.y1 + 8, r.width() - 2, 24), 2);
         var around = dials.hue;
         around.default = usual.hue;
-        // Without an amount choosing a colour would show nothing.
+        // Without an amount choosing a color would show nothing.
         if (u.number(numbers[0], names[2], &t.hue, around, 150, toning.swatch(t.hue)) and t.amount == 0 and u.in.clicks != 2) t.amount = 0.25;
         _ = u.number(numbers[1], names[3], &t.amount, dials.amount, 150, theme.faint);
     }
@@ -9251,7 +9251,7 @@ pub const App = struct {
         if (a.doc != null) u.waveform(p, grey(0.92));
     }
 
-    // Those of pictures in colour, by color_scopes.zig.
+    // Those of pictures in color, by color_scopes.zig.
 
     fn scopeButtons(a: *App, row: Rect) void {
         const u = &a.ui;
@@ -9276,7 +9276,7 @@ pub const App = struct {
         if (!parade) return u.scope(p, c.FC_SCOPE_WAVE, .{ 0, 0, 1, 1 });
         const gap = 4;
         const w = (p.width() - 2 * gap) / 3;
-        // Not into the colour next to it.
+        // Not into the color next to it.
         const edge = 0.5 / @as(f32, color_scopes.Traces.wave_w);
         for (0..3) |i| {
             const k: f32 = @floatFromInt(i);
@@ -9284,7 +9284,7 @@ pub const App = struct {
         }
     }
 
-    /// The name of the colour space that the scopes measure in.
+    /// The name of the color space that the scopes measure in.
     fn measuredIn(a: *App, at: Vec) void {
         a.ui.label(.{ .x0 = at.x, .x1 = at.x + 80, .y0 = at.y - 6, .y1 = at.y + 6 }, switch (a.measured_colors) {
             .srgb => "sRGB",
@@ -9334,9 +9334,9 @@ fn scaled(p: Vec, k: f32) Vec {
 
 /// A line that shows on any tone.
 const pale = grey(1);
-fn outline(u: *Ui, p: Vec, q: Vec, strength: f32, colour: ui_mod.Color) void {
+fn outline(u: *Ui, p: Vec, q: Vec, strength: f32, ink: ui_mod.Color) void {
     u.line(p, q, .{ 0, 0, 0, 0.35 * strength }, 3);
-    u.line(p, q, .{ colour[0], colour[1], colour[2], strength }, 1);
+    u.line(p, q, .{ ink[0], ink[1], ink[2], strength }, 1);
 }
 fn circle(u: *Ui, m: Vec, r: f32, strength: f32) void {
     u.border(rect(m.x - r - 1, m.y - r - 1, 2 * r + 2, 2 * r + 2), .{ 0, 0, 0, 0.4 * strength }, r + 1, 1);
@@ -9349,13 +9349,13 @@ fn drawPin(u: *Ui, m: Vec, chosen: bool) void {
 }
 
 /// Part of a circle, in dashes if asked for.
-fn arc(u: *Ui, m: Vec, r: f32, from: f32, to: f32, dashed: bool, strength: f32, colour: ui_mod.Color) void {
+fn arc(u: *Ui, m: Vec, r: f32, from: f32, to: f32, dashed: bool, strength: f32, ink: ui_mod.Color) void {
     const steps: usize = @intFromFloat(std.math.clamp(@abs(to - from) * @sqrt(r) * 1.6, 8, 64));
     var last: Vec = undefined;
     for (0..steps + 1) |i| {
         const t = std.math.lerp(from, to, @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps)));
         const p: Vec = .{ .x = m.x + r * @cos(t), .y = m.y + r * @sin(t) };
-        if (i > 0 and (!dashed or i % 2 == 0)) outline(u, last, p, strength, colour);
+        if (i > 0 and (!dashed or i % 2 == 0)) outline(u, last, p, strength, ink);
         last = p;
     }
 }

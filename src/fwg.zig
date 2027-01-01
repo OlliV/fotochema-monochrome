@@ -1,4 +1,4 @@
-//! Fotochema Wide Gamut (FWG), the space that colour is worked out in: linear
+//! Fotochema Wide Gamut (FWG), the space that color is worked out in: linear
 //! light, relative to white, with primaries wide enough for the usual
 //! spaces of photographs. `docs/fwg/spec.html` defines it, and
 //! `docs/fwg/fwg_reference.json` has the numbers it is tested against.
@@ -72,7 +72,7 @@ const srgb_of_cones: Matrix = .{
     .{ -0.0041960863, -0.7034186147, 1.7076147010 },
 };
 
-/// FWG of a colour in Oklab.
+/// FWG of a color in Oklab.
 pub fn fromOklab(l: f32, a: f32, b: f32) [3]f32 {
     return times(of_cones, .{
         cube(l + 0.3963377774 * a + 0.2158037573 * b),
@@ -90,7 +90,7 @@ pub const oklab_of_roots: Matrix = .{
     .{ 0.0259040371, 0.7827717662, -0.8086757660 },
 };
 
-/// The strength of a colour in Oklab.
+/// The strength of a color in Oklab.
 pub fn chroma(rgb: [3]f32) f32 {
     var m = times(to_cones, rgb);
     for (&m) |*x| x.* = std.math.cbrt(x.*);
@@ -136,9 +136,9 @@ pub fn fromLog(v: f32) f32 {
 
 /// The curve of the ACES Reference Gamut Compression: brings what is up to
 /// `limits` away from the strongest channel into the space. It takes
-/// 80% of the way there as it is. This changes how light a colour is, and
+/// 80% of the way there as it is. This changes how light a color is, and
 /// leaves what is above 1, so toning doesn't use it.
-/// What a finished picture in colour can be in, on the screen and in files. Both have the
+/// What a finished picture in color can be in, on the screen and in files. Both have the
 /// tone curve of sRGB.
 pub const Gamut = enum {
     srgb,
@@ -150,13 +150,13 @@ pub const Gamut = enum {
             inline else => |own| comptime outOf(spaceOf(own)),
         };
     }
-    /// A colour of FWG in it, before fitting.
+    /// A color of FWG in it, before fitting.
     pub fn of(g: Gamut, v: [3]f32) [3]f32 {
         return switch (g) {
             inline else => |own| times(comptime outOf(spaceOf(own)), v),
         };
     }
-    /// How much its red, green and blue add to how light a colour is.
+    /// How much its red, green and blue add to how light a color is.
     pub fn weights(g: Gamut) [3]f32 {
         return switch (g) {
             .srgb => .{ 0.2126, 0.7152, 0.0722 },

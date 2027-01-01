@@ -365,11 +365,11 @@ pub const Layers = struct {
     }
 };
 
-/// The same for a picture in colour. How much sharper a place gets goes by
-/// how light it is, and is the same for all three colours, or contours would get
-/// coloured fringes and the noise of blue would grow. Texture and clarity are alike. But a
-/// blur takes each colour for itself, or colours would stay sharp in soft tones, and
-/// haze is the same grey in all three, which weakens colours until it is taken away.
+/// The same for a picture in color. How much sharper a place gets goes by
+/// how light it is, and is the same for all three colors, or contours would get
+/// colored fringes and the noise of blue would grow. Texture and clarity are alike. But a
+/// blur takes each color for itself, or colors would stay sharp in soft tones, and
+/// haze is the same grey in all three, which weakens colors until it is taken away.
 pub const InColors = struct {
     gpa: std.mem.Allocator,
     /// Of how light it is, without `soft`.
@@ -381,7 +381,7 @@ pub const InColors = struct {
     tones: ?Tones = null,
 
     /// From black to white in the picture, for each channel of the scan on its own,
-    /// so that the mask of a negative is no colour. As in `Shape`.
+    /// so that the mask of a negative is no color. As in `Shape`.
     pub const Tones = struct {
         invert: bool = false,
         base: [3]f32 = @splat(0),
@@ -417,8 +417,8 @@ pub const InColors = struct {
     }
 
     /// As `Layers.update`. Nothing in the planes counts as more than `full`: where the
-    /// sensor was, one colour may seem to have more light than the others, and a blur
-    /// would spread that around as a coloured glow. `tones` is for taking away haze, null if
+    /// sensor was, one color may seem to have more light than the others, and a blur
+    /// would spread that around as a colored glow. `tones` is for taking away haze, null if
     /// that isn't needed.
     pub fn update(l: *InColors, planes: [3][]const f16, full: f32, w: usize, need: Need, tones: ?Tones, again: bool) !Changed {
         var did: Changed = .{};
@@ -510,7 +510,7 @@ pub const InColors = struct {
     }
 
     /// Replaces the veil of `base` by one in tones. Haze is grey, so it can be no lighter
-    /// than the darkest of the three colours: a blue sky is none, though it is light.
+    /// than the darkest of the three colors: a blue sky is none, though it is light.
     fn findVeil(l: *InColors, planes: [3][]const f32, all: []const f32, tones: Tones) !void {
         const b = &l.base;
         const n = all.len;
@@ -1121,7 +1121,7 @@ test "sharpening steepens contours, and masking spares the rest" {
     try testing.expect(l.fine.len == 0 and l.soft.len == 0);
 }
 
-test "sharpening in colour leaves the colours, and a blur softens each of them" {
+test "sharpening in color leaves the colors, and a blur softens each of them" {
     const gpa = testing.allocator;
     const w = 256;
     const h = 64;
@@ -1162,13 +1162,13 @@ test "sharpening in colour leaves the colours, and a blur softens each of them" 
     }
 }
 
-test "in colour, clarity leaves the colours, and dehaze takes out a grey veil but no blue sky" {
+test "in color, clarity leaves the colors, and dehaze takes out a grey veil but no blue sky" {
     const gpa = testing.allocator;
     const w = 256;
     const h = 128;
     const d: Detail = .{};
     const t: InColors.Tones = .{};
-    // Two colours in patches, and what a grey veil makes of them.
+    // Two colors in patches, and what a grey veil makes of them.
     const colors = [2][3]f32{ .{ 0.6, 0.3, 0.05 }, .{ 0.02, 0.2, 0.5 } };
     const haze = 0.3;
     var planes: [3][]f32 = undefined;
@@ -1209,15 +1209,15 @@ test "in colour, clarity leaves the colours, and dehaze takes out a grey veil bu
             const from = std.math.pow(f32, @as([simd.n]f32, before[k])[i], 1.0 / 2.2);
             const want = std.math.pow(f32, clean, 1.0 / 2.2);
             if (hazy) {
-                // Most of the way back to the colour without it.
+                // Most of the way back to the color without it.
                 try testing.expect(@abs(is - want) < 0.35 * @abs(from - want) + 0.01);
-                // The darkest of the colours is 0.05, and 0.85 of that may pass for haze.
+                // The darkest of the colors is 0.05, and 0.85 of that may pass for haze.
             } else try testing.expectApproxEqAbs(want, is, 0.05 * 0.85 + 0.002);
         };
     }
 }
 
-test "blurring where the sensor was full leaves no coloured glow" {
+test "blurring where the sensor was full leaves no colored glow" {
     const gpa = testing.allocator;
     const w = 128;
     const h = 32;
@@ -1258,7 +1258,7 @@ test "the GPU makes the same layers for the screen" {
     var planes: [3][]f16 = undefined;
     for (&planes, 0..) |*p, k| {
         p.* = try gpa.alloc(f16, w * h);
-        // Stripes that are elsewhere in each colour, with noise, some of it black.
+        // Stripes that are elsewhere in each color, with noise, some of it black.
         for (p.*, 0..) |*o, i| o.* = @floatCast(@max(0, (if ((i % w + i / w + 9 * k) % 40 < 20) @as(f32, 0.02) else 1.3) * (random.random().float(f32) * 1.1 - 0.05)));
     }
     defer for (planes) |p| gpa.free(p);
