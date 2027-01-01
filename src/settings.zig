@@ -245,7 +245,8 @@ pub fn unfit(from: *const Edit, to: *const Edit, parts: Set) Set {
         const scan = from.source.sensor == .scan or to.source.sensor == .scan;
         out = if (scan) scan_bound else sensor_bound;
     }
-    if (to.source.sensor != .color and modes.of(from.medium).channels == .three) out.insert(.medium);
+    // A scan may have them: `Document.unfit` knows.
+    if (to.source.sensor == .mono and modes.of(from.medium).channels == .three) out.insert(.medium);
     // What was left over from another mode is nothing the user sees there.
     out.setUnion(modes.parts(from.medium).complement());
     // Unless it becomes one of the same kind.

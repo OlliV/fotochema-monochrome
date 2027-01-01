@@ -2,7 +2,8 @@
 //! then the user's default preset. Pictures are opened on several threads, and
 //! all must come to the same answer, so they share this.
 const std = @import("std");
-const c = @import("c");
+const mono = @import("../mono.zig");
+const modes = @import("../modes.zig");
 const settings = @import("../settings.zig");
 const lens_default = @import("../tools/lens/default.zig");
 const Clip = @import("clipboard.zig").Clip;
@@ -47,13 +48,17 @@ pub const Start = struct {
 
     pub const Applied = struct { parts: settings.Set = .empty, version: u64 = 0 };
 
-    /// Put the default preset on top of `e`. Without `info` a lens profile in it
+    /// Put the default preset on top of `e`. Without `source` a lens profile in it
     /// keeps the values it came with.
-    pub fn applyTo(s: *Start, arena: std.mem.Allocator, e: *Edit, info: ?*const c.FcRawInfo) !Applied {
+    pub fn applyTo(s: *Start, arena: std.mem.Allocator, e: *Edit, source: ?*const mono.Source) !Applied {
+        const info = if (source) |from| &from.info else null;
         s.mutex.lockUncancelable(s.io);
         defer s.mutex.unlock(s.io);
         const p = s.preset orelse return .{};
-        const parts = p.parts.differenceWith(settings.unfit(&p.edit, e, p.parts));
+        var wanted = p.parts;
+        // Not every scan has colors, which its edit doesn't say.
+        if (source) |from| if (!from.hasColors() and modes.of(p.edit.medium).channels == .three) wanted.remove(.medium);
+        const parts = wanted.differenceWith(settings.unfit(&p.edit, e, wanted));
         try settings.transfer(arena, e, &p.edit, parts);
         if (info) |i| e.lens.measure(i.sensor_diagonal);
         if (info) |i| if (parts.contains(.lens_profile)) lens_default.refit(s.gpa, s.io, &e.lens, i);

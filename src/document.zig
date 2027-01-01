@@ -462,7 +462,7 @@ pub const Document = struct {
             if (f.medium()) |m| if (d.allows(m)) {
                 d.start = d.originFor(m).*;
             };
-            d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source.info);
+            d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source);
             if (d.start_info.parts.contains(.flat) and !d.start_info.parts.contains(.levels)) {
                 const new = d.start.flat;
                 d.start.flat = .{};
@@ -489,10 +489,23 @@ pub const Document = struct {
         };
     }
 
-    /// Scanners only ever see film, and only color filters tell colors apart.
+    /// Scanners only ever see film, and not every file has colors.
     pub fn allows(d: *const Document, m: Medium) bool {
         const mode = modes.of(m);
-        return (mode.film or d.source.sensor() != .scan) and (mode.channels == .one or d.source.sensor() == .color);
+        return (mode.film or d.source.sensor() != .scan) and (mode.channels == .one or d.source.hasColors());
+    }
+
+    /// Those of `parts` that can't go from `from` to this picture. An edit doesn't
+    /// say whether a scan has colors, so `settings.unfit` alone isn't enough.
+    pub fn unfit(d: *const Document, e: *const Edit, from: *const Edit, parts: settings.Set) settings.Set {
+        const fitting = d.possible(from, parts);
+        return settings.unfit(from, e, fitting).unionWith(parts.differenceWith(fitting));
+    }
+
+    fn possible(d: *const Document, from: *const Edit, parts: settings.Set) settings.Set {
+        var out = parts;
+        if (!d.allows(from.medium)) out.remove(.medium);
+        return out;
     }
 
     /// Say whether `e` is of film. What depends on it starts anew: how it
@@ -1302,7 +1315,7 @@ pub const Document = struct {
         if (change.from) |from| {
             if (change.parts.contains(.medium)) d.setMedium(&e, from.medium);
             const light = e.flat;
-            try settings.transfer(d.arena.allocator(), &e, from, change.parts);
+            try settings.transfer(d.arena.allocator(), &e, from, d.possible(from, change.parts));
             if (!change.parts.contains(.levels)) {
                 const new = e.flat;
                 e.flat = light;
@@ -1375,6 +1388,8 @@ pub const Document = struct {
             if (w.number == saved.current) current = i;
             var v: Version = .{ .number = w.number, .name = w.name, .paper = w.paper, .edit = try settings.dupe(arena, w.edit) };
             v.edit.source.sensor = d.source.sensor();
+            // The file may have been replaced by one without colors.
+            if (!d.source.hasColors()) v.edit.medium = modes.find(modes.of(v.edit.medium).film, false);
             v.edit.lens.coefficients = v.edit.lens.coefficients.sane();
             v.edit.original.coefficients = v.edit.original.coefficients.sane();
             for (d.versions.items) |old| if (old.number == w.number) {
@@ -1573,9 +1588,22 @@ test "a picture that isn't of film starts anew where that matters" {
     try std.testing.expectEqualStrings("file.lcp", e.lens.path.slice());
 
     d.source.info.scanner = true;
+    d.source.info.mono = true;
     var scan = d.initial;
-    d.setMedium(&scan, .digital);
+    for ([_]Medium{ .digital, .color_digital, .color_film }) |to| d.setMedium(&scan, to);
     try std.testing.expectEqual(.film, scan.medium);
+    // Unless the scan has colors, which are still of film.
+    const three: [3]u16 = @splat(0);
+    d.source.info.colors = &three;
+    try std.testing.expect(d.allows(.color_film) and !d.allows(.color_digital) and !d.allows(.digital));
+    // Of those that are pasted, one without them keeps its mode, and what goes with it.
+    scan.source.sensor = .scan;
+    var from = scan;
+    from.medium = .color_film;
+    const wanted: settings.Set = .initMany(&.{ .medium, .contrast });
+    try std.testing.expectEqual(settings.Set.empty, d.unfit(&scan, &from, wanted));
+    d.source.info.colors = null;
+    try std.testing.expectEqual(settings.Set.initOne(.medium), d.unfit(&scan, &from, wanted));
 }
 
 test "repairs shown again are the ones that were hidden" {

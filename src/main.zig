@@ -649,4 +649,5 @@ test {
     _ = @import("simd.zig");
     _ = @import("parallel.zig");
     _ = @import("raw/together.zig");
+    _ = @import("raw/scanned.zig");
 }

@@ -2132,7 +2132,7 @@ pub const App = struct {
         if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
         const d = a.doc orelse return;
         const frame = d.edit.geometry;
-        const unfit: settings.Set = if (what.from) |from| settings.unfit(from, &d.edit, what.parts) else .empty;
+        const unfit: settings.Set = if (what.from) |from| d.unfit(&d.edit, from, what.parts) else .empty;
         d.apply(a.io, what) catch return a.notify("Not enough memory", .{});
         a.afterReplacing(frame);
         if (what.add) {
@@ -8621,7 +8621,7 @@ pub const App = struct {
     fn sourceSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.source;
-        if (d.source.info.mono) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in color. The colors are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
+        if (d.source.info.mono and modes.of(d.edit.medium).channels == .one) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in color. The colors are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
         const mode = modes.of(d.edit.medium);
         const monochrome = mode.monochrome;
         if (mode.light == .kelvin) a.processRow(col, d);

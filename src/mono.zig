@@ -17,6 +17,10 @@
 //! A monochrome sensor has no filters, so there are neither gains nor colors:
 //! its photosites are what `neutral` mode makes of the others. They count as
 //! green here, which is the color everything else is measured against.
+//!
+//! A film scanner's file has red, green and blue at every pixel. Their average
+//! is used like a monochrome sensor's photosites, and the modes in color take
+//! the three as they are, without a demosaic.
 const std = @import("std");
 const c = @import("c");
 const parallel = @import("parallel.zig");
@@ -69,6 +73,12 @@ pub const Source = struct {
 
     pub fn sensor(s: *const Source) Sensor {
         return if (s.info.scanner) .scan else if (s.info.mono) .mono else .color;
+    }
+
+    /// Whether there is anything for the modes in color: color filters, or a scan
+    /// with all three colors.
+    pub fn hasColors(s: *const Source) bool {
+        return !s.info.mono or s.info.colors != null;
     }
 
     inline fn value(s: *const Source, x: usize, y: usize) f32 {
@@ -186,9 +196,9 @@ pub const Source = struct {
     }
 
     /// The same for red, green and blue apart: the camera's own, with white
-    /// balance. Only for a sensor with color filters.
+    /// balance. Only for a source that `hasColors`.
     pub fn renderColors(s: *const Source, gpa: std.mem.Allocator, settings: Settings, optics: Optics, out: [3][]f16) !void {
-        std.debug.assert(!s.info.mono);
+        std.debug.assert(s.hasColors());
         return s.renderTo(3, gpa, settings, optics, out);
     }
 
@@ -239,7 +249,7 @@ pub const Source = struct {
     fn convert(s: *const Source, comptime channels: usize, settings: Settings, out: [channels][]f16) void {
         const J = Job(channels);
         const job: J = .{ .src = s, .set = settings, .out = out };
-        if (channels == 3) return parallel.rows(s.info.height, job, J.color);
+        if (channels == 3) return if (s.info.mono) parallel.rows(s.info.height, job, J.scanned) else parallel.rows(s.info.height, job, J.color);
         switch (if (s.info.mono) .neutral else settings.mode) {
             .neutral => parallel.rows(s.info.height, job, J.neutral),
             .color => parallel.rows(s.info.height, job, J.color),
@@ -491,6 +501,20 @@ fn Job(comptime channels: usize) type {
             };
         }
 
+        /// A scan that has all three at every pixel.
+        fn scanned(j: Planar, y0: usize, y1: usize) void {
+            if (channels != 3) unreachable;
+            const s = j.src;
+            const w: usize = s.info.width;
+            for (j.out, s.info.colors_black, [3]f32{ j.set.wb_r, 1, j.set.wb_b }, 0..) |plane, black, wb, channel| {
+                const k = wb / @max(1, s.info.white - black);
+                for (y0 * w..y1 * w) |i| {
+                    const v: f32 = @floatFromInt(s.info.colors[i * 3 + channel]);
+                    plane[i] = @floatCast(@max(0, (v - black) * k));
+                }
+            }
+        }
+
         inline fn at(j: Planar, x: usize, y: usize, comptime dx: isize, comptime dy: isize) f32 {
             return j.src.value(mirror(x, dx, j.src.info.width), mirror(y, dy, j.src.info.height));
         }
@@ -673,6 +697,41 @@ test "in color, each channel is what a mix of it alone gives" {
         try src.render(std.testing.allocator, set, optics, &S.alone);
         for (plane, S.alone) |a, b| try std.testing.expectApproxEqRel(@as(f32, b), @as(f32, a), 0.002);
     }
+}
+
+test "a scan in color keeps its three colors, and is their average in monochrome" {
+    const w = 6;
+    const h = 4;
+    var three: [w * h * 3]u16 = undefined;
+    var one: [w * h]u16 = undefined;
+    for (&one, 0..) |*v, i| {
+        for (three[i * 3 ..][0..3], [3]u16{ 1100, 2200, 3300 }) |*o, first| o.* = @intCast(first + 300 * i);
+        v.* = three[i * 3 + 1];
+    }
+    var info = std.mem.zeroes(c.FcRawInfo);
+    info.width = w;
+    info.height = h;
+    info.stride = w;
+    info.data = &one;
+    info.colors = &three;
+    info.colors_black = .{ 100, 200, 300 };
+    info.black = @splat(200);
+    info.white = 20200;
+    info.cfa = @splat(1);
+    info.mono = true;
+    var src: Source = .init(info, null);
+    try std.testing.expect(src.hasColors());
+    var out: [3][w * h]f16 = undefined;
+    try src.renderColors(std.testing.allocator, .{ .sensor = .scan, .wb_r = 2, .wb_b = 1 }, .{ .ca = true }, .{ &out[0], &out[1], &out[2] });
+    for (0..w * h) |i| for (&out, [3]f32{ 2, 1, 1 }, 0..) |*plane, wb, channel| {
+        const black = info.colors_black[channel];
+        const want = wb * (@as(f32, @floatFromInt(three[i * 3 + channel])) - black) / (info.white - black);
+        try std.testing.expectApproxEqRel(want, @as(f32, plane[i]), 0.002);
+    };
+    try src.render(std.testing.allocator, .{ .sensor = .scan, .mode = .color, .wb_r = 2 }, .{}, &out[0]);
+    for (out[0], out[1]) |mono, green| try std.testing.expectApproxEqRel(@as(f32, green), @as(f32, mono), 0.002);
+    src.info.colors = null;
+    try std.testing.expect(!src.hasColors());
 }
 
 test "lateral CA is realigned and falloff undone" {

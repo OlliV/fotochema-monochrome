@@ -1382,7 +1382,9 @@ pub fn measure(gpa: std.mem.Allocator, source: *const mono.Source, small: *const
     };
     const kind: film.Kind = if (invert) .negative else .positive;
     const m = film.Measured.of(colors, n, kind) orelse return null;
-    return .{ .measured = true, .gain = gain, .levels = m.levels, .balance = m.balance, .filters = .needed(&m, kind, white.againstPanel(&.of(&source.info), wb)) };
+    // A scanner's white is that of its own light, without film.
+    const clear: [3]f32 = if (source.info.scanner) @splat(1) else white.againstPanel(&.of(&source.info), wb);
+    return .{ .measured = true, .gain = gain, .levels = m.levels, .balance = m.balance, .filters = .needed(&m, kind, clear) };
 }
 
 /// Linear light in FWG at `n` times `n` places inside `frame`, without the share

@@ -151,6 +151,8 @@ struct FcRaw {
     // Red, green and blue of a file that has all three at every pixel, such
     // as a film scanner's, averaged into one plane.
     std::unique_ptr<uint16_t[]> folded;
+    // The three as they were, for pictures in color. Only of a scanner's.
+    std::unique_ptr<uint16_t[]> colors;
 };
 
 // Silver film has no color, so the three colors of a scan only differ by the
@@ -164,21 +166,28 @@ static bool fold(FcRaw *raw, FcRawInfo *info) {
     const size_t pitch = d.sizes.raw_pitch / (four ? sizeof *four : sizeof *three);
     raw->folded.reset(new (std::nothrow) uint16_t[w * h]);
     if (!raw->folded) return false;
+    if (info->scanner) {
+        raw->colors.reset(new (std::nothrow) uint16_t[w * h * 3]);
+        if (!raw->colors) return false;
+    }
     for (size_t y = 0; y < h; y++) {
         const size_t row = (y + d.sizes.top_margin) * pitch + d.sizes.left_margin;
         uint16_t *out = &raw->folded[y * w];
         for (size_t x = 0; x < w; x++) {
             const uint16_t *p = four ? four[row + x] : three[row + x];
             out[x] = uint16_t((unsigned(p[0]) + p[1] + p[2] + 1) / 3);
+            if (raw->colors) memcpy(&raw->colors[(y * w + x) * 3], p, 3 * sizeof *p);
         }
     }
     const libraw_colordata_t &c = d.rawdata.color;
     const float black = float(c.black) + (float(c.cblack[0]) + float(c.cblack[1]) + float(c.cblack[2])) / 3;
     for (float &b : info->black) b = black;
+    for (int i = 0; i < 3; i++) info->colors_black[i] = float(c.black) + float(c.cblack[i]);
     // Coolscan NEFs are scaled to 16 bits whatever their depth, and the level
     // in the file is that of the depth.
     info->white = raw->lib.is_coolscan_nef() ? 65535.0f : float(c.maximum);
     info->data = raw->folded.get();
+    info->colors = raw->colors.get();
     info->stride = uint32_t(w);
     return true;
 }
@@ -196,7 +205,7 @@ static void on_data_error(void *ctx, const char *, INT64) {
 // They would spoil what is measured from the scan, while black is taken for the
 // film's holder. Without data they come out as copies of the row of the same
 // colors above, which real ones never are because of noise.
-static uint32_t black_out(FcRawInfo *info) {
+static uint32_t black_out(FcRaw *raw, FcRawInfo *info) {
     uint16_t *data = const_cast<uint16_t *>(info->data);
     const size_t w = info->width, stride = info->stride;
     uint32_t from = info->height;
@@ -213,6 +222,8 @@ static uint32_t black_out(FcRawInfo *info) {
     from = from > 4 ? from - 4 : 0;
     for (uint32_t y = from; y < info->height; y++)
         for (size_t x = 0; x < w; x++) data[y * stride + x] = uint16_t(info->black[(y & 1) * 2 + (x & 1)]);
+    if (raw->colors)
+        for (size_t i = from * w * 3; i < info->height * w * 3; i++) raw->colors[i] = uint16_t(info->colors_black[i % 3]);
     return info->height - from;
 }
 
@@ -416,16 +427,18 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->polarity = info->scanner ? polarity(lib, path) : FC_POLARITY_UNKNOWN;
     if (rgb && !fold(raw, info)) return fail(raw, err, n, "Out of memory");
     if (raw->file->made_up) {
-        const uint32_t rows = black_out(info);
+        const uint32_t rows = black_out(raw, info);
         if (rows == info->height) return fail(raw, err, n, "The file is damaged or incomplete");
         // Some read a little too far in files that lack nothing.
         info->incomplete = rows > 0 || raw->file->made_up > 1u << 16;
     }
 
+    // Whether the colors of the file are of any use later.
+    const bool colored = !mono || info->colors;
     const float g = c.cam_mul[1] > 0 ? c.cam_mul[1] : 1.0f;
-    for (int i = 0; i < 3; i++) info->as_shot[i] = !mono && c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;
+    for (int i = 0; i < 3; i++) info->as_shot[i] = colored && c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;
 
-    for (int i = 0; i < 9; i++) info->to_srgb[i] = mono ? float(i % 4 == 0) : c.rgb_cam[i / 3][i % 3];
+    for (int i = 0; i < 9; i++) info->to_srgb[i] = colored ? c.rgb_cam[i / 3][i % 3] : float(i % 4 == 0);
 
     for (int k = 0; k < 2; k++) {
         info->light[k] = 5500;
@@ -461,8 +474,8 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->has_gps = gps.gpsparsed && (gps.latref == 'N' || gps.latref == 'S') && (gps.longref == 'E' || gps.longref == 'W');
     info->latitude = (gps.latitude[0] + gps.latitude[1] / 60.0 + gps.latitude[2] / 3600.0) * (gps.latref == 'S' ? -1 : 1);
     info->longitude = (gps.longitude[0] + gps.longitude[1] / 60.0 + gps.longitude[2] / 3600.0) * (gps.longref == 'W' ? -1 : 1);
-    // Everything needed is copied, and the four colors of a scan would take
-    // four times the memory of the plane made from them.
+    // Everything needed is copied, and LibRaw's own copy of a scan has room
+    // for four colors.
     if (rgb) lib.recycle();
     *out = raw;
     return 0;

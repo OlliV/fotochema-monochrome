@@ -18,6 +18,8 @@ typedef struct {
     const uint16_t *data;    // first active photosite, black NOT subtracted
     bool mono;               // the sensor has no color filters; cfa is all green
     bool rgb;                // and mono: red, green and blue at every pixel, averaged
+    const uint16_t *colors;  // those three for each pixel, without gaps, if a scanner made them; or null
+    float colors_black[3];   // black level of each, with the same `white`
     bool scanner;            // made by a film scanner, not a camera
     bool incomplete;         // the file ends before its picture does, and the rest is black
     int polarity;            // FC_NEGATIVE or FC_POSITIVE if the scanner says so

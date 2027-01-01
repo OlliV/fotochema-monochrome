@@ -10,7 +10,7 @@ These are the steps of the finish, `Finish` in `src/color.zig`, in order. "Light
 
 | Step | What it does | The picture is then in |
 |---|---|---|
-| The scan | Demosaiced, with white balance, flat field, and lenses corrected, and with repairs | Light, in the camera's own colors |
+| The scan | Demosaiced, unless a film scanner made it, with white balance, flat field, and lenses corrected, and with repairs | Light, in the camera's own colors |
 | Presence and detail | Texture, clarity, dehaze, sharpening, and blur, with masks | The same |
 | Cut at full | No channel counts as more than where the first of them is full, or blown highlights would get a color | The same |
 | Matrix | From the camera to the wide space. It has the *White point* in it too, or for film the gain that was measured | Light in FWG |

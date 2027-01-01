@@ -1,0 +1,110 @@
+//! Tests that the files of film scanners keep their colors when they are read.
+const std = @import("std");
+const c = @import("c");
+
+const w = 64;
+const h = 48;
+const software = "VueScan 9";
+const black = [3]u16{ 64, 80, 96 };
+
+/// What the scanner saw: each color differs, and no two pixels are the same.
+fn light(x: usize, y: usize, channel: usize) u16 {
+    return @intCast(1000 + 200 * x + 300 * y + 5000 * channel);
+}
+
+/// A DNG with red, green and blue at every pixel, 16 bits each.
+fn file(gpa: std.mem.Allocator, from: []const u8) ![]u8 {
+    const entries = 17;
+    const extra = 8 + 2 + entries * 12 + 4;
+    const bits = extra;
+    const name = bits + 6;
+    const blacks = name + 32;
+    const matrix = blacks + 6;
+    const neutral = matrix + 9 * 8 + 2;
+    const start = neutral + 3 * 8;
+    const size = w * h * 6;
+    const out = try gpa.alloc(u8, start + size);
+    @memset(out, 0);
+    @memcpy(out[0..4], "II\x2a\x00");
+    std.mem.writeInt(u32, out[4..8], 8, .little);
+    std.mem.writeInt(u16, out[8..10], entries, .little);
+    // Tag, type (1 bytes, 2 text, 3 short, 4 long, 5 and 10 fractions), count, value.
+    const tags = [entries][4]u32{
+        .{ 254, 4, 1, 0 },
+        .{ 256, 4, 1, w },
+        .{ 257, 4, 1, h },
+        .{ 258, 3, 3, bits },
+        .{ 259, 3, 1, 1 }, // not compressed
+        .{ 262, 3, 1, 34892 }, // linear, without color filters
+        .{ 273, 4, 1, start },
+        .{ 277, 3, 1, 3 },
+        .{ 278, 4, 1, h },
+        .{ 279, 4, 1, size },
+        .{ 284, 3, 1, 1 },
+        .{ 305, 2, @intCast(from.len + 1), name },
+        .{ 50706, 1, 4, 0x00_00_04_01 }, // DNG 1.4
+        .{ 50714, 3, 3, blacks },
+        .{ 50717, 3, 1, 65535 },
+        .{ 50721, 10, 9, matrix },
+        .{ 50728, 5, 3, neutral },
+    };
+    for (tags, 0..) |t, i| {
+        const at = out[10 + i * 12 ..][0..12];
+        std.mem.writeInt(u16, at[0..2], @intCast(t[0]), .little);
+        std.mem.writeInt(u16, at[2..4], @intCast(t[1]), .little);
+        std.mem.writeInt(u32, at[4..8], t[2], .little);
+        std.mem.writeInt(u32, at[8..12], t[3], .little);
+    }
+    for (0..3) |i| {
+        std.mem.writeInt(u16, out[bits + i * 2 ..][0..2], 16, .little);
+        std.mem.writeInt(u16, out[blacks + i * 2 ..][0..2], black[i], .little);
+        // Red half as strong as the others.
+        std.mem.writeInt(u32, out[neutral + i * 8 ..][0..4], if (i == 0) 1 else 2, .little);
+        std.mem.writeInt(u32, out[neutral + i * 8 + 4 ..][0..4], 2, .little);
+    }
+    @memcpy(out[name..][0..from.len], from);
+    // From XYZ to Adobe RGB.
+    for ([9]i32{ 20414, -5649, -3447, -9693, 18760, 416, 134, -1184, 10154 }, 0..) |v, i| {
+        std.mem.writeInt(i32, out[matrix + i * 8 ..][0..4], v, .little);
+        std.mem.writeInt(i32, out[matrix + i * 8 + 4 ..][0..4], 10000, .little);
+    }
+    for (0..h) |y| for (0..w) |x| for (0..3) |channel| {
+        std.mem.writeInt(u16, out[start + ((y * w + x) * 3 + channel) * 2 ..][0..2], light(x, y, channel), .little);
+    };
+    return out;
+}
+
+test "a scanner's file has its three colors, and their average" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const u8{ software, "Converter" }) |from| {
+        const data = try file(gpa, from);
+        defer gpa.free(data);
+        try tmp.dir.writeFile(io, .{ .sub_path = "scan.dng", .data = data });
+        const path = try tmp.dir.realPathFileAlloc(io, "scan.dng", gpa);
+        defer gpa.free(path);
+        var raw: ?*c.FcRaw = null;
+        var info: c.FcRawInfo = undefined;
+        var err: [256]u8 = @splat(0);
+        try std.testing.expectEqual(0, c.fc_raw_open(path.ptr, &raw, &info, &err, err.len, null));
+        defer c.fc_raw_close(raw);
+        try std.testing.expect(info.mono and info.rgb and info.width == w and info.height == h);
+        for (0..h) |y| for (0..w) |x| try std.testing.expectEqual(light(x, y, 1), info.data[y * info.stride + x]);
+        // Only known to be a scan by who wrote it.
+        const scanner = from.ptr == software.ptr;
+        try std.testing.expectEqual(scanner, info.scanner);
+        try std.testing.expectEqual(scanner, info.colors != null);
+        if (!scanner) continue;
+        for (0..h) |y| for (0..w) |x| for (0..3) |channel| {
+            try std.testing.expectEqual(light(x, y, channel), info.colors[(y * w + x) * 3 + channel]);
+        };
+        for (info.colors_black, black) |is, want| try std.testing.expectEqual(@as(f32, @floatFromInt(want)), is);
+        try std.testing.expectEqual(65535, info.white);
+        try std.testing.expectApproxEqAbs(2, info.as_shot[0], 1e-3);
+        // White balanced greys stay grey in sRGB, and its red is stronger than that of sRGB.
+        for (0..3) |row| try std.testing.expectApproxEqAbs(1, info.to_srgb[row * 3] + info.to_srgb[row * 3 + 1] + info.to_srgb[row * 3 + 2], 0.01);
+        try std.testing.expect(info.to_srgb[0] > 1.2);
+    }
+}

@@ -425,7 +425,9 @@ pub const Paste = struct {
 
     fn countPartly(p: *Paste, e: *const @import("../document.zig").Edit) void {
         const from = p.change.from orelse return;
-        p.partly += @intFromBool(settings.unfit(from, e, p.change.parts).count() > 0);
+        // A scan without colors stays in monochrome, which its edit doesn't tell.
+        const refused = p.change.parts.contains(.medium) and from.medium != e.medium;
+        p.partly += @intFromBool(refused or settings.unfit(from, e, p.change.parts).count() > 0);
     }
 
     fn write(p: *Paste) !void {

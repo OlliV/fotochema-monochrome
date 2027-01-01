@@ -615,7 +615,7 @@ pub const Call = struct {
         // Strokes and repairs stay as long as the document.
         // The rest that comes with it first, so that what is asked for wins.
         if (set == .object) if (set.object.get("medium")) |m| if (m == .string) if (std.meta.stringToEnum(Medium, m.string)) |to| {
-            if (!d.allows(to)) return call.told("Nothing was changed. The file is from a film scanner or a monochrome sensor", .{});
+            if (!d.allows(to)) return call.told("Nothing was changed. Files from film scanners are always of film, and those without colors always monochrome", .{});
             d.setMedium(&e, to);
         };
         patch.apply(call.arena, d.arena.allocator(), &e, set, &problem) catch |err| return call.told("Nothing was changed. {s}: {s}", .{ @errorName(err), problem });
