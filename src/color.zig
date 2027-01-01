@@ -343,15 +343,16 @@ pub const Scan = struct {
     flat: flat.Use,
     optics: lens.Optics,
     noise: noise.Use = .{},
+    demosaic: mono.Demosaic = .linear,
 
     pub fn of(e: *const Edit) Scan {
-        return .{ .wb = .{ e.source.wb_r, e.source.wb_b }, .flat = e.flat.use(), .optics = e.optics(), .noise = e.grain() };
+        return .{ .wb = .{ e.source.wb_r, e.source.wb_b }, .flat = e.flat.use(), .optics = e.optics(), .noise = e.grain(), .demosaic = e.source.demosaic };
     }
 
     /// Whether another white balance is all that differs, which only scales
     /// the channels, or nearly, or how much noise there is.
     pub fn isNear(s: *const Scan, other: *const Scan) bool {
-        return std.meta.eql(s.flat, other.flat) and std.meta.eql(s.optics, other.optics);
+        return std.meta.eql(s.flat, other.flat) and std.meta.eql(s.optics, other.optics) and s.demosaic == other.demosaic;
     }
 };
 

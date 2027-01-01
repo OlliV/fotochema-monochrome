@@ -117,7 +117,7 @@ Raise it when an older app would *misread* the file. Don't when it would only *m
 
 **Defaults.** The default in the struct means “what a file without this setting looked like”, and must never change afterwards. What new pictures should start with is something else, and belongs where they get their starting settings (`Document.open` and `src/edits/start.zig`). The lens profile is an example: off in the struct, on for new pictures. So is `medium`: `film` in the struct, but new pictures start as what suits the file (`first` in `src/modes.zig`).
 
-**Better algorithms.** If an improvement would visibly change pictures that are already edited, keep the old way, and add an enum to the settings of that step with the old way as its default. New pictures start with the new one. The format version can't do this job: a file is written anew at every save, so the number says nothing about how the picture was meant to look. Nothing needs this so far.
+**Better algorithms.** If an improvement would visibly change pictures that are already edited, keep the old way, and add an enum to the settings of that step with the old way as its default. New pictures start with the new one. The format version can't do this job: a file is written anew at every save, so the number says nothing about how the picture was meant to look. `source.demosaic` is such an enum: `linear` if it is missing, and `lmmse` for new pictures.
 
 **The size of the RAW.** `src_w` and `src_h` come from LibRaw. If an update of LibRaw crops some camera's files differently, all sidecars for that camera are refused. Check this when updating it.
 

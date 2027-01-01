@@ -27,6 +27,7 @@ const parallel = @import("parallel.zig");
 const Optics = @import("tools/lens/correction.zig").Optics;
 const Light = @import("tools/lens/original.zig").Light;
 const flat = @import("tools/flat/flat.zig");
+const lmmse = @import("demosaic.zig");
 
 pub const Mode = enum { neutral, color };
 
@@ -34,6 +35,18 @@ pub const Mode = enum { neutral, color };
 /// kind of its own, as the light and the lens were the scanner's business. So does
 /// an ordinary TIFF, which is a finished picture of any of them.
 pub const Sensor = enum { color, mono, scan, finished };
+
+/// How the colors that a photosite didn't measure are found. Pictures keep the way
+/// they were edited with.
+pub const Demosaic = enum {
+    /// Malvar-He-Cutler, which doesn't follow edges. The only one there was at first.
+    linear,
+    /// See `demosaic.zig`.
+    lmmse,
+
+    /// What new pictures start with.
+    pub const newest: Demosaic = .lmmse;
+};
 
 pub const Settings = struct {
     /// Not a setting, but what the others were made for. They mean nothing for
@@ -46,6 +59,8 @@ pub const Settings = struct {
     wb_b: f32 = 1,
     /// Channel mix (color mode), normalised by its sum.
     mix: [3]f32 = .{ 0.3, 0.5, 0.2 },
+    /// Only for color filters, and not for the neutral mode. As in files without it.
+    demosaic: Demosaic = .linear,
 };
 
 const tiles_x = 16;
@@ -250,10 +265,10 @@ pub const Source = struct {
     fn convert(s: *const Source, comptime channels: usize, settings: Settings, out: [channels][]f16) void {
         const J = Job(channels);
         const job: J = .{ .src = s, .set = settings, .out = out };
-        if (channels == 3) return if (s.info.mono) parallel.rows(s.info.height, job, J.scanned) else parallel.rows(s.info.height, job, J.color);
+        if (channels == 3) return if (s.info.mono) parallel.rows(s.info.height, job, J.scanned) else job.colored();
         switch (if (s.info.mono) .neutral else settings.mode) {
             .neutral => parallel.rows(s.info.height, job, J.neutral),
-            .color => parallel.rows(s.info.height, job, J.color),
+            .color => job.colored(),
         }
     }
 };
@@ -480,6 +495,66 @@ fn Job(comptime channels: usize) type {
             return .{ .i = i, .t = g - @as(f32, @floatFromInt(i)) };
         }
 
+        fn colored(j: Planar) void {
+            switch (j.set.demosaic) {
+                .linear => parallel.rows(j.src.info.height, j, color),
+                .lmmse => parallel.balanced(lmmse.units(j.src.info.height), j, estimated),
+            }
+        }
+
+        fn estimated(j: Planar, first: usize, last: usize) void {
+            lmmse.run(Balanced.init(j), first, last) catch {
+                // Without memory for a single tile.
+                j.color(first * lmmse.unit, @min(j.src.info.height, last * lmmse.unit));
+            };
+        }
+
+        /// The photosites in white balance, for `lmmse`, which is best at colors
+        /// that are nearly grey.
+        const Balanced = struct {
+            job: Planar,
+            gain: [3]f32,
+            /// What becomes of each color in the end.
+            weight: [3]f32,
+
+            fn init(j: Planar) Balanced {
+                const wb = [3]f32{ j.set.wb_r, 1, j.set.wb_b };
+                const top = @max(1, wb[0], wb[2]);
+                var out: Balanced = .{ .job = j, .gain = undefined, .weight = @splat(top) };
+                for (&out.gain, wb) |*g, k| g.* = k * j.src.scale() / top;
+                if (channels == 1) for (&out.weight, j.set.mix) |*k, part| {
+                    k.* *= part / j.total();
+                };
+                return out;
+            }
+            pub inline fn width(b: Balanced) usize {
+                return b.job.src.info.width;
+            }
+            pub inline fn height(b: Balanced) usize {
+                return b.job.src.info.height;
+            }
+            pub inline fn color(b: Balanced, x: usize, y: usize) u8 {
+                return b.job.src.color(x, y);
+            }
+            pub inline fn value(b: Balanced, x: usize, y: usize) f32 {
+                return b.job.src.value(x, y) * b.gain[b.job.src.color(x, y)];
+            }
+            pub inline fn put(b: Balanced, x: usize, y: usize, found: [3]f32) void {
+                var rgb = found;
+                rgb[b.color(x, y)] = b.value(x, y);
+                const i = y * b.width() + x;
+                if (channels == 3) {
+                    for (b.job.out, rgb, b.weight) |plane, v, k| plane[i] = @floatCast(@max(0, v * k));
+                } else b.job.out[0][i] = @floatCast(@max(0, rgb[0] * b.weight[0] + rgb[1] * b.weight[1] + rgb[2] * b.weight[2]));
+            }
+        };
+
+        /// What the mix is divided by.
+        fn total(j: Planar) f32 {
+            const sum = j.set.mix[0] + j.set.mix[1] + j.set.mix[2];
+            return if (@abs(sum) < 0.05) 0.05 else sum;
+        }
+
         /// Malvar-He-Cutler gradient-corrected demosaic, mixed on the fly unless
         /// the colors are kept.
         fn color(j: Planar, y0: usize, y1: usize) void {
@@ -493,8 +568,7 @@ fn Job(comptime channels: usize) type {
                 return;
             }
             const mix = j.set.mix;
-            const total = mix[0] + mix[1] + mix[2];
-            const norm = s.scale() / (if (@abs(total) < 0.05) 0.05 else total);
+            const norm = s.scale() / j.total();
             const weight = [3]f32{ mix[0] * j.set.wb_r * norm, mix[1] * norm, mix[2] * j.set.wb_b * norm };
             for (y0..y1) |y| for (0..w) |x| {
                 const rgb = j.demosaic(x, y);
@@ -682,6 +756,10 @@ test "color mode with matching white balance agrees on neutral film" {
 }
 
 test "in color, each channel is what a mix of it alone gives" {
+    for (std.enums.values(Demosaic)) |way| try eachChannelAlone(way);
+}
+
+fn eachChannelAlone(way: Demosaic) !void {
     var scan: TestScan = .{};
     const src: Source = .init(scan.fill(.{ 0.5, 0.8 }), null);
     const n = TestScan.w * TestScan.h;
@@ -690,7 +768,7 @@ test "in color, each channel is what a mix of it alone gives" {
         var alone: [n]f16 = undefined;
     };
     const optics: Optics = .{ .vignette = .{ -0.4, 0, 0 }, .vignetting = 1 };
-    var set: Settings = .{ .mode = .color, .wb_r = 1.7, .wb_b = 1.25 };
+    var set: Settings = .{ .mode = .color, .wb_r = 1.7, .wb_b = 1.25, .demosaic = way };
     try src.renderColors(std.testing.allocator, set, optics, .{ &S.planes[0], &S.planes[1], &S.planes[2] });
     for (&S.planes, 0..) |*plane, channel| {
         set.mix = @splat(0);

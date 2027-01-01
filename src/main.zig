@@ -598,6 +598,7 @@ fn send(e: c.FcEvent) void {
 
 test {
     _ = @import("mono.zig");
+    _ = @import("demosaic.zig");
     _ = @import("tools/flat/flat.zig");
     _ = @import("tools/masks/fog.zig");
     _ = @import("document.zig");

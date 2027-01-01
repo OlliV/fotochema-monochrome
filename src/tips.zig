@@ -172,6 +172,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
         .{ .name = "Daylight", .text = "White balance for daylight. This camera always writes the same one into its files, whatever the light, so there is none as shot." },
         .{ .name = "Temp", .text = "Color of the light the picture was taken in, in kelvin. Higher makes the picture warmer." },
         .{ .name = "Tint", .text = "How green that light was. Higher makes the picture more magenta, lower greener." },
+        .{ .name = "Update demosaic", .text = "This picture was edited when the app found missing colors in a simpler way. The newer one has cleaner edges and less false color. Everything else stays as it is." },
     };
     if (!modes.of(medium).film) switch (s) {
         .source => return &.{
@@ -179,6 +180,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "As shot", .text = "White balance the camera has written into the file." },
             .{ .name = "WB red", .text = "Strength of red relative to green, before mixing." },
             .{ .name = "WB blue", .text = "Strength of blue relative to green, before mixing." },
+            .{ .name = "Update demosaic", .text = "This picture was edited when the app found missing colors in a simpler way. The newer one has cleaner edges and less false color. Everything else stays as it is." },
             .{ .name = "Red mix", .text = "How much red counts, as with a red filter in front of the lens. Only the proportion to green and blue matters." },
             .{ .name = "Green mix", .text = "How much green counts. Only the proportion to red and blue matters. It usually has the least noise." },
             .{ .name = "Blue mix", .text = "How much blue counts. Only the proportion to red and green matters. It usually has the most noise." },
@@ -230,6 +232,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "As shot", .text = "White balance the camera has written into the file." },
             .{ .name = "WB red", .text = "Strength of red relative to green, before mixing." },
             .{ .name = "WB blue", .text = "Strength of blue relative to green, before mixing." },
+            .{ .name = "Update demosaic", .text = "This picture was edited when the app found missing colors in a simpler way. The newer one has cleaner edges and less false color. Everything else stays as it is." },
             .{ .name = "Red mix", .text = "How much red counts. Only the proportion to green and blue matters." },
             .{ .name = "Green mix", .text = "How much green counts. Only the proportion to red and blue matters. It usually has the least noise." },
             .{ .name = "Blue mix", .text = "How much blue counts. Only the proportion to red and green matters. Yellow or brown stain shows up most here." },

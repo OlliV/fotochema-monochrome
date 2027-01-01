@@ -4742,7 +4742,8 @@ pub const App = struct {
             light.heal = heal.none;
             light.mottle = .{};
         }
-        const rendered = light.rendered();
+        var rendered = light.rendered();
+        if (a.gradual and (a.ui.down or a.panel_turn != null)) rendered.source = quickest(rendered.source, d.rendered.source);
         if (a.dragsMottle(d, rendered)) |stops| {
             a.ahead = stops;
         } else if (a.mend != null) {
@@ -5108,6 +5109,15 @@ pub const App = struct {
             a.notify("Not enough memory to go by colors", .{});
             break :blk .{};
         });
+    }
+
+    /// While something is dragged that needs the demosaic again, the quick one will do. What
+    /// is there already stays as it is.
+    fn quickest(want: mono.Settings, now: mono.Settings) mono.Settings {
+        var out = want;
+        out.demosaic = now.demosaic;
+        if (!std.meta.eql(out, now)) out.demosaic = .linear;
+        return out;
     }
 
     /// While the amount of mottle to take away is being changed, the GPU does it,
@@ -9208,6 +9218,7 @@ pub const App = struct {
         if (d.source.info.mono and modes.of(d.edit.medium).channels == .one) return u.label(col.row(18), if (d.source.info.finished) (if (d.source.info.rgb) "A TIFF in color. Its colors are mixed." else "A TIFF in greyscale. Nothing to convert.") else if (d.source.info.rgb) "Scanned in color. The colors are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
         const mode = modes.of(d.edit.medium);
         const monochrome = mode.monochrome;
+        defer a.demosaicRow(col, d);
         if (mode.light == .kelvin) a.processRow(col, d);
         if (mode.light == .filters) {
             const f = &d.edit.filtration;
@@ -9250,6 +9261,17 @@ pub const App = struct {
                 _ = u.slider(col.row(24), name, &s.mix[i], .{ .min = 0, .max = 1, .default = defaults.mix[i], .scale = 100, .decimals = 0, .unit = "%" });
             }
         }
+    }
+
+    /// Only for pictures that were edited before there was a better one.
+    fn demosaicRow(a: *App, col: *Column, d: *Document) void {
+        const s = &d.edit.source;
+        if (d.source.info.mono or s.demosaic == mono.Demosaic.newest) return;
+        if (modes.of(d.edit.medium).channels == .one and s.mode == .neutral) return;
+        col.y += 6;
+        const at = col.row(24);
+        a.ui.explain(at, "Update demosaic");
+        if (a.ui.button(at, "Update demosaic", .{})) s.demosaic = .newest;
     }
 
     /// Another way to show and set the strengths of red and blue.

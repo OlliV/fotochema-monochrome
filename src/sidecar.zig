@@ -376,6 +376,7 @@ test "older files load and unusable ones are refused" {
     try std.testing.expect(old.tone.invert);
     // From before there was a choice.
     try std.testing.expectEqual(.film, old.medium);
+    try std.testing.expectEqual(.linear, old.source.demosaic);
     const digital = parse(gpa,
         \\{"version":1,"edit":{"medium":"digital","tone":{"invert":false},"geometry":{"src_w":10,"src_h":10,"crop":{"x0":-5,"y0":-5,"x1":5,"y1":5}}}}
     ).?;

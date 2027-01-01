@@ -171,7 +171,10 @@ pub const Edit = struct {
     }
 
     pub fn rendered(e: *const Edit) Rendered {
-        return .{ .source = e.source, .flat = e.flat.use(), .optics = e.optics(), .mottle = e.flecks(), .heal = if (modes.of(e.medium).has(.heal)) e.heal else heal.none };
+        var source = e.source;
+        // In color this is only for masks that go by tones, and the neutral mode has no demosaic.
+        if (modes.of(e.medium).channels == .three or source.mode == .neutral) source.demosaic = .linear;
+        return .{ .source = source, .flat = e.flat.use(), .optics = e.optics(), .mottle = e.flecks(), .heal = if (modes.of(e.medium).has(.heal)) e.heal else heal.none };
     }
 
     /// The mottle to take away.
@@ -422,7 +425,7 @@ pub const Document = struct {
         // Nor does its lens need to be corrected again.
         const lenses = if (info.finished) null else if (first) |f| &f.lenses else null;
         var start: Edit = .{
-            .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b },
+            .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b, .demosaic = .newest },
             .geometry = geometry,
             .hdr = .starting,
             .lens = if (lenses) |l| l.settingsFor(&source.info, .film) else .{},
@@ -1867,4 +1870,16 @@ test "repairs shown again are the ones that were hidden" {
     d.forgetUndone();
     d.repair(list[1..]);
     try std.testing.expectEqualSlices(f16, others, pixels);
+}
+
+test "only new pictures start with the newer demosaic, and only where it is seen" {
+    try std.testing.expectEqual(.linear, (Edit{}).source.demosaic);
+    var e: Edit = .{ .medium = .digital, .source = .{ .mode = .color, .demosaic = .newest } };
+    try std.testing.expectEqual(.lmmse, e.rendered().source.demosaic);
+    e.source.mode = .neutral;
+    try std.testing.expectEqual(.linear, e.rendered().source.demosaic);
+    e.source.mode = .color;
+    e.medium = .color_digital;
+    try std.testing.expectEqual(.linear, e.rendered().source.demosaic);
+    try std.testing.expectEqual(.lmmse, color.Scan.of(&e).demosaic);
 }

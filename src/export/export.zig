@@ -277,7 +277,7 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, given: E
         const lit = if (even) |*f| &f.source else source;
         if (edit.masks.readsTones()) {
             // Masks go by the tones in monochrome, as on the screen.
-            try lit.render(gpa, edit.source, edit.optics(), planes[0]);
+            try lit.render(gpa, edit.rendered().source, edit.optics(), planes[0]);
             for (edit.rendered().heal) |spot| (try heal.apply(gpa, planes[0], w, spot)).deinit(gpa);
             raster.reading = .{ .guide = try .of(gpa, planes[0], w), .tone = edit.tone };
         }

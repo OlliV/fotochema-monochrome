@@ -40,6 +40,12 @@ Two steps leave FWG and come back. *Saturation*, *Color boost*, *Hue shift*, and
 
 The *White point* only scales, and 1 is where the first channel is full if it is at 0. *Exposure* scales again after the process. What ends above 1 is not lost yet: the tables reach four stops above white, and *Roll-off* eases it back.
 
+### Demosaic
+
+`src/demosaic.zig` finds the colors a photosite didn't measure by LMMSE (Zhang and Wu, 2005), after the version in RawTherapee. Green minus red or blue is estimated along the row and along the column, and the two are joined by how sure each is; a median then takes out single false colors. It works in white balance, in tiles of 256 by 160 with 14 pixels around them, which is as far as anything reaches, so tiles leave no trace. What a photosite measured is kept as it is.
+
+`source.demosaic` says which way an edit uses. Edits without it have `linear`, the one of Malvar, He, and Cutler, which doesn't follow edges. New ones start with `lmmse`, and *Update demosaic* changes old ones. Since the colors depend on the white balance, another one needs it again: while a slider is dragged in color the planes are only scaled, and in monochrome `App.quickest` takes `linear` until it is let go. The monochrome copy in color, for masks that go by tones, is always `linear` (`Edit.rendered`).
+
 ### Noise
 
 Noise is taken from the RAW before anything else is done to it (`src/tools/noise.zig`), because only there does each photosite have noise of its own, whose strength depends on nothing but the light and the camera. The demosaic would spread it into blotches, and the grade make it uneven.

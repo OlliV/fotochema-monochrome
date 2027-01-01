@@ -224,7 +224,7 @@ pub const Part = enum {
 };
 
 /// Facts about the picture that are kept in `Edit`, but are nobody's to set.
-const facts = [_][]const u8{ "geometry.src_w", "geometry.src_h", "source.sensor" };
+const facts = [_][]const u8{ "geometry.src_w", "geometry.src_h", "source.sensor", "source.demosaic" };
 
 pub const Set = std.EnumSet(Part);
 

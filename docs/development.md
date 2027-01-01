@@ -37,6 +37,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/mcp/` | The app as an MCP server: the tools (`tools.zig`), without a window for coding agents (`headless.zig`), in the open window for assistants (`live.zig`, reached through `relay.zig`), changing an edit as JSON, and scratch copies |
 | `src/raw/` | C wrapper around LibRaw, the reader of ordinary TIFFs (`tiff.m`), and tests that files can be decoded at the same time and that scans and TIFFs keep their colors |
 | `src/mono.zig` | Photosites to linear transmittance |
+| `src/demosaic.zig` | The colors a photosite did not measure |
 | `src/tools/` | The tools of the side panel: a file each, or a folder for the larger ones (`flat/`, `lens/`, `frame/`, `heal/`, `masks/`) |
 | `src/tools/flat/flat.zig`, `src/tools/flat/flat_file.zig` | Flat field: measuring the light, and evening it out |
 | `src/tools/lens/` | Lens profile parser, index, and matching, corrections |
