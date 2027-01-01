@@ -31,6 +31,7 @@ static NSPasteboard *pasteboard; // nil for the usual one
 static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, tintTexture, paletteTexture, beforeTexture;
 static id<MTLTexture> greenTexture, blueTexture; // with imageTexture as red, or nil in monochrome
 static id<MTLTexture> layerTextures[FC_LAYERS];
+static id<MTLTexture> scopeTextures[FC_SCOPES]; // of pictures in colour
 static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer, colorProof;
 static id<MTLBuffer> colorCurves; // for pictures in colour, with
 static FcColorFinish colorFinish, videoFinish, hdrVideoFinish;
@@ -105,6 +106,7 @@ static bool gpuInit(const char *shaders) {
     if (!layerPipelines.across || !layerPipelines.down || !layerPipelines.reduce || !layerPipelines.box || !layerPipelines.enlarge) return false;
     const uint8_t zero = 0;
     fc_upload_waveform(&zero, 1, 1);
+    for (int i = 0; i < FC_SCOPES; i++) fc_upload_scope(i, (const uint32_t[]){0}, 1, 1);
     fc_upload_mask(0, (const uint16_t[]){0}, 1, 1);
     for (int i = 0; i < FC_LAYERS; i++) fc_upload_layer(i, NULL, 1, 1);
     thumbTexture = newTexture(MTLPixelFormatR8Unorm, FC_THUMB_SIZE * FC_THUMB_ACROSS, FC_THUMB_SIZE * FC_THUMB_ACROSS, false, MTLTextureUsageShaderRead);
@@ -192,6 +194,7 @@ void fc_submit(const FcFrame *f) {
     [encoder setFragmentTexture:thumbTexture atIndex:2];
     [encoder setFragmentTexture:paletteTexture atIndex:3];
     [encoder setFragmentTexture:tintTexture atIndex:4];
+    for (int i = 0; i < FC_SCOPES; i++) [encoder setFragmentTexture:scopeTextures[i] atIndex:5 + i];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:f->count];
 }
 
@@ -698,6 +701,11 @@ void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t w, uint32_t
 void fc_upload_waveform(const uint8_t *values, uint32_t w, uint32_t h) {
     waveTexture = newTexture(MTLPixelFormatR8Unorm, w, h, false, MTLTextureUsageShaderRead);
     [waveTexture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:values bytesPerRow:w];
+}
+
+void fc_upload_scope(int which, const uint32_t *pixels, uint32_t w, uint32_t h) {
+    scopeTextures[which] = newTexture(MTLPixelFormatRGBA8Unorm, w, h, false, MTLTextureUsageShaderRead);
+    [scopeTextures[which] replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w * 4];
 }
 
 void fc_upload_thumbnail(uint32_t slot, const uint8_t *pixels, uint32_t w, uint32_t h, const uint8_t *palette, const uint8_t *tints) {

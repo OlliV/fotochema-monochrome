@@ -5,6 +5,7 @@ const c = @import("c");
 const color_panel = @import("color_panel.zig");
 const Strip = @import("strip.zig").Strip;
 const fwg = @import("fwg.zig");
+const color_scopes = @import("color_scopes.zig");
 
 /// What frames measured as one roll share: setting `roll`. `ask` leaves it to
 /// the user each time; `both` shares the film base and the range; `base` only
@@ -72,6 +73,13 @@ pub fn screenColors() fwg.Gamut {
     var buf: [16]u8 = @splat(0);
     c.fc_get_setting("screenColors", &buf, buf.len);
     return std.meta.stringToEnum(fwg.Gamut, std.mem.sliceTo(&buf, 0)) orelse .srgb;
+}
+
+/// The scopes of pictures in colour, which are chosen below them: setting `scopes`.
+pub fn scopes() color_scopes.Shown {
+    var buf: [32]u8 = @splat(0);
+    c.fc_get_setting("scopes", &buf, buf.len);
+    return .parse(std.mem.sliceTo(&buf, 0));
 }
 
 /// Which way film lies in the holder: setting `film`. Scratches from the

@@ -80,7 +80,7 @@ flowchart TB
     class cpu1,cpu2,cpu3,gpu group
 ```
 
-The histogram and waveform go through the same tone, with masks, detail, and vignette, but on the small copy. The test strip only shifts the light before *Tone, with masks* in each of its bands, or for paper grades has tone tables of its own for each, made on the CPU while it is shown; both only on the screen: the scopes, exports, and thumbnails never see it. The interface is laid out on the CPU as a list of simple shapes.
+The histogram and waveform go through the same tone, with masks, detail, and vignette, but on the small copy. The test strip only shifts the light before *Tone, with masks* in each of its bands, or for paper grades has tone tables of its own for each, made on the CPU while it is shown; both only on the screen: the scopes, exports, and thumbnails never see it. In colour, the parade and the vectorscope are made from the finished small copy, on the CPU as well, and only while they are shown. The interface is laid out on the CPU as a list of simple shapes.
 
 *Find* looks at the light with the repairs so far, at 1/2 to 1/16 size, and only lists marks. Nothing changes until you repair them; then they are repairs like any other, made one after the other, as each may copy from the ones before. Exports only see the repairs. It goes on in a thread of its own, on a copy of the light, as for spills it takes many seconds; repairs made meanwhile don't matter to it, but any other change to the light stops it.
 
@@ -176,7 +176,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Deciding what to do again | `App.refresh` in `src/app.zig` |
 | Video monitor | `video_yuv` and `video_rgb` in `src/platform/shaders.metal`, `sendVideo` in `src/platform/macos.m` |
 | GPU | `image_fragment` in `src/platform/shaders.metal`; uploads in `src/platform/macos.m` |
-| Scopes | `Scopes` in `src/analysis.zig` |
+| Scopes | `Scopes` in `src/analysis.zig`; in colour also `Traces` in `src/color_scopes.zig` |
 | Thumbnails | `src/browser/thumbnail.zig` |
 | Export | `run` in `src/export/export.zig` |
 

@@ -128,11 +128,23 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 - *Roll-off* is there instead of *Shoulder*. When the *White point*, *Exposure*, *Contrast*, or the wheels put something above white, it eases that back, as the shoulder of film does, so bright parts keep their detail and bright colours run gently into white. Higher values begin at darker tones, and 0 cuts everything above white off. It also slows *Lift* down above 100, so that some of the picture is left even at 200. Otherwise it changes nothing as long as nothing is above white.
 - The rest of *Grade*, and *Point curve* with the white circle, work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as colour paper has none.
 - Pictures in color are shown in sRGB, or in Display P3 if you choose it under *Settings › General*. Display P3 has stronger reds, oranges, and greens, if your screen can show them. [Exports](#export) have a choice of their own, so choose the same for both to see what the file will look like.
-- The histogram shows only how light the colours are. Exported files and pages from *Print* are in colour, unless the export options say greyscale.
+- The [scopes](#scopes-for-color) show the colours as well.
+- Exported files and pages from *Print* are in colour, unless the export options say greyscale.
 - [*Proof*](#proofing-for-paper) works in color too, and can also warn of colours the paper can’t show.
 - [*Show Clipping*](#clipping-and-zones) works in color too. *Show Zones* is only there in monochrome.
 
 What was set in the missing tools is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
+
+#### Scopes for color
+
+With *Color*, the buttons under the scopes choose what they show, as in DaVinci Resolve. The choice is kept.
+
+- *Parade* shows the tones of red, green, and blue next to each other, each from the left to the right of the picture, with black at 0 and white at 1023. Where all three are alike, the picture is grey, so a colour cast shows as one that is higher or lower than the others.
+- *RGB* shows the same three on top of one another. They are white where the picture is grey.
+- *Waveform* is the one from monochrome, which shows only how light the colours are.
+- *Vectorscope* shows the hues, in place of the histogram. The direction from the middle is the hue, and the further out, the stronger the colour; grey is in the middle. The small boxes are where colour bars of 75% are, for red (*R*), magenta (*Mg*), blue (*B*), cyan (*Cy*), green (*G*), and yellow (*Yl*). Skin of any colour lies near the slanted line. *2×* shows the middle at twice the size, for colours that aren't strong. Press *Vectorscope* again for the histogram, which shows only how light the colours are.
+
+They measure the cropped picture in sRGB, whatever it is shown or exported in.
 
 ### Process
 

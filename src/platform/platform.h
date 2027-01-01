@@ -7,7 +7,9 @@
 
 // ---- drawing ---------------------------------------------------------------
 
-enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4, FC_KIND_THUMB = 5, FC_KIND_STAR = 6, FC_KIND_WHEEL = 7 };
+enum { FC_KIND_BOX = 0, FC_KIND_BORDER = 1, FC_KIND_GLYPH = 2, FC_KIND_LINE = 3, FC_KIND_WAVEFORM = 4, FC_KIND_THUMB = 5, FC_KIND_STAR = 6, FC_KIND_WHEEL = 7, FC_KIND_SCOPE = 8 };
+// For FC_KIND_SCOPE, in `width` of the instance.
+enum { FC_SCOPE_WAVE, FC_SCOPE_VECTORS, FC_SCOPES };
 
 // One UI primitive. Coordinates are in points; colours are display-encoded.
 typedef struct {
@@ -443,6 +445,8 @@ void fc_cache_folder(char *out, size_t size);
 void fc_support_folder(const char *name, char *out, size_t size);
 
 void fc_upload_waveform(const uint8_t *values, uint32_t width, uint32_t height);
+// One of FC_SCOPE_, in RGBA on black.
+void fc_upload_scope(int which, const uint32_t *pixels, uint32_t width, uint32_t height);
 
 // ---- application entry points, implemented in Zig --------------------------
 

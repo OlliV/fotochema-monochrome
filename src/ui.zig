@@ -369,6 +369,11 @@ pub const Ui = struct {
         u.push(c.FC_KIND_WAVEFORM, r, .{ 0, 0, 1, 1 }, color, 0, 0);
     }
 
+    /// One of `FC_SCOPE_`, or the part of it in `uv`.
+    pub fn scope(u: *Ui, r: Rect, which: c_int, uv: [4]f32) void {
+        u.push(c.FC_KIND_SCOPE, r, uv, .{ 1, 1, 1, 1 }, 0, @floatFromInt(which));
+    }
+
     /// `uv` is in the thumbnail atlas.
     pub fn thumbnail(u: *Ui, r: Rect, uv: [4]f32) void {
         u.push(c.FC_KIND_THUMB, r, uv, .{ 1, 1, 1, 1 }, 0, 0);

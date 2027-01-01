@@ -519,7 +519,7 @@ kernel void video_yuv(texture2d<float, access::read> image [[texture(0)]], const
 // ---- interface ----------------------------------------------------------------
 
 // FC_KIND_ in platform.h.
-enum Kind { kind_box = 0, kind_border = 1, kind_glyph = 2, kind_line = 3, kind_waveform = 4, kind_thumb = 5, kind_star = 6, kind_wheel = 7 };
+enum Kind { kind_box = 0, kind_border = 1, kind_glyph = 2, kind_line = 3, kind_waveform = 4, kind_thumb = 5, kind_star = 6, kind_wheel = 7, kind_scope = 8 };
 
 struct Instance {
     float4 rect, uv, color, clip;
@@ -536,7 +536,7 @@ vertex UiOut ui_vertex(uint id [[vertex_id]], uint index [[instance_id]],
     constant Instance &i = list[index];
     float2 corner = float2(id & 1, id >> 1);
     // Room for antialiasing, except where the quad maps exactly onto texels.
-    float grow = (i.kind == kind_glyph || i.kind == kind_waveform || i.kind == kind_thumb) ? 0 : 1;
+    float grow = (i.kind == kind_glyph || i.kind == kind_waveform || i.kind == kind_thumb || i.kind == kind_scope) ? 0 : 1;
     UiOut o;
     o.point = mix(i.rect.xy - grow, i.rect.zw + grow, corner);
     o.uv = mix(i.uv.xy, i.uv.zw, corner);
@@ -576,7 +576,8 @@ static float3 wheel_color(float2 p, float light, float chroma) {
 fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buffer(0)]], constant Screen &s [[buffer(1)]],
                             texture2d<float> glyphs [[texture(0)]], texture2d<float> waveform [[texture(1)]],
                             texture2d<float> thumbs [[texture(2)]], texture2d<float> palettes [[texture(3)]],
-                            texture2d<float> tints [[texture(4)]]) {
+                            texture2d<float> tints [[texture(4)]], texture2d<float> waves [[texture(5)]],
+                            texture2d<float> vectors [[texture(6)]]) {
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     constant Instance &i = list[in.id];
     float glyph = glyphs.sample(smooth, in.uv).r;
@@ -585,6 +586,8 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
     float2 slot = floor(in.uv * 16);
     float2 tint = tints.sample(smooth, clamp(in.uv, (slot + 0.5 / 128) / 16, (slot + 127.5 / 128) / 16)).rg;
     float wave = waveform.sample(smooth, in.uv).r;
+    // FC_SCOPE_ in platform.h.
+    float3 scope = i.width < 0.5 ? waves.sample(smooth, in.uv).rgb : vectors.sample(smooth, in.uv).rgb;
     if (any(in.point < i.clip.xy) || any(in.point > i.clip.zw)) discard_fragment();
     float alpha = 0;
     switch (int(i.kind)) {
@@ -598,6 +601,7 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
         break;
     }
     case kind_waveform: alpha = wave; break;
+    case kind_scope: return float4(scope, max3(scope.r, scope.g, scope.b)); // light on what is below
     case kind_thumb: {
         // A row for each slot of the atlas, 16 by 16.
         float4 tone = palettes.sample(smooth, float2((thumb * 255 + 0.5) / 256, (slot.y * 16 + slot.x + 0.5) / 256));

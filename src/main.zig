@@ -139,6 +139,7 @@ fn usePreferences() void {
     app.strip.steps = strip.steps;
     app.strip.step = strip.step;
     app.screen_colors = preferences.screenColors();
+    app.showScopes(preferences.scopes());
     if (live) |*l| l.set(preferences.letsAssistants());
 }
 
@@ -572,6 +573,7 @@ test {
     _ = @import("tools/heal/stains.zig");
     _ = @import("modes.zig");
     _ = @import("color.zig");
+    _ = @import("color_scopes.zig");
     _ = @import("white.zig");
     _ = @import("camera_profile.zig");
     _ = @import("tools/chart.zig");

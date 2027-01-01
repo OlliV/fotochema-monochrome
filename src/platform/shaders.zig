@@ -132,6 +132,7 @@ test "the shaders agree on the numbers they share" {
         .{ "kind_waveform", c.FC_KIND_WAVEFORM },
         .{ "kind_thumb", c.FC_KIND_THUMB },
         .{ "kind_star", c.FC_KIND_STAR },
+        .{ "kind_scope", c.FC_KIND_SCOPE },
     };
     inline for (kinds) |k| try std.testing.expectEqual(@as(f64, k[1]), try constant(k[0]));
 }

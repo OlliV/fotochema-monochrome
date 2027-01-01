@@ -56,6 +56,7 @@ const color_panel = @import("color_panel.zig");
 const dials = @import("dials.zig");
 const proof = @import("proof.zig");
 const fwg = @import("fwg.zig");
+const color_scopes = @import("color_scopes.zig");
 const hdr = @import("hdr.zig");
 const sidecar = @import("sidecar.zig");
 const batch = @import("export/batch.zig");
@@ -297,6 +298,10 @@ pub const App = struct {
     /// Where picking a colour began on the screen, while dragging over more.
     color_from: ?Vec = null,
     scopes: analysis.Scopes = .{},
+    /// The scopes of pictures in colour, and what they look like. Only there once needed.
+    scopes_shown: color_scopes.Shown = .{},
+    traces: ?*color_scopes.Traces = null,
+    traces_stale: bool = true,
     // What the GPU currently holds, to know what needs refreshing.
     shown_source: ?Rendered = null,
     /// What the picture on the GPU was made for, if it is one in colour.
@@ -2646,6 +2651,7 @@ pub const App = struct {
 
     pub fn deinit(a: *App) void {
         if (a.color_proof) |t| a.gpa.destroy(t);
+        if (a.traces) |t| a.gpa.destroy(t);
         a.finishExport();
         a.stopBatch();
         if (a.asked) |x| a.forgetAsked(x);
@@ -4670,7 +4676,35 @@ pub const App = struct {
             const coarse = a.layers.coarse();
             a.scopes.update(d.seen() orelse &d.proxy, &a.curves, &a.raster, &coarse, view, params.vignette, if (inColor(d)) &d.colors.?.done else null);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
+            a.traces_stale = true;
         }
+        if (inColor(d)) a.refreshTraces(d, view, params.vignette);
+    }
+
+    fn refreshTraces(a: *App, d: *const Document, view: geo.View, vignette: Vignette) void {
+        const choice = a.scopes_shown;
+        if (!a.traces_stale or choice.wave == .grey and !choice.vectors) return;
+        const done = d.finished() orelse return;
+        const Traces = color_scopes.Traces;
+        if (a.traces == null) a.traces = a.gpa.create(Traces) catch return a.notify("Not enough memory for the scopes", .{});
+        const t = a.traces.?;
+        t.update(done, view, vignette, choice);
+        if (choice.wave != .grey) c.fc_upload_scope(c.FC_SCOPE_WAVE, &t.wave[0], Traces.wave_w, Traces.wave_h);
+        if (choice.vectors) c.fc_upload_scope(c.FC_SCOPE_VECTORS, &t.vectors[0], Traces.side, Traces.side);
+        a.traces_stale = false;
+    }
+
+    pub fn showScopes(a: *App, choice: color_scopes.Shown) void {
+        if (std.meta.eql(a.scopes_shown, choice)) return;
+        a.scopes_shown = choice;
+        a.traces_stale = true;
+        c.fc_request_redraw_in(0);
+    }
+
+    fn chooseScopes(a: *App, choice: color_scopes.Shown) void {
+        var buf: [32]u8 = undefined;
+        c.fc_set_setting("scopes", choice.format(&buf).ptr);
+        a.showScopes(choice);
     }
 
     /// Returns whether the picture in colour is another one now.
@@ -7930,13 +7964,29 @@ pub const App = struct {
         var top: Column = .{ .x = x + 14, .w = inspector_w - 28, .y = toolbar_h + 12 };
         u.tips = &tips.top;
         defer u.tips = &.{};
-        const histogram = top.row(84);
-        u.explain(histogram, "Histogram");
-        a.drawHistogram(histogram);
+        // Those of colour are for pictures in colour only.
+        const scopes: color_scopes.Shown = if (a.doc != null and inColor(a.doc.?)) a.scopes_shown else .{ .wave = .grey, .vectors = false };
+        if (scopes.vectors) {
+            const r = top.row(184);
+            u.explain(r, "Vectorscope");
+            a.drawVectorscope(r);
+        } else {
+            const histogram = top.row(84);
+            u.explain(histogram, "Histogram");
+            a.drawHistogram(histogram);
+        }
         top.y += 8;
         const waveform = top.row(124);
-        u.explain(waveform, "Waveform");
-        a.drawWaveform(waveform);
+        u.explain(waveform, switch (scopes.wave) {
+            .parade => "Parade",
+            .rgb => "RGB",
+            .grey => "Waveform",
+        });
+        if (scopes.wave == .grey) a.drawWaveform(waveform) else a.drawColorWave(waveform, scopes.wave == .parade);
+        if (a.doc != null and inColor(a.doc.?)) {
+            top.y += 8;
+            a.scopeButtons(top.row(24));
+        }
         top.y += 12;
         u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
 
@@ -9131,7 +9181,12 @@ pub const App = struct {
             const top = p.y1 - @max(0.5, v * p.height());
             u.box(rect(p.x0 + @as(f32, @floatFromInt(i)), top, 1, p.y1 - top), grey(0.34 + 0.5 * f), 0);
         }
-        // Clipping lamps: more than 0.1% of the picture.
+        a.clippingLamps(r);
+    }
+
+    /// Lit by more than 0.1% of the picture.
+    fn clippingLamps(a: *App, r: Rect) void {
+        const u = &a.ui;
         if (a.scopes.clipped_black > 0.001) u.box(rect(r.x0 + 5, r.y0 + 5, 7, 7), theme.accent, 3.5);
         if (a.scopes.clipped_white > 0.001) u.box(rect(r.x1 - 12, r.y0 + 5, 7, 7), theme.accent, 3.5);
     }
@@ -9146,6 +9201,70 @@ pub const App = struct {
             u.label(.{ .x0 = r.x0, .x1 = p.x0 - 5, .y0 = y - 6, .y1 = y + 6 }, name, .body, theme.faint, .right);
         }
         if (a.doc != null) u.waveform(p, grey(0.92));
+    }
+
+    // Those of pictures in colour, by color_scopes.zig.
+
+    fn scopeButtons(a: *App, row: Rect) void {
+        const u = &a.ui;
+        var choice = a.scopes_shown;
+        const middle = row.x0 + @round((row.width() - 8) * 0.66);
+        if (u.segmented(.{ .x0 = row.x0, .y0 = row.y0, .x1 = middle, .y1 = row.y1 }, &.{ "Parade", "RGB", "Waveform" }, @backingInt(choice.wave))) |i| choice.wave = @fromBackingInt(@intCast(i));
+        if (u.button(.{ .x0 = middle + 8, .y0 = row.y0, .x1 = row.x1, .y1 = row.y1 }, "Vectorscope", .{ .on = choice.vectors })) choice.vectors = !choice.vectors;
+        if (!std.meta.eql(choice, a.scopes_shown)) a.chooseScopes(choice);
+    }
+
+    fn drawColorWave(a: *App, r: Rect, parade: bool) void {
+        const u = &a.ui;
+        u.box(r, theme.well, 4);
+        const p: Rect = .{ .x0 = r.x0 + 34, .y0 = r.y0 + 8, .x1 = r.x1 - 6, .y1 = r.y1 - 8 };
+        // In the steps of 10 bits, as is usual for video.
+        for ([_][]const u8{ "1023", "768", "512", "256", "0" }, [_]f32{ 1023, 768, 512, 256, 0 }) |name, v| {
+            const y = std.math.lerp(p.y1, p.y0, v / 1023);
+            u.box(rect(p.x0, y - 0.5, p.width(), 1), grey(0.16), 0);
+            u.label(.{ .x0 = r.x0, .x1 = p.x0 - 5, .y0 = y - 6, .y1 = y + 6 }, name, .body, theme.faint, .right);
+        }
+        if (a.traces == null) return;
+        if (!parade) return u.scope(p, c.FC_SCOPE_WAVE, .{ 0, 0, 1, 1 });
+        const gap = 4;
+        const w = (p.width() - 2 * gap) / 3;
+        // Not into the colour next to it.
+        const edge = 0.5 / @as(f32, color_scopes.Traces.wave_w);
+        for (0..3) |i| {
+            const k: f32 = @floatFromInt(i);
+            u.scope(rect(p.x0 + (w + gap) * k, p.y0, w, p.height()), c.FC_SCOPE_WAVE, .{ k / 3 + edge, 0, (k + 1) / 3 - edge, 1 });
+        }
+    }
+
+    fn drawVectorscope(a: *App, r: Rect) void {
+        const u = &a.ui;
+        u.box(r, theme.well, 4);
+        const half = r.height() / 2 - 8;
+        const m = r.center();
+        const p = rect(m.x - half, m.y - half, 2 * half, 2 * half);
+        u.box(rect(p.x0, m.y - 0.5, p.width(), 1), grey(0.16), 0);
+        u.box(rect(m.x - 0.5, p.y0, 1, p.height()), grey(0.16), 0);
+        if (a.traces != null) u.scope(p, c.FC_SCOPE_VECTORS, .{ 0, 0, 1, 1 });
+        u.border(p, grey(0.34), half, 1);
+        const skin = std.math.degreesToRadians(color_scopes.skin_angle);
+        u.line(m, .{ .x = m.x + half * @cos(skin), .y = m.y - half * @sin(skin) }, .{ 1, 0.78, 0.55, 0.45 }, 1);
+        // Boxes for bars of 75%, and the names where those of 100% are.
+        const scale = half / color_scopes.reach(a.scopes_shown.zoomed);
+        for (color_scopes.targets) |t| {
+            const full = color_scopes.chromaOf(t.rgb);
+            const to: Vec = .{ .x = full[0] * scale, .y = -full[1] * scale };
+            const far = std.math.hypot(to.x, to.y);
+            if (0.75 * far + 4 > half) continue;
+            u.border(rect(m.x + 0.75 * to.x - 2.5, m.y + 0.75 * to.y - 2.5, 5, 5), .{ 1, 1, 1, 0.4 }, 0, 1);
+            const at: Vec = .{ .x = m.x + to.x, .y = m.y + to.y };
+            u.label(.{ .x0 = at.x - 12, .x1 = at.x + 12, .y0 = at.y - 6, .y1 = at.y + 6 }, t.name, .body, theme.dim, .center);
+        }
+        a.clippingLamps(r);
+        var choice = a.scopes_shown;
+        if (u.button(rect(r.x1 - 34, r.y1 - 26, 28, 20), "2×", .{ .on = choice.zoomed })) {
+            choice.zoomed = !choice.zoomed;
+            a.chooseScopes(choice);
+        }
     }
 };
 

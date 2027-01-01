@@ -68,6 +68,10 @@ pub fn reset(s: Section, medium: Medium) Tip {
 pub const top = [_]Tip{
     .{ .name = "Histogram", .text = "How much of the picture has each tone, from black to white. A red dot means that over 0.1% is pure black or white. In color, white counts from where one channel is full.", .keys = cap(.clipping) ++ " show where   " ++ cap(.zones) ++ " show the zones" },
     .{ .name = "Waveform", .text = "The tones found at each place across the picture, from left to right. 0 is black, 100 is white." },
+    .{ .name = "Parade", .text = "The waveforms of red, green, and blue next to each other, from black at 0 to white at 1023. Where all three are alike, the picture is grey." },
+    .{ .name = "RGB", .text = "The waveforms of red, green, and blue on top of one another. They are white where the picture is grey." },
+    .{ .name = "Vectorscope", .text = "The hues in the picture, stronger colours further from the middle. Skin lies near the slanted line; the boxes are for color bars of 75%. The button swaps this and the histogram." },
+    .{ .name = "2×", .text = "Shows the middle of the vectorscope at twice the size, for colours that aren't strong." },
     .{ .name = "Paper", .text = "What the picture is shown on. Papers called approximate are typical ones, for when there is no profile. Exports stay the same.", .keys = cap(.proof) ++ " proof on or off" },
     .{ .name = "Perceptual", .text = "Fits all tones into those of the paper as its profile suggests. Choose the same when printing." },
     .{ .name = "Relative", .text = "Moves black to that of the paper and keeps the rest as close as it gets. Choose the same when printing, with black point compensation." },
