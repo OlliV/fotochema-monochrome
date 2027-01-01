@@ -2,10 +2,10 @@
 //! The window keeps them with `fc_set_setting` (src/platform/settings.m).
 const std = @import("std");
 const c = @import("c");
-const color_panel = @import("color_panel.zig");
-const Strip = @import("strip.zig").Strip;
-const fwg = @import("fwg.zig");
-const color_scopes = @import("color_scopes.zig");
+const color_panel = @import("color_panel/color_panel.zig");
+const Strip = @import("tone/strip.zig").Strip;
+const fwg = @import("color_science/fwg.zig");
+const color_scopes = @import("analysis/color_scopes.zig");
 
 /// What frames measured as one roll share: setting `roll`. `ask` leaves it to
 /// the user each time; `both` shares the film base and the range; `base` only

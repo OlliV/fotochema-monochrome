@@ -1,6 +1,6 @@
 # The Micro Color Panel
 
-What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Only PREV STILL and NEXT STILL are not connected to anything.
+What the DaVinci Resolve Micro Color Panel sends and understands, for `src/color_panel/color_panel.zig`. Blackmagic Design doesn't document it. This was measured on one panel with firmware 2.2.0 on macOS 27.2.1, over USB and Bluetooth, except where it says otherwise. Only PREV STILL and NEXT STILL are not connected to anything.
 
 ## Connection
 
@@ -91,7 +91,7 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 
 ## In the app
 
-`src/color_panel.zig` turns reports into turns and presses, `src/dials.zig` says which setting each knob and ring changes, and `App.panelEvent` does it. The limits are those of the sliders, which take them from `src/dials.zig` too.
+`src/color_panel/color_panel.zig` turns reports into turns and presses, `src/color_panel/dials.zig` says which setting each knob and ring changes, and `App.panelEvent` does it. The limits are those of the sliders, which take them from `src/color_panel/dials.zig` too.
 
 | Knob or ring | Changes | With SHIFT UP | With SHIFT DOWN |
 |---|---|---|---|
@@ -117,7 +117,7 @@ With OFFSET on, the left ring is the film base, the middle one the range, and th
 
 A ball moves a tint over the plane of Oklab, turned by 90° so that the colors lie as on a vectorscope (`dials.push`), and so do the wheels in *Toning* (`wheel_color` in `shaders.metal`). *Settings › Panels* only reverses the balls for masks, as here a direction stands for a color.
 
-Rolling a ball also moves its ring a little, by up to about 57,000 in all, and turning a ring can move the ball. `Wheel` in `src/color_panel.zig` goes by the one that moves more until both have rested for half a second or the other clearly takes over. In a picture without toning a ball has to move further before it counts.
+Rolling a ball also moves its ring a little, by up to about 57,000 in all, and turning a ring can move the ball. `Wheel` in `src/color_panel/color_panel.zig` goes by the one that moves more until both have rested for half a second or the other clearly takes over. In a picture without toning a ball has to move further before it counts.
 
 What the keys do is in `App.panelPress`, and in the [guide](guide.md#a-color-panel). The colored lights follow what the app shows, however that came about: `App.panelLights` is compared after each redraw, and sent if it changed. On other pages than *Edit* they are off, and only the two keys that lead to the grid do anything, to lead back.
 

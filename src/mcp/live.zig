@@ -4,7 +4,7 @@
 //! user's own clicks in between; threads only read and write the sockets.
 const std = @import("std");
 const c = @import("c");
-const App = @import("../app.zig").App;
+const App = @import("../app/app.zig").App;
 const Section = @import("../settings.zig").Section;
 const by_name = @import("../by_name.zig");
 const files = @import("files.zig");

@@ -3,15 +3,15 @@
 //! between, whoever runs it waits for work in the background.
 const std = @import("std");
 const c = @import("c");
-const App = @import("../app.zig").App;
-const Document = @import("../document.zig").Document;
-const Edit = @import("../document.zig").Edit;
-const Medium = @import("../document.zig").Medium;
+const App = @import("../app/app.zig").App;
+const Document = @import("../document/document.zig").Document;
+const Edit = @import("../edits/edit.zig").Edit;
+const Medium = @import("../edits/edit.zig").Medium;
 const modes = @import("../modes.zig");
 const settings = @import("../settings.zig");
 const sidecar = @import("../sidecar.zig");
-const analysis = @import("../analysis.zig");
-const curve = @import("../tools/curve.zig");
+const analysis = @import("../analysis/film_range.zig");
+const curve = @import("../tone/curve.zig");
 const listing = @import("../browser/listing.zig");
 const by_name = @import("../by_name.zig");
 const main = @import("../main.zig");
@@ -19,6 +19,7 @@ const files = @import("files.zig");
 const guide = @import("guide.zig");
 const patch = @import("patch.zig");
 const protocol = @import("protocol.zig");
+const scripts = @import("../script.zig");
 
 const Value = std.json.Value;
 const Allocator = std.mem.Allocator;
@@ -261,7 +262,7 @@ pub const Call = struct {
         }
         call.at += 1;
         call.remember();
-        main.step(s.io, &s.size, try s.keep.dupeSentinel(u8, given, 0)) catch |e| {
+        scripts.step(s.io, &s.size, try s.keep.dupeSentinel(u8, given, 0)) catch |e| {
             try call.add(try s.printed(call.arena));
             try call.say("Step {d} of {d}, {s}, failed: {s}{s}", .{ call.at, call.steps.len, given, @errorName(e), switch (e) {
                 error.NoSuchControl => ". The step controls: lists what is there",

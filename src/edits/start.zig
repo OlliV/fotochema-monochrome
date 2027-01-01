@@ -2,13 +2,13 @@
 //! then the user's default preset. Pictures are opened on several threads, and
 //! all must come to the same answer, so they share this.
 const std = @import("std");
-const mono = @import("../mono.zig");
+const sensor = @import("../sensor/source.zig");
 const modes = @import("../modes.zig");
 const settings = @import("../settings.zig");
-const lens_default = @import("../tools/lens/default.zig");
+const lens_default = @import("../lens/default.zig");
 const Clip = @import("clipboard.zig").Clip;
-const Edit = @import("../document.zig").Edit;
-const Medium = @import("../document.zig").Medium;
+const Edit = @import("edit.zig").Edit;
+const Medium = @import("edit.zig").Medium;
 
 pub const Start = struct {
     gpa: std.mem.Allocator,
@@ -50,7 +50,7 @@ pub const Start = struct {
 
     /// Put the default preset on top of `e`. Without `source` a lens profile in it
     /// keeps the values it came with.
-    pub fn applyTo(s: *Start, arena: std.mem.Allocator, e: *Edit, source: ?*const mono.Source) !Applied {
+    pub fn applyTo(s: *Start, arena: std.mem.Allocator, e: *Edit, source: ?*const sensor.Source) !Applied {
         const info = if (source) |from| &from.info else null;
         s.mutex.lockUncancelable(s.io);
         defer s.mutex.unlock(s.io);

@@ -2,9 +2,10 @@
 //! the ones added in Settings › Paths, which are saved as settings, one per line.
 const std = @import("std");
 const c = @import("c");
-const App = @import("app.zig").App;
-const camera_profile = @import("camera_profile.zig");
-const lenses = @import("tools/lens/library.zig");
+const App = @import("app/app.zig").App;
+const camera_profile = @import("camera_profile/camera_profile.zig");
+const lenses = @import("lens/library.zig");
+const profiles = @import("camera_profile/library.zig");
 
 pub const Kind = enum(c_int) {
     lens = c.FC_PATHS_LENS,
@@ -29,21 +30,21 @@ pub fn load(a: *App, kind: Kind) void {
 fn use(a: *App, kind: Kind, text: []const u8) void {
     switch (kind) {
         .lens => a.setLensFolders(text),
-        .camera => if (camera_profile.library()) |l| l.setExtra(text) catch {},
+        .camera => if (profiles.library()) |l| l.setExtra(text) catch {},
     }
 }
 
 fn extra(a: *const App, kind: Kind) []const u8 {
     return switch (kind) {
         .lens => a.lens_folders,
-        .camera => if (camera_profile.library()) |l| l.extra else "",
+        .camera => if (profiles.library()) |l| l.extra else "",
     };
 }
 
 fn change(a: *App, kind: Kind, text: [:0]const u8) void {
     use(a, kind, text);
     c.fc_set_setting(kind.setting().ptr, text.ptr);
-    if (kind == .camera) if (camera_profile.library()) |l| l.preload();
+    if (kind == .camera) if (profiles.library()) |l| l.preload();
 }
 
 /// False if it is looked in already.
@@ -92,7 +93,7 @@ pub fn list(a: *App, kind: Kind, out: []c.FcPath) usize {
         .camera => {
             var usual: [1024]u8 = @splat(0);
             c.fc_support_folder("Processes", &usual, usual.len);
-            put(a.io, out, &n, if (camera_profile.library()) |l| l.folder else std.mem.sliceTo(&usual, 0), c.FC_PATH_OWN);
+            put(a.io, out, &n, if (profiles.library()) |l| l.folder else std.mem.sliceTo(&usual, 0), c.FC_PATH_OWN);
             var it = std.mem.tokenizeScalar(u8, extra(a, kind), '\n');
             while (it.next()) |path| put(a.io, out, &n, path, c.FC_PATH_EXTRA);
         },

@@ -1,7 +1,7 @@
 // Neural networks on the GPU, and the models for them: one that takes noise away, see
-// network.m and src/tools/denoiser.zig, one that fills holes, see inpaint.m and
-// src/tools/heal/inpaint.zig, one that finds the sky, see skyseg.m and src/tools/smart_looks/sky.zig,
-// and one that tells hair, faces and glasses apart, see parts.m and src/tools/smart_looks/features.zig.
+// network.m and src/noise/denoiser.zig, one that fills holes, see inpaint.m and
+// src/repair/inpaint.zig, one that finds the sky, see skyseg.m and src/smart_looks/sky.zig,
+// and one that tells hair, faces and glasses apart, see parts.m and src/smart_looks/features.zig.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>

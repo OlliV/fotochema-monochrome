@@ -5,21 +5,24 @@
 //! same inversion and crop, which is quick but only approximately right in tone.
 const std = @import("std");
 const c = @import("c");
-const mono = @import("../mono.zig");
 const parallel = @import("../parallel.zig");
 const modes = @import("../modes.zig");
-const color = @import("../color.zig");
-const flat = @import("../tools/flat/flat.zig");
-const masks = @import("../tools/masks/masks.zig");
-const Layers = @import("../tools/detail.zig").Layers;
-const geo = @import("../tools/frame/geometry.zig");
-const analysis = @import("../analysis.zig");
+const color = @import("../color_pipeline/color.zig");
+const flat = @import("../flat_field/flat.zig");
+const masks = @import("../masks/masks.zig");
+const Layers = @import("../detail/layers.zig").Layers;
+const geo = @import("../geometry/geometry.zig");
+const analysis = @import("../analysis/film_range.zig");
 const sidecar = @import("../sidecar.zig");
 const files = @import("../files.zig");
-const Toning = @import("../tools/toning.zig").Toning;
-const document = @import("../document.zig");
-const Edit = document.Edit;
+const Toning = @import("../tone/toning.zig").Toning;
+const document = @import("../document/document.zig");
+const Edit = editing.Edit;
 const Start = @import("../edits/start.zig").Start;
+const Proxy = @import("../sensor/proxy.zig").Proxy;
+const editing = @import("../edits/edit.zig");
+const Raster = @import("../masks/raster.zig").Raster;
+const Curves = @import("../masks/curves.zig").Curves;
 
 pub const side: u32 = c.FC_THUMB_SIZE;
 
@@ -73,7 +76,7 @@ pub const Stamp = extern struct {
 
 /// `scale` converts the edit's source pixels to the proxy's. The proxy has either
 /// light, or tones that are `finished` but for the vignette.
-fn draw(comptime finished: bool, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: if (finished) void else *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, scale: geo.Vec) void {
+fn draw(comptime finished: bool, out: *Thumb, proxy: *const Proxy, edit: *const Edit, curves: if (finished) void else *const Curves, raster: ?*const Raster, layers: ?*const Layers, scale: geo.Vec) void {
     const view = edit.view();
     const crop = view.geometry.crop;
     const limit: f32 = side;
@@ -83,9 +86,9 @@ fn draw(comptime finished: bool, out: *Thumb, proxy: *const mono.Proxy, edit: *c
     const m = view.mapping();
     const Rows = struct {
         out: *Thumb,
-        proxy: *const mono.Proxy,
-        curves: if (finished) void else *const masks.Curves,
-        raster: ?*const masks.Raster,
+        proxy: *const Proxy,
+        curves: if (finished) void else *const Curves,
+        raster: ?*const Raster,
         layers: ?*const Layers,
         scale: geo.Vec,
         crop: geo.Rect,
@@ -126,7 +129,7 @@ fn at(i: usize, n: usize) f32 {
 
 /// Of an open picture, which has to be drawn if it is in color. `raster` may be
 /// given if the masks have been drawn already.
-pub fn fromDocument(gpa: std.mem.Allocator, out: *Thumb, d: *const document.Document, raster: ?*const masks.Raster) !void {
+pub fn fromDocument(gpa: std.mem.Allocator, out: *Thumb, d: *const document.Document, raster: ?*const Raster) !void {
     if (modes.of(d.edit.medium).channels == .three) return fromColors(gpa, out, d.finished() orelse return error.NotDrawn, &color.plain(d.edit), 1);
     try develop(gpa, out, &d.proxy, &d.edit, raster, .{ .x = 1, .y = 1 });
 }
@@ -139,11 +142,11 @@ pub fn sketch(gpa: std.mem.Allocator, out: *Thumb, d: *const document.Document, 
     try fromColors(gpa, out, &s.planes, &color.plain(edit.*), s.scale);
 }
 
-pub fn fromEdit(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster) !void {
+pub fn fromEdit(gpa: std.mem.Allocator, out: *Thumb, proxy: *const Proxy, edit: *const Edit, raster: ?*const Raster) !void {
     try develop(gpa, out, proxy, edit, raster, .{ .x = 1, .y = 1 });
 }
 
-fn fromColors(gpa: std.mem.Allocator, out: *Thumb, colors: *const [3]mono.Proxy, edit: *const Edit, scale: f32) !void {
+fn fromColors(gpa: std.mem.Allocator, out: *Thumb, colors: *const [3]Proxy, edit: *const Edit, scale: f32) !void {
     const planes = try gpa.alloc(Thumb, 3);
     defer gpa.free(planes);
     for (planes, colors) |*plane, *proxy| draw(true, plane, proxy, edit, {}, null, null, .{ .x = scale, .y = scale });
@@ -180,11 +183,11 @@ pub fn combine(out: *Thumb, planes: *const [3]Thumb) void {
     };
 }
 
-fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, given: *const Edit, raster: ?*const masks.Raster, scale: geo.Vec) !void {
+fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const Proxy, given: *const Edit, raster: ?*const Raster, scale: geo.Vec) !void {
     const edit = &given.drawn();
     out.toning = edit.toning;
     out.colored = false;
-    const curves = try gpa.create(masks.Curves);
+    const curves = try gpa.create(Curves);
     defer gpa.destroy(curves);
     curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
     var local: ?Layers = null;
@@ -192,7 +195,7 @@ fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, given:
     defer if (local) |*l| l.deinit();
     const layers = if (local) |*l| l else null;
     if (raster != null or edit.masks.len == 0) return draw(false, out, proxy, edit, curves, raster, layers, scale);
-    var own: masks.Raster = .init(gpa, @intFromFloat(edit.geometry.src_w), @intFromFloat(edit.geometry.src_h), mono.Proxy.factor);
+    var own: Raster = .init(gpa, @intFromFloat(edit.geometry.src_w), @intFromFloat(edit.geometry.src_h), Proxy.factor);
     defer own.deinit();
     if (edit.masks.readsTones()) own.reading = .{ .guide = try .fromSmall(gpa, proxy.data, proxy.w, edit.geometry.src_w), .tone = edit.tone };
     try own.drawAll(&edit.masks);
@@ -207,10 +210,10 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
     var h: u32 = 0;
     var turns: c_int = 0;
     if (!c.fc_load_preview(path.ptr, data.ptr, max, &w, &h, &turns)) return error.NoPreview;
-    const proxy: mono.Proxy = .{ .w = w, .h = h, .data = data[0 .. @as(usize, w) * h] };
+    const proxy: Proxy = .{ .w = w, .h = h, .data = data[0 .. @as(usize, w) * h] };
 
     // The preview stands in for a scan `Proxy.factor` times its size.
-    const full: geo.Vec = .{ .x = @floatFromInt(w * mono.Proxy.factor), .y = @floatFromInt(h * mono.Proxy.factor) };
+    const full: geo.Vec = .{ .x = @floatFromInt(w * Proxy.factor), .y = @floatFromInt(h * Proxy.factor) };
     var edit: Edit = .{ .geometry = .init(full.x, full.y, @intCast(turns & 3)) };
     // As `Document.open` starts a picture.
     var scanner = false;
@@ -231,7 +234,7 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
         edit = e.*;
     } else {
         if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
-        document.filmFromFile(&edit, polarity);
+        editing.filmFromFile(&edit, polarity);
     }
     // Only grey for now, but without the tools that are left out in color.
     if (modes.of(edit.medium).channels == .three) {
@@ -314,7 +317,7 @@ pub fn fetch(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, path: []const 
 
 test "thumbnail shows the crop, mirrored and inverted" {
     const gpa = std.testing.allocator;
-    var proxy: mono.Proxy = try .init(gpa, 800, 600);
+    var proxy: Proxy = try .init(gpa, 800, 600);
     defer proxy.deinit(gpa);
     // Dense film on the left of the scan, clear on the right.
     for (0..proxy.h) |y| for (0..proxy.w) |x| {

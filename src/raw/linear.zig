@@ -2,7 +2,7 @@
 //! JPEG XL, as Lightroom writes panoramas.
 const std = @import("std");
 const c = @import("c");
-const mono = @import("../mono.zig");
+const sensor = @import("../sensor/source.zig");
 
 const w = 150;
 const h = 100;
@@ -167,7 +167,7 @@ test "a DNG compressed as JPEG XL has its light back, and its colors" {
         };
         // Below black as well, which the first pixel is.
         try std.testing.expect(light(0, 0, 0) < 0 and @as(f32, @floatFromInt(info.colors[0])) < info.colors_black[0]);
-        const source: mono.Source = .init(o.info, null);
+        const source: sensor.Source = .init(o.info, null);
         try std.testing.expect(source.hasColors() and source.sensor() == .color);
     }
 }
@@ -181,7 +181,7 @@ test "a neutral place is found in a file without color filters" {
     const o: Opened = try .of(&tmp, made.data);
     try std.testing.expect(!o.failed);
     defer c.fc_raw_close(o.raw);
-    const source: mono.Source = .init(o.info, null);
+    const source: sensor.Source = .init(o.info, null);
     const wb = source.pickWhiteBalance(75, 50).?;
     try std.testing.expectApproxEqRel(light(75, 50, 1) / light(75, 50, 0), wb[0], 0.05);
     try std.testing.expectApproxEqRel(light(75, 50, 1) / light(75, 50, 2), wb[1], 0.05);

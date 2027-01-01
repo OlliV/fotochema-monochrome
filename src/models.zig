@@ -5,7 +5,7 @@
 //! it is when there are newer ones. Until one is there, something else stands in.
 const std = @import("std");
 const c = @import("c");
-const Text = @import("tools/lens/correction.zig").Text;
+const Text = @import("text.zig").Text;
 
 pub const count = c.FC_MODELS;
 /// As it is saved. One that is too long would make the whole file unreadable.

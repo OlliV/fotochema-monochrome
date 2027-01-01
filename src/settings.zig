@@ -5,12 +5,12 @@
 //! together. Eyes, the dots that mark changes, and copying all go by it. A new
 //! field in `Edit` that no part claims does not compile.
 const std = @import("std");
-const Edit = @import("document.zig").Edit;
-const Medium = @import("document.zig").Medium;
+const Edit = @import("edits/edit.zig").Edit;
+const Medium = @import("edits/edit.zig").Medium;
 const modes = @import("modes.zig");
-const geo = @import("tools/frame/geometry.zig");
-const masks = @import("tools/masks/masks.zig");
-const heal = @import("tools/heal/heal.zig");
+const geo = @import("geometry/geometry.zig");
+const masks = @import("masks/masks.zig");
+const heal = @import("repair/heal.zig");
 
 /// The tools, in the default order of the panel.
 pub const Section = enum {
@@ -536,7 +536,7 @@ fn changed(initial: Edit) Edit {
     e.geometry.perspective = .{ .vertical = 5, .rotate = 1 };
     e.geometry.crop = .{ .x0 = -30, .y0 = -20, .x1 = 10, .y1 = 40 };
     e.geometry.punch = 1.5;
-    for (std.enums.values(@import("metadata.zig").Field)) |f| std.debug.assert(e.info.set(f, switch (f) {
+    for (std.enums.values(@import("metadata/metadata.zig").Field)) |f| std.debug.assert(e.info.set(f, switch (f) {
         .status => "Copyrighted",
         .date => "2020",
         .location => "1, 2",

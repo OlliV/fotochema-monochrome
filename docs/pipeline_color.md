@@ -6,7 +6,7 @@ The CPU makes the *scan*: three planes with the red, green, and blue of the came
 
 ## From the camera to the screen
 
-These are the steps of the finish, `Finish` in `src/color.zig`, in order. "Light" is linear, and "tones" have the curve of sRGB.
+These are the steps of the finish, `Finish` in `src/color_pipeline/finish.zig`, in order. "Light" is linear, and "tones" have the curve of sRGB.
 
 | Step | What it does | The picture is then in |
 |---|---|---|
@@ -26,7 +26,7 @@ The vignette comes after that, on the finished tones. With *HDR*, all from the g
 
 ### The wide space
 
-Color is worked out in Fotochema Wide Gamut (FWG): linear light relative to a white of D65, with primaries wide enough to hold sRGB, Display P3, Adobe RGB, Rec. 2020, ProPhoto RGB, and ACEScg without negative numbers. [Its specification](fwg/spec.html) has the numbers and the reasons, and `src/fwg.zig` the code. Three things of it are used here:
+Color is worked out in Fotochema Wide Gamut (FWG): linear light relative to a white of D65, with primaries wide enough to hold sRGB, Display P3, Adobe RGB, Rec. 2020, ProPhoto RGB, and ACEScg without negative numbers. [Its specification](fwg/spec.html) has the numbers and the reasons, and `src/color_science/fwg.zig` the code. Three things of it are used here:
 
 - **The primaries**, so that strong colors of a camera survive until the end. Nothing is fitted into a smaller space before the last step.
 - **FWG Log**, in which lift, gamma, gain, and contrast work. Each stop is 1/16 there and middle grey is at 0.375, but it goes straight through black, so there is no lowest stop to cut off.
@@ -36,19 +36,19 @@ Two steps leave FWG and come back. *Saturation*, *Color boost*, *Hue shift*, and
 
 ### Digital pictures
 
-*Temp* and *Tint* are turned into strengths of red and blue by the colors the camera sees (`src/white.zig`), and those are what the scan is multiplied by. The matrix to FWG goes by them as well, as cameras often have one matrix for warm light and one for cool, which are blended. Which matrices those are is up to the [process](guide.md#process-and-camera-profiles): those in the file or of LibRaw, those measured for the camera, those of a `.dcp`, or one found with a color chart. Greys stay grey with all of them.
+*Temp* and *Tint* are turned into strengths of red and blue by the colors the camera sees (`src/color_science/white_balance.zig`), and those are what the scan is multiplied by. The matrix to FWG goes by them as well, as cameras often have one matrix for warm light and one for cool, which are blended. Which matrices those are is up to the [process](guide.md#process-and-camera-profiles): those in the file or of LibRaw, those measured for the camera, those of a `.dcp`, or one found with a color chart. Greys stay grey with all of them.
 
 The *White point* only scales, and 1 is where the first channel is full if it is at 0. *Exposure* scales again after the process. What ends above 1 is not lost yet: the tables reach four stops above white, and *Roll-off* eases it back.
 
 ### Demosaic
 
-`src/demosaic.zig` finds the colors a photosite didn't measure by LMMSE (Zhang and Wu, 2005), after the version in RawTherapee. Green minus red or blue is estimated along the row and along the column, and the two are joined by how sure each is; a median then takes out single false colors. It works in white balance, in tiles of 256 by 160 with 14 pixels around them, which is as far as anything reaches, so tiles leave no trace. What a photosite measured is kept as it is.
+`src/sensor/lmmse.zig` finds the colors a photosite didn't measure by LMMSE (Zhang and Wu, 2005), after the version in RawTherapee. Green minus red or blue is estimated along the row and along the column, and the two are joined by how sure each is; a median then takes out single false colors. It works in white balance, in tiles of 256 by 160 with 14 pixels around them, which is as far as anything reaches, so tiles leave no trace. What a photosite measured is kept as it is.
 
 `source.demosaic` says which way an edit uses. Edits without it have `linear`, the one of Malvar, He, and Cutler, which doesn't follow edges. New ones start with `lmmse`, and *Update demosaic* changes old ones. Since the colors depend on the white balance, another one needs it again: while a slider is dragged in color the planes are only scaled, and in monochrome `App.quickest` takes `linear` until it is let go. The monochrome copy in color, for masks that go by tones, is always `linear` (`Edit.rendered`).
 
 ### Noise
 
-Noise is taken from the RAW before anything else is done to it (`src/tools/noise.zig`), because only there does each photosite have noise of its own, whose strength depends on nothing but the light and the camera. The demosaic would spread it into blotches, and the grade make it uneven.
+Noise is taken from the RAW before anything else is done to it (`src/noise/noise.zig`), because only there does each photosite have noise of its own, whose strength depends on nothing but the light and the camera. The demosaic would spread it into blotches, and the grade make it uneven.
 
 - **Measuring.** The variance of noise is a line: so much per light, and a little that is always there. `Model.measure` fits that line for each color in the file itself, from the calmest blocks of 8 by 8 at each brightness. They are chosen by their coarse contrast and measured by their fine one, which for noise have nothing to do with each other. So no table of cameras or ISO is needed.
 - **Evening out.** `Curve` bends the values so that noise is 1 everywhere (Anscombe's transform for that line). Its way back allows for what the bending does to averages, or shadows would get darker.
@@ -57,7 +57,7 @@ Noise is taken from the RAW before anything else is done to it (`src/tools/noise
 
 Finding takes about 5 seconds for 51 megapixels on an M2 Pro. In the app it goes on in the background, and the picture is shown with its noise until then (`Document.removable`). Exports find it themselves. Masks that go by tones read the monochrome copy, which keeps its noise, on the screen as in exports.
 
-**With AI** (`src/tools/denoiser.zig`), only the finding differs. The model, a NAFNet named Okeinla, makes three finished planes out of the mosaic. Of those only the color each photosite has is used, and what it differs by from the value in the file, bent by the same `Curve`, is the noise. So flat field, lenses, demosaic, *Luminance*, and *Color* work as before; in tests this also came closer to the truth than the demosaic of the model itself.
+**With AI** (`src/noise/denoiser.zig`), only the finding differs. The model, a NAFNet named Okeinla, makes three finished planes out of the mosaic. Of those only the color each photosite has is used, and what it differs by from the value in the file, bent by the same `Curve`, is the noise. So flat field, lenses, demosaic, *Luminance*, and *Color* work as before; in tests this also came closer to the truth than the demosaic of the model itself.
 
 - The network is built by hand in MPSGraph from the numbers in the ONNX file (`src/platform/network.m`), in 32-bit floats. The file has to have the size and SHA-256 listed in `weights.m`, so nothing else is ever read. Names of steps in it are relied on.
 - It works on tiles of 1024 by 1024 photosites that overlap by 256 and fade into one another over 128. The model gives each tile a brightness of its own, so each color of a tile is scaled to the mean of what went in, and, where that is nearly black, as in the brightest tile.
@@ -72,7 +72,7 @@ The models aren't in the app. `src/platform/model.m` downloads them, from Huggin
 
 ## Repairs with AI
 
-In digital color, a repair can be filled by a neural network instead of a copy (`src/tools/heal/inpaint.zig`). The network is LaMa, built by hand in MPSGraph in `src/platform/inpaint.m`. It works on the three planes of the scan, where `applyColors` makes the other repairs.
+In digital color, a repair can be filled by a neural network instead of a copy (`src/repair/inpaint.zig`). The network is LaMa, built by hand in MPSGraph in `src/platform/inpaint.m`. It works on the three planes of the scan, where `applyColors` makes the other repairs.
 
 - **The square.** LaMa fills holes in pictures of 512 by 512. The square around a stroke is that many pixels wide if it can be, and otherwise made smaller first, which makes the filling less sharp. What was painted over like a thing goes into one square; along a hair there are several, each going by what the last one filled.
 - **The look.** LaMa expects finished pictures. Each color is scaled by its middle value in the square and bent by a curve, and all get as much more contrast as there is room for, as the network is a little off everywhere, and that would show as blotches in even areas. None of this comes from the grade, or repairs would change with it.
@@ -86,7 +86,7 @@ In digital color, a repair can be filled by a neural network instead of a copy (
 
 ### Film
 
-The matrix is that of LibRaw, as the matrices of cameras are made for scenes, and not for the dyes of film. Then `src/color_film.zig` works on each channel alone, so no dyes are modelled:
+The matrix is that of LibRaw, as the matrices of cameras are made for scenes, and not for the dyes of film. Then `src/color_pipeline/film.zig` works on each channel alone, so no dyes are modelled:
 
 1. The channel is stretched between the thinnest and the densest film in the picture, which were measured, or set by hand, and are saved with the edit. For a negative this also inverts. As each channel has its own ends, the orange mask is gone after it.
 2. A curve takes out the different contrast of the layers, which would tint shadows and highlights in opposite ways, and for negatives also sets the middle tones and adds a little contrast.
@@ -100,7 +100,7 @@ The matrix is that of LibRaw, as the matrices of cameras are made for scenes, an
 
 1. *Exposure*.
 2. In FWG Log, with black at 0 and white at 1: *Lift*, *Gamma*, and *Gain*, each with what its wheel adds for the channel, then *Contrast*, then *Roll-off*. *Roll-off* knows how far the brightest white has been pushed, for all three channels together, and brings exactly that back to 1.
-3. In tones: *Shadows*, *Highlights*, *Toe*, and the *Point curve*, which are the same for all channels. Monochrome uses the same code, `shape` in `src/tone.zig`.
+3. In tones: *Shadows*, *Highlights*, *Toe*, and the *Point curve*, which are the same for all channels. Monochrome uses the same code, `shape` in `src/tone/tone.zig`.
 4. The curve of the channel.
 
 Film and these four go into one table for each channel, `Curves`, of 4097 values by the root of the light, as dark tones need the finest steps. The shader knows nothing of what is in it.
@@ -111,11 +111,11 @@ Masks for some colors go by hue and saturation before the grade, with film alrea
 
 ### Smart looks
 
-Each look in the list (`src/tools/smart_looks/looks.zig`) is one more mask, of the kind that fog gets (`found`), with a grade made from the look and its settings. *Darker background* is the mask of the people, inverted. `Edit.drawn()` adds them after the user's own when something is drawn, exported, or made a thumbnail of, and they are never in the list of masks that is saved. So everything that is said about masks goes for them, in monochrome as well.
+Each look in the list (`src/smart_looks/looks.zig`) is one more mask, of the kind that fog gets (`found`), with a grade made from the look and its settings. *Darker background* is the mask of the people, inverted. `Edit.drawn()` adds them after the user's own when something is drawn, exported, or made a thumbnail of, and they are never in the list of masks that is saved. So everything that is said about masks goes for them, in monochrome as well.
 
-What they are for is found in the background (`App.seekParts`, `src/tools/smart_looks/finder.zig`) when an edit has looks that don't know it: after the first for it is added, or after pasting. Exports of many pictures do it themselves (`finder.settle`).
+What they are for is found in the background (`App.seekParts`, `src/smart_looks/finder.zig`) when an edit has looks that don't know it: after the first for it is added, or after pasting. Exports of many pictures do it themselves (`finder.settle`).
 
-**Finding the sky** (`src/tools/smart_looks/sky.zig`):
+**Finding the sky** (`src/smart_looks/sky.zig`):
 
 1. The picture is drawn small as it was before it was edited, but with its exposure, turned as the user has it but not straightened, and of film only the crop. On its side, hardly any sky is found. It is scaled to 320×320 for the model, a U²-Net, which is built by hand in MPSGraph like the one for noise (`src/platform/skyseg.m`).
 2. Very dark pictures aren't tried. What is too small, or what the model is mostly unsure about, is no sky.
@@ -124,16 +124,16 @@ What they are for is found in the background (`App.seekParts`, `src/tools/smart_
 
 The network gives the same numbers as ONNX Runtime. It takes about 1.5 s the first time, and hardly any after that. The last model for the sky in the list is used for new searches, and older ones have to stay, as edits name them.
 
-**Finding people and faces** (`src/tools/smart_looks/people.zig`) is done by Vision, which is part of macOS (`src/platform/people.m`):
+**Finding people and faces** (`src/smart_looks/people.zig`) is done by Vision, which is part of macOS (`src/platform/people.m`):
 
 1. It gets the picture upright at up to 1536 pixels. The light is that of the scan, stretched to fill the range as for the edges of the sky, so dark pictures work as well. The colors come from the small picture made for the sky. With greys alone, as in monochrome, it takes a few more things for people and misses some faces.
 2. The mask of people is used as it comes, as its edges follow hair well.
 3. For *Light on faces* each face gets an oval with a soft edge, from its place, size, and lean, and only where there are people. Eyes and mouths aren't used: they are wrong for faces from the side.
 4. A face whose highlights are nearly white in the picture as it is now gets less light, down to 15%. That goes by how close to white they are, not by how dark the face is, so that skin makes no difference to how much light somebody gets.
 
-To choose people (`src/tools/smart_looks/crowd.zig`), a second map says whose each place is. Vision has a map of who is who as well, which follows outlines well but has only four numbers, so that people further back share one. It also finds each body, but only as a box. So each place goes to the nearest body, as long as it has the number that most of that body has, and what is left over and large enough is one more person. Neighbours who share a number are then looked at again, two at a time in only their part of the picture, where they get numbers of their own. Faces are found one by one, so there each place goes to the strongest oval. Choosing makes a new map out of these two at once, and everything that draws knows only that one.
+To choose people (`src/smart_looks/crowd.zig`), a second map says whose each place is. Vision has a map of who is who as well, which follows outlines well but has only four numbers, so that people further back share one. It also finds each body, but only as a box. So each place goes to the nearest body, as long as it has the number that most of that body has, and what is left over and large enough is one more person. Neighbours who share a number are then looked at again, two at a time in only their part of the picture, where they get numbers of their own. Faces are found one by one, so there each place goes to the strongest oval. Choosing makes a new map out of these two at once, and everything that draws knows only that one.
 
-**Finding skin, eyes, teeth, eyebrows, hair, and beards** (`src/tools/smart_looks/features.zig`) starts with the same faces:
+**Finding skin, eyes, teeth, eyebrows, hair, and beards** (`src/smart_looks/features.zig`) starts with the same faces:
 
 1. The picture is copied once more at up to 3072 pixels, in the finished colors of the picture before it was edited (`sky.Fine`). In monochrome it is the light of the scan.
 2. Each face that is at least 48 of those pixels wide gets an upright close-up, made as bright as a good portrait. Vision finds points along its features there.
@@ -158,7 +158,7 @@ Finding people takes about 0.1 s, and features a little more for each face. Appl
 
 **Digital pictures.** The grade runs a second time, `Finish.finishedAbove`, with tables of its own: *Roll-off* then goes to *Above white* instead of to 1, from the same knee, so what is below the knee is the same. Masks, *Saturation*, *Color boost*, and the fitting follow as above. Where the sensor is full in all channels, the light fades to white after that, or the grade would tint the sun. If the screen has less room than *Above white*, it shows something between both pictures, each channel by itself. *Dim shadows* comes last, after the vignette.
 
-**Film.** The normal picture gets its light multiplied, after the grade and the masks and before *Saturation* and what follows. By how much goes by the density of the film, as in monochrome: `Finish.Shine` has the stops for each developed code of a channel. *Highlight color* goes from those of the densest channel for all to those of each. The density is that of the scan with its grain calmed, `Calm` in `src/tools/calm.zig`: a copy of 1/4 size without grain, and how much of what is missing there is detail. Slides do the same with thin film instead of dense, but a stop is only 0.1 of density (`hdr.slide_stop`) rather than 0.18, or the 0.3 that light itself would say, as there is hardly half a stop of that above *Start*. They have a *Highlight color* of their own, `slide_color`.
+**Film.** The normal picture gets its light multiplied, after the grade and the masks and before *Saturation* and what follows. By how much goes by the density of the film, as in monochrome: `Finish.Shine` has the stops for each developed code of a channel. *Highlight color* goes from those of the densest channel for all to those of each. The density is that of the scan with its grain calmed, `Calm` in `src/noise/calm.zig`: a copy of 1/4 size without grain, and how much of what is missing there is detail. Slides do the same with thin film instead of dense, but a stop is only 0.1 of density (`hdr.slide_stop`) rather than 0.18, or the 0.3 that light itself would say, as there is hardly half a stop of that above *Start*. They have a *Highlight color* of their own, `slide_color`.
 
 It is left out while proofing or marking clipping, and the scopes know nothing of it. [Development](development.md#how-some-of-it-works) has the reasons.
 
@@ -326,28 +326,28 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 
 | Step | Code |
 |---|---|
-| The scan | `Source.flatten` and `Source.renderColors` in `src/mono.zig`, called by `scan` in `src/color.zig`; kept in `Document.colors`, by `Document.scanColors` |
-| Noise | `src/tools/denoiser.zig`: `find`, which uses `src/tools/noise.zig`: `find`, and `Found.without`, called by `Document.scanWithout`; in the background by `App.seekNoise` |
-| Repairs | `applyColors` in `src/tools/heal/heal.zig` |
-| Presence and detail | `applyDetail` in `src/color.zig`, `InColors` in `src/tools/detail.zig`, `color_detail` in the shader |
-| White balance as kelvin and tint | `src/white.zig` |
-| Matrix, table, or profile of the process | `matrixFor`, `lookFor`, and `Table` in `src/camera_profile.zig`, `Profile` in `src/dcp.zig`; `color_look` and `color_profile` in the shader |
-| Measuring film | `measure` in `src/color.zig`, `Measured.of` in `src/color_film.zig` |
-| Developing film | `Development` in `src/color_film.zig` |
-| Grade | `graded`, `balanced`, and `RollOff` in `src/color.zig`, `shape` in `src/tone.zig` |
-| Tables | `Curves` in `src/color.zig` |
-| Smart looks | `src/tools/smart_looks/looks.zig`, `src/tools/smart_looks/finder.zig`, `Edit.drawn` in `src/document.zig`; in the background by `App.seekParts` |
-| Masks | `Finish.masked` in `src/color.zig`, `src/tools/masks/hues.zig` for those limited to some colors |
-| *Saturation*, *Color boost*, and *Hue shift* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
-| *Color slices* | `Ring` in `src/tools/slices.zig`, and `Rings` with those of masks, applied by `Chroma`; `color_slice` and `color_sliced` in the shader |
-| FWG, its log, and fitting | `src/fwg.zig`: `toLog`, `Gamut`, and `Compressor` |
-| HDR | `Finish.pixelAbove` exactly, `Curves.bakeAbove` for the tables; `color_finished` in the shader. For film `Finish.Shine`, and `src/tools/calm.zig` with `calming` in the shader |
+| The scan | `Source.flatten` and `Source.renderColors` in `src/sensor/source.zig`, called by `scan` in `src/color_pipeline/color.zig`; kept in `Document.colors`, by `Document.scanColors` |
+| Noise | `src/noise/denoiser.zig`: `find`, which uses `src/noise/noise.zig`: `find`, and `Found.without`, called by `Document.scanWithout`; in the background by `App.seekNoise` |
+| Repairs | `applyColors` in `src/repair/heal.zig` |
+| Presence and detail | `applyDetail` in `src/color_pipeline/contrast.zig`, `InColors` in `src/detail/in_colors.zig`, `color_detail` in the shader |
+| White balance as kelvin and tint | `src/color_science/white_balance.zig` |
+| Matrix, table, or profile of the process | `matrixFor` and `lookFor` in `src/camera_profile/camera_profile.zig`, `Table` in `src/camera_profile/table.zig`, `Profile` in `src/camera_profile/dcp.zig`; `color_look` and `color_profile` in the shader |
+| Measuring film | `measure` in `src/color_pipeline/color.zig`, `Measured.of` in `src/color_pipeline/film.zig` |
+| Developing film | `Development` in `src/color_pipeline/film.zig` |
+| Grade | `graded`, `balanced`, and `RollOff` in `src/color_pipeline/grade.zig`, `shape` in `src/tone/tone.zig` |
+| Tables | `Curves` in `src/color_pipeline/curves.zig` |
+| Smart looks | `src/smart_looks/looks.zig`, `src/smart_looks/finder.zig`, `Edit.drawn` in `src/edits/edit.zig`; in the background by `App.seekParts` |
+| Masks | `Finish.masked` in `src/color_pipeline/finish.zig`, `src/masks/hues.zig` for those limited to some colors |
+| *Saturation*, *Color boost*, and *Hue shift* | `Chroma` in `src/color_pipeline/wheels.zig`, `color_chroma` in the shader |
+| *Color slices* | `Ring` in `src/color_pipeline/slices.zig`, and `Rings` with those of masks, applied by `Chroma`; `color_slice` and `color_sliced` in the shader |
+| FWG, its log, and fitting | `src/color_science/fwg.zig`: `toLog`, `Gamut`, and `Compressor` |
+| HDR | `Finish.pixelAbove` exactly, `Curves.bakeAbove` for the tables; `color_finished` in the shader. For film `Finish.Shine`, and `src/noise/calm.zig` with `calming` in the shader |
 | All of the finish | `Finish.pixel` exactly, for one pixel; `Finish.run` by tables; `color_finished` in the shader |
 | Drawing | `color_fragment` in `src/platform/shaders.metal` |
 | Small copy | `Document.drawColors` |
-| Scopes | `Traces` in `src/color_scopes.zig`, `Scopes` in `src/analysis.zig` |
-| Proofing | `InColors` in `src/proof.zig`, `on_paper` in the shader |
-| Deciding what to do again | `App.refreshColors` in `src/app.zig`, by `Scan`, `Key`, and `Origin` in `src/color.zig` |
+| Scopes | `Traces` in `src/analysis/color_scopes.zig`, `Scopes` in `src/analysis/scopes.zig` |
+| Proofing | `InColors` in `src/print/proof.zig`, `on_paper` in the shader |
+| Deciding what to do again | `refreshColors` in `src/app/refresh.zig`, by `Scan`, `Key`, and `Origin` in `src/color_pipeline/color.zig` |
 | Export | `renderColors` and `runColors` in `src/export/export.zig`; for HDR `Compare` there, and `Colors` in `src/export/gain.zig` |
 
 The finish exists for the GPU and for the CPU, and both have to agree; see [what has to stay in sync](development.md#what-has-to-stay-in-sync). [Development](development.md#how-some-of-it-works) tells more about why some of it is as it is.

@@ -2,7 +2,7 @@
 //! which is RDF in XML. EXIF has no place for the film, so that goes into XMP
 //! the way AnalogExif does it, and into the keywords, which programs search.
 const std = @import("std");
-const meta = @import("../metadata.zig");
+const meta = @import("../metadata/metadata.zig");
 const Metadata = meta.Metadata;
 const Allocator = std.mem.Allocator;
 

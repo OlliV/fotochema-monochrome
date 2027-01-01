@@ -5,7 +5,7 @@ const std = @import("std");
 const c = @import("c");
 const listing = @import("../browser/listing.zig");
 const sidecar = @import("../sidecar.zig");
-const Metadata = @import("../metadata.zig").Metadata;
+const Metadata = @import("../metadata/metadata.zig").Metadata;
 
 pub const Place = enum(c_int) {
     /// Asked for after the options.

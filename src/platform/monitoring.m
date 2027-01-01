@@ -1,6 +1,6 @@
 // The picture on a video monitor: which device it goes to and how it is set up,
 // from the choices on the Monitoring page of the Settings window. decklink.h
-// talks to the device; macos.m draws the frames.
+// talks to the device; gpu.m draws the frames.
 #import <AppKit/AppKit.h>
 #import "monitoring.h"
 

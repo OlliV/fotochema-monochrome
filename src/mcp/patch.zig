@@ -1,6 +1,6 @@
 //! Reading and changing parts of an edit as JSON, in the form sidecars have.
 const std = @import("std");
-const Edit = @import("../document.zig").Edit;
+const Edit = @import("../edits/edit.zig").Edit;
 
 const Value = std.json.Value;
 const Allocator = std.mem.Allocator;

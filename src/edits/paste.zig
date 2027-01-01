@@ -13,15 +13,15 @@ const c = @import("c");
 const settings = @import("../settings.zig");
 const modes = @import("../modes.zig");
 const sidecar = @import("../sidecar.zig");
-const lens_default = @import("../tools/lens/default.zig");
-const Filled = @import("../metadata.zig").Filled;
+const lens_default = @import("../lens/default.zig");
+const Filled = @import("../metadata/metadata.zig").Filled;
 const Start = @import("start.zig").Start;
-const Change = @import("../document.zig").Change;
-const Document = @import("../document.zig").Document;
+const Change = @import("../document/document.zig").Change;
+const Document = @import("../document/document.zig").Document;
 const roll = @import("../roll/roll.zig");
 const colors = @import("../roll/colors.zig");
 const development = @import("../roll/development.zig");
-const bend = @import("../tools/lens/bend.zig");
+const bend = @import("../lens/bend.zig");
 
 /// Measuring pictures as one roll: first all are measured, then each is given
 /// its share.
@@ -84,7 +84,7 @@ pub const Rolling = struct {
         return found.levelsFor(r.frames[at] orelse return false) != null;
     }
 
-    fn colorsFor(r: *const Rolling, at: usize) ?@import("../color.zig").Measured {
+    fn colorsFor(r: *const Rolling, at: usize) ?@import("../color_pipeline/film_levels.zig").Measured {
         const found = if (r.found_colors) |*f| f else return null;
         return found.levelsFor(if (r.color_frames[at]) |*f| f else return null);
     }
@@ -423,7 +423,7 @@ pub const Paste = struct {
         return after;
     }
 
-    fn countPartly(p: *Paste, e: *const @import("../document.zig").Edit) void {
+    fn countPartly(p: *Paste, e: *const @import("edit.zig").Edit) void {
         const from = p.change.from orelse return;
         // A scan without colors stays in monochrome, which its edit doesn't tell.
         const refused = p.change.parts.contains(.medium) and from.medium != e.medium;
@@ -497,7 +497,7 @@ test "metadata of several pictures changes without their RAWs, and can be undone
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var e: @import("../document.zig").Edit = .{ .geometry = .init(800, 600, 1) };
+    var e: @import("edit.zig").Edit = .{ .geometry = .init(800, 600, 1) };
     e.info.iso = 400;
     try testing.expect(e.info.set(.title, "One"));
     var other = e;

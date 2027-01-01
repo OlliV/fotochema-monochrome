@@ -3,15 +3,18 @@
 //! next. `roll.zig` does the same in monochrome, and allows for the exposure of
 //! each scan in the same way.
 //!
-//! The film is compared as light in FWG, as `color_film.zig` measures it. That
+//! The film is compared as light in FWG, as `film.zig` measures it. That
 //! depends on the white balance of the scan too, which each file may have another
 //! of, so what was measured is first brought to that of one frame.
 const std = @import("std");
-const color = @import("../color.zig");
-const film = @import("../color_film.zig");
-const fwg = @import("../fwg.zig");
+const color = @import("../color_pipeline/color.zig");
+const film = @import("../color_pipeline/film.zig");
+const fwg = @import("../color_science/fwg.zig");
 const roll = @import("roll.zig");
-const Document = @import("../document.zig").Document;
+const Document = @import("../document/document.zig").Document;
+const Matrix = @import("../color_science/matrix.zig").Matrix;
+const matrices = @import("../color_science/matrix.zig");
+const Measured = @import("../color_pipeline/film_levels.zig").Measured;
 
 /// What one frame measures.
 pub const Frame = struct {
@@ -21,7 +24,7 @@ pub const Frame = struct {
     /// A few pixels of it, as light in FWG, to find the balance by.
     sample: []const [3]f32,
     /// From the camera to FWG, and the white balance that comes before it.
-    matrix: fwg.Matrix,
+    matrix: Matrix,
     wb: [2]f32,
     /// What counts as white in the scan, for the numbers of the color head.
     white: [3]f32 = @splat(1),
@@ -30,7 +33,7 @@ pub const Frame = struct {
 
     /// The thinnest film filled the sensor, so it could have been thinner still.
     fn isFull(f: *const Frame) bool {
-        const seen = fwg.column(fwg.inverse(f.matrix), f.clear);
+        const seen = matrices.column(matrices.inverse(f.matrix), f.clear);
         for (seen, [3]f64{ f.wb[0], 1, f.wb[1] }) |v, full| if (v > 0.977 * full) return true;
         return false;
     }
@@ -76,14 +79,14 @@ pub const Roll = struct {
     /// Whether all frames get `range` and `mean`. Otherwise each keeps its own
     /// range, but as much in each channel against the others as on the whole roll.
     alike: bool,
-    matrix: fwg.Matrix,
+    matrix: Matrix,
     wb: [2]f32,
     /// How many frames it was measured from.
     frames: usize,
     exposed: bool,
 
     /// Null for a frame that can't be compared with the others.
-    pub fn levelsFor(r: *const Roll, f: *const Frame) ?color.Measured {
+    pub fn levelsFor(r: *const Roll, f: *const Frame) ?Measured {
         if (!std.meta.eql(r.matrix, f.matrix)) return null;
         const e = if (r.exposed) f.exposure orelse return null else 0;
         var range = r.range;
@@ -101,10 +104,10 @@ pub const Roll = struct {
             b.* = std.math.pow(f64, 10, base - own + e);
         }
         const back = between(f.matrix, r.wb, f.wb);
-        var out: color.Measured = .{ .measured = true, .balance = r.balance };
-        const thin = narrow(fwg.column(back, clear));
+        var out: Measured = .{ .measured = true, .balance = r.balance };
+        const thin = narrow(matrices.column(back, clear));
         out.gain = color.gainFor(color.peakOf(thin));
-        out.levels = .{ .low = codes(narrow(fwg.column(back, dark)), out.gain), .high = codes(thin, out.gain), .mean = r.mean };
+        out.levels = .{ .low = codes(narrow(matrices.column(back, dark)), out.gain), .high = codes(thin, out.gain), .mean = r.mean };
         for (out.levels.low, out.levels.high) |low, high| if (!(high > low)) return null;
         if (!r.alike) {
             var own: film.Pool = .{};
@@ -185,14 +188,14 @@ fn mostShared(frames: []const ?Frame) ?*const Frame {
 }
 
 /// From light in FWG with one white balance to that with another.
-fn between(matrix: fwg.Matrix, from: [2]f32, to: [2]f32) fwg.Matrix {
+fn between(matrix: Matrix, from: [2]f32, to: [2]f32) Matrix {
     if (std.meta.eql(from, to)) return .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
-    const scale: fwg.Matrix = .{ .{ to[0] / from[0], 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, to[1] / from[1] } };
-    return fwg.product(matrix, fwg.product(scale, fwg.inverse(matrix)));
+    const scale: Matrix = .{ .{ to[0] / from[0], 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, to[1] / from[1] } };
+    return matrices.product(matrix, matrices.product(scale, matrices.inverse(matrix)));
 }
 
 fn logs(light: [3]f64, f: *const Frame, wb: [2]f32, exposure: f32) [3]f64 {
-    var out = fwg.column(between(f.matrix, f.wb, wb), light);
+    var out = matrices.column(between(f.matrix, f.wb, wb), light);
     for (&out) |*v| v.* = @log10(@max(v.*, 1e-6)) - exposure;
     return out;
 }
@@ -213,7 +216,7 @@ fn codes(light: [3]f32, gain: f32) [3]f32 {
 
 const testing = std.testing;
 
-const camera: fwg.Matrix = .{ .{ 0.7, 0.2, 0.1 }, .{ 0.1, 0.8, 0.1 }, .{ 0.02, 0.18, 0.8 } };
+const camera: Matrix = .{ .{ 0.7, 0.2, 0.1 }, .{ 0.1, 0.8, 0.1 }, .{ 0.02, 0.18, 0.8 } };
 const mask = [3]f64{ 0.5, 0.25, 0.12 };
 const contrast = [3]f64{ 0.9, 1.1, 1.25 };
 
@@ -227,7 +230,7 @@ fn frame(arena: std.mem.Allocator, from: f64, to: f64, exposure: ?f32, wb: [2]f3
         const v = from + (to - from) * @as(f64, @floatFromInt(i)) / 399;
         var light: [3]f64 = undefined;
         for (&light, mask, contrast, tint) |*o, base, steep, k| o.* = by * base * std.math.pow(f64, 10, -steep * v * if (i % 4 == 0) 1 else k);
-        p.* = narrow(fwg.column(seen, light));
+        p.* = narrow(matrices.column(seen, light));
     }
     var clear: [3]f64 = undefined;
     var dense: [3]f64 = undefined;
@@ -235,14 +238,14 @@ fn frame(arena: std.mem.Allocator, from: f64, to: f64, exposure: ?f32, wb: [2]f3
         a.* = by * base * std.math.pow(f64, 10, -steep * from);
         b.* = by * base * std.math.pow(f64, 10, -steep * to);
     }
-    return .{ .clear = fwg.column(seen, clear), .dense = fwg.column(seen, dense), .sample = sample, .matrix = camera, .wb = wb, .exposure = exposure };
+    return .{ .clear = matrices.column(seen, clear), .dense = matrices.column(seen, dense), .sample = sample, .matrix = camera, .wb = wb, .exposure = exposure };
 }
 
 const usual = [2]f32{ 2, 1.5 };
 const grey: [3]f64 = @splat(1);
 
 /// What a pixel of the scan becomes, with the filters left alone.
-fn developed(m: *const color.Measured, light: [3]f32) [3]f32 {
+fn developed(m: *const Measured, light: [3]f32) [3]f32 {
     const s: film.Settings = .of(.negative, &.{ .levels = m.levels, .balance = m.balance });
     return film.Development.of(m.levels, &s, .{}).finish(codes(light, m.gain));
 }
@@ -322,7 +325,7 @@ test "strays, full sensors, and other cameras don't say what the film is like" {
     panel.?.clear = .{ 0.9, 0.85, 0.8 };
     var full = one;
     full.?.exposure = -0.5;
-    full.?.clear = fwg.column(camera, .{ 2, 0.99, 1.2 });
+    full.?.clear = matrices.column(camera, .{ 2, 0.99, 1.2 });
     var other = one;
     other.?.matrix[0][0] = 0.5;
     var unknown = one;

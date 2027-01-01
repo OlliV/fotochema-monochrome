@@ -13,10 +13,10 @@
 //!         inline else => |m| render(modes.of(m), …), // as a comptime argument
 //!     }
 const std = @import("std");
-const Medium = @import("document.zig").Medium;
+const Medium = @import("edits/edit.zig").Medium;
 const settings = @import("settings.zig");
 const Section = settings.Section;
-const Repair = @import("tools/heal/heal.zig").Spot.Kind;
+const Repair = @import("repair/heal.zig").Spot.Kind;
 
 pub const Tool = union(enum) {
     /// Not there, and without any effect on the picture. What was set is kept.

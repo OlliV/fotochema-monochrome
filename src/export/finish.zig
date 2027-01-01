@@ -2,7 +2,7 @@
 //! will be seen.
 const std = @import("std");
 const parallel = @import("../parallel.zig");
-const srgb = @import("../srgb.zig");
+const srgb = @import("../color_science/srgb.zig");
 const toLight = srgb.toLight;
 const toTone = srgb.toTone;
 

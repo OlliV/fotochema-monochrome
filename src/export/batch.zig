@@ -4,8 +4,8 @@ const c = @import("c");
 const exporter = @import("export.zig");
 const naming = @import("naming.zig");
 const Start = @import("../edits/start.zig").Start;
-const finder = @import("../tools/smart_looks/finder.zig");
-const Document = @import("../document.zig").Document;
+const finder = @import("../smart_looks/finder.zig");
+const Document = @import("../document/document.zig").Document;
 
 pub const Batch = struct {
     gpa: std.mem.Allocator,

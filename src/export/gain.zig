@@ -12,7 +12,7 @@
 //! without the normal one.
 const std = @import("std");
 const parallel = @import("../parallel.zig");
-const srgb = @import("../srgb.zig");
+const srgb = @import("../color_science/srgb.zig");
 const Image = @import("finish.zig").Image;
 const Allocator = std.mem.Allocator;
 

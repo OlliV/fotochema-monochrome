@@ -7,7 +7,7 @@ const files = @import("../files.zig");
 const natural = @import("../natural.zig");
 const sidecar = @import("../sidecar.zig");
 const listing = @import("listing.zig");
-const Metadata = @import("../metadata.zig").Metadata;
+const Metadata = @import("../metadata/metadata.zig").Metadata;
 
 const Entry = struct {
     /// Of the RAW.
@@ -416,7 +416,7 @@ const Fixture = struct {
     }
 };
 
-fn filled(comptime values: []const struct { @import("../metadata.zig").Field, []const u8 }) Metadata {
+fn filled(comptime values: []const struct { @import("../metadata/metadata.zig").Field, []const u8 }) Metadata {
     var m: Metadata = .{};
     for (values) |v| std.debug.assert(m.set(v[0], v[1]));
     return m;

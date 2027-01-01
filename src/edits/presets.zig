@@ -9,7 +9,7 @@ const sidecar = @import("../sidecar.zig");
 const files = @import("../files.zig");
 const natural = @import("../natural.zig");
 const Clip = @import("clipboard.zig").Clip;
-const Edit = @import("../document.zig").Edit;
+const Edit = @import("edit.zig").Edit;
 
 const extension = ".fcpreset";
 const default_file = "default.json";

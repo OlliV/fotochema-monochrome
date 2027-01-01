@@ -1,8 +1,8 @@
 //! Tests that the files of film scanners keep their colors when they are read.
 const std = @import("std");
 const c = @import("c");
-const Document = @import("../document.zig").Document;
-const Medium = @import("../document.zig").Medium;
+const Document = @import("../document/document.zig").Document;
+const Medium = @import("../edits/edit.zig").Medium;
 const sidecar = @import("../sidecar.zig");
 
 const w = 64;

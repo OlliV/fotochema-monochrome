@@ -8,7 +8,7 @@
 #import "platform.h"
 #import "text_keys.h"
 
-// In macos.m: the export options as the export dialogs start with them.
+// In export_dialog.m: the export options as the export dialogs start with them.
 NSView *fc_export_defaults_view(void);
 void fc_export_defaults_reload(void);
 void fc_export_defaults_keep(void);

@@ -690,7 +690,7 @@ static void leaf_colors(const libraw_colordata_t &c, FcRawInfo *info) {
 }
 
 // The picture in an ordinary TIFF. In monochrome its colors are mixed as those of a
-// camera are at first, see `mix` in src/mono.zig.
+// camera are at first, see `mix` in src/sensor/source.zig.
 static bool read_finished(FcRaw *raw, const void *bytes, size_t size, FcRawInfo *info) {
     std::unique_ptr<uint16_t, Free> read(fc_tiff_read(bytes, size, info));
     if (!read) return false;

@@ -1,11 +1,11 @@
 //! Looking at a picture without one of the tools. Only for the screen: the
 //! edit itself, and so saving and exporting, never goes through here.
 const std = @import("std");
-const Edit = @import("document.zig").Edit;
+const Edit = @import("edits/edit.zig").Edit;
 const settings = @import("settings.zig");
 const Section = settings.Section;
-const masks = @import("tools/masks/masks.zig");
-const looks = @import("tools/smart_looks/looks.zig");
+const masks = @import("masks/masks.zig");
+const looks = @import("smart_looks/looks.zig");
 
 pub const Set = std.EnumSet(Section);
 /// Single masks, by their place in the list.

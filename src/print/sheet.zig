@@ -1,7 +1,7 @@
 //! Contact sheets and single prints: how the pictures are laid out on paper, in
 //! points from the top left of a page. Nothing here knows about pixels on screen.
 const std = @import("std");
-const geo = @import("../tools/frame/geometry.zig");
+const geo = @import("../geometry/geometry.zig");
 const Medium = @import("../export/finish.zig").Medium;
 const Rect = geo.Rect;
 

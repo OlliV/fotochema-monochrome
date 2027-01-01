@@ -2,11 +2,11 @@
 //! `mcp/mcp.zig`. Everything still goes through the events a mouse would send.
 const std = @import("std");
 const c = @import("c");
-const App = @import("app.zig").App;
+const App = @import("app/app.zig").App;
 const Section = @import("settings.zig").Section;
-const tips = @import("tips.zig");
-const Medium = @import("document.zig").Medium;
-const Control = @import("ui.zig").Control;
+const tips = @import("app/tips.zig");
+const Medium = @import("edits/edit.zig").Medium;
+const Control = @import("app/ui.zig").Control;
 
 /// `crop` for `FC_CMD_CROP`, or its number.
 pub fn command(name: []const u8) ?c_int {
@@ -77,7 +77,7 @@ pub var scale: f32 = 1;
 /// Sections that were opened to find something in them.
 pub var opened: std.EnumSet(Section) = .empty;
 /// The same for tools inside masks.
-pub var opened_in_masks: @FieldType(@import("panels.zig").Layout, "mask_collapsed") = .empty;
+pub var opened_in_masks: @FieldType(@import("app/panels.zig").Layout, "mask_collapsed") = .empty;
 
 /// Twice, as the side panel only notices after drawing that it was scrolled too
 /// far, and then everything in it moves.

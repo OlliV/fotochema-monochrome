@@ -1,8 +1,10 @@
 //! Tests that ordinary TIFFs are read as the light their colors stand for.
 const std = @import("std");
 const c = @import("c");
-const icc = @import("../export/icc.zig");
-const fwg = @import("../fwg.zig");
+const icc = @import("../color_science/icc.zig");
+const fwg = @import("../color_science/fwg.zig");
+const Space = @import("../color_science/spaces.zig").Space;
+const color_spaces = @import("../color_science/spaces.zig");
 
 const w = 16;
 const h = 8;
@@ -21,11 +23,11 @@ test "an ordinary TIFF is light by its color profile, in color and in grey" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const Case = struct { channels: usize, profile: []const u8, space: fwg.Space };
+    const Case = struct { channels: usize, profile: []const u8, space: Space };
     for ([_]Case{
-        .{ .channels = 3, .profile = &icc.srgb, .space = fwg.srgb },
-        .{ .channels = 3, .profile = &icc.display_p3, .space = fwg.display_p3 },
-        .{ .channels = 1, .profile = &icc.grey_srgb, .space = fwg.srgb },
+        .{ .channels = 3, .profile = &icc.srgb, .space = color_spaces.srgb },
+        .{ .channels = 3, .profile = &icc.display_p3, .space = color_spaces.display_p3 },
+        .{ .channels = 1, .profile = &icc.grey_srgb, .space = color_spaces.srgb },
     }) |case| {
         var samples: [w * h * 3]u16 = undefined;
         for (0..h) |y| for (0..w) |x| for (0..case.channels) |k| {
@@ -58,7 +60,7 @@ test "an ordinary TIFF is light by its color profile, in color and in grey" {
             continue;
         }
         // To FWG, by the matrix the app uses, and straight from the colors of the file.
-        const got_matrix = @import("../color.zig").toWide(info.to_srgb);
+        const got_matrix = @import("../color_pipeline/color.zig").toWide(info.to_srgb);
         const want_matrix = fwg.into(case.space);
         for (0..h) |y| for (0..w) |x| {
             for (got_matrix, want_matrix) |got_row, want_row| {

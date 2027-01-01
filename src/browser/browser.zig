@@ -3,17 +3,18 @@
 //! taking over their results, on the main thread.
 const std = @import("std");
 const c = @import("c");
-const geo = @import("../tools/frame/geometry.zig");
-const ui_mod = @import("../ui.zig");
+const geo = @import("../geometry/geometry.zig");
+const ui_mod = @import("../app/ui.zig");
 const sidecar = @import("../sidecar.zig");
 const thumbnail = @import("thumbnail.zig");
-const toning = @import("../tools/toning.zig");
+const toning = @import("../tone/toning.zig");
 const Start = @import("../edits/start.zig").Start;
 const Listing = @import("listing.zig").Listing;
 const Item = @import("listing.zig").Item;
 const Library = @import("library.zig").Library;
-const Document = @import("../document.zig").Document;
+const Document = @import("../document/document.zig").Document;
 const modes = @import("../modes.zig");
+const Area = @import("area.zig").Area;
 const Thumb = thumbnail.Thumb;
 const Ui = ui_mod.Ui;
 const Rect = geo.Rect;
@@ -23,13 +24,13 @@ const rect = ui_mod.rect;
 pub const width = 236;
 const header_h = 40;
 const filter_h = 28;
-const folder_h = 24;
+pub const folder_h = 24;
 pub const columns = 2;
-const pad = 10;
-const gap = 8;
+pub const pad = 10;
+pub const gap = 8;
 const star_size = 9;
 /// Below the picture: its name and its stars.
-const caption_h = 34;
+pub const caption_h = 34;
 /// Thumbnails held in memory, before the least recently seen are dropped.
 const keep_thumbs = 600;
 
@@ -69,59 +70,6 @@ const Tile = struct {
     used: u64 = 0,
     /// Selected in the grid, for doing something with several pictures.
     picked: bool = false,
-};
-
-/// A scrolling arrangement of folders and pictures.
-const Area = struct {
-    body: Rect = rect(0, 0, 0, 0),
-    scroll: f32 = 0,
-    columns: usize = columns,
-    tile_w: f32 = 0,
-    picture_h: f32 = 0,
-    folders: usize = 0,
-    /// Scroll to the item named `reveal` at the next opportunity.
-    reveal: bool = false,
-
-    fn fit(r: *Area, body: Rect, across: usize) void {
-        r.body = body;
-        r.columns = across;
-        const n: f32 = @floatFromInt(across);
-        r.tile_w = @floor((body.width() - 2 * pad - gap * (n - 1)) / n);
-        r.picture_h = @floor(r.tile_w * 0.76);
-    }
-    fn folder(r: *const Area, i: usize) Rect {
-        return rect(r.body.x0 + 4, r.body.y0 + 4 - r.scroll + folder_h * @as(f32, @floatFromInt(i)), r.body.width() - 8, folder_h);
-    }
-    fn picture(r: *const Area, i: usize) Rect {
-        const below: f32 = if (r.folders > 0) r.folder(r.folders).y0 + 4 else r.body.y0 + pad - r.scroll;
-        return rect(
-            r.body.x0 + pad + (r.tile_w + gap) * @as(f32, @floatFromInt(i % r.columns)),
-            below + (r.picture_h + caption_h + gap) * @as(f32, @floatFromInt(i / r.columns)),
-            r.tile_w,
-            r.picture_h + caption_h,
-        );
-    }
-    fn show(r: *Area, item: Rect) void {
-        if (item.y0 < r.body.y0) r.scroll -= r.body.y0 - item.y0 + gap;
-        if (item.y1 > r.body.y1) r.scroll += item.y1 - r.body.y1 + gap;
-    }
-    /// Follow the scroll wheel, within `pictures` and the folders.
-    fn wheel(r: *Area, u: *const Ui, pictures: usize) void {
-        if (u.hovering(r.body)) r.scroll -= u.in.scroll.y;
-        const end = r.height(pictures);
-        r.scroll = std.math.clamp(r.scroll, 0, @max(0, end - r.body.height()));
-    }
-    pub fn height(r: *const Area, pictures: usize) f32 {
-        const last = if (pictures > 0) r.picture(pictures - 1) else if (r.folders > 0) r.folder(r.folders - 1) else return 0;
-        return last.y1 + r.scroll + pad - r.body.y0;
-    }
-    fn bar(r: *const Area, u: *Ui, pictures: usize) void {
-        const all = r.height(pictures);
-        const h = r.body.height();
-        if (all <= h) return;
-        const size = @max(24, h * h / all);
-        u.box(rect(r.body.x1 - 6, r.body.y0 + (h - size) * r.scroll / (all - h), 3, size), theme.line, 1.5);
-    }
 };
 
 const Job = struct {

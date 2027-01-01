@@ -2,9 +2,9 @@
 //! ("B0002669.3FR.fcm"), in the manner of Phocus's .phos. The RAW itself is
 //! never written to.
 const std = @import("std");
-const Edit = @import("document.zig").Edit;
-const Name = @import("tools/masks/masks.zig").Name;
-const Paper = @import("proof.zig").Paper;
+const Edit = @import("edits/edit.zig").Edit;
+const Name = @import("masks/masks.zig").Name;
+const Paper = @import("print/paper.zig").Paper;
 const files = @import("files.zig");
 
 pub const extension = ".fcm";
@@ -300,8 +300,6 @@ fn serialize(gpa: std.mem.Allocator, saved: Saved) ![]u8 {
 
 // ---------------------------------------------------------------- tests
 
-const geo = @import("tools/frame/geometry.zig");
-
 fn example() Edit {
     @setEvalBranchQuota(10_000);
     var e: Edit = .{ .geometry = .init(800, 600, 1) };
@@ -514,9 +512,9 @@ test "Smart looks are saved with what was found for them, and the model that fou
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var e = example();
-    for (@import("tools/smart_looks/looks.zig").Look.all) |look| e.smart.add(look.fresh());
+    for (@import("smart_looks/looks.zig").Look.all) |look| e.smart.add(look.fresh());
     e.smart.items[1].amount().* = 0.4;
-    for ([_][]const u8{ "skyseg-1", "vision-people-1-macos-27.2.1", "vision-faces-3-macos-27.2.1", "vision-landmarks-3-macos-27.2.1+mediapipe-multiclass-1" }, [_]@import("tools/smart_looks/looks.zig").Target{ .sky, .people, .faces, .beard }) |model, target| {
+    for ([_][]const u8{ "skyseg-1", "vision-people-1-macos-27.2.1", "vision-faces-3-macos-27.2.1", "vision-landmarks-3-macos-27.2.1+mediapipe-multiclass-1" }, [_]@import("smart_looks/looks.zig").Target{ .sky, .people, .faces, .beard }) |model, target| {
         e.smart.tell(target, .{ .where = .{ .box = .{ .x0 = 2, .y0 = 2, .x1 = 90, .y1 = 60 }, .map = try .pack(arena, 3, 2, &.{ 1, 1, 0.5, 0, 0, 0 }), .model = @import("models.zig").Name.from(model).? } });
     }
     const in_color = @import("modes.zig").of(e.medium).channels == .three;

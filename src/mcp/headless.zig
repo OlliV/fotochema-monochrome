@@ -3,12 +3,14 @@
 //! script mode, but stays open between calls and works on copies.
 const std = @import("std");
 const c = @import("c");
-const App = @import("../app.zig").App;
+const App = @import("../app/app.zig").App;
 const main = @import("../main.zig");
-const camera_profile = @import("../camera_profile.zig");
+const camera_profile = @import("../camera_profile/camera_profile.zig");
 const files = @import("files.zig");
 const protocol = @import("protocol.zig");
 const tools = @import("tools.zig");
+const profiles = @import("../camera_profile/library.zig");
+const scripts = @import("../script.zig");
 
 const Value = std.json.Value;
 const Allocator = std.mem.Allocator;
@@ -56,7 +58,7 @@ pub fn serve(app: *App, io: std.Io, args: []const [:0]const u8) !void {
     c.fc_headless_ask();
     app.ui.record = .{ .arena = .init(app.gpa) };
     app.setPresetFolder(try s.session.folder("presets"));
-    camera_profile.setFolder(app.gpa, io, try s.session.folder("processes"));
+    profiles.setFolder(app.gpa, io, try s.session.folder("processes"));
     app.browser.cache = try s.session.folder("cache");
     app.trash_folder = try s.session.folder("trash");
     if (again) |a| {
@@ -158,6 +160,6 @@ const Server = struct {
     }
 
     fn settle(s: *Server) !bool {
-        return main.settle(s.session.io, &s.session.size, patience);
+        return scripts.settle(s.session.io, &s.session.size, patience);
     }
 };
