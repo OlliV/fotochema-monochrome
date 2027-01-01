@@ -26,6 +26,8 @@ pub fn softEnd(medium: Medium) Slider {
     if (modes.of(medium).channels == .three) out.default = color.soft_end;
     return out;
 }
+/// How far all hues turn, in color.
+pub const hue_shift: Slider = .{ .min = -180, .max = 180, .default = 0, .decimals = 0, .signed = true, .unit = "°" };
 /// In color, in place of *Shoulder*.
 pub const roll_off: Slider = .{ .min = 0, .max = 1, .default = 0.5, .scale = 100, .decimals = 0 };
 pub const sharpening: Slider = .{ .min = 0, .max = 1.5, .default = 0, .scale = 100, .decimals = 0 };
@@ -59,6 +61,8 @@ pub const tilt: Slider = .{ .min = -geo.Perspective.most, .max = geo.Perspective
 
 /// Keeps apart what has the same name in the side panel.
 pub const mask_salt = 1;
+/// For the first of the color slices; the others follow.
+pub const slice_salt = 10;
 
 pub fn salted(s: Slider, salt: u64) Slider {
     var r = s;
@@ -156,7 +160,7 @@ pub fn target(dial: Dial, shift: Shift, e: *Edit, mask: ?*masks.Grade, offset: ?
         .color_boost => return plain(shift, "Color boost", &e.chroma.boost, part),
         .saturation => return plain(shift, "Saturation", &e.chroma.saturation, part),
         .highlights => if (shift == .up) return slider("Roll-off", &e.roll_off, roll_off),
-        .hue => return not_yet,
+        .hue => return plain(shift, "Hue shift", &e.chroma.hue, hue_shift),
         .contrast => if (shift == .up) return .{ .nothing = "Color paper has no grades" },
         else => {},
     };
@@ -269,12 +273,11 @@ fn ofMaskInColor(dial: Dial, shift: Shift, g: *masks.Grade, offset: bool) Target
         .saturation => plain(shift, "Saturation", &g.chroma.saturation, p),
         .contrast => if (shift == .up) .{ .nothing = "Color paper has no grades" } else plain(shift, "Contrast", &g.contrast, p),
         .highlights => if (shift == .up) .{ .nothing = "Masks have no roll-off of their own" } else plain(shift, "Highlights", &g.highlights, p),
-        .hue => not_yet,
+        .hue => plain(shift, "Hue shift", &g.chroma.hue, salted(hue_shift, mask_salt)),
         .shadows, .lum_mix, .pivot, .mid_detail => ofMask(dial, shift, g),
     };
 }
 
-const not_yet: Target = .{ .nothing = "Does nothing in color yet" };
 const no_base = "Color film has a base and a range for each color";
 const none: Target = .{ .nothing = "Does nothing together with Shift" };
 
@@ -475,8 +478,7 @@ test "the three knobs on the left are the filters for color film" {
     // The rings still have the grade.
     try std.testing.expectEqual(&e.tone.lift, target(.left_ring, .none, &e, null, null).slider.value);
     try std.testing.expectEqual(0, target(.shadows, .up, &e, null, null).slider.limits.default);
-    // Nothing is changed unseen.
-    try std.testing.expect(target(.hue, .none, &e, null, null) == .nothing);
+    try std.testing.expectEqual(&e.chroma.hue, target(.hue, .none, &e, null, null).slider.value);
     try std.testing.expectEqual(&e.presence.clarity, target(.mid_detail, .none, &e, null, null).slider.value);
     try std.testing.expectEqual(&e.detail.sharpen, target(.mid_detail, .down, &e, null, null).slider.value);
     for ([_]Dial{ .left_ring, .middle_ring }) |d| try std.testing.expect(target(d, .none, &e, null, &e) == .nothing);
@@ -504,6 +506,7 @@ test "in color the panel grades the chosen mask, and nothing of the picture" {
     try std.testing.expectEqual(&g.lift, target(.y_lift, .none, &e, &g, null).slider.value);
     try std.testing.expectEqual(&g.exposure, target(.right_ring, .none, &e, &g, &e).slider.value);
     try std.testing.expectEqual(&g.chroma.saturation, target(.saturation, .none, &e, &g, null).slider.value);
+    try std.testing.expectEqual(&g.chroma.hue, target(.hue, .none, &e, &g, null).slider.value);
     const first = @intFromPtr(&g);
     for (std.enums.values(Dial)) |d| for (std.enums.values(Shift)) |s| for ([_]?*const Edit{ null, &e }) |offset| {
         const at = switch (target(d, s, &e, &g, offset)) {

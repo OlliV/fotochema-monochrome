@@ -12,6 +12,7 @@ pub const source = @embedFile("shaders.metal");
 const c = @import("c");
 const masks = @import("../tools/masks/masks.zig");
 const strip = @import("../strip.zig");
+const slices = @import("../tools/slices.zig");
 const tone = @import("../tone.zig");
 const color = @import("../color.zig");
 const proof = @import("../proof.zig");
@@ -114,6 +115,8 @@ test "the structs passed to the shaders have the same layout on both sides" {
 test "the shaders agree on the numbers they share" {
     try std.testing.expectEqual(masks.max, c.FC_MASKS);
     try std.testing.expectEqual(@as(f64, masks.max), try constant("max_masks"));
+    try std.testing.expectEqual(slices.count, c.FC_SLICES);
+    try std.testing.expectEqual(@as(f64, slices.count), try constant("max_slices"));
     try std.testing.expectEqual(strip.max, c.FC_BANDS);
     try std.testing.expectEqual(@as(f64, strip.max), try constant("max_bands"));
     try std.testing.expectEqual(@as(f64, tone.Lut.size), try constant("lut_size"));

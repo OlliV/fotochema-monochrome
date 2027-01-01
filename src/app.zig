@@ -5,6 +5,7 @@ const mono = @import("mono.zig");
 const tone = @import("tone.zig");
 const detail = @import("tools/detail.zig");
 const curve = @import("tools/curve.zig");
+const slices = @import("tools/slices.zig");
 const geo = @import("tools/frame/geometry.zig");
 const analysis = @import("analysis.zig");
 const ui_mod = @import("ui.zig");
@@ -414,6 +415,8 @@ pub const App = struct {
     curve_point: ?usize = null,
     /// The curve being shown: for all channels, or in color for red, green or blue.
     curve_channel: usize = 0,
+    /// The color slice being shown.
+    slice: slices.Name = .red,
     /// Lines that should be upright or level.
     guides: [perspective.most_guides]perspective.Guide = undefined,
     guide_count: usize = 0,
@@ -3181,7 +3184,7 @@ pub const App = struct {
             },
             // The film and its framing and repairs stay.
             .down => {
-                for ([_]Section{ .grade, .curve, .toning, .presence, .detail, .vignette, .hdr, .masks }) |s| a.resetTool(s);
+                for ([_]Section{ .grade, .curve, .slices, .toning, .presence, .detail, .vignette, .hdr, .masks }) |s| a.resetTool(s);
                 a.notify("Everything reset but film, frame and repairs", .{});
             },
         }
@@ -4886,6 +4889,7 @@ pub const App = struct {
             look.presence = .{};
             look.wheels = .{};
             look.chroma = .{};
+            look.slices = .{};
             look.channel_curves = .{};
             look.tone = .{ .invert = look.tone.invert, .toe = color.soft_end, .shoulder = color.soft_end };
         }
@@ -8231,6 +8235,7 @@ pub const App = struct {
                     .perspective => a.perspectiveSection(&col, d),
                     .grade => a.gradeSection(&col, d),
                     .curve => a.curveSection(&col, d),
+                    .slices => a.slicesSection(&col, d),
                     .toning => a.toningSection(&col, d),
                     .presence => a.presenceSection(&col, d),
                     .detail => a.detailSection(&col, d),
@@ -9072,6 +9077,7 @@ pub const App = struct {
         const part = dials.salted(dials.part, salt);
         _ = u.slider(col.row(24), "Saturation", &chroma.saturation, part);
         _ = u.slider(col.row(24), "Color boost", &chroma.boost, part);
+        _ = u.slider(col.row(24), "Hue shift", &chroma.hue, dials.salted(dials.hue_shift, salt));
     }
 
     /// As in Resolve: the color on the wheel, the level on the ring under it,
@@ -9365,6 +9371,66 @@ pub const App = struct {
             u.border(rect(at.x - 7, at.y - 7, 14, 14), alpha(shade, if (chosen or over) 1 else 0.7), 7, if (chosen) 2.5 else 1.5);
             if (k.len > 0) u.box(rect(at.x - 2.5, at.y - 2.5, 5, 5), shade, 2.5);
         }
+    }
+
+    /// One slice at a time, with a circle for each as for the curves of the channels.
+    fn slicesSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const all = &d.edit.slices;
+        const row = col.row(24);
+        for (std.enums.values(slices.Name), 0..) |n, i| {
+            const cell = rect(row.x0 + 30 * @as(f32, @floatFromInt(i)), row.y0, 28, row.height());
+            const one = all.at(n);
+            const chosen = a.slice == n;
+            const name = switch (n) {
+                inline else => |known| comptime title: {
+                    const tag = @tagName(known);
+                    break :title [_]u8{std.ascii.toUpper(tag[0])} ++ tag[1..] ++ " slice";
+                },
+            };
+            u.explain(cell, name);
+            u.note(.{ .kind = .button, .name = name, .at = cell, .on = chosen });
+            const who = ui_mod.id(name);
+            if (u.grab(cell, who)) {
+                if (u.in.clicks == 2) one.* = .{};
+                a.slice = n;
+            }
+            const over = u.hot(cell, who);
+            if (chosen or over) u.box(cell, if (chosen) theme.control_hot else theme.control, 4);
+            const at = cell.center();
+            const rgb = hues.sample(n.hue(), 0.6);
+            const shade: ui_mod.Color = .{ rgb[0], rgb[1], rgb[2], 1 };
+            u.border(rect(at.x - 7, at.y - 7, 14, 14), alpha(shade, if (chosen or over) 1 else 0.7), 7, if (chosen) 2.5 else 1.5);
+            if (!one.isNeutral()) u.box(rect(at.x - 2.5, at.y - 2.5, 5, 5), shade, 2.5);
+        }
+        const n = a.slice;
+        var title: [16]u8 = undefined;
+        const word = std.fmt.bufPrint(&title, "{s}", .{@tagName(n)}) catch unreachable;
+        word[0] = std.ascii.toUpper(word[0]);
+        u.label(row, word, .body, theme.dim, .right);
+        col.y += 4;
+        const strip = col.row(18);
+        u.explain(strip, "Slice hues");
+        const steps = 72;
+        for (0..steps) |i| {
+            const x = (@as(f32, @floatFromInt(i)) + 0.5) / steps;
+            const x0 = strip.x0 + @round(strip.width() / steps * @as(f32, @floatFromInt(i)));
+            const w = strip.x0 + @round(strip.width() / steps * @as(f32, @floatFromInt(i + 1))) - x0;
+            const rgb = hues.sample(360 * x, 0.6);
+            u.box(rect(x0, strip.y0 + 3, w, 9), .{ rgb[0], rgb[1], rgb[2], 1 }, 0);
+            var red = theme.accent;
+            red[3] *= slices.Ring.share(all.*, n, 360 * x);
+            u.box(rect(x0, strip.y0 + 13, w, 3), red, 0);
+        }
+        const s = all.at(n);
+        const part = dials.salted(dials.part, dials.slice_salt + @as(u64, @backingInt(n)));
+        _ = u.slider(col.row(24), "Hue", &s.hue, part);
+        _ = u.slider(col.row(24), "Saturation", &s.saturation, part);
+        _ = u.slider(col.row(24), "Density", &s.density, part);
+        _ = u.slider(col.row(24), "Center", &s.center, part);
+        var buf: [64]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "Hue: left to {s}, right to {s}", .{ @tagName(n.previous()), @tagName(n.next()) }) catch "";
+        u.label(col.row(20), text, .body, theme.dim, .left);
     }
 
     fn drawCurve(u: *Ui, p: Rect, k: *const curve.Curve, shade: ui_mod.Color, width: f32) void {

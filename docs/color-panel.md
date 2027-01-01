@@ -105,13 +105,13 @@ Some descriptions by others skip a byte and read 24 bits, which is wrong: the fi
 | SHADOWS | Shadows | Toe | – |
 | HIGHLIGHTS | Highlights | Shoulder, or Roll-off in color | – |
 | SATURATION | Amounts of the toning, with *Tritone* of the midtones too if they have one | – | – |
-| HUE | All hues of the toning | – | – |
+| HUE | All hues of the toning, or Hue shift in color | – | – |
 | LUM MIX | Exposure | – | – |
 | Left ball | Hue and amount of the shadow toning | – | – |
 | Middle ball | Those of the shadows and highlights together, or with *Tritone* of the midtones | Proportions of the mask | – |
 | Right ball | Hue and amount of the highlight toning | Place of the mask | – |
 
-For color film Y LIFT, Y GAMMA and Y GAIN are the cyan, magenta and yellow filters of the *Color head*, in that order. The rings and the other knobs of the grade work in color as well, and COLOR BOOST and SATURATION are the sliders of those names. MID DETAIL works as in monochrome, while HUE does nothing there yet, nor does CONTRAST with SHIFT UP, as color paper has no grades. The balls move the wheels of Lift, Gamma and Gain (`color.Wheel.push`), whose colors lie as on those of the toning. With a mask chosen, all of these are for the mask, and Y LIFT, Y GAMMA and Y GAIN are its lift, gamma and gain for color film too, as a mask has no filters of its own. With OFFSET on, the balls do nothing, and the left and middle rings do nothing for color film, which has a base and a range for each color.
+For color film Y LIFT, Y GAMMA and Y GAIN are the cyan, magenta and yellow filters of the *Color head*, in that order. The rings and the other knobs of the grade work in color as well, and COLOR BOOST and SATURATION are the sliders of those names. MID DETAIL works as in monochrome, and HUE is *Hue shift*. CONTRAST with SHIFT UP does nothing, as color paper has no grades. The balls move the wheels of Lift, Gamma and Gain (`color.Wheel.push`), whose colors lie as on those of the toning. With a mask chosen, all of these are for the mask, and Y LIFT, Y GAMMA and Y GAIN are its lift, gamma and gain for color film too, as a mask has no filters of its own. With OFFSET on, the balls do nothing, and the left and middle rings do nothing for color film, which has a base and a range for each color.
 
 With OFFSET on, the left ring is the film base, the middle one the range, and the right one Exposure, and the right ball moves the tints of the shadows and highlights, which is all of the picture alike. With SHIFT DOWN the middle ring straightens, the right ring punches in, the right ball moves the crop, and the middle ball tilts (`App.panelFrame`). With CURSOR on, the right ball sends mouse movements and SELECT is the button (`App.panelSelect`), so that every tool works with them.
 

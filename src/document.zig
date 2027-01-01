@@ -14,6 +14,7 @@ const lens = @import("tools/lens/correction.zig");
 const masks = @import("tools/masks/masks.zig");
 const hues = @import("tools/masks/hues.zig");
 const curve = @import("tools/curve.zig");
+const slices = @import("tools/slices.zig");
 const fwg = @import("fwg.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
@@ -112,6 +113,8 @@ pub const Edit = struct {
     channel_curves: curve.Channels = .{},
     /// How strong the colors are. Only in color.
     chroma: color.Chroma = .{},
+    /// Hue, saturation and density of some hues. Only in color.
+    slices: slices.Slices = .{},
     /// How gently what the grade pushes above white runs into it, 0..1. Only in
     /// color, in place of `tone.shoulder`.
     roll_off: f32 = 0.5,

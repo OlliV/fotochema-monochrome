@@ -113,7 +113,11 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
     .film = .{
         .channels = .one,
         .pictures = "monochrome pictures of film",
-        .tools = .initFill(.usual),
+        .tools = blk: {
+            var all: std.EnumArray(Section, Tool) = .initFill(.usual);
+            all.set(.slices, .none);
+            break :blk all;
+        },
         .repairs = all_repairs,
         .polarity = true,
         .monochrome = true,
@@ -137,6 +141,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
             .perspective = .usual,
             .grade = .usual,
             .curve = .usual,
+            .slices = .none,
             .toning = .usual,
             .presence = .usual,
             .detail = .usual,
@@ -200,6 +205,7 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool, hdr: T
         .perspective = .usual,
         .grade = .usual,
         .curve = .usual,
+        .slices = .usual,
         .toning = .none,
         .presence = .usual,
         .detail = .usual,
@@ -239,7 +245,7 @@ pub fn find(film: bool, in_color: bool) Medium {
 
 test "a mode without a tool has none of its settings, and its repairs go around" {
     const t = std.testing;
-    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .roll_off })), parts(.film));
+    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off })), parts(.film));
     try t.expect(parts(.color_digital).contains(.process) and !parts(.color_film).contains(.process) and !parts(.digital).contains(.process));
     try t.expect(parts(.digital).contains(.lens_center));
     try t.expect(parts(.color_digital).contains(.hdr) and !parts(.color_film).contains(.hdr));

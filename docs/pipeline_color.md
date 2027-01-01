@@ -18,7 +18,7 @@ These are the steps of the finish, `Finish` in `src/color.zig`, in order. "Light
 | Film, film only | Each channel is stretched and bent, then the filters of the *Color head* | Tones in FWG's primaries |
 | Exposure, grade, and curves | Each channel on its own, see [below](#the-grade) | Light in FWG, 0 to 1 |
 | Masks | What each adds to the grade, by how much it covers | The same |
-| *Saturation* and *Color boost* | Scale the distance from grey in Oklab. Between the process and the fitting, only this mixes the channels | The same, maybe a little outside 0 to 1 |
+| *Saturation*, *Color boost*, *Hue shift*, and *Color slices* | Scale the distance from grey in Oklab, and turn around it; the density of the slices scales the light. Between the process and the fitting, only this mixes the channels | The same, maybe a little outside 0 to 1 |
 | Fitting | A matrix to sRGB or Display P3, then colors outside it are eased in | Light in sRGB or Display P3 |
 | Curve of sRGB | Both spaces have this one | Finished tones |
 
@@ -32,7 +32,7 @@ Color is worked out in Fotochema Wide Gamut (FWG): linear light relative to a wh
 - **FWG Log**, in which lift, gamma, gain, and contrast work. Each stop is 1/16 there and middle grey is at 0.375, but it goes straight through black, so there is no lowest stop to cut off.
 - **The gamut compressor**, for the fitting. It looks at how far each channel is below the strongest one. Up to 80% of the way to the edge of the space nothing changes, and what is further is eased in, so two strong reds stay apart instead of both being cut off. The strongest channel stays as it is.
 
-Two steps leave FWG and come back. *Saturation* and *Color boost* go by Oklab. The table or profile of a process is made for a space of its own, such as Rec. 709 for `.cube` files and ProPhoto RGB for `.dcp`, so the picture is taken there for it. Tables only see what is between black and white, and the rest is added back, so highlights above white can still be brought back with *Exposure*.
+Two steps leave FWG and come back. *Saturation*, *Color boost*, *Hue shift*, and *Color slices* go by Oklab, together in one step. The table or profile of a process is made for a space of its own, such as Rec. 709 for `.cube` files and ProPhoto RGB for `.dcp`, so the picture is taken there for it. Tables only see what is between black and white, and the rest is added back, so highlights above white can still be brought back with *Exposure*.
 
 ### Digital pictures
 
@@ -61,7 +61,7 @@ The matrix is that of LibRaw, as the matrices of cameras are made for scenes, an
 
 Film and these four go into one table for each channel, `Curves`, of 4097 values by the root of the light, as dark tones need the finest steps. The shader knows nothing of what is in it.
 
-Each mask has three tables more, as if it covered everything. They start from the same light as those of the picture, and hold tones: where a mask covers a pixel, the difference it makes is added in tones, by its coverage, and several masks add up. *Saturation* and *Color boost* can't be in the tables, as they mix the channels, so the shader gets those of each mask as numbers and adds them up before it applies them.
+Each mask has three tables more, as if it covered everything. They start from the same light as those of the picture, and hold tones: where a mask covers a pixel, the difference it makes is added in tones, by its coverage, and several masks add up. *Saturation*, *Color boost*, and *Hue shift* can't be in the tables, as they mix the channels, so the shader gets those of each mask as numbers and adds them up before it applies them.
 
 Masks for some colors go by hue and saturation before the grade, with film already developed (`Finish.ungraded`). Masks for some tones go by the monochrome picture, see below.
 
@@ -117,7 +117,7 @@ flowchart TB
         wide["Matrix to FWG"]
         process["Process"]
         tone["Tables, with masks"]
-        chroma["Saturation and<br/>color boost"]
+        chroma["Saturation,<br/>color boost, hue,<br/>and slices"]
         fit["Fit into sRGB<br/>or Display P3"]
         edges["Vignette"]
         paper["As in print;<br/>clipping"]
@@ -211,7 +211,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
 | The box that the scopes measure | Scopes | Nothing |
 | Vignette | Scopes | A few numbers |
-| Grade, wheels, curves, *Roll-off*, *Saturation*, *Color boost* | The finish | Tables of 4097 values, three for the picture and for each mask, and a few numbers |
+| Grade, wheels, curves, *Roll-off*, *Saturation*, *Color boost*, *Hue shift*, *Color slices* | The finish | Tables of 4097 values, three for the picture and for each mask, and a few numbers |
 | HDR, digital only | A second set of tables | The tables, and a few numbers |
 | *White point*, film range, filters of the *Color head* | The finish; the layer for haze, if there is any; masks limited to some colors | The same, and that layer and those masks |
 | Process | The finish; masks limited to some colors | The same, and the table or profile if it is another |
@@ -241,7 +241,8 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Grade | `graded`, `balanced`, and `RollOff` in `src/color.zig`, `shape` in `src/tone.zig` |
 | Tables | `Curves` in `src/color.zig` |
 | Masks | `Finish.masked` in `src/color.zig`, `src/tools/masks/hues.zig` for those limited to some colors |
-| *Saturation* and *Color boost* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
+| *Saturation*, *Color boost*, and *Hue shift* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
+| *Color slices* | `Ring` in `src/tools/slices.zig`, applied by `Chroma`; `color_slice` in the shader |
 | FWG, its log, and fitting | `src/fwg.zig`: `toLog`, `Gamut`, and `Compressor` |
 | HDR | `Finish.pixelAbove` exactly, `Curves.bakeAbove` for the tables; `color_finished` in the shader |
 | All of the finish | `Finish.pixel` exactly, for one pixel; `Finish.run` by tables; `color_finished` in the shader |

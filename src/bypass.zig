@@ -123,7 +123,7 @@ test "each tool is left out on its own" {
     try std.testing.expectEqual(e, without(e, &initial, .empty));
     for (std.enums.values(Section)) |hidden| {
         const shown = without(e, &initial, .initOne(hidden));
-        for (std.enums.values(Section)) |s| try std.testing.expectEqual(s == hidden, settings.differs(s, &e, &shown));
+        for (std.enums.values(Section)) |s| try std.testing.expectEqual(s == hidden and s.suits(e.medium), settings.differs(s, &e, &shown));
     }
     const whole = without(e, &initial, .initOne(.frame)).geometry;
     try std.testing.expect(whole.mirror and whole.turns == 1 and !whole.isCropped());

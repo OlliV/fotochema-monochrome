@@ -277,6 +277,7 @@ const panel = [_]Section{
         .{ "`Saturation`", "Strength of the toning" },
         .{ "  with color", "Saturation" },
         .{ "`Hue`", "Hue of the toning" },
+        .{ "  with color", "Hue shift" },
         .{ "`Lum Mix`", "Exposure" },
     } },
     .{ .title = "Rings and trackballs", .rows = &.{

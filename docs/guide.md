@@ -6,7 +6,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
 - [Finding your way](#finding-your-way): the side panel, the file browser, searching all rolls, culling, before and after, clipping and zones, and measuring an area.
 - [From scan to positive](#from-scan-to-positive): film or digital, monochrome or color, camera profiles, inverting, flat fields, and lens profiles.
 - [Framing](#framing): turning, straightening, cropping, and perspective.
-- [Grading](#grading): test strips, paper grades, curves, masks, vignette, toning, and HDR.
+- [Grading](#grading): test strips, paper grades, curves, color slices, masks, vignette, toning, and HDR.
 - [Dust and scratches](#dust-and-scratches): healing, drying marks, spills, patches, and mottle.
 - [Working on many pictures](#working-on-many-pictures): saved edits, copy and paste, rolls, presets, and versions.
 - [Proofing for paper](#proofing-for-paper): how a picture will look in print.
@@ -122,7 +122,7 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 
 ### Monochrome or color
 
-*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. Everything starts as *Monochrome*. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, and for digital pictures also [HDR](#hdr). *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
+*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. Everything starts as *Monochrome*. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, [*Color slices*](#color-slices), which are only there in color, and for digital pictures also [HDR](#hdr). *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
 
 ![The editor with a digital picture in color: a vectorscope and a parade above the color wheels on the right, and colored balls in the picture](images/color.jpg)
 
@@ -142,8 +142,8 @@ What each does:
 - *White balance* has *Temp* in kelvin and *Tint* for digital pictures. A higher temperature makes the picture warmer, and a higher tint more magenta. Other programs may give slightly different numbers for the same light. *As shot* goes back to what the camera has written into the file. The Leaf Aptus-II 5 writes the same there whatever the light, so its pictures start in daylight, and the button is called *Daylight*.
 - *Process* above them says how what the camera saw becomes colors, for digital pictures. See [below](#process).
 - *Lift*, *Gamma*, and *Gain* in *Grade* are color wheels, as in DaVinci Resolve. Drag on a wheel towards a color to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colors up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome. All of them go to 200, twice as far as in monochrome.
-- *Saturation* makes all colors stronger or weaker, down to greys at −100. *Color boost* does it mostly to weak colors, so it can liven up a dull picture without making strong ones garish. Both leave how light a color is.
-- [Masks](#masks) have the same wheels, *Saturation* and *Color boost* on top of the main ones, with *Exposure*, *Contrast*, *Shadows*, *Highlights*, and all of *Presence* and *Detail*, so a sky can be cooler than the rest, or everything but a face grey. *Limit to tones* works as well, by how light things are, and [*Limit to colors*](#masks-for-some-colors) by hue and saturation. What masks have besides in monochrome is kept, but does nothing in color.
+- *Saturation* makes all colors stronger or weaker, down to greys at −100. *Color boost* does it mostly to weak colors, so it can liven up a dull picture without making strong ones garish. Both leave how light a color is. *Hue shift* turns all hues around the circle, to the right from red towards yellow and to the left from red towards magenta. To change only some colors, use [*Color slices*](#color-slices).
+- [Masks](#masks) have the same wheels, *Saturation*, *Color boost* and *Hue shift* on top of the main ones, with *Exposure*, *Contrast*, *Shadows*, *Highlights*, and all of *Presence* and *Detail*, so a sky can be cooler than the rest, or everything but a face grey. *Limit to tones* works as well, by how light things are, and [*Limit to colors*](#masks-for-some-colors) by hue and saturation. What masks have besides in monochrome is kept, but does nothing in color.
 - [Heal](#heal) has *Dust* and *Patches*. What it copies is matched to its surroundings in red, green, and blue each. *Drying marks* and *Spills* can't be repaired in color yet; those you repaired in monochrome stay repaired.
 - *Roll-off* is there instead of *Shoulder*. When the *White point*, *Exposure*, *Contrast*, or the wheels put something above white, it eases that back, as the shoulder of film does, so bright parts keep their detail and bright colors run gently into white. Higher values begin at darker tones, and 0 cuts everything above white off. It also slows *Lift* down above 100, so that some of the picture is left even at 200. Otherwise it changes nothing as long as nothing is above white.
 - The rest of *Grade*, and *Point curve* with the white circle, work on red, green, and blue alike, so greys stay grey. More contrast also makes colors stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as color paper has none.
@@ -319,6 +319,17 @@ As in the darkroom, a split grade over the whole picture looks much like a singl
 A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph, or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
 
 In [color](#monochrome-or-color), the circles above the graph choose what the curve is for: white for red, green, and blue together, or one of them alone. Raise the curve of red for more red and lower it for more cyan; with green the other color is magenta, and with blue it is yellow. In the left part of the graph that tints the dark tones, in the right part the light ones. The curves of the single colors come after the white one. Those that do something have a dot in their circle and show faintly behind the one you work on. Double-click a circle to make its curve straight again.
+
+### Color slices
+
+Only in [color](#monochrome-or-color). Changes some colors on their own, much as *ColorSlice* in DaVinci Resolve: a deeper blue for a sky, greens that are less yellow, or warmer skin. The circles choose what the sliders are for: red, skin, yellow, green, cyan, blue, or magenta. Those that do something have a dot in them. Double-click a circle to set its slice back.
+
+- *Hue* turns the colors of the slice towards those on either side: for green to the left towards yellow and to the right towards cyan. At 100 they have become that color.
+- *Saturation* makes them stronger or weaker, down to greys at −100.
+- *Density* makes them darker, as more dye in film does, by up to two stops for the strongest. To the left it makes them lighter, by up to one. The weaker a color is, the less it changes, and greys stay as they are.
+- *Center* moves the slice towards one of its neighbours, for something that lies between two. Most leaves and grass, for example, lie between yellow and green.
+
+The red line under the strip of hues shows which ones the slice changes. Each fades into its neighbours, so there are no edges, and setting all seven alike changes all colors alike. The slices go by the colors after everything in *Grade* but *Saturation*, *Color boost* and *Hue shift*, and after the curves and masks. They are for the whole picture; to change a color in one place only, use a mask [limited to colors](#masks-for-some-colors), with its *Hue shift*, *Saturation*, and *Exposure*.
 
 ### Presence and detail
 
@@ -536,7 +547,7 @@ A picture can have several numbered versions, each a complete edit of its own wi
 | *Taking lens* | ✓ |
 | *Frame*: orientation, straightening, and crop | ✓ |
 | *Perspective* | ✓ |
-| *Grade*, *Point curve*, *Toning*, *Presence*, *Detail*, *Vignette* | |
+| *Grade*, *Point curve*, *Color slices*, *Toning*, *Presence*, *Detail*, *Vignette* | |
 | *Film defects*: mottle | ✓ |
 | *Heal*: repairs of dust, drying marks, spills, and patches | ✓ |
 | *Masks*, also those found for fog and bands | |
@@ -644,7 +655,7 @@ Turn a knob to change what is printed on it, and press it to go back to where it
 | *Hue* | The color of the toning, in all of them together | |
 | *Lum Mix* | *Exposure* | |
 
-In [color](#monochrome-or-color), *Y Lift*, *Y Gamma*, and *Y Gain* are *Cyan*, *Magenta*, and *Yellow* of the *Color head* for film. The rings are *Lift*, *Gamma*, and *Gain* as ever, and the other knobs for *Grade* work too. The trackballs move the dots on the wheels of *Lift*, *Gamma*, and *Gain*, and the *Reset* key above each resets its wheel. *Color Boost* and *Saturation* are the sliders of the same names. *Mid Detail* works as in monochrome. *Hue* does nothing in color yet.
+In [color](#monochrome-or-color), *Y Lift*, *Y Gamma*, and *Y Gain* are *Cyan*, *Magenta*, and *Yellow* of the *Color head* for film. The rings are *Lift*, *Gamma*, and *Gain* as ever, and the other knobs for *Grade* work too. The trackballs move the dots on the wheels of *Lift*, *Gamma*, and *Gain*, and the *Reset* key above each resets its wheel. *Color Boost* and *Saturation* are the sliders of the same names, and *Hue* is *Hue shift*. *Mid Detail* works as in monochrome.
 
 In monochrome, the trackballs tone the picture: the left one to the shadows, the right one to the highlights, and the middle one to both, or with *Tritone* to the midtones. Roll towards a color on the wheels of *Toning* to push the tint that way; they come into view when you begin. The further you roll, the stronger the tint, and rolling back takes it away. A light touch does nothing to a picture without toning.
 

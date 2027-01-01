@@ -74,11 +74,9 @@ const srgb_of_cones: Matrix = .{
 
 /// FWG of a color in Oklab.
 pub fn fromOklab(l: f32, a: f32, b: f32) [3]f32 {
-    return times(of_cones, .{
-        cube(l + 0.3963377774 * a + 0.2158037573 * b),
-        cube(l - 0.1055613458 * a - 0.0638541728 * b),
-        cube(l - 0.0894841775 * a - 1.2914855480 * b),
-    });
+    var roots = times(roots_of_oklab, .{ l, a, b });
+    for (&roots) |*v| v.* = cube(v.*);
+    return times(of_cones, roots);
 }
 
 /// FWG to cone responses, whose cube roots `oklab_of_roots` makes Oklab of.
@@ -88,6 +86,12 @@ pub const oklab_of_roots: Matrix = .{
     .{ 0.2104542553, 0.7936177850, -0.0040720468 },
     .{ 1.9779984951, -2.4285922050, 0.4505937099 },
     .{ 0.0259040371, 0.7827717662, -0.8086757660 },
+};
+
+pub const roots_of_oklab: Matrix = .{
+    .{ 1, 0.3963377774, 0.2158037573 },
+    .{ 1, -0.1055613458, -0.0638541728 },
+    .{ 1, -0.0894841775, -1.2914855480 },
 };
 
 /// The strength of a color in Oklab.

@@ -595,6 +595,7 @@ test {
     _ = @import("tools/frame/perspective.zig");
     _ = @import("tools/detail.zig");
     _ = @import("tools/curve.zig");
+    _ = @import("tools/slices.zig");
     _ = @import("tools/toning.zig");
     _ = @import("srgb.zig");
     _ = @import("fwg.zig");

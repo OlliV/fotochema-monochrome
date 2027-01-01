@@ -23,6 +23,7 @@ pub const Section = enum {
     perspective,
     grade,
     curve,
+    slices,
     toning,
     presence,
     detail,
@@ -51,6 +52,7 @@ pub const Section = enum {
             .perspective => "Perspective",
             .grade => "Grade",
             .curve => "Point curve",
+            .slices => "Color slices",
             .toning => "Toning",
             .presence => "Presence",
             .detail => "Detail",
@@ -117,6 +119,7 @@ pub const Part = enum {
     lift_gamma_gain,
     wheels,
     chroma,
+    slices,
     roll_off,
     shadows_highlights,
     toe_shoulder,
@@ -181,7 +184,8 @@ pub const Part = enum {
             .printing => .{ .section = .grade, .title = "Paper grade", .fields = &.{"tone.printing"} },
             .lift_gamma_gain => .{ .section = .grade, .title = "Lift, gamma and gain", .fields = &.{ "tone.lift", "tone.gamma", "tone.gain" } },
             .wheels => .{ .section = .grade, .title = "Colors of lift, gamma and gain", .fields = &.{"wheels"} },
-            .chroma => .{ .section = .grade, .title = "Saturation and color boost", .fields = &.{"chroma"} },
+            .chroma => .{ .section = .grade, .title = "Saturation, color boost and hue", .fields = &.{"chroma"} },
+            .slices => .{ .section = .slices, .title = "Color slices", .fields = &.{"slices"} },
             .roll_off => .{ .section = .grade, .title = "Roll-off", .fields = &.{"roll_off"} },
             .shadows_highlights => .{ .section = .grade, .title = "Shadows and highlights", .fields = &.{ "tone.shadows", "tone.highlights" } },
             .toe_shoulder => .{ .section = .grade, .title = "Toe and shoulder", .fields = &.{ "tone.toe", "tone.shoulder" } },
@@ -530,7 +534,8 @@ test "each tool is reset on its own" {
     for (Section.tools) |s| {
         var after = e;
         reset(&after, &initial, s);
-        for (Section.tools) |other| try std.testing.expectEqual(s == other, differs(other, &e, &after));
+        // Of the tools that film in monochrome has.
+        for (Section.tools) |other| try std.testing.expectEqual(s == other and s.suits(e.medium), differs(other, &e, &after));
         if (s == .frame) {
             try std.testing.expect(!after.geometry.isCropped() and after.geometry.punch == 1);
             try std.testing.expectEqual(e.geometry.mirror, after.geometry.mirror);
@@ -551,7 +556,7 @@ test "each part is copied on its own" {
     // of its own. The filters are only for color film, the process only for
     // digital pictures in color, the wheels, the curves of the channels and saturation only for color, and the centre of a
     // shifted lens is nothing that film has.
-    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .roll_off });
+    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off });
     try std.testing.expectEqual(Set.full.differenceWith(apart), differences(&initial, &from));
     for (std.enums.values(Part)) |p| {
         if (apart.contains(p)) continue;
@@ -610,8 +615,8 @@ test "what is made for a color sensor stays away from a monochrome one" {
     const color = changed(.{ .geometry = .init(300, 200, 0) });
     var mono: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .mono } };
     const untouched = mono;
-    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters, .wheels, .channel_curves, .chroma, .roll_off })), unfit(&color, &mono, .full));
-    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .roll_off }), unfit(&color, &color, .full));
+    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters, .wheels, .channel_curves, .chroma, .slices, .roll_off })), unfit(&color, &mono, .full));
+    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off }), unfit(&color, &color, .full));
     try transfer(arena.allocator(), &mono, &color, .full);
     try std.testing.expectEqual(untouched.source, mono.source);
     try std.testing.expectEqual(untouched.flat, mono.flat);
@@ -631,7 +636,7 @@ test "the light and the lens of a camera stay away from a scan, but not those of
     mono.source.sensor = .mono;
     var scan: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .scan } };
     const untouched = scan;
-    const unfitting = scan_bound.unionWith(.initMany(&.{ .wheels, .channel_curves, .chroma, .roll_off }));
+    const unfitting = scan_bound.unionWith(.initMany(&.{ .wheels, .channel_curves, .chroma, .slices, .roll_off }));
     try std.testing.expectEqual(unfitting, unfit(&mono, &scan, .full));
     try std.testing.expectEqual(unfitting, unfit(&scan, &mono, .full));
     try std.testing.expect(scan_bound.contains(.lens_profile) and !scan_bound.contains(.original_profile));
