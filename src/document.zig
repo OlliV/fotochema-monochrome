@@ -232,6 +232,10 @@ const Colors = struct {
     raster: masks.Raster,
     read: ?Rendered = null,
     read_hues: ?color.Origin = null,
+    /// Contrast between areas of `small`, if there is any to change.
+    layers: ?detail.InColors = null,
+    /// The scan they were made from, by `stamp`.
+    layers_of: u32 = 0,
 
     fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Colors {
         // Straight from the system, as they are large.
@@ -254,6 +258,7 @@ const Colors = struct {
         }
         s.seen.deinit(gpa);
         s.raster.deinit();
+        if (s.layers) |*l| l.deinit();
         s.repairs.deinit(gpa);
     }
 };
@@ -607,7 +612,31 @@ pub const Document = struct {
         s.raster.reading.tone = e.tone;
         try s.raster.drawAll(&e.masks);
         const cover: color.Cover = .{ .raster = &s.raster, .step = mono.Proxy.factor };
-        try color.Finish.from(&d.source, e, s.held.?.wb).run(d.gpa, f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w, cover);
+        const finish: color.Finish = .from(&d.source, e, s.held.?.wb);
+        const n = s.small[0].data.len;
+        var changed: []f32 = &.{};
+        defer d.gpa.free(changed);
+        const present = color.hasPresence(e);
+        const tones = color.tonesFor(&finish, e);
+        if (s.layers) |*l| if (!present or s.layers_of != s.stamp or !std.meta.eql(l.tones, tones)) {
+            l.deinit();
+            s.layers = null;
+        };
+        if (present) {
+            changed = try d.gpa.alloc(f32, 3 * n);
+            var own: [3][]f32 = undefined;
+            for (&own, &in, 0..) |*o, *i, k| {
+                o.* = changed[k * n ..][0..n];
+                @memcpy(o.*, i.*);
+            }
+            if (s.layers == null) {
+                s.layers = try .fromSmall(d.gpa, in, finish.full, s.small[0].w, @floatFromInt(d.source.info.width), tones);
+                s.layers_of = s.stamp;
+            }
+            color.changeArea(f32, own, &s.layers.?, s.small[0].w, &finish, e, cover, .{ .x1 = s.small[0].w, .y1 = s.small[0].h });
+            for (&in, own) |*i, o| i.* = o;
+        }
+        try finish.run(d.gpa, f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w, cover);
         color.see(&s.done, &s.seen);
         s.drawn = key;
     }
@@ -652,7 +681,9 @@ pub const Document = struct {
         const f: color.Finish = .from(&d.source, e, (s.held orelse return null).wb);
         var cover: [masks.max]f32 = undefined;
         for (cover[0..e.masks.len], 0..) |*v, m| v.* = s.raster.sample(m, .{ .x = x, .y = y });
-        return color.greyOf(f.pixel(.{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] }, cover[0..e.masks.len]));
+        var light: [3]f32 = .{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] };
+        if (s.layers) |*l| color.changePixel(&light, l, &f, e, cover[0..e.masks.len], .{ .x = x, .y = y });
+        return color.greyOf(f.pixel(light, cover[0..e.masks.len]));
     }
 
     /// Find the white balance and the matrix with a chart that is in this place in the

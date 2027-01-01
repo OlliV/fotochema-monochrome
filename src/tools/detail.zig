@@ -345,7 +345,7 @@ pub const Layers = struct {
         const long: f32 = @floatFromInt(@max(plane.w, plane.h));
         const small: usize = @max(1, @as(usize, @intFromFloat(@round(long * 0.0014))));
         const large: usize = @max(2, @as(usize, @intFromFloat(@round(long * 0.012))));
-        const around: usize = @max(2, @as(usize, @intFromFloat(@round(long * 0.008))));
+        const around = veilSize(long);
 
         smooth(v, v, t, t.out, plane.w, plane.h, small, 0.012);
         for (l.bands, v, t.out) |*b, a, s| b[0] = @floatCast(a - s);
@@ -363,10 +363,11 @@ pub const Layers = struct {
     }
 };
 
-/// Sharpening and blur for a picture in colour. How much sharper a place gets goes by
+/// The same for a picture in colour. How much sharper a place gets goes by
 /// how light it is, and is the same for all three colours, or contours would get
-/// coloured fringes and the noise of blue would grow. But a blur takes each
-/// colour for itself, or colours would stay sharp in soft tones.
+/// coloured fringes and the noise of blue would grow. Texture and clarity are alike. But a
+/// blur takes each colour for itself, or colours would stay sharp in soft tones, and
+/// haze is the same grey in all three, which weakens colours until it is taken away.
 pub const InColors = struct {
     gpa: std.mem.Allocator,
     /// Of how light it is, without `soft`.
@@ -374,6 +375,26 @@ pub const InColors = struct {
     soft: [3][]f16 = @splat(&.{}),
     /// The radius `soft` was made for, 0 if it isn't there.
     blur: f32 = 0,
+    /// What the veil was made for, if it was. It is a tone here, not light.
+    tones: ?Tones = null,
+
+    /// How much each colour counts for how light something is.
+    const weights = [3]f32{ 0.25, 0.5, 0.25 };
+
+    /// From black to white in the picture, for each channel of the scan on its own,
+    /// so that the mask of a negative is no colour. As in `Shape`.
+    pub const Tones = struct {
+        invert: bool = false,
+        base: [3]f32 = @splat(0),
+        range: [3]f32 = @splat(1),
+
+        pub fn of(t: *const Tones, k: usize, l: simd.F) simd.F {
+            return if (t.invert) (simd.splat(t.base[k]) - l) / simd.splat(t.range[k]) else simd.exp2((l - simd.splat(t.base[k])) / simd.splat(2.2));
+        }
+        fn lightOf(t: *const Tones, k: usize, x: simd.F) simd.F {
+            return if (t.invert) simd.splat(t.base[k]) - x * simd.splat(t.range[k]) else simd.splat(t.base[k]) + simd.splat(2.2) * simd.log2(@max(x, simd.splat(1e-3)));
+        }
+    };
 
     pub const Changed = struct { base: Layers.Changed = .{}, soft: bool = false };
 
@@ -383,6 +404,7 @@ pub const InColors = struct {
     pub fn deinit(l: *InColors) void {
         l.base.deinit();
         l.dropSoft();
+        l.tones = null;
     }
     fn dropSoft(l: *InColors) void {
         for (&l.soft) |*s| {
@@ -392,15 +414,11 @@ pub const InColors = struct {
         l.blur = 0;
     }
 
-    /// The part of a mix that there is in colour.
-    pub fn some(m: Mix) Mix {
-        return .{ .sharpen = m.sharpen, .blur = m.blur };
-    }
-
     /// As `Layers.update`. Nothing in the planes counts as more than `full`: where the
     /// sensor was, one colour may seem to have more light than the others, and a blur
-    /// would spread that around as a coloured glow.
-    pub fn update(l: *InColors, planes: [3][]const f16, full: f32, w: usize, need: Need, again: bool) !Changed {
+    /// would spread that around as a coloured glow. `tones` is for taking away haze, null if
+    /// that isn't needed.
+    pub fn update(l: *InColors, planes: [3][]const f16, full: f32, w: usize, need: Need, tones: ?Tones, again: bool) !Changed {
         var did: Changed = .{};
         if (!need.any) {
             l.deinit();
@@ -408,17 +426,21 @@ pub const InColors = struct {
         }
         errdefer l.deinit();
         const pages = std.heap.page_allocator;
-        // It isn't used where there is no contrast between areas.
+        // Only the veil would be another if it weren't inverted, and that is made below.
         const plain: Need = .{ .any = true, .invert = true, .sharpen = need.sharpen };
         const softer = need.blur > 0 and (again or l.blur != need.blur);
         if (need.blur == 0) l.dropSoft();
         const other = again or l.base.src_w != w or !std.meta.eql(l.base.have, plain);
-        if (!other and !softer) return did;
+        defer if (tones == null) {
+            l.tones = null;
+        };
+        const veiled = tones != null and (other or l.tones == null or !std.meta.eql(l.tones.?, tones.?));
+        if (!other and !softer and !veiled) return did;
         const plane = try pages.alloc(f16, planes[0].len);
         defer pages.free(plane);
         const h = plane.len / w;
         if (other) {
-            parallel.rows(h, Capped{ .in = planes, .weights = .{ 0.25, 0.5, 0.25 }, .full = full, .w = w, .out = plane }, Capped.run);
+            parallel.rows(h, Capped{ .in = planes, .weights = weights, .full = full, .w = w, .out = plane }, Capped.run);
             did.base = try l.base.update(plane, w, plain, again);
         }
         if (softer) {
@@ -429,9 +451,9 @@ pub const InColors = struct {
                     out.* = &.{};
                     out.* = try l.gpa.alloc(f16, plane.len);
                 }
-                var weights: [3]f32 = @splat(0);
-                weights[k] = 1;
-                parallel.rows(h, Capped{ .in = planes, .weights = weights, .full = full, .w = w, .out = plane }, Capped.run);
+                var only: [3]f32 = @splat(0);
+                only[k] = 1;
+                parallel.rows(h, Capped{ .in = planes, .weights = only, .full = full, .w = w, .out = plane }, Capped.run);
                 if (need.blur > widest) {
                     const small = try reduce(l.gpa, plane, w);
                     defer l.gpa.free(small.data);
@@ -441,21 +463,121 @@ pub const InColors = struct {
             l.blur = need.blur;
             did.soft = true;
         }
+        if (veiled) {
+            l.tones = null;
+            var small: [3]Plane = undefined;
+            var made: usize = 0;
+            defer for (small[0..made]) |p| l.gpa.free(p.data);
+            for (&small, planes) |*p, all| {
+                p.* = try reduce(l.gpa, all, w);
+                made += 1;
+                for (p.data) |*v| v.* = @min(v.*, @log2(full));
+            }
+            const all = try l.gpa.alloc(f32, small[0].data.len);
+            defer l.gpa.free(all);
+            const each: [3][]f32 = .{ small[0].data, small[1].data, small[2].data };
+            together(each, all);
+            try l.findVeil(each, all, tones.?);
+            did.base.bands = true;
+        }
         return did;
     }
 
-    /// Changes eight pixels of a row, from `x` on. Must match `color_detail` in
-    /// shaders.metal.
-    pub fn change(l: *const InColors, v: *[3]simd.F, m: MixLanes, s: Shape, full: f32, x: usize, y: usize) void {
-        var at = l.base.sampleLanes(simd.middles(x), @as(f32, @floatFromInt(y)) + 0.5);
+    /// Only the coarse layers, from a picture that is small already, as `Layers.fromSmall`.
+    pub fn fromSmall(gpa: std.mem.Allocator, planes: [3][]const f32, full: f32, w: usize, src_w: f32, tones: ?Tones) !InColors {
+        const n = planes[0].len;
+        const logs = try gpa.alloc(f32, 4 * n);
+        defer gpa.free(logs);
+        const each: [3][]f32 = .{ logs[0..n], logs[n..][0..n], logs[2 * n ..][0..n] };
+        for (each, planes) |to, plane| for (to, plane) |*o, v| {
+            o.* = @log2(std.math.clamp(v, darkest, full));
+        };
+        const all = logs[3 * n ..];
+        together(each, all);
+        var l: InColors = .init(gpa);
+        errdefer l.deinit();
+        l.base.factor = src_w / @as(f32, @floatFromInt(w));
+        try l.base.split(.{ .data = all, .w = w, .h = n / w }, true);
+        if (tones) |t| try l.findVeil(each, all, t);
+        return l;
+    }
+
+    /// How light three planes of logarithms are together.
+    fn together(planes: [3][]const f32, out: []f32) void {
+        for (out, planes[0], planes[1], planes[2]) |*o, r, g, b| {
+            o.* = @log2(weights[0] * @exp2(r) + weights[1] * @exp2(g) + weights[2] * @exp2(b));
+        }
+    }
+
+    /// Replaces the veil of `base` by one in tones. Haze is grey, so it can be no lighter
+    /// than the darkest of the three colours: a blue sky is none, though it is light.
+    fn findVeil(l: *InColors, planes: [3][]const f32, all: []const f32, tones: Tones) !void {
+        const b = &l.base;
+        const n = all.len;
+        const buffer = try l.gpa.alloc(f32, 9 * n);
+        defer l.gpa.free(buffer);
+        const t = Scratch.of(buffer[0 .. 8 * n]);
+        const dark = buffer[8 * n ..];
+        for (dark, planes[0], planes[1], planes[2]) |*o, red, green, blue| {
+            o.* = std.math.inf(f32);
+            for ([3]f32{ red, green, blue }, 0..) |v, k| o.* = @min(o.*, tones.of(k, simd.splat(v))[0]);
+        }
+        const long: f32 = @floatFromInt(@max(b.w, b.h));
+        const around = veilSize(long);
+        extreme(dark, t.other, t.tmp, b.w, b.h, around, false);
+        extreme(t.other, t.other, t.tmp, b.w, b.h, around, true);
+        smooth(all, t.other, t, t.out, b.w, b.h, 3 * around, 0.08);
+        for (b.bands, t.out) |*o, v| o[2] = @floatCast(v);
+        l.tones = tones;
+    }
+
+    /// Changes eight pixels of a row, from `x` on, of a picture with `factor` source pixels
+    /// to each.
+    pub fn change(l: *const InColors, v: *[3]simd.F, m: MixLanes, s: Shape, t: *const Tones, full: f32, x: usize, y: usize, factor: f32) void {
+        const at = l.base.sampleLanes(simd.middles(x) * simd.splat(factor), (@as(f32, @floatFromInt(y)) + 0.5) * factor);
+        var softer: [3]simd.F = @splat(@splat(0));
         const i = y * l.base.src_w + x;
-        const top = simd.splat(full);
-        for (v, l.soft) |*o, soft| {
-            if (soft.len > 0) inline for (0..simd.n) |k| {
-                at.soft[k] = if (x + k < l.base.src_w) soft[i + k] else 0;
-            };
-            // What is added is the same at any light, without contrast between areas.
-            o.* = @min(top, @min(top, o.*) * simd.exp2(applyLanes(simd.splat(0), m, s, at)));
+        for (&softer, l.soft) |*o, soft| if (soft.len > 0) inline for (0..simd.n) |k| {
+            o[k] = if (x + k < l.base.src_w) soft[i + k] else 0;
+        };
+        applyTo(v, m, s, t, full, at, softer);
+    }
+
+    /// Must match `color_detail` in shaders.metal.
+    pub fn applyTo(v: *[3]simd.F, m: MixLanes, s: Shape, t: *const Tones, full: f32, sample: SampleLanes, soft: [3]simd.F) void {
+        const sp = simd.splat;
+        const zero = sp(0);
+        const top = sp(full);
+        var at = sample;
+        // Contrast between areas follows below, as it goes by the tones of all three.
+        var simple = m;
+        simple.clarity = zero;
+        simple.dehaze = zero;
+        var stops: [3]simd.F = undefined;
+        for (&stops, soft) |*o, one| {
+            at.soft = one;
+            o.* = applyLanes(zero, simple, s, at);
+        }
+        for (v) |*o| o.* = @min(top, o.*);
+        const hazy = m.dehaze != zero;
+        if (@reduce(.And, (m.clarity == zero) & (m.dehaze == zero))) {
+            for (v, stops) |*o, more| o.* = @min(top, o.* * simd.exp2(more));
+            return;
+        }
+        var logs: [3]simd.F = undefined;
+        var tone = zero;
+        for (&logs, v, 0..) |*o, one, k| {
+            o.* = simd.log2(@max(one, sp(darkest)));
+            tone += sp(weights[k]) * t.of(k, o.*);
+        }
+        // Less at the ends, as in monochrome.
+        const off = sp(2) * tone - sp(1);
+        const more = at.clarity * @select(f32, m.clarity > zero, sp(1.2) * m.clarity, sp(0.9) * @max(m.clarity, sp(-1))) * @max(zero, sp(1) - off * off * off * off);
+        const haze = @select(f32, m.dehaze > zero, @min(m.dehaze, sp(1)) * sp(0.85) * simd.clamp(at.veil, 0, 0.85), sp(0.5) * m.dehaze);
+        for (v, logs, stops, 0..) |*o, log, stop, k| {
+            const by = stop + more;
+            const clear = t.lightOf(k, (t.of(k, log + by) - haze) / (sp(1) - haze));
+            o.* = @min(top, @select(f32, hazy, simd.exp2(clear), o.* * simd.exp2(by)));
         }
     }
 
@@ -560,6 +682,12 @@ pub fn evenOut(gpa: std.mem.Allocator, data: []f32, w: usize, h: usize, eps: f32
 }
 
 const darkest = 1e-7;
+
+/// How far around a place haze is looked for, for a picture this long.
+fn veilSize(long: f32) usize {
+    return @max(2, @as(usize, @intFromFloat(@round(long * 0.008))));
+}
+
 /// Blurs with a larger radius than this are made from the reduced picture.
 const widest = 7;
 
@@ -966,9 +1094,9 @@ test "sharpening in colour leaves the colours, and a blur softens each of them" 
     const d: Detail = .{ .masking = 0, .blur_radius = 4 };
     var need: Need = .{};
     need.include(d, .{ .sharpen = 1, .blur = 1 });
-    const did = try l.update(planes, 1e6, w, need, true);
+    const did = try l.update(planes, 1e6, w, need, null, true);
     try testing.expect(did.soft and did.base.fine);
-    try testing.expect(!(try l.update(planes, 1e6, w, need, false)).soft); // there already
+    try testing.expect(!(try l.update(planes, 1e6, w, need, null, false)).soft); // there already
     const y = 30;
     for ([_]usize{ w / 2 - 8, w / 2, w / 4 - 8, w / 4 }) |x| {
         var before: [3]simd.F = undefined;
@@ -976,16 +1104,71 @@ test "sharpening in colour leaves the colours, and a blur softens each of them" 
             v[k] = p[y * w + x + k];
         };
         var sharper = before;
-        l.change(&sharper, .of(.{ .sharpen = 1 }), InColors.shapeOf(d), 1e6, x, y);
+        l.change(&sharper, .of(.{ .sharpen = 1 }), InColors.shapeOf(d), &.{}, 1e6, x, y, 1);
         for (0..simd.n) |i| for (1..3) |k| {
             try testing.expectApproxEqRel(@as([simd.n]f32, before[k] / before[0])[i], @as([simd.n]f32, sharper[k] / sharper[0])[i], 1e-4);
         };
         var softer = before;
-        l.change(&softer, .of(.{ .blur = 1 }), InColors.shapeOf(d), 1e6, x, y);
+        l.change(&softer, .of(.{ .blur = 1 }), InColors.shapeOf(d), &.{}, 1e6, x, y, 1);
         // Only what has its edge here changes much.
         const at_blue = x < w / 2 - 8;
         const by: [3]f32 = .{ @reduce(.Max, @abs(softer[0] / before[0] - simd.splat(1))), @reduce(.Max, @abs(softer[1] / before[1] - simd.splat(1))), @reduce(.Max, @abs(softer[2] / before[2] - simd.splat(1))) };
         for (by, 0..) |much, k| try testing.expect((much > 0.15) == ((k == 2) == at_blue));
+    }
+}
+
+test "in colour, clarity leaves the colours, and dehaze takes out a grey veil but no blue sky" {
+    const gpa = testing.allocator;
+    const w = 256;
+    const h = 128;
+    const d: Detail = .{};
+    const t: InColors.Tones = .{};
+    // Two colours in patches, and what a grey veil makes of them.
+    const colors = [2][3]f32{ .{ 0.6, 0.3, 0.05 }, .{ 0.02, 0.2, 0.5 } };
+    const haze = 0.3;
+    var planes: [3][]f32 = undefined;
+    var veiled: [3][]f32 = undefined;
+    for (&planes, &veiled, 0..) |*p, *q, k| {
+        p.* = try gpa.alloc(f32, w * h);
+        q.* = try gpa.alloc(f32, w * h);
+        for (p.*, q.*, 0..) |*o, *u, i| {
+            const tone = colors[(i % w / 6 + i / w / 6) % 2][k];
+            o.* = std.math.pow(f32, tone, 2.2);
+            u.* = std.math.pow(f32, haze + tone * (1 - haze), 2.2);
+        }
+    }
+    defer for (planes, veiled) |p, q| {
+        gpa.free(p);
+        gpa.free(q);
+    };
+    const x = 100;
+    const y = 60;
+    for ([_][3][]f32{ planes, veiled }, [_]bool{ false, true }) |some, hazy| {
+        var l: InColors = try .fromSmall(gpa, .{ some[0], some[1], some[2] }, 1, w, w, t);
+        defer l.deinit();
+        var before: [3]simd.F = undefined;
+        for (&before, some) |*v, p| v.* = p[y * w + x ..][0..simd.n].*;
+        var clearer = before;
+        l.change(&clearer, .of(.{ .clarity = 1, .texture = 0.5 }), InColors.shapeOf(d), &t, 1, x, y, 1);
+        for (0..simd.n) |i| for (1..3) |k| {
+            const was = @as([simd.n]f32, before[k] / before[0])[i];
+            const is = @as([simd.n]f32, clearer[k] / clearer[0])[i];
+            // Unless a channel got as light as it can.
+            if (@as([simd.n]f32, clearer[0])[i] < 1 and @as([simd.n]f32, clearer[k])[i] < 1) try testing.expectApproxEqRel(was, is, 1e-4);
+        };
+        var dry = before;
+        l.change(&dry, .of(.{ .dehaze = 1 }), InColors.shapeOf(d), &t, 1, x, y, 1);
+        for (0..simd.n) |i| for (0..3) |k| {
+            const clean = planes[k][y * w + x + i];
+            const is = std.math.pow(f32, @as([simd.n]f32, dry[k])[i], 1.0 / 2.2);
+            const from = std.math.pow(f32, @as([simd.n]f32, before[k])[i], 1.0 / 2.2);
+            const want = std.math.pow(f32, clean, 1.0 / 2.2);
+            if (hazy) {
+                // Most of the way back to the colour without it.
+                try testing.expect(@abs(is - want) < 0.35 * @abs(from - want) + 0.01);
+                // The darkest of the colours is 0.05, and 0.85 of that may pass for haze.
+            } else try testing.expectApproxEqAbs(want, is, 0.05 * 0.85 + 0.002);
+        };
     }
 }
 
@@ -1006,13 +1189,13 @@ test "blurring where the sensor was full leaves no coloured glow" {
         const d: Detail = .{ .blur_radius = radius };
         var need: Need = .{};
         need.include(d, .{ .blur = 1 });
-        _ = try l.update(planes, 1, w, need, true);
+        _ = try l.update(planes, 1, w, need, null, true);
         for (0..w / simd.n) |i| {
             var v: [3]simd.F = undefined;
             for (&v, planes) |*o, p| inline for (0..simd.n) |k| {
                 o[k] = p[8 * w + i * simd.n + k];
             };
-            l.change(&v, .of(.{ .blur = 1 }), InColors.shapeOf(d), 1, i * simd.n, 8);
+            l.change(&v, .of(.{ .blur = 1 }), InColors.shapeOf(d), &.{}, 1, i * simd.n, 8, 1);
             for (0..simd.n) |k| for (1..3) |other| {
                 try testing.expectApproxEqAbs(@as([simd.n]f32, v[0])[k], @as([simd.n]f32, v[other])[k], 1e-3);
             };

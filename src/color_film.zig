@@ -26,6 +26,13 @@ pub fn codesOf(scan: [3]f32) [3]f32 {
     return out;
 }
 
+/// The scan's light with these codes.
+pub fn lightAt(codes: [3]f32) [3]f64 {
+    var out: [3]f64 = undefined;
+    for (&out, codes) |*o, v| o.* = srgb.toLight(v) / lift;
+    return out;
+}
+
 // ---- measuring
 
 pub const Histogram = struct {

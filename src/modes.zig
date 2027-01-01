@@ -193,7 +193,7 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool) std.En
         .grade = .usual,
         .curve = .usual,
         .toning = .none,
-        .presence = .none,
+        .presence = .usual,
         .detail = .usual,
         .vignette = .usual,
         .hdr = .none,

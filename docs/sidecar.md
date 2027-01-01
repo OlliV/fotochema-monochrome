@@ -65,8 +65,8 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | `original` | Taking lens, and where the exposed frame is | `src/tools/lens/original.zig` |
 | `vignette`, `toning` | Finishing | `src/tools/vignette.zig`, `src/tools/toning.zig` |
 | `hdr` | Highlights brighter than white, and dimmed shadows. Off if missing; of the exports, JPEG has it, and JPEG XL if asked for | `src/hdr.zig` |
-| `presence`, `detail` | Texture, clarity, dehaze, which have no effect in colour; sharpening and blur | `src/tools/detail.zig` |
-| `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to (`tones`), the colours it keeps to (`colors`: `hue`, `width` and `hue_soft` in degrees, a `width` of 360 being all hues, and `from`, `to` and `soft` from 0 to 1 by saturation), and a grade, which may have a paper grade of its own. In colour, `lift`, `gamma` and `gain` go from -2 to 2, `wheels` and `chroma` are as those of the picture and add to them, and `printing`, `fog`, `texture`, `clarity` and `dehaze` have no effect. In monochrome, `wheels` and `chroma` have none, and a mask whose `colors` are `on` covers nothing | `src/tools/masks/masks.zig` |
+| `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/tools/detail.zig` |
+| `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to (`tones`), the colours it keeps to (`colors`: `hue`, `width` and `hue_soft` in degrees, a `width` of 360 being all hues, and `from`, `to` and `soft` from 0 to 1 by saturation), and a grade, which may have a paper grade of its own. In colour, `lift`, `gamma` and `gain` go from -2 to 2, `wheels` and `chroma` are as those of the picture and add to them, and `printing` and `fog` have no effect. In monochrome, `wheels` and `chroma` have none, and a mask whose `colors` are `on` covers nothing | `src/tools/masks/masks.zig` |
 | `mottle` | How much of the mottle is taken away, 0 to 1; what is taken away is worked out anew | `src/tools/mottle.zig` |
 | `heal` | Repairs, in the order they are made | `src/tools/heal/heal.zig` |
 | `info` | Metadata | `src/metadata.zig` |

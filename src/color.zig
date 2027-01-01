@@ -248,6 +248,7 @@ pub const Key = struct {
     wheels: Wheels,
     chroma: Chroma,
     roll_off: f32,
+    presence: detail.Presence,
     masks: masks.List,
     heal: heal.List,
 
@@ -255,7 +256,7 @@ pub const Key = struct {
         var local = e.masks;
         for (local.items[0..local.len]) |*m| m.name = .{};
         const process: camera_profile.Settings = if (modes.of(e.medium).film) .{} else e.camera_profile;
-        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .chroma = e.chroma, .roll_off = e.roll_off, .masks = local, .heal = e.rendered().heal };
+        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .chroma = e.chroma, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
     }
 };
 
@@ -298,10 +299,9 @@ pub fn fullAt(e: *const Edit, wb: [2]f32) f32 {
     return if (modes.of(e.medium).film) 1e6 else @min(1, wb[0], wb[1]);
 }
 
-/// Which layers sharpening and blur need, those of masks too.
+/// Which layers `Detail` and `Presence` need, those of masks too.
 pub fn layersFor(e: *const Edit) detail.Need {
     var need: detail.Need = .{};
-    if (!modes.of(e.medium).has(.detail)) return need;
     need.include(e.detail, mixOf(e, null));
     for (0..e.masks.len) |m| need.include(e.detail, mixOf(e, m));
     return need;
@@ -309,44 +309,67 @@ pub fn layersFor(e: *const Edit) detail.Need {
 
 /// How much of them the picture has, or a mask adds.
 pub fn mixOf(e: *const Edit, mask: ?usize) detail.Mix {
-    return detail.InColors.some(if (mask) |m| e.masks.items[m].grade.mix() else .of(e.detail, .{}));
+    return if (mask) |m| e.masks.items[m].grade.mix() else .of(e.detail, e.presence);
 }
 
-/// Sharpens and blurs the scan itself, inside an area. Until then the masks have to be
-/// drawn, as they go by what it was. The shader does it to each pixel it draws.
-pub fn sharpen(gpa: std.mem.Allocator, planes: Planes, full: f32, w: usize, e: *const Edit, raster: *const masks.Raster, x0: usize, y0: usize, x1: usize, y1: usize) !void {
+/// Whether the picture or a mask has any `name` of a `Mix`.
+fn anywhere(e: *const Edit, comptime name: []const u8) bool {
+    for (0..e.masks.len) |m| if (@field(mixOf(e, m), name) != 0) return true;
+    return @field(mixOf(e, null), name) != 0;
+}
+
+/// What the layers for haze go by, null if none is taken away or added.
+pub fn tonesFor(f: *const Finish, e: *const Edit) ?detail.InColors.Tones {
+    return if (anywhere(e, "dehaze")) f.tones() else null;
+}
+
+/// Whether there is contrast between areas to change, which shows from afar too.
+pub fn hasPresence(e: *const Edit) bool {
+    return anywhere(e, "texture") or anywhere(e, "clarity") or anywhere(e, "dehaze");
+}
+
+/// An area of the scan, or of a small copy of it, in its own pixels.
+pub const Area = struct { x0: usize = 0, y0: usize = 0, x1: usize, y1: usize };
+
+/// Does what `Detail` and `Presence` do to an area of the scan itself. Until then the
+/// masks have to be drawn, as they go by what it was. The shader does it to each pixel
+/// it draws.
+pub fn applyDetail(gpa: std.mem.Allocator, planes: Planes, w: usize, f: *const Finish, e: *const Edit, raster: *const masks.Raster, area: Area) !void {
     const need = layersFor(e);
     if (!need.any) return;
     var layers: detail.InColors = .init(gpa);
     defer layers.deinit();
-    _ = try layers.update(.{ planes[0], planes[1], planes[2] }, full, w, need, true);
+    _ = try layers.update(.{ planes[0], planes[1], planes[2] }, f.full, w, need, tonesFor(f, e), true);
+    changeArea(f16, planes, &layers, w, f, e, .{ .raster = raster }, area);
+}
+
+pub fn changeArea(comptime T: type, planes: [3][]T, layers: *const detail.InColors, w: usize, f: *const Finish, e: *const Edit, cover: Cover, area: Area) void {
     const Work = struct {
-        planes: Planes,
+        planes: [3][]T,
         layers: *const detail.InColors,
         full: f32,
+        tones: detail.InColors.Tones,
         w: usize,
         e: *const Edit,
         cover: Cover,
-        x0: usize,
-        x1: usize,
-        y0: usize,
-        fn rows(j: @This(), first: usize, last: usize) void {
+        area: Area,
+        fn rows(j: *const @This(), first: usize, last: usize) void {
             const main: detail.MixLanes = .of(mixOf(j.e, null));
             const shape = detail.InColors.shapeOf(j.e.detail);
-            for (j.y0 + first..j.y0 + last) |y| {
-                var x = j.x0;
-                while (x < j.x1) : (x += simd.n) {
+            for (j.area.y0 + first..j.area.y0 + last) |y| {
+                var x = j.area.x0;
+                while (x < j.area.x1) : (x += simd.n) {
                     var mix = main;
                     for (0..j.e.masks.len) |m| mix.add(mixOf(j.e, m), j.cover.lanes(m, x, y));
                     if (@reduce(.And, mix.isNone())) continue;
-                    const n = @min(simd.n, j.x1 - x);
+                    const n = @min(simd.n, j.area.x1 - x);
                     var v: [3]simd.F = @splat(@splat(0));
                     for (&v, j.planes) |*o, plane| {
                         var some: [simd.n]f32 = @splat(0);
                         for (some[0..n], plane[y * j.w + x ..][0..n]) |*s, p| s.* = p;
                         o.* = some;
                     }
-                    j.layers.change(&v, mix, shape, j.full, x, y);
+                    j.layers.change(&v, mix, shape, &j.tones, j.full, x, y, j.cover.step);
                     for (v, j.planes) |o, plane| {
                         const some: [simd.n]f32 = o;
                         for (some[0..n], plane[y * j.w + x ..][0..n]) |s, *p| p.* = @floatCast(s);
@@ -355,7 +378,19 @@ pub fn sharpen(gpa: std.mem.Allocator, planes: Planes, full: f32, w: usize, e: *
             }
         }
     };
-    parallel.balanced(y1 - y0, Work{ .planes = planes, .layers = &layers, .full = full, .w = w, .e = e, .cover = .{ .raster = raster }, .x0 = x0, .x1 = x1, .y0 = y0 }, Work.rows);
+    const work: Work = .{ .planes = planes, .layers = layers, .full = f.full, .tones = f.tones(), .w = w, .e = e, .cover = cover, .area = area };
+    parallel.balanced(area.y1 - area.y0, &work, Work.rows);
+}
+
+/// The same for one pixel, at a place in the source.
+pub fn changePixel(light: *[3]f32, layers: *const detail.InColors, f: *const Finish, e: *const Edit, cover: []const f32, place: geo.Vec) void {
+    var mix: detail.MixLanes = .of(mixOf(e, null));
+    for (cover, 0..) |k, m| mix.add(mixOf(e, m), @splat(k));
+    var v: [3]simd.F = undefined;
+    for (&v, light) |*o, one| o.* = @splat(one);
+    const sample = layers.base.sampleLanes(@splat(place.x), place.y);
+    detail.InColors.applyTo(&v, mix, detail.InColors.shapeOf(e.detail), &f.tones(), f.full, sample, @splat(@splat(0)));
+    for (light, v) |*o, all| o.* = all[0];
 }
 
 /// The light that `tone.apply` makes this tone of, with the tone of `plain`.
@@ -403,6 +438,8 @@ pub const Finish = struct {
     /// The brightest light there is before the grade: white where the sensor is
     /// full, or where the paper is.
     top: f32 = 1,
+    /// The light of the camera that white is, if it isn't film that was measured.
+    white: f32 = 1,
     /// Those of the edit, which has to stay for as long.
     masks: []const masks.Mask,
 
@@ -433,7 +470,27 @@ pub const Finish = struct {
             v.* *= gain;
         };
         if (!is_film) out.top = @min(16, gain * out.full);
+        if (out.film == null) out.white = 1 / gain;
         out.rollOff();
+        return out;
+    }
+
+    /// Black and white in each channel of the scan, before the grade.
+    fn tones(f: *const Finish) detail.InColors.Tones {
+        const d = if (f.film) |*d| d else return .{ .base = @splat(@log2(f.white)) };
+        var matrix: fwg.Matrix = undefined;
+        for (&matrix, f.matrix) |*to, row| for (to, row) |*o, v| {
+            o.* = v;
+        };
+        const back = fwg.inverse(matrix);
+        const thin = fwg.column(back, film.lightAt(d.levels.high));
+        const dense = fwg.column(back, film.lightAt(d.levels.low));
+        var out: detail.InColors.Tones = .{ .invert = d.kind == .negative };
+        for (&out.base, &out.range, thin, dense) |*base, *range, clear, dark| {
+            base.* = @log2(@as(f32, @floatCast(@max(clear, 1e-5))));
+            // The levels of three channels together may be no colour the camera can see.
+            range.* = std.math.clamp(base.* - @log2(@as(f32, @floatCast(@max(dark, 1e-7)))), 0.5, 12);
+        }
         return out;
     }
 
@@ -597,7 +654,12 @@ pub const Finish = struct {
             .oklab = byRows(fwg.oklab_of_roots),
             .chroma = .{ f.chroma.saturation, f.chroma.boost, Chroma.half, @floatFromInt(f.masks.len) },
             .mask_chroma = @splat(@splat(0)),
+            .tone_base = undefined,
+            .tone_range = undefined,
         };
+        const ends = f.tones();
+        out.tone_base = ends.base ++ .{@as(f32, if (ends.invert) 1 else 0)};
+        out.tone_range = ends.range ++ .{@as(f32, 0)};
         for (out.mask_chroma[0..f.masks.len], f.masks) |*o, *m| o.* = .{ m.grade.chroma.saturation, m.grade.chroma.boost, 0, 0 };
         for (&out.camera, f.matrix) |*o, row| o.* = .{ row[0], row[1], row[2], 0 };
         out.screen = byRows(comptime fwg.outOf(fwg.srgb));
@@ -985,9 +1047,17 @@ test "the shader gives the colours of the exact maths" {
     table.high = .{ 0.9, 1, 1 };
     const packed_table = try table.forShader(gpa);
     defer gpa.free(packed_table);
-    for (0..samples.len + 2) |s| {
-        const with_table = s >= samples.len;
-        const e = samples[if (with_table) s - samples.len else s];
+    const mixes = [_]detail.Mix{ .{}, .{ .sharpen = 0.7, .blur = 0.5, .texture = -0.4, .clarity = 0.8, .dehaze = 0.6 }, .{ .texture = 0.5, .clarity = -0.6 }, .{ .dehaze = -0.5 } };
+    const shape = detail.InColors.shapeOf(.{ .masking = 0.3, .keep_edges = 0.4 });
+    for (0..mixes.len * samples.len + 2) |s| {
+        const with_table = s >= mixes.len * samples.len;
+        const e = samples[s % samples.len];
+        const mix = mixes[if (with_table) 0 else s / samples.len];
+        var view = std.mem.zeroes(c.FcImageView);
+        view.detail = .{ shape.masking, shape.keep_edges, 1, if (mix.isNone()) 0 else 1 };
+        view.detail_tone = .{ shape.base, shape.range, 1, 1 };
+        view.mix_a[0] = .{ mix.sharpen, mix.blur, mix.texture, mix.clarity };
+        view.mix_b[0][0] = mix.dehaze;
         // As while the white balance is dragged.
         var f: Finish = .from(&source, &e, .{ e.source.wb_r * 1.1, e.source.wb_b * 0.8 });
         if (with_table) f.look = &table;
@@ -996,13 +1066,25 @@ test "the shader gives the colours of the exact maths" {
         for (all, 0..) |*o, i| o.bakeOne(&f, i);
         for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{random.random().float(f32)};
         const finish = f.forShader(1);
-        switch (c.fc_test_colors(@import("platform/shaders.zig").source, &finish, &curves[0].channels[0], all.len * Curves.floats, look.ptr, look.len, &in[0], &out[0], n)) {
+        switch (c.fc_test_colors(@import("platform/shaders.zig").source, &view, &finish, &curves[0].channels[0], all.len * Curves.floats, look.ptr, look.len, &in[0], &out[0], n)) {
             0 => {},
             // Where tests run without a GPU.
             1 => return error.SkipZigTest,
             else => return error.Shader,
         }
-        for (in, out) |v, got| for (f.pixel(v[0..3].*, sampleCover(v[3])[0..f.masks.len]), got[0..3].*) |exact, x| try testing.expectApproxEqAbs(exact, x, 0.5 / 255.0);
+        for (in, out) |v, got| {
+            var light = v[0..3].*;
+            if (!mix.isNone()) {
+                const k = v[3];
+                // The layers that `color_test` makes up.
+                const made_up: detail.SampleLanes = .{ .texture = @splat(k - 0.5), .clarity = @splat(0.5 - k), .veil = @splat(0.6 * k), .edge = @splat(0.5 * k), .fine = @splat(0.4 * k - 0.2) };
+                var lanes: [3]simd.F = undefined;
+                for (&lanes, light, f.scale) |*o, one, by| o.* = @splat(one * by);
+                detail.InColors.applyTo(&lanes, .of(mix), shape, &f.tones(), f.full, made_up, .{ @splat(k - 0.5), @splat(0.3 * k), @splat(-0.2 * k) });
+                for (&light, lanes, f.scale) |*o, one, by| o.* = one[0] / by;
+            }
+            for (f.pixel(light, sampleCover(v[3])[0..f.masks.len]), got[0..3].*) |exact, x| try testing.expectApproxEqAbs(exact, x, 1.0 / 255.0);
+        }
     }
 }
 

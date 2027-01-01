@@ -300,6 +300,7 @@ pub const App = struct {
     shown_colors: ?color.Scan = null,
     /// How the GPU finishes it.
     shown_finish: ?ShownFinish = null,
+    shown_presence: ?detail.Presence = null,
     /// The table of the process that the GPU has, which may be none.
     shown_look: ??*const camera_profile.Table = null,
     /// The light set last with Temp and Tint, and what became of it.
@@ -4442,9 +4443,10 @@ pub const App = struct {
             const of = detail.InColors.shapeOf(done.detail);
             image.detail = .{ of.masking, of.keep_edges, 1, 1 };
             image.detail_tone = .{ of.base, of.range, g.src_w / (@as(f32, @floatFromInt(b.w)) * b.factor), g.src_h / (@as(f32, @floatFromInt(b.h)) * b.factor) };
-            for (image.mix_a[0 .. done.masks.len + 1], 0..) |*x, i| {
+            for (image.mix_a[0 .. done.masks.len + 1], image.mix_b[0 .. done.masks.len + 1], 0..) |*x, *y, i| {
                 const m = color.mixOf(&done, if (i == 0) null else i - 1);
-                x.* = .{ m.sharpen, m.blur, 0, 0 };
+                x.* = .{ m.sharpen, m.blur, m.texture, m.clarity };
+                y.* = .{ m.dehaze, 0, 0, 0 };
             }
         };
         if (a.curves.any_fog) {
@@ -4677,7 +4679,12 @@ pub const App = struct {
             changed = true;
         }
         const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
-        const wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip };
+        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip };
+        // Changes the scan, not the tables, but what the scopes show.
+        const presence = wanted.key.presence;
+        wanted.key.presence = .{};
+        if (a.shown_presence == null or !std.meta.eql(a.shown_presence.?, presence)) changed = true;
+        a.shown_presence = presence;
         if (a.shown_finish) |now| if (std.meta.eql(now, wanted)) return changed;
         // Large for the stack, and rarely needed.
         const bands = if (strip) |of| of.count() else 1;
@@ -4731,6 +4738,7 @@ pub const App = struct {
             look.masks = .{};
             look.heal = heal.none;
             look.detail = .{};
+            look.presence = .{};
             look.tone = .{ .invert = look.tone.invert, .toe = color.soft_end, .shoulder = color.soft_end };
         }
         return look;
@@ -4888,20 +4896,22 @@ pub const App = struct {
         return did.bands;
     }
 
-    /// The layers of a picture in colour. They change nothing in the scopes, which see
-    /// the picture from afar.
+    /// The layers of a picture in colour. The scopes have small ones of their own, from
+    /// `Document.drawColors`.
     fn refreshColorLayers(a: *App, d: *const Document) void {
         const l = &a.color_layers;
         a.layers.deinit();
         a.layers_stale = true;
         const s = if (d.colors) |*s| s else return;
-        const need = color.layersFor(&a.finishedLook(d));
+        const look = a.finishedLook(d);
+        const need = color.layersFor(&look);
+        const tones = color.tonesFor(&.of(&d.source, &look), &look);
         const again = a.color_layers_of != s.stamp;
         // As with the others, the last ones are good enough during a drag.
-        if (again and a.color_layers_of != null and a.ui.down and l.base.bands.len > 0 and l.blur == need.blur and l.base.have.sharpen == need.sharpen) return;
+        if (again and a.color_layers_of != null and a.ui.down and l.base.bands.len > 0 and l.blur == need.blur and l.base.have.sharpen == need.sharpen and (l.tones == null) == (tones == null)) return;
         const planes: [3][]const f16 = .{ s.planes[0], s.planes[1], s.planes[2] };
-        const did = l.update(planes, color.fullAt(&d.edit, s.held.?.wb), d.source.info.width, need, again) catch blk: {
-            a.notify("Not enough memory for sharpening and blur", .{});
+        const did = l.update(planes, color.fullAt(&d.edit, s.held.?.wb), d.source.info.width, need, tones, again) catch blk: {
+            a.notify("Not enough memory for detail and presence", .{});
             break :blk detail.InColors.Changed{};
         };
         a.color_layers_of = s.stamp;
@@ -7291,6 +7301,9 @@ pub const App = struct {
             _ = u.slider(col.row(24), "Shadows", &g.shadows, part);
             _ = u.slider(col.row(24), "Highlights", &g.highlights, part);
             col.y += 6;
+            _ = u.slider(col.row(24), "Texture", &g.texture, part);
+            _ = u.slider(col.row(24), "Clarity", &g.clarity, part);
+            _ = u.slider(col.row(24), "Dehaze", &g.dehaze, part);
             _ = u.slider(col.row(24), "Sharpness", &g.sharpen, part);
             _ = u.slider(col.row(24), "Blur", &g.blur, part);
             return;

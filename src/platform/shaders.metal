@@ -223,7 +223,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in colour -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks]; };
+struct ColorFinish { float4 camera[3], screen[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -336,12 +336,28 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, de
     return srgb_tone(saturate(rgb));
 }
 
-// Sharpening and blur of the scan. Must match InColors.change in detail.zig. `a` is how
-// much of them, as for `detail`.
-static float3 color_detail(constant ImageView &v, constant ColorFinish &f, float3 scan, float4 a, float4 bands, float fine, float3 soft) {
+// What Detail and Presence do to the scan. These must match InColors in detail.zig. `a` is
+// how much of them, as for `detail`.
+static float3 color_tone(constant ColorFinish &f, float3 l) {
+    return f.tone_base.w > 0.5 ? (f.tone_base.xyz - l) / f.tone_range.xyz : exp2((l - f.tone_base.xyz) / 2.2);
+}
+static float3 color_light(constant ColorFinish &f, float3 x) {
+    return f.tone_base.w > 0.5 ? f.tone_base.xyz - x * f.tone_range.xyz : f.tone_base.xyz + 2.2 * log2(max(x, 1e-3));
+}
+static float3 color_detail(constant ImageView &v, constant ColorFinish &f, float3 scan, float4 a, float dehaze, float4 bands, float fine, float3 soft) {
     float3 stops;
-    for (int k = 0; k < 3; k++) stops[k] = detail(v, 0, a, 0, bands, fine, soft[k]);
-    return min(min(scan * f.scale.xyz, f.scale.w) * exp2(stops), f.scale.w) / f.scale.xyz;
+    for (int k = 0; k < 3; k++) stops[k] = detail(v, 0, float4(a.xyz, 0), 0, bands, fine, soft[k]);
+    scan = min(scan * f.scale.xyz, f.scale.w);
+    float3 l = log2(max(scan, 1e-7));
+    if (a.w != 0) {
+        float off = 2 * dot(color_tone(f, l), float3(0.25, 0.5, 0.25)) - 1;
+        stops += bands.y * (a.w > 0 ? 1.2 * a.w : 0.9 * max(a.w, -1.0f)) * max(0.0f, 1 - off * off * off * off);
+    }
+    if (dehaze != 0) {
+        float haze = dehaze > 0 ? min(dehaze, 1.0f) * 0.85 * clamp(bands.z, 0.0f, 0.85f) : 0.5 * dehaze;
+        scan = exp2(color_light(f, (color_tone(f, l + stops) - haze) / (1 - haze)));
+    } else scan *= exp2(stops);
+    return min(scan, f.scale.w) / f.scale.xyz;
 }
 
 // What is left is to frame it, the masks and the vignette. Apart from `image_fragment`, so
@@ -373,8 +389,12 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     for (int m = 0; m < count; m++) cover[m] = masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
     if (v.detail.w > 0.5) {
         float4 a = v.mix_a[0];
-        for (int m = 0; m < count; m++) a += cover[m] * v.mix_a[m + 1];
-        scan = color_detail(v, finish, scan, a, color_bands.sample(smooth, uv * v.detail_tone.zw, level(0)), fine, soft);
+        float dehaze = v.mix_b[0].x;
+        for (int m = 0; m < count; m++) {
+            a += cover[m] * v.mix_a[m + 1];
+            dehaze += cover[m] * v.mix_b[m + 1].x;
+        }
+        scan = color_detail(v, finish, scan, a, dehaze, color_bands.sample(smooth, uv * v.detail_tone.zw, level(0)), fine, soft);
     }
     // Each band of the test strip has tables of its own, for exposure as well.
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
@@ -387,10 +407,13 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // Only for tests, through fc_test_colors.
 kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant float *curves [[buffer(1)]],
                        constant float4 *in [[buffer(2)]], device float4 *out [[buffer(3)]],
-                       device const float *look [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+                       device const float *look [[buffer(4)]], constant ImageView &v [[buffer(5)]], uint i [[thread_position_in_grid]]) {
     float cover[max_masks];
     for (int m = 0; m < max_masks; m++) cover[m] = m % 2 == 0 ? in[i].w : 1 - in[i].w;
-    out[i] = float4(color_finished(finish, curves, look, in[i].rgb, cover), 1);
+    float3 scan = in[i].rgb;
+    float k = in[i].w;
+    if (v.detail.w > 0.5) scan = color_detail(v, finish, scan, v.mix_a[0], v.mix_b[0].x, float4(k - 0.5, 0.5 - k, 0.6 * k, 0.5 * k), 0.4 * k - 0.2, float3(k - 0.5, 0.3 * k, -0.2 * k));
+    out[i] = float4(color_finished(finish, curves, look, scan, cover), 1);
 }
 
 // ---- video ---------------------------------------------------------------------
