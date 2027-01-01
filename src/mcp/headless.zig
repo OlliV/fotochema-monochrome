@@ -14,7 +14,7 @@ const Value = std.json.Value;
 const Allocator = std.mem.Allocator;
 
 const instructions =
-    \\Fotochema Monochrome, the photo editor for scanned black-and-white negatives, running without a window. Start with open. Then use run to press and slide controls by name, set_edit to change settings directly, and look to see the result. Several steps in one run are quicker than several calls. Questions the app asks are printed with the step that answers yes; before saying yes to deleting originals, ask the user. Dialogs for choosing files don't appear: use steps with a path instead. After a new build the server starts anew by itself and opens the same picture.
+    \\Fotochema Monochrome, the photo editor for scanned film and digital pictures, in monochrome and in color, running without a window. Start with open. Then use run to press and slide controls by name, set_edit to change settings directly, and look to see the result. The steps press:Film#1, press:Digital, press:Monochrome and press:Color choose what kind of picture it is, which changes the tools. Several steps in one run are quicker than several calls. Questions the app asks are printed with the step that answers yes; before saying yes to deleting originals, ask the user. Dialogs for choosing files don't appear: use steps with a path instead. After a new build the server starts anew by itself and opens the same picture.
 ;
 
 /// Milliseconds a call waits for background work.

@@ -3,7 +3,7 @@
   "name": "fotochema-monochrome",
   "display_name": "Fotochema Monochrome",
   "version": "@VERSION@",
-  "description": "Edit scans of black-and-white negatives together with Claude, in the app you have open",
+  "description": "Edit film scans and digital pictures, in monochrome or color, together with Claude, in the app you have open",
   "long_description": "Claude works in the window of Fotochema Monochrome that you have open: it looks at your pictures, measures them and changes their settings, one picture or a whole roll at a time. You see everything it does and can undo it.\n\nFotochema Monochrome has to be on this Mac, with assistants allowed under Settings › Assistant. Pictures that Claude looks at are sent to Anthropic.",
   "author": {
     "name": "Olli Vanhoja",

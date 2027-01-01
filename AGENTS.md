@@ -1,6 +1,6 @@
 # Notes for coding agents
 
-Fotochema Monochrome is a macOS photo editor for black-and-white negatives scanned with a camera, in Zig with some Objective-C and Metal.
+Fotochema Monochrome is a macOS photo editor for film scanned with a camera, negative or positive, and for digital pictures, both in monochrome and in color, in Zig with some Objective-C and Metal.
 
 ## Where to read
 
