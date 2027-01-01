@@ -24,7 +24,6 @@ const parallel = @import("../parallel.zig");
 const simd = @import("../simd.zig");
 const mono = @import("../mono.zig");
 const Progress = @import("../progress.zig").Progress;
-const Text = @import("lens/correction.zig").Text;
 const F = simd.F;
 
 /// Changing these is a matter of a moment, but for `detail`.
@@ -39,7 +38,7 @@ pub const Settings = struct {
     /// Whether to find the noise with a neural network (denoiser.zig), which has no use
     /// for `detail`.
     ai: bool = false,
-    /// Which one, by the `id` in network.m, so that the picture stays as it is when there are
+    /// Which one, by the `id` in weights.m, so that the picture stays as it is when there are
     /// newer ones. Kept while `ai` is off. Empty for the first there was.
     model: ModelName = .{},
 
@@ -85,8 +84,7 @@ pub const Use = struct {
 };
 
 pub const usual_detail = 0.5;
-/// As it is saved. One that is too long would make the whole file unreadable.
-pub const ModelName = Text(64);
+pub const ModelName = @import("../models.zig").Name;
 
 /// Why the noise was found without AI though it was wanted.
 pub const StandIn = enum { no_model, unknown_model, no_mosaic, failed };

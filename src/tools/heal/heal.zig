@@ -4,13 +4,16 @@
 //! grain; only its density is shifted, smoothly, to meet what surrounds the
 //! repair. Repairs are made one after the other, so a later one may copy from
 //! an earlier one. Drying marks, spills, edges and patches are repaired in
-//! other ways, in `drying.zig`, `spill.zig`, `edge.zig` and `patch.zig`.
+//! other ways, in `drying.zig`, `spill.zig`, `edge.zig` and `patch.zig`. In color, a neural
+//! network can fill a repair instead, in `inpaint.zig`.
 const std = @import("std");
 const drying = @import("drying.zig");
 const masks = @import("../masks/masks.zig");
 const patching = @import("patch.zig");
 const spill = @import("spill.zig");
 const edging = @import("edge.zig");
+const inpaint = @import("inpaint.zig");
+const ModelName = @import("../../models.zig").Name;
 const Vec = @import("../frame/geometry.zig").Vec;
 
 pub const Spot = struct {
@@ -23,6 +26,10 @@ pub const Spot = struct {
     radius: f32 = 20,
     /// From the repair to the film it is made with, in whole source pixels.
     from: [2]i32 = .{ 0, 0 },
+    /// To fill it with a neural network instead, which one, by its `id` in
+    /// src/platform/weights.m; see `inpaint.zig`. Only for the first kind, and in color. What
+    /// `from` says is done without the model, and in monochrome. Empty to copy.
+    model: ModelName = .{},
     /// One for a speck, several along a hair. For a patch, its middle and then its
     /// outline, evenly by angle; for a rectangle, as many along each side, starting
     /// at a corner. Never changed once made.
@@ -46,7 +53,11 @@ pub const Spot = struct {
         }
     };
 
-    fn size(s: Spot) f32 {
+    pub fn isAi(s: *const Spot) bool {
+        return s.kind == .film and s.model.len > 0;
+    }
+
+    pub fn size(s: Spot) f32 {
         return std.math.clamp(s.radius, 1, 2000);
     }
 
@@ -182,7 +193,7 @@ const Scan = struct {
 
 /// Squared distance to the middle of the repair, for each pixel of `area`. Only
 /// right up to `reach`; beyond that it may be too large.
-fn distances(gpa: std.mem.Allocator, s: Spot, area: Area, reach: f32) ![]f32 {
+pub fn distances(gpa: std.mem.Allocator, s: Spot, area: Area, reach: f32) ![]f32 {
     const out = try gpa.alloc(f32, area.width() * area.height());
     @memset(out, std.math.inf(f32));
     const xy = s.points.xy;
@@ -262,6 +273,7 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
 /// outline by themselves, which three times might leave colored edges, so
 /// green says what to do.
 pub fn applyColors(gpa: std.mem.Allocator, planes: [3][]f16, w: usize, s: Spot) ![3]Patch {
+    if (s.isAi()) if (try inpaint.apply(gpa, planes, w, s)) |patches| return patches;
     var out: [3]Patch = undefined;
     var made: [3]bool = @splat(false);
     errdefer for (out, made, planes) |p, there, plane| if (there) {
@@ -422,6 +434,9 @@ const Shift = struct {
         return between(s.data, s.w, s.h, (@as(f32, @floatFromInt(x)) + 0.5) / k - 0.5, (@as(f32, @floatFromInt(y)) + 0.5) / k - 0.5);
     }
 };
+
+/// How long a stroke that is copied may get before it is made into several.
+pub const longest = 1500;
 
 /// The middle value, the upper one of two; 0 for none. Sorts `v`. Also used
 /// by `drying` and `residue`, which measure noise and grain the same way.
@@ -584,8 +599,7 @@ fn fits(from: usize, to: usize, by: i32, limit: usize) bool {
 
 /// How many of the points make up the first repair of a long stroke: each gets
 /// a source of its own. The next one starts at the last of these.
-pub fn pieceLength(xy: []const [2]i32) usize {
-    const limit = 1500;
+pub fn pieceLength(xy: []const [2]i32, limit: i64) usize {
     if (xy.len == 0) return 0;
     var lo = xy[0];
     var hi = xy[0];
@@ -817,8 +831,8 @@ test "repairs in color are taken back and made again exactly" {
 test "long strokes are split" {
     var xy: [50][2]i32 = undefined;
     for (&xy, 0..) |*p, i| p.* = .{ @intCast(i * 100), 0 };
-    try std.testing.expectEqual(16, pieceLength(&xy));
-    try std.testing.expectEqual(10, pieceLength(xy[0..10]));
+    try std.testing.expectEqual(16, pieceLength(&xy, longest));
+    try std.testing.expectEqual(10, pieceLength(xy[0..10], longest));
     // Even two points very far apart make one, or it would never end.
-    try std.testing.expectEqual(2, pieceLength(&.{ .{ 0, 0 }, .{ 9000, 0 } }));
+    try std.testing.expectEqual(2, pieceLength(&.{ .{ 0, 0 }, .{ 9000, 0 } }, longest));
 }

@@ -24,7 +24,7 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSButton *monitor;
 @property(nonatomic) NSPopUpButton *monitorDevice, *monitorSize, *monitorRate, *monitorSignal, *monitorRange, *monitorGamma, *monitorPeak;
 @property(nonatomic) NSTextField *monitorState, *monitorRangeNote;
-// Of each model, by its place in network.m.
+// Of each model, by its place in weights.m.
 @property(nonatomic) NSMutableArray<NSTextField *> *modelState;
 @property(nonatomic) NSMutableArray<NSProgressIndicator *> *modelProgress;
 @property(nonatomic) NSMutableArray<NSButton *> *modelButton;
@@ -266,14 +266,24 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _modelState = [NSMutableArray new];
     _modelProgress = [NSMutableArray new];
     _modelButton = [NSMutableArray new];
-    NSGridView *modelList = [NSGridView gridViewWithNumberOfColumns:6 rows:0];
-    modelList.rowSpacing = 10;
-    modelList.columnSpacing = 14;
+    // A table for each use.
+    NSMutableArray<NSGridView *> *modelLists = [NSMutableArray new];
+    int newest[FC_MODEL_USES] = {0}, versions[FC_MODEL_USES] = {0};
+    for (int i = 0; i < FC_MODELS; i++) {
+        newest[fc_model(i)->use] = i;
+        versions[fc_model(i)->use]++;
+    }
+    for (int use = 0; use < FC_MODEL_USES; use++) {
+        NSGridView *list = [NSGridView gridViewWithNumberOfColumns:6 rows:0];
+        list.rowSpacing = 10;
+        list.columnSpacing = 14;
+        [modelLists addObject:list];
+    }
     for (int i = 0; i < FC_MODELS; i++) {
         const FcModel *m = fc_model(i);
         NSString *called = @(m->name);
         NSTextField *title = [NSTextField labelWithString:@(m->kind)];
-        NSTextField *version = [NSTextField labelWithString:[@(m->version) stringByAppendingString:FC_MODELS > 1 && i == FC_MODELS - 1 ? @" (newest)" : @""]];
+        NSTextField *version = [NSTextField labelWithString:[@(m->version) stringByAppendingString:versions[m->use] > 1 && i == newest[m->use] ? @" (newest)" : @""]];
         NSTextField *size = [NSTextField labelWithString:[NSByteCountFormatter stringFromByteCount:m->size countStyle:NSByteCountFormatterCountStyleFile]];
         NSProgressIndicator *progress = [NSProgressIndicator new];
         progress.indeterminate = NO;
@@ -293,30 +303,38 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         [_modelProgress addObject:progress];
         [_modelButton addObject:button];
         // The newest first.
-        [modelList insertRowAtIndex:0 withViews:@[ title, version, size, how, button, details ]];
+        [modelLists[(NSUInteger)m->use] insertRowAtIndex:0 withViews:@[ title, version, size, how, button, details ]];
     }
-    NSMutableArray<NSView *> *heads = [NSMutableArray new];
-    for (NSString *text in @[ @"Model", @"Version", @"Size", @"Status" ]) [heads addObject:note(text)];
-    [modelList insertRowAtIndex:0 withViews:heads];
-    for (NSInteger i = 0; i < modelList.numberOfRows; i++) [modelList rowAtIndex:i].yPlacement = NSGridCellPlacementCenter;
-    // The same whatever they say, so that nothing moves during a download.
-    [modelList columnAtIndex:0].width = 75;
-    [modelList columnAtIndex:1].width = 90;
-    [modelList columnAtIndex:2].width = 70;
-    [modelList columnAtIndex:3].width = 130;
-    NSBox *modelFrame = [NSBox new];
-    modelFrame.titlePosition = NSNoTitle;
-    modelFrame.contentViewMargins = NSMakeSize(10, 8);
-    modelFrame.contentView = modelList;
+    NSMutableArray<NSView *> *modelParts = [NSMutableArray new];
+    NSArray<NSString *> *titles = @[ @"Noise Reduction", @"Heal" ];
+    NSArray<NSString *> *notes = @[ @"For AI under Noise reduction, in digital color from RAW files.", @"For AI under Heal, in digital color." ];
+    for (NSUInteger use = 0; use < FC_MODEL_USES; use++) {
+        NSGridView *list = modelLists[use];
+        NSMutableArray<NSView *> *heads = [NSMutableArray new];
+        for (NSString *text in @[ @"Model", @"Version", @"Size", @"Status" ]) [heads addObject:note(text)];
+        [list insertRowAtIndex:0 withViews:heads];
+        for (NSInteger i = 0; i < list.numberOfRows; i++) [list rowAtIndex:i].yPlacement = NSGridCellPlacementCenter;
+        // The same whatever they say, so that nothing moves during a download.
+        [list columnAtIndex:0].width = 75;
+        [list columnAtIndex:1].width = 90;
+        [list columnAtIndex:2].width = 70;
+        [list columnAtIndex:3].width = 130;
+        NSBox *frame = [NSBox new];
+        frame.titlePosition = NSNoTitle;
+        frame.contentViewMargins = NSMakeSize(10, 8);
+        frame.contentView = list;
+        [modelParts addObjectsFromArray:@[ heading(titles[use]), frame, note(notes[use]) ]];
+    }
     _modelProblem = note(@"");
-    NSTextField *modelUse = note(@"For AI under Noise reduction, in digital color from RAW files. Each edit keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest.");
-    NSTextField *modelSource = note(@"Models run on this Mac, and pictures never leave it. They are downloaded from Hugging Face, which sees your network address, as any website does.");
-    for (NSTextField *n in @[ _modelProblem, modelUse, modelSource ]) n.preferredMaxLayoutWidth = 440;
-    NSStackView *modelBox = [NSStackView stackViewWithViews:@[ heading(@"Noise Reduction"), modelFrame, _modelProblem, modelUse, modelSource ]];
+    [modelParts addObject:_modelProblem];
+    [modelParts addObject:note(@"Each edit keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest.")];
+    [modelParts addObject:note(@"Models run on this Mac, and pictures never leave it. They are downloaded from Hugging Face, which sees your network address, as any website does.")];
+    for (NSView *v in modelParts) if ([v isKindOfClass:NSTextField.class]) ((NSTextField *)v).preferredMaxLayoutWidth = 440;
+    NSStackView *modelBox = [NSStackView stackViewWithViews:modelParts];
     modelBox.orientation = NSUserInterfaceLayoutOrientationVertical;
     modelBox.alignment = NSLayoutAttributeLeading;
     modelBox.spacing = 8;
-    [modelBox setCustomSpacing:14 afterView:modelFrame];
+    for (NSUInteger use = 0; use < FC_MODEL_USES; use++) [modelBox setCustomSpacing:18 afterView:modelParts[3 * use + 2]];
     NSViewController *models = _modelPage = page(@"AI Models", modelBox);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshModel) name:FCModelChanged object:nil];
 

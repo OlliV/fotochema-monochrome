@@ -1,135 +1,14 @@
 // Runs the model for AI noise reduction with MPSGraph. The network is a NAFNet (Chen and
 // others, 2022), built here by hand from the numbers in the ONNX file, as it only takes ten
 // kinds of steps. So the app needs no other library for it.
-#import <CommonCrypto/CommonDigest.h>
 #import <Metal/Metal.h>
 #import <MetalPerformanceShadersGraph/MetalPerformanceShadersGraph.h>
 #import "network.h"
-
-// To add one: its numbers here, last, and FC_MODELS. If it isn't built like the others,
-// `network:` has to tell them apart as well.
-static const FcModel models[FC_MODELS] = {
-    {
-        .id = "okeinla-1.2",
-        .name = "Okeinla 1.2",
-        .kind = "Okeinla",
-        .version = "1.2",
-        .maker = "Ayéda Okambawa",
-        .license = "GNU General Public License, version 3 only",
-        .about = "For RAW files from cameras with a Bayer sensor. Built on RawNIND by Benoit Brummer and Christophe De Vleeschouwer, and on the network NAFNet.",
-        .file = "okeinla-1.2-bayer.onnx",
-        .url = "https://huggingface.co/AyedaOk/okeinla/resolve/58c5c5c732d259ac55250bfb05df68e972e4bf1c/onnx/model_bayer.onnx",
-        .page = "https://huggingface.co/AyedaOk/okeinla",
-        .sha256 = "7ea8dc9e562eb554e11ad808f551bdc8989258e222bb3846c23d21ce8acf9543",
-        .size = 117179233,
-        .first_norm = 4082,
-    },
-};
-
-const FcModel *fc_model(int i) { return &models[i]; }
+#import "weights.h"
 
 struct FcNetwork {
     void *graph, *input, *output, *queue, *in, *out; // retained
 };
-
-// ---- the file
-
-typedef struct {
-    const uint8_t *at, *end;
-} Bytes;
-
-static bool varint(Bytes *b, uint64_t *out) {
-    *out = 0;
-    for (int shift = 0; shift < 64 && b->at < b->end; shift += 7) {
-        const uint8_t v = *b->at++;
-        *out |= (uint64_t)(v & 127) << shift;
-        if (v < 128) return true;
-    }
-    return false;
-}
-
-// The next field of a message: its number, and its bytes or value. False at the end, or
-// if something is wrong.
-static bool field(Bytes *b, uint64_t *number, Bytes *inside, uint64_t *value) {
-    uint64_t key;
-    if (b->at >= b->end || !varint(b, &key)) return false;
-    *number = key >> 3;
-    *inside = (Bytes){NULL, NULL};
-    *value = 0;
-    uint64_t size;
-    switch (key & 7) {
-        case 0: return varint(b, value);
-        case 1: size = 8; break;
-        case 2: if (!varint(b, &size)) return false; break;
-        case 5: size = 4; break;
-        default: return false;
-    }
-    if (size > (uint64_t)(b->end - b->at)) return false;
-    *inside = (Bytes){b->at, b->at + size};
-    b->at += size;
-    return true;
-}
-
-@interface Weights : NSObject
-@property(nonatomic) NSData *file;
-@property(nonatomic) NSMutableDictionary<NSString *, NSData *> *data;
-@property(nonatomic) NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *shapes;
-@end
-
-@implementation Weights
-
-- (instancetype)initWithFile:(NSData *)file {
-    self = [super init];
-    _file = file; // the data points into it
-    _data = [NSMutableDictionary new];
-    _shapes = [NSMutableDictionary new];
-    Bytes model = {file.bytes, (const uint8_t *)file.bytes + file.length}, graph, tensor;
-    uint64_t number, value;
-    while (field(&model, &number, &graph, &value)) {
-        if (number != 7 || !graph.at) continue;
-        while (field(&graph, &number, &tensor, &value)) if (number == 5 && tensor.at) [self take:tensor];
-    }
-    return self;
-}
-
-- (void)take:(Bytes)tensor {
-    NSMutableArray<NSNumber *> *shape = [NSMutableArray new];
-    NSString *name;
-    NSData *data;
-    uint64_t number, value, type = 0;
-    Bytes inside;
-    while (field(&tensor, &number, &inside, &value)) {
-        if (number == 1 && !inside.at) [shape addObject:@(value)];
-        if (number == 1 && inside.at) while (varint(&inside, &value)) [shape addObject:@(value)];
-        if (number == 2) type = value;
-        if (number == 8 && inside.at) name = [[NSString alloc] initWithBytes:inside.at length:(NSUInteger)(inside.end - inside.at) encoding:NSUTF8StringEncoding];
-        if (number == 9 && inside.at) data = [NSData dataWithBytesNoCopy:(void *)inside.at length:(NSUInteger)(inside.end - inside.at) freeWhenDone:NO];
-    }
-    NSUInteger count = 1;
-    for (NSNumber *n in shape) count *= n.unsignedIntegerValue;
-    if (!name || type != 1 || data.length != count * sizeof(float)) return;
-    _data[name] = data;
-    _shapes[name] = shape;
-}
-
-@end
-
-static bool is_whole(int model, NSData *file) {
-    if (file.length != (NSUInteger)models[model].size) return false;
-    uint8_t sum[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(file.bytes, (CC_LONG)file.length, sum);
-    char text[2 * CC_SHA256_DIGEST_LENGTH + 1];
-    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) snprintf(text + 2 * i, 3, "%02x", sum[i]);
-    return strcmp(text, models[model].sha256) == 0;
-}
-
-static NSData *read_file(const char *path) {
-    return [NSData dataWithContentsOfURL:[NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil] options:NSDataReadingMappedIfSafe error:nil];
-}
-
-bool fc_model_is_whole(int model, const char *path) {
-    @autoreleasepool { return is_whole(model, read_file(path)); }
-}
 
 // ---- the network
 
@@ -230,11 +109,11 @@ static const int kMiddle = 12;
 
 FcNetwork *fc_network_open(int model, const char *path) {
     @autoreleasepool {
-        NSData *file = read_file(path);
+        NSData *file = fc_model_read(model, path);
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        if (!device || !is_whole(model, file)) return NULL;
+        if (!device || !file) return NULL;
         Builder *b = [Builder new];
-        b.first = models[model].first_norm;
+        b.first = fc_model(model)->first;
         b.graph = [MPSGraph new];
         b.weights = [[Weights alloc] initWithFile:file];
         NSArray<NSNumber *> *shape = @[ @1, @4, @FC_NETWORK_SIDE, @FC_NETWORK_SIDE ];

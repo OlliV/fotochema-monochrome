@@ -255,7 +255,7 @@ void fc_show_settings(void);
 bool fc_headless_settings(const char *png_path, const char *tab);
 void fc_show_settings_page(const char *title);
 
-// The models for AI noise reduction, by their place in network.m; see model.m. Main thread.
+// The models for AI, by their place in weights.m; see model.m. Main thread.
 typedef struct {
     bool there, loading;
     float share;       // of the download

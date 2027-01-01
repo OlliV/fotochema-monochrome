@@ -4,6 +4,8 @@ const c = @import("c");
 const mono = @import("mono.zig");
 const noise = @import("tools/noise.zig");
 const denoiser = @import("tools/denoiser.zig");
+const models = @import("models.zig");
+const inpaint = @import("tools/heal/inpaint.zig");
 const tone = @import("tone.zig");
 const detail = @import("tools/detail.zig");
 const calming = @import("tools/calm.zig");
@@ -407,6 +409,8 @@ pub const App = struct {
     brush: Brush = .{},
     /// Radius of the healing brush in source pixels, as a power of two.
     heal_size: f32 = heal_usual,
+    /// Whether it fills what it repairs with AI, where there is any.
+    heal_ai: bool = false,
     /// What the brush repairs. Those for drying marks, spills and edges have sizes of
     /// their own, and patches need none.
     healing: heal.Spot.Kind = .film,
@@ -1188,7 +1192,7 @@ pub const App = struct {
             c.FC_CMD_ROLL_SHARE => return a.measureRoll(std.mem.eql(u8, value, "both")),
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
             c.FC_CMD_PROCESS => a.useProcess(value),
-            c.FC_CMD_MODEL => return if (value.len > 0) if (denoiser.known(value)) |i| c.fc_model_download(@intCast(i)),
+            c.FC_CMD_MODEL => return if (value.len > 0) if (models.named(value)) |i| c.fc_model_download(@intCast(i)),
             c.FC_CMD_PROCESS_FILE => if (value.len > 0) a.importProcess(value) else c.fc_choose_process(c.FC_CMD_PROCESS_FILE, "Choose a camera profile (.dcp), a 3D LUT (.cube) or a Lightroom profile (.xmp). The app keeps a copy."),
             c.FC_CMD_PROCESS_FOLDER => return if (camera_profile.library()) |l| a.showFolder(l.folder),
             c.FC_CMD_LENS_OWN => return a.showLensProfiles(),
@@ -6548,7 +6552,83 @@ pub const App = struct {
     /// The selected repair if it copies film from elsewhere.
     fn selectedCopy(a: *const App) ?usize {
         const i = a.selectedHeal() orelse return null;
-        return if (a.doc.?.edit.heal[i].kind == .film) i else null;
+        const s = &a.doc.?.edit.heal[i];
+        return if (s.kind == .film and !a.fillsWithAi(s)) i else null;
+    }
+
+    /// Whether a repair shows what AI made, and not a copy.
+    fn fillsWithAi(a: *const App, s: *const heal.Spot) bool {
+        return s.isAi() and inColor(a.doc.?) and inpaint.works(s.model.slice());
+    }
+
+    /// Whether there is a choice between copying and AI.
+    fn offersHealAi(a: *const App) bool {
+        return a.healing == .film and a.doc.?.edit.medium == .color_digital;
+    }
+
+    /// Has the selected repair, or the next ones if none is, made with AI or not.
+    fn setHealAi(a: *App, on: bool) void {
+        const d = a.doc.?;
+        const newest = models.newest(.heal);
+        if (on and !models.ready[newest]) {
+            a.notify("AI repairs need their model, from AI Models in Settings", .{});
+            return c.fc_show_settings_page("AI Models");
+        }
+        const i = a.selectedHeal() orelse {
+            a.heal_ai = on;
+            return;
+        };
+        const s = &d.edit.heal[i];
+        if (s.kind != .film or s.isAi() == on) return;
+        d.setHealModel(i, if (on) models.nameOf(newest) else .{}) catch |e| switch (e) {
+            error.NoSource => a.notify("Nothing nearby to repair this with", .{}),
+            else => a.notify("Not enough memory", .{}),
+        };
+    }
+
+    /// What the next repair is filled with. Empty to copy.
+    fn healModel(a: *const App) models.Name {
+        const newest = models.newest(.heal);
+        return if (a.heal_ai and a.offersHealAi() and models.ready[newest]) models.nameOf(newest) else .{};
+    }
+
+    /// Which model the repairs were made with, and what to do if it isn't there.
+    fn healModels(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const list = d.edit.heal;
+        const newest = models.newest(.heal);
+        var missing: ?usize = null;
+        var unknown = false;
+        var older = false;
+        var any = false;
+        for (list) |*s| if (s.isAi()) {
+            any = true;
+            const i = models.known(.heal, s.model.slice()) orelse {
+                unknown = true;
+                continue;
+            };
+            if (!inpaint.works(s.model.slice())) missing = i;
+            older = older or i != newest;
+        };
+        if (!any) return;
+        var buf: [128]u8 = undefined;
+        if (unknown) u.label(col.row(20), "Copied: the AI model is too new for this app", .body, theme.dim, .left);
+        if (missing) |i| {
+            const name = models.about(i).name;
+            const state = c.fc_model_state(@intCast(i));
+            if (state.loading) {
+                u.label(col.row(20), std.fmt.bufPrint(&buf, "Downloading {s}… {d:.0}%", .{ name, 100 * state.share }) catch "", .body, theme.dim, .left);
+            } else if (models.ready[i]) {
+                u.label(col.row(20), std.fmt.bufPrint(&buf, "Copied, as this failed: {s}", .{name}) catch "", .body, theme.dim, .left);
+            } else {
+                u.label(col.row(20), std.fmt.bufPrint(&buf, "Copied: {s} is missing", .{name}) catch "", .body, theme.dim, .left);
+                if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Download {s}", .{name}) catch "", .{})) c.fc_model_download(@intCast(i));
+            }
+        }
+        if (older and models.ready[newest]) {
+            if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Change all to {s}", .{models.about(newest).name}) catch "", .{}))
+                d.changeHealModels(models.nameOf(newest)) catch a.notify("Not enough memory", .{});
+        }
     }
 
     fn selectHeal(a: *App, i: ?usize) void {
@@ -6887,7 +6967,7 @@ pub const App = struct {
                             const found = d.addEdge(a.healRadius(), a.stroke.items) catch false;
                             if (!found) a.notify("No edge stands out there; paint along more of it, and keep it well inside the brush", .{});
                         } else {
-                            const found = d.addHeal(a.healRadius(), a.stroke.items) catch false;
+                            const found = d.addHeal(a.healRadius(), a.stroke.items, a.healModel()) catch false;
                             if (!found) a.notify("No film nearby to repair this with; try a smaller brush", .{});
                         }
                     }
@@ -6917,8 +6997,9 @@ pub const App = struct {
         if (a.selectedHeal()) |i| {
             const s = d.edit.heal[i];
             a.drawHeal(s, false, 1, pale);
-            if (s.kind == .film) a.drawHeal(s, true, 0.8, pale);
-            if (s.kind == .film and s.points.xy.len > 0) {
+            const copied = a.selectedCopy() != null;
+            if (copied) a.drawHeal(s, true, 0.8, pale);
+            if (copied and s.points.xy.len > 0) {
                 const p = masks.vec(s.points.xy[0]);
                 const from = a.sourceToScreen(add(p, masks.vec(s.from)));
                 const to = a.sourceToScreen(p);
@@ -7008,20 +7089,20 @@ pub const App = struct {
             u.label(col.row(20), "Standard: the AI model is too new for this app", .body, theme.dim, .left);
             return;
         };
-        const name = denoiser.about(i).name;
+        const name = models.about(i).name;
         if (!denoiser.suits(&d.source)) return u.label(col.row(20), "Standard, as this isn’t a RAW file", .body, theme.dim, .left);
         const state = c.fc_model_state(@intCast(i));
         if (state.loading) {
             u.label(col.row(20), std.fmt.bufPrint(&buf, "Downloading {s}… {d:.0}%", .{ name, 100 * state.share }) catch "", .body, theme.dim, .left);
-        } else if (!denoiser.ready[i]) {
+        } else if (!models.ready[i]) {
             u.label(col.row(20), std.fmt.bufPrint(&buf, "Standard: {s} is missing", .{name}) catch "", .body, theme.dim, .left);
             if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Download {s}", .{name}) catch "", .{})) c.fc_model_download(@intCast(i));
         } else {
             const failed = if (d.noise) |*f| f.stand_in != null and a.denoising == null else false;
             u.label(col.row(20), std.fmt.bufPrint(&buf, "{s}{s}", .{ if (failed) "Standard, as this failed: " else "Model: ", name }) catch "", .body, theme.dim, .left);
         }
-        if (i == denoiser.newest) return;
-        if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Change to {s}", .{denoiser.about(denoiser.newest).name}) catch "", .{})) a.useNewestModel(d);
+        if (i == models.newest(.noise)) return;
+        if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Change to {s}", .{models.about(models.newest(.noise)).name}) catch "", .{})) a.useNewestModel(d);
     }
 
     fn defectsSection(a: *App, col: *Column, d: *Document) void {
@@ -7067,6 +7148,11 @@ pub const App = struct {
                 if (!on) a.command(c.FC_CMD_HEAL);
             }
         }
+        if (a.offersHealAi()) {
+            col.y += 4;
+            const ai = if (a.selectedHeal()) |i| d.edit.heal[i].isAi() else a.heal_ai;
+            if (u.segmented(col.row(26), &.{ "Copy", "AI" }, if (ai) 1 else 0)) |i| a.setHealAi(i == 1);
+        }
         var buf: [64]u8 = undefined;
         // The outline of a patch is drawn, not painted.
         if (!a.healing.isPatch()) _ = u.slider(col.row(24), "Size", a.healSize(), .{ .min = heal_min, .max = heal_max, .default = switch (a.healing) {
@@ -7101,6 +7187,7 @@ pub const App = struct {
             .rectangle => "Drag along one side, then click the opposite one",
         } else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
         u.label(col.row(20), text, .body, theme.dim, .left);
+        if (inColor(d)) a.healModels(col, d);
     }
 
     fn findingRows(a: *App, col: *Column, finding: bool, found: usize) void {
@@ -7335,27 +7422,34 @@ pub const App = struct {
     }
 
     fn useNewestModel(a: *App, d: *Document) void {
-        if (!denoiser.ready[denoiser.newest]) {
+        if (!models.ready[models.newest(.noise)]) {
             a.notify("AI noise reduction needs its model, from AI Models in Settings", .{});
             return c.fc_show_settings_page("AI Models");
         }
         d.edit.noise.ai = true;
-        d.edit.noise.model = noise.ModelName.from(std.mem.span(denoiser.about(denoiser.newest).id)).?;
+        d.edit.noise.model = models.nameOf(models.newest(.noise));
     }
 
-    /// Offers to download the model a picture was edited with, once for each.
+    /// Offers to download the models a picture was edited with, once for each.
     fn askForModel(a: *App, d: *const Document) void {
         const want = d.edit.grain();
-        if (!want.ai or !denoiser.suits(&d.source) or !c.fc_can_ask()) return;
-        const i = denoiser.known(want.model.slice()) orelse return;
-        if (denoiser.ready[i] or a.asked_models.isSet(i) or c.fc_model_state(@intCast(i)).loading) return;
+        if (want.ai and denoiser.suits(&d.source)) {
+            if (denoiser.known(want.model.slice())) |i| a.offerModel(i, "standard noise reduction");
+        }
+        if (inColor(d)) for (d.edit.rendered().heal) |*s| if (s.isAi()) {
+            if (models.known(.heal, s.model.slice())) |i| a.offerModel(i, "copies from nearby in place of its repairs");
+        };
+    }
+
+    fn offerModel(a: *App, i: usize, instead: []const u8) void {
+        if (models.ready[i] or a.asked_models.isSet(i) or !c.fc_can_ask() or c.fc_model_state(@intCast(i)).loading) return;
         a.asked_models.set(i);
-        const about = denoiser.about(i);
+        const about = models.about(i);
         var title: [128]u8 = undefined;
         var text: [512]u8 = undefined;
         c.fc_choose(
             (std.fmt.bufPrintSentinel(&title, "Download the AI model {s}?", .{about.name}, 0) catch return).ptr,
-            (std.fmt.bufPrintSentinel(&text, "This picture was edited with it, and it isn’t on this Mac. It is {d:.0} MB, from Hugging Face. Until it is here, the picture is shown and exported with standard noise reduction. The edit itself stays as it is.", .{@as(f64, @floatFromInt(about.size)) / 1e6}, 0) catch return).ptr,
+            (std.fmt.bufPrintSentinel(&text, "This picture was edited with it, and it isn’t on this Mac. It is {d:.0} MB, from Hugging Face. Until it is here, the picture is shown and exported with {s}. The edit itself stays as it is.", .{ @as(f64, @floatFromInt(about.size)) / 1e6, instead }, 0) catch return).ptr,
             c.FC_CMD_MODEL,
             "Download",
             about.id,
@@ -7364,12 +7458,14 @@ pub const App = struct {
         );
     }
 
-    /// A model for AI noise reduction was downloaded or removed.
+    /// A model was downloaded or removed.
     pub fn modelChanged(a: *App) void {
-        const was = denoiser.ready;
-        denoiser.look(a.io);
-        for (denoiser.ready, was) |now, before| if (now and !before) {
-            if (a.doc) |d| d.retryNoise();
+        const was = models.ready;
+        models.look(a.io);
+        inpaint.rest();
+        const d = a.doc orelse return;
+        for (models.ready, was, 0..) |now, before, i| if (now != before) {
+            if (models.about(i).use == c.FC_MODEL_HEAL) d.retryHeal() else if (now) d.retryNoise();
         };
     }
 

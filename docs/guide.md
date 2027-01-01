@@ -487,6 +487,20 @@ Click a speck, or paint along a hair or scratch, and it is replaced with film fr
 
 *Find* found the three scratches and five specks here by itself. Only the pale smudge at the upper right was painted over by hand.
 
+### Healing with AI
+
+In digital color, *Dust* has a choice between *Copy* and *AI*. *Copy* is as above. *AI* fills what you paint over with a neural network, which makes up what could be there by what is around it: lines, edges, railings, and bricks go on behind what you take away. Use it where there is nothing alike nearby to copy, and for small objects. In skies and other even areas *Copy* does as well.
+
+It needs a model, which the app downloads once, 208 MB, when you press *Download* in *Settings › AI Models*. After that it works without a connection: pictures are never sent anywhere.
+
+- Paint over *all* of what should go, with its shadow and a little around it. What is left at the edge of the stroke is taken for part of the picture and carried on.
+- Keep the stroke off things that should stay, as their colors can spread into the repair.
+- The smaller the repair, the sharper it gets. Large objects leave an area that looks right from afar but soft from close up.
+- What was behind an object is a guess. Look at it at 1:1.
+- *Find* always repairs with copies. To have one of those filled instead, click it and press *AI*.
+
+Click a repair to select it, then press *Copy* or *AI* to change how it is made. Each repair remembers which version of the model it was made with, as [noise reduction](#noise-reduction) does, so it stays as it is when there is a newer one. Without that model, the app asks whether to download it, and until it is there the repair is copied from nearby.
+
 ### Drying marks
 
 Where drops or runs of the last bath dried on the film, they leave faint outlines, best seen in an even sky. They are fainter than the grain, so they need a tool of their own: choose *Drying marks* under *Heal* (or press <kbd>L</kbd>). *Find* (<kbd>A</kbd>) then looks for such lines, and for faint round spots, and outlines them in red. Go through them as with dust and press <kbd>Enter</kbd> to repair the rest. It is made for even areas; elsewhere a fold, a fence, or a soft highlight can look the same, so click those to leave them alone, or lower *Sensitivity*.

@@ -1,4 +1,6 @@
-// A neural network that takes noise away, on the GPU; see network.m and src/tools/denoiser.zig.
+// Neural networks on the GPU, and the models for them: one that takes noise away, see
+// network.m and src/tools/denoiser.zig, and one that fills holes, see inpaint.m and
+// src/tools/heal/inpaint.zig.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -10,8 +12,10 @@ typedef struct FcNetwork FcNetwork;
 
 // The models the app knows, from the oldest to the newest. They stay here when there are
 // newer ones, as pictures were edited with them.
-#define FC_MODELS 1
+#define FC_MODELS 2
+enum { FC_MODEL_NOISE, FC_MODEL_HEAL, FC_MODEL_USES };
 typedef struct {
+    int use;
     const char *id;   // in saved edits, so it never changes
     const char *name;            // with the version
     const char *kind, *version;  // the same, apart
@@ -21,7 +25,7 @@ typedef struct {
     const char *url, *page;
     const char *sha256;
     long long size;
-    int first_norm;   // the number of its first step that evens out channels
+    int first;        // the number of its first step that has no name
 } FcModel;
 const FcModel *fc_model(int i);
 
@@ -35,3 +39,12 @@ FcNetwork *fc_network_open(int model, const char *path);
 // SIDE, from 0 at black to 1. `out` is red, green and blue, each twice as wide and high.
 bool fc_network_run(FcNetwork *n, const float *in, float *out);
 void fc_network_close(FcNetwork *n);
+
+// The same for the one that fills holes. Its side in pixels.
+#define FC_INPAINT_SIDE 512
+typedef struct FcInpainter FcInpainter;
+FcInpainter *fc_inpainter_open(int model, const char *path);
+// `in` is red, green and blue, each SIDE by SIDE, from 0 to 1. `hole` is 1 where it is to be
+// filled, and 0 elsewhere. `out` is as `in`, and only means something in the hole.
+bool fc_inpainter_run(FcInpainter *n, const float *in, const float *hole, float *out);
+void fc_inpainter_close(FcInpainter *n);

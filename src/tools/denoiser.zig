@@ -5,11 +5,11 @@
 //! measured is the noise. So all that comes after is as with the other way of finding it
 //! (noise.zig), and the picture still goes through the same demosaic.
 //!
-//! The models aren't part of the app but are downloaded in Settings. Each edit says which one it
-//! was made with, and keeps to it. Without it, and for files
+//! The models are downloaded, see src/models.zig. Without the one of an edit, and for files
 //! that have no mosaic, the other way stands in.
 const std = @import("std");
 const c = @import("c");
+const models = @import("../models.zig");
 const mono = @import("../mono.zig");
 const noise = @import("noise.zig");
 const parallel = @import("../parallel.zig");
@@ -25,49 +25,9 @@ const core = tile - 2 * overlap;
 /// How many of those at either side of where two tiles meet one fades into the other.
 const fade = 64;
 
-const models = c.FC_MODELS;
-/// What a picture gets that had none yet.
-pub const newest = models - 1;
-var paths: [models][4096]u8 = @splat(@splat(0));
-/// Which models are there. A file of the right size counts; whether it is the right one is
-/// seen when it is read.
-pub var ready: [models]bool = @splat(false);
-
-pub fn path(model: usize) [:0]const u8 {
-    return std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&paths[model])), 0);
-}
-
-pub fn about(model: usize) *const c.FcModel {
-    return c.fc_model(@intCast(model));
-}
-
-/// Null for one that only a newer version of the app knows.
+/// By the name in an edit, where an empty one is the first there was.
 pub fn known(name: []const u8) ?usize {
-    if (name.len == 0) return 0;
-    for (0..models) |i| if (std.mem.eql(u8, std.mem.span(about(i).id), name)) return i;
-    return null;
-}
-
-/// Where the models are kept. Main thread, as is `look`, and not while noise is being found.
-pub fn setFolder(io: std.Io, folder: []const u8) void {
-    for (&paths, 0..) |*p, i| {
-        p.* = @splat(0);
-        if (folder.len > 0) _ = std.fmt.bufPrint(p[0 .. p.len - 1], "{s}/{s}", .{ folder, about(i).file }) catch {
-            p[0] = 0;
-        };
-    }
-    look(io);
-}
-
-/// Sees which models are there, as they may have come or gone.
-pub fn look(io: std.Io) void {
-    for (&ready, 0..) |*r, i| {
-        r.* = false;
-        const at = path(i);
-        if (at.len == 0) continue;
-        const stat = std.Io.Dir.cwd().statFile(io, at, .{}) catch continue;
-        r.* = stat.size == about(i).size;
-    }
+    return models.known(.noise, if (name.len == 0) "okeinla-1.2" else name);
 }
 
 /// Whether AI can do anything for this file.
@@ -87,7 +47,7 @@ pub fn find(gpa: std.mem.Allocator, src: *const mono.Source, want: noise.Use, pr
             why = .unknown_model;
             break :ai;
         };
-        const at = path(model);
+        const at = models.path(model);
         if (at.len == 0) break :ai;
         const net = c.fc_network_open(@intCast(model), at.ptr) orelse break :ai;
         defer c.fc_network_close(net);
@@ -499,14 +459,8 @@ test "without the model the other way stands in, and it can be stopped" {
     try testing.expectError(error.Stopped, findWith(gpa, &src, Plain{ .runs = &runs }, &stopped));
 }
 
-test "models are found by the names in saved edits" {
+test "edits without a name have the first model" {
     try testing.expectEqual(0, known(""));
     try testing.expectEqual(0, known("okeinla-1.2"));
     try testing.expectEqual(null, known("okeinla-9"));
-    for (0..models) |i| {
-        try testing.expectEqual(i, known(std.mem.span(about(i).id)));
-        try testing.expect(noise.ModelName.from(std.mem.span(about(i).id)) != null);
-        // They are all in one folder.
-        for (0..i) |k| try testing.expect(!std.mem.eql(u8, std.mem.span(about(i).file), std.mem.span(about(k).file)));
-    }
 }

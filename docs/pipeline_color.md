@@ -53,16 +53,28 @@ Finding takes about 5 seconds for 51 megapixels on an M2 Pro. In the app it goes
 
 **With AI** (`src/tools/denoiser.zig`), only the finding differs. The model, a NAFNet named Okeinla, makes three finished planes out of the mosaic. Of those only the color each photosite has is used, and what it differs by from the value in the file, bent by the same `Curve`, is the noise. So flat field, lenses, demosaic, *Luminance*, and *Color* work as before; in tests this also came closer to the truth than the demosaic of the model itself.
 
-- The network is built by hand in MPSGraph from the numbers in the ONNX file (`src/platform/network.m`), in 32-bit floats. The file has to have the size and SHA-256 listed there, so nothing else is ever read. Names of steps in it are relied on.
+- The network is built by hand in MPSGraph from the numbers in the ONNX file (`src/platform/network.m`), in 32-bit floats. The file has to have the size and SHA-256 listed in `weights.m`, so nothing else is ever read. Names of steps in it are relied on.
 - It works on tiles of 1024 by 1024 photosites that overlap by 256 and fade into one another over 128. The model gives each tile a brightness of its own, so each color of a tile is scaled to the mean of what went in, and, where that is nearly black, as in the brightest tile.
 - Values below black go in as they are. Cut off at 0, as the description of the model has it, the shadows get too bright and turn green.
 - Broken photosites are evened out before, as the model takes them for something in the picture.
 - It takes about 10 seconds for 51 megapixels on an M2 Pro, 2 of them for making the network ready.
 - Where it can't be done, `Found.stand_in` says why and the standard way is used: without the model, with one only a newer app knows, for files without a mosaic, or if the GPU fails.
 
-**Versions.** The models the app knows are listed in `src/platform/network.m`, and each edit has the `id` of its own (`noise.Settings.model`). A new one goes at the end of the list, and `FC_MODELS` up by one; the others have to stay, or pictures edited with them would change. If it isn't a NAFNet of the same size, `network:` has to build it too. New edits get the last one. `App.askForModel` offers one that is missing, once for each run of the app.
+**Versions.** The models the app knows, for noise and for [repairs](#repairs-with-ai), are listed in `src/platform/weights.m`, each with its use, and `src/models.zig` finds them. Each edit has the `id` of its own (`noise.Settings.model`, `heal.Spot.model`). A new one goes at the end of the list, and `FC_MODELS` up by one; the others have to stay, or pictures edited with them would change. If it isn't built like the others for the same use, `network:` in `network.m` or `inpaint.m` has to build it too. New edits get the last one for their use. `App.askForModel` offers one that is missing, once for each run of the app.
 
 The models aren't in the app. `src/platform/model.m` downloads them from Hugging Face at a fixed revision to `~/Library/Application Support/Fotochema Monochrome/Models`, for the page *AI Models* in Settings.
+
+## Repairs with AI
+
+In digital color, a repair can be filled by a neural network instead of a copy (`src/tools/heal/inpaint.zig`). The network is LaMa, built by hand in MPSGraph in `src/platform/inpaint.m`. It works on the three planes of the scan, where `applyColors` makes the other repairs.
+
+- **The square.** LaMa fills holes in pictures of 512 by 512. The square around a stroke is that many pixels wide if it can be, and otherwise made smaller first, which makes the filling less sharp. What was painted over like a thing goes into one square; along a hair there are several, each going by what the last one filled.
+- **The look.** LaMa expects finished pictures. Each color is scaled by its middle value in the square and bent by a curve, and all get as much more contrast as there is room for, as the network is a little off everywhere, and that would show as blotches in even areas. None of this comes from the grade, or repairs would change with it.
+- **Back.** How far the filling is off right around the hole is carried on smoothly across it. Grain is added from pieces of the square that are about as light and have little else, as much as the filling lacks. What is blown out around it stays even.
+- **The same everywhere.** The same scan and stroke always give the same filling, so the edit only has the stroke and the `id` of the model, and exports make it again. `Spot.from` is found as well: the monochrome copy uses it, and so does the picture while the model is missing. When a model comes or goes, `Document.retryHeal` has the repairs made again.
+- **Time.** About 0.15 seconds for each square on an M2 Pro, and one more the first time. The network stays open until a model comes or goes.
+
+*Find* always repairs with copies, as hundreds of fillings would take a minute each time the scan is made again.
 
 *Auto* (`Document.measureNoise`) works out how strong the noise is in finished tones, by the measured line and by how steeply the finish turns light into tones, on the small copy. `Settings.suited` has what follows from that.
 

@@ -203,6 +203,8 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Heal", .text = "Click a speck, or paint along a hair.", .keys = cap(.heal) },
             .{ .name = "Done", .text = done, .keys = cap(.done) },
             .{ .name = "Dust", .text = "The brush replaces the shadows of dust on the sensor, and other specks and hairs, with what is nearby.", .keys = cap(.drying) },
+            .{ .name = "Copy", .text = "Copies from nearby, with the grain that is there. Best in even areas such as skies." },
+            .{ .name = "AI", .text = "Fills what you paint over with a neural network, which carries on lines, edges, and patterns. Needs a model that Settings downloads once. With a repair selected, changes that one." },
             .{ .name = "Patches", .text = "For whole areas that came out lighter or darker. Only the light that was added or taken is evened out, so what is in the picture stays.", .keys = cap(.drying) },
             .{ .name = "Round", .text = "Drag from the middle of the patch to its edge. It needn’t be exact.", .keys = cap(.drying) },
             .{ .name = "Rectangle", .text = "Drag along one side, from corner to corner, at any angle. Then move to the opposite side and click. Hold Shift for a square.", .keys = cap(.drying) },

@@ -18,6 +18,8 @@ const slices = @import("tools/slices.zig");
 const fwg = @import("fwg.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
+const inpaint = @import("tools/heal/inpaint.zig");
+const models = @import("models.zig");
 const patching = @import("tools/heal/patch.zig");
 const mottle = @import("tools/mottle.zig");
 const noise = @import("tools/noise.zig");
@@ -1056,8 +1058,9 @@ pub const Document = struct {
 
     /// Repair a speck, or along a line. Returns whether film was found to do
     /// it with.
-    pub fn addHeal(d: *Document, radius: f32, points: []const [2]i32) !bool {
-        return try d.addHeals(&.{.{ .radius = radius, .points = .{ .xy = points } }}) == 1;
+    /// `model` is the one to fill it with, or empty to copy.
+    pub fn addHeal(d: *Document, radius: f32, points: []const [2]i32, model: models.Name) !bool {
+        return try d.addHeals(&.{.{ .radius = radius, .model = model, .points = .{ .xy = points } }}) == 1;
     }
 
     /// Take away what drying left along a line. Returns false if there is no line
@@ -1164,9 +1167,9 @@ pub const Document = struct {
             }
             var rest = w.points.xy;
             while (true) {
-                const n = heal.pieceLength(rest);
-                var spot: heal.Spot = .{ .radius = w.radius, .points = .{ .xy = rest[0..n] } };
-                spot.from = try d.sourceFor(spot, list.items, &.{}) orelse continue :next;
+                const n = heal.pieceLength(rest, if (w.isAi()) inpaint.longest else heal.longest);
+                var spot: heal.Spot = .{ .radius = w.radius, .model = w.model, .points = .{ .xy = rest[0..n] } };
+                spot.from = try d.sourceFor(spot, list.items, &.{}) orelse if (w.isAi()) .{ 0, 0 } else continue :next;
                 spot.points.xy = try arena.dupe([2]i32, spot.points.xy);
                 try list.append(d.gpa, spot);
                 d.repair(list.items); // the next one may copy from it
@@ -1197,6 +1200,34 @@ pub const Document = struct {
         const list = try d.arena.allocator().dupe(heal.Spot, d.edit.heal);
         list[index].from = from;
         d.edit.heal = list;
+    }
+
+    /// Fill a repair with a model, or copy if there is none.
+    pub fn setHealModel(d: *Document, index: usize, model: models.Name) !void {
+        const list = try d.arena.allocator().dupe(heal.Spot, d.edit.heal);
+        list[index].model = model;
+        // Those that are filled need nothing to copy.
+        if (model.len == 0 and std.meta.eql(list[index].from, .{ 0, 0 })) {
+            list[index].from = try d.otherSource(index, &.{}) orelse return error.NoSource;
+        }
+        d.edit.heal = list;
+    }
+
+    /// Have all repairs with AI made with this model.
+    pub fn changeHealModels(d: *Document, model: models.Name) !void {
+        const list = try d.arena.allocator().dupe(heal.Spot, d.edit.heal);
+        for (list) |*s| if (s.isAi()) {
+            s.model = model;
+        };
+        d.edit.heal = list;
+    }
+
+    /// Has repairs with AI made again, as a model came or went.
+    pub fn retryHeal(d: *Document) void {
+        for (d.edit.heal) |*s| if (s.isAi()) {
+            if (d.colors) |*k| k.held = null;
+            return;
+        };
     }
 
     /// Where to copy from for a repair made after those in `before`, which `pixels` have

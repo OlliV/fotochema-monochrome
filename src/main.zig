@@ -4,7 +4,7 @@ const c = @import("c");
 const App = @import("app.zig").App;
 const settings = @import("settings.zig");
 const camera_profile = @import("camera_profile.zig");
-const denoiser = @import("tools/denoiser.zig");
+const models = @import("models.zig");
 const preferences = @import("preferences.zig");
 const color_panel = @import("color_panel.zig");
 const exporter = @import("export/export.zig");
@@ -119,7 +119,7 @@ export fn fc_app_preferences_changed() void {
     usePreferences();
 }
 export fn fc_app_model_path(model: c_int) [*:0]const u8 {
-    return denoiser.path(@intCast(model)).ptr;
+    return models.path(@intCast(model)).ptr;
 }
 export fn fc_app_model_changed() void {
     app.modelChanged();
@@ -162,9 +162,9 @@ pub fn main(init: std.process.Init) !void {
     app = .init(init.gpa, init.io);
     app.begin();
     defer app.deinit();
-    var models: [4096]u8 = @splat(0);
-    c.fc_support_folder("Models", &models, models.len);
-    denoiser.setFolder(init.io, std.mem.sliceTo(&models, 0));
+    var model_folder: [4096]u8 = @splat(0);
+    c.fc_support_folder("Models", &model_folder, model_folder.len);
+    models.setFolder(init.io, std.mem.sliceTo(&model_folder, 0));
     if (args.len > 2 and std.mem.eql(u8, args[1], "--script")) return script(init.io, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--mcp-headless")) {
         if (!c.fc_headless_init(shaders)) return error.NoGpu;
@@ -301,14 +301,17 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         app.setPresetFolder(arg);
     } else if (std.mem.eql(u8, verb, "processes")) { // processes:folder to keep imported processes in; before opening anything
         camera_profile.setFolder(app.gpa, io, arg);
-    } else if (std.mem.eql(u8, verb, "models")) { // models:folder with the model for AI noise reduction, or to download it to
-        denoiser.setFolder(io, arg);
+    } else if (std.mem.eql(u8, verb, "models")) { // models:folder with the models for AI, or to download them to
+        models.setFolder(io, arg);
         app.modelChanged();
-    } else if (std.mem.eql(u8, verb, "model")) { // model:download, model:remove or model: for how the newest is
-        if (std.mem.eql(u8, arg, "download")) c.fc_model_download(denoiser.newest) else if (std.mem.eql(u8, arg, "remove")) c.fc_model_remove(denoiser.newest);
-        while (c.fc_model_state(denoiser.newest).loading) try io.sleep(.fromMilliseconds(50), .awake);
+    } else if (std.mem.eql(u8, verb, "model")) { // model:download, model:remove or model: for how the newest for noise is; model:lama-big,download for another
+        const comma = std.mem.findScalar(u8, arg, ',');
+        const what = if (comma) |i| arg[i + 1 ..] else arg;
+        const model: c_int = @intCast(if (comma) |i| models.named(arg[0..i]) orelse return error.NoSuchModel else models.newest(.noise));
+        if (std.mem.eql(u8, what, "download")) c.fc_model_download(model) else if (std.mem.eql(u8, what, "remove")) c.fc_model_remove(model);
+        while (c.fc_model_state(model).loading) try io.sleep(.fromMilliseconds(50), .awake);
         app.modelChanged();
-        const state = c.fc_model_state(denoiser.newest);
+        const state = c.fc_model_state(model);
         std.debug.print("model {s} {s}\n", .{ if (state.there) "there" else "missing", std.mem.sliceTo(&state.problem, 0) });
     } else if (std.mem.eql(u8, verb, "process")) { // process:look.cube imports a process and uses it
         app.menu(c.FC_CMD_PROCESS_FILE, arg);
@@ -605,6 +608,8 @@ test {
     _ = @import("tools/chart.zig");
     _ = @import("tools/mottle.zig");
     _ = @import("tools/denoiser.zig");
+    _ = @import("models.zig");
+    _ = @import("tools/heal/inpaint.zig");
     _ = @import("tools/noise.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");
