@@ -5,6 +5,7 @@ const Edit = @import("document.zig").Edit;
 const settings = @import("settings.zig");
 const Section = settings.Section;
 const masks = @import("tools/masks/masks.zig");
+const looks = @import("tools/smart_looks/looks.zig");
 
 pub const Set = std.EnumSet(Section);
 /// Single masks, by their place in the list.
@@ -77,6 +78,40 @@ pub fn follow(hidden: MaskSet, old: *const masks.List, new: *const masks.List) M
     var out: MaskSet = .empty;
     for (origins(old, new), 0..) |from, i| if (from) |k| out.setValue(i, hidden.isSet(k));
     return out;
+}
+
+/// The same for Smart looks. That what one is for has been found is no change to it.
+pub fn followLooks(hidden: looks.Set, old: *const looks.List, new: *const looks.List) looks.Set {
+    var out = hidden;
+    for (looks.Look.all) |l| if (hidden.contains(l)) {
+        const was = &old.items[old.find(l) orelse continue];
+        const now = if (new.find(l)) |i| &new.items[i] else null;
+        if (now == null or was.isFound() and !std.meta.eql(was.*, now.?.*)) out.remove(l);
+    };
+    return out;
+}
+
+test "a hidden look comes back when it is changed" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    var old: looks.List = .{};
+    old.add(.{ .dramatic_sky = .{} });
+    old.add(.{ .smooth_skin = .{} });
+    const hidden: looks.Set = .initMany(&.{ .dramatic_sky, .smooth_skin });
+    // Found while it was hidden.
+    var found = old;
+    found.tell(.sky, .{ .where = .{ .box = .{ .x0 = 0, .y0 = 0, .x1 = 9, .y1 = 9 }, .map = try .pack(arena_state.allocator(), 2, 2, &.{ 1, 1, 0, 0 }) } });
+    try std.testing.expect(found.items[0].isFound());
+    try std.testing.expectEqual(hidden, followLooks(hidden, &old, &found));
+
+    var new = found;
+    new.items[0].amount().* = 0.8;
+    try std.testing.expectEqual(looks.Set.initOne(.smooth_skin), followLooks(hidden, &found, &new));
+    // Another one doesn't matter, nor its place in the list.
+    new = found;
+    new.add(.{ .warm_sky = .{} });
+    new.remove(.smooth_skin);
+    try std.testing.expectEqual(looks.Set.initOne(.dramatic_sky), followLooks(hidden, &found, &new));
 }
 
 test "hidden masks are followed through the list" {

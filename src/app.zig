@@ -4724,6 +4724,7 @@ pub const App = struct {
             if (seen.geometry.turns != d.edit.geometry.turns) a.forgetMisses();
             a.hidden_masks = bypass.follow(a.hidden_masks, &seen.masks, &d.edit.masks);
             a.hidden_mask_tools = bypass.followTools(&a.hidden_mask_tools, &seen.masks, &d.edit.masks);
+            a.hidden_looks = bypass.followLooks(a.hidden_looks, &seen.smart, &d.edit.smart);
         }
         a.seen_edit = d.edit;
         if (a.finding) |f| if (!sameScan(d.edit.rendered(), f.scan)) {

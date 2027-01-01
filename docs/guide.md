@@ -367,7 +367,7 @@ And under *Portrait*:
 
 From *Smooth skin* on, they look closely at each face and try to leave out what can't be seen: closed eyes and mouths, eyes behind sunglasses, and the far eye of somebody who is turned away. If an eye is found where there is none, use *Choose faces* to leave that person out. Very small faces are left alone, and so are those in profile, except by *Defined hair*. Thick frames of glasses may be taken for eyebrows, and a tattoo on a shaved head for hair.
 
-Several can be on together, each once. In the list they have their full names, such as *Deeper sky*. Click one to select it. *Amount* is how strong it is, × takes it off, and the eye hides it to compare; as with all eyes, exports still use it.
+Several can be on together, each once. In the list they have their full names, such as *Deeper sky*. Click one to select it. *Amount* is how strong it is, × takes it off, and the eye hides it to compare. As with all eyes, exports still use it, and it comes back when you change the look.
 
 Finding the sky needs a model, which the app downloads once, 176 MB: add a look and press *Download*, or use *Settings › AI Models*. A look you add before that does nothing until the model is there.
 
