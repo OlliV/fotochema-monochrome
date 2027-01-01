@@ -435,15 +435,19 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     // Steps on the finished picture go above this, where the values are those that exports
     // have. Below it only what is drawn over the picture, for the window. Every return
     // goes through `color_out`, or video gets tones for light.
+    float top = max3(value.r, value.g, value.b);
     if (v.proof.x > 0.5) {
         float4 print = on_paper(finish, papers, value);
-        value = v.proof.y > 0.5 && print.w > 0 && max3(value.r, value.g, value.b) > paper_black ? marked_red : print.rgb;
+        value = v.proof.y > 0.5 && print.w > 0 && top > paper_black ? marked_red : print.rgb;
     }
     if (finish.bend.w > 0.5 && finish.bend.w < 1.5) {
         // The window is in sRGB, where what only Display P3 has is below 0 or above 1.
         float3 light = by_rows(finish.window, srgb_light(value));
         value = sign(light) * srgb_tone(abs(light));
     }
+    // By the brightest channel: what is above white is cut off there, and black has none.
+    // Scopes.update counts the same.
+    if (v.marks.x > 0.5) value = marked(v, top, value);
     if (v.overlay > 0.5) value = mix(value, marked_red, 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return color_out(finish, float4(inside ? value : mix(v.background.rgb, value, v.outside), 1));
 }

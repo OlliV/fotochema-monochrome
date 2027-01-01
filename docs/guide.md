@@ -92,7 +92,7 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 
 ### Clipping and zones
 
-*View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails, and saved edits are not affected.
+*View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. In color, red also marks where only one or two of red, green, and blue are full, as anything brighter is cut off there, and blue only what has no color left at all. There are no zones in color. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails, and saved edits are not affected.
 
 ![Statues under an arcade shown in flat greys, one for each zone, with the clouds under the pointer in red and Zone VII in the status bar](images/zones.jpg)
 
@@ -130,7 +130,7 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 - Pictures in color are shown in sRGB, or in Display P3 if you choose it under *Settings › General*. Display P3 has stronger reds, oranges, and greens, if your screen can show them. [Exports](#export) have a choice of their own, so choose the same for both to see what the file will look like.
 - The histogram shows only how light the colours are. Exported files and pages from *Print* are in colour, unless the export options say greyscale.
 - [*Proof*](#proofing-for-paper) works in color too, and can also warn of colours the paper can’t show.
-- Showing clipping or zones is only there in monochrome.
+- [*Show Clipping*](#clipping-and-zones) works in color too. *Show Zones* is only there in monochrome.
 
 What was set in the missing tools is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
 

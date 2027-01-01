@@ -2814,7 +2814,7 @@ pub const App = struct {
             .wipe_still = a.wipe != null,
             .offset = a.offset,
             .cursor = a.pointer != null,
-            .h_lite = a.marks != .none or mask and a.mask_red,
+            .h_lite = a.marked() != .none or mask and a.mask_red,
             .shift_up = a.panelShift() == .up,
             .shift_down = a.panelShift() == .down,
         };
@@ -2915,13 +2915,13 @@ pub const App = struct {
             },
             .h_lite => {
                 // Lit, it goes out, whatever is marked.
-                if (shift == .up) a.command(c.FC_CMD_ZONES) else if (a.marks != .none) {
+                if (shift == .up) a.command(c.FC_CMD_ZONES) else if (a.marked() != .none) {
                     a.marks = .none;
                 } else if (a.panelMask() != null) {
                     a.mask_red = !a.mask_red;
                     return a.notify("{s}", .{if (a.mask_red) "Mask shown in red" else "Mask not shown in red"});
                 } else a.command(c.FC_CMD_CLIPPING);
-                a.notify("{s}", .{switch (a.marks) {
+                a.notify("{s}", .{switch (a.marked()) {
                     .none => "Nothing marked",
                     .clipping => "Pure black in blue, pure white in red",
                     .zones => "Each zone in its own grey",
@@ -3988,7 +3988,7 @@ pub const App = struct {
             c.FC_CMD_HDR => suits(d, .hdr),
             c.FC_CMD_RESET_GRADE => suits(d, .grade),
             c.FC_CMD_MASK_LINEAR, c.FC_CMD_MASK_RADIAL, c.FC_CMD_MASK_BRUSH, c.FC_CMD_MASK_OVERLAY => suits(d, .masks),
-            c.FC_CMD_CLIPPING, c.FC_CMD_ZONES => !inColor(d),
+            c.FC_CMD_ZONES => !inColor(d),
             c.FC_CMD_EXPORT => a.exporting == null and a.batch == null,
             else => true,
         };
@@ -4397,7 +4397,7 @@ pub const App = struct {
             .to_source_w = .{ t.gx, t.gy, t.w, 0 },
             .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
             .proof = .{ if (a.printed() != null) 1 else 0, if (a.proof.warnings) 1 else 0, 0, 0 },
-            .marks = .{ @floatFromInt(@backingInt(a.marks)), a.pointer_zone orelse -1, 0, 0 },
+            .marks = .{ @floatFromInt(@backingInt(a.marked())), a.pointer_zone orelse -1, 0, 0 },
             .background = if (a.printed()) |p| .{ p[0], p[1], p[2], 1 } else if (a.solo or a.bare) .{ 0, 0, 0, 1 } else theme.viewer,
             .outside = if (a.tool == .crop) 0.3 else 0,
             .nearest = if (a.scale / k >= 2) 1 else 0,
@@ -4668,7 +4668,7 @@ pub const App = struct {
         }
         if (stale) {
             const coarse = a.layers.coarse();
-            a.scopes.update(d.seen() orelse &d.proxy, &a.curves, &a.raster, &coarse, view, params.vignette);
+            a.scopes.update(d.seen() orelse &d.proxy, &a.curves, &a.raster, &coarse, view, params.vignette, if (inColor(d)) &d.colors.?.done else null);
             c.fc_upload_waveform(&a.scopes.waveform, analysis.Scopes.wave_w, analysis.Scopes.wave_h);
         }
     }
@@ -5070,6 +5070,13 @@ pub const App = struct {
         const v = a.viewer();
         const out: Rect = .{ .x0 = @max(r.x0, v.x0), .y0 = @max(r.y0, v.y0), .x1 = @min(r.x1, v.x1), .y1 = @min(r.y1, v.y1) };
         return if (out.x0 < out.x1 and out.y0 < out.y1) out else null;
+    }
+
+    /// What is marked in the open picture. Zones are only for monochrome, where
+    /// they are back with the next picture.
+    fn marked(a: *const App) Marks {
+        if (a.marks == .zones) if (a.doc) |d| if (inColor(d)) return .none;
+        return a.marks;
     }
 
     /// The colour of the paper, if the picture is shown on one now.
@@ -5602,9 +5609,9 @@ pub const App = struct {
                 "The picture before editing · it comes back when you change something or press " ++ cap(.scan) ++ " · exports are not affected"
             else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit)
                 "Hidden tools are only hidden here · exports still use them"
-            else if (a.marks == .clipping)
-                "Pure black in blue, pure white in red · exports are not affected · " ++ cap(.clipping) ++ " back to normal"
-            else if (a.marks == .zones)
+            else if (a.marked() == .clipping)
+                (if (inColor(d)) "Pure black in blue, full red, green or blue in red · exports are not affected · " ++ cap(.clipping) ++ " back to normal" else "Pure black in blue, pure white in red · exports are not affected · " ++ cap(.clipping) ++ " back to normal")
+            else if (a.marked() == .zones)
                 "Each zone in its own grey, the one under the pointer in red · exports are not affected · " ++ cap(.zones) ++ " back to normal"
             else if (a.printed() != null)
                 "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side"
@@ -8113,7 +8120,6 @@ pub const App = struct {
         }
         if (modes.of(to).channels == .three) {
             a.setTool(.view);
-            a.marks = .none;
             a.mask = null;
         }
         const frame = d.edit.geometry;

@@ -46,7 +46,7 @@ typedef struct {
     float vignette_at[4]; // its centre, in points, and what makes a distance from there relative
     float vignette[4];    // where it begins and ends, and its stops
     float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then; in colour the second is 1 to mark what the paper can't show
-    float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones; the zone to show in red, or -1
+    float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones, in monochrome only; the zone to show in red, or -1
     float strip_line[4];  // test strip: its darkest or softest and its lightest or hardest end, as shares of the crop
     float strip[4];       // its number of bands, 0 for none, the light that each band adds, and how many tone tables each has of its own, 0 if they share those of the picture
     float strip_hdr[FC_BANDS][4]; // `hdr` for each band, if they have their own tables
@@ -351,7 +351,7 @@ bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 // The same for a picture in colour, until the next `fc_upload_image`: the scan in
 // the colours of the camera, with white balance. Of FcImageView, only the frame,
 // what Detail and Presence do, the vignette, the bands of the test strip, and which mask to show in red and
-// where masks are apply to it.
+// where masks are, and marks for pure black and white, apply to it.
 bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
 // How to finish it. `tables` are color.Curves in src/color.zig: that of the picture,
 // then of each mask, and all of these for each band of the test strip. `count`
