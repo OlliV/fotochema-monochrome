@@ -1,6 +1,6 @@
 # Fotochema Monochrome Help
 
-Fotochema Monochrome edits, prints, and exports pictures on film that were scanned with a camera, and digital pictures straight from one. Both can be in monochrome or in color, and film can be negative or positive. Everything starts as a picture of film in monochrome; *Digital* and *Color*, above the tools, change that. Edits are saved next to the pictures, and the pictures themselves are never changed.
+Fotochema Monochrome edits, prints, and exports pictures on film that were scanned with a camera, and digital pictures straight from one. Both can be in monochrome or in color, and film can be negative or positive. A picture starts as what its file was made to be: digital if it comes from a camera, film if it comes from a film scanner, and in color if the file has colors. For film scanned with a camera, choose *Film* above the tools. Edits are saved next to the pictures, and the pictures themselves are never changed.
 
 - [Cameras and scanners](#cameras-and-scanners): which RAW files open, and what helps.
 - [Finding your way](#finding-your-way): the side panel, the file browser, searching all rolls, culling, before and after, clipping and zones, and measuring an area.
@@ -21,7 +21,7 @@ The scans have to be RAW files, from a camera whose sensor is either of these:
 - **Bayer**: red, green, and blue filters in a pattern that repeats every two photosites. This is what nearly all cameras have.
 - **Monochrome**, with no color filters at all, such as the Leica Monochroms and the Pentax K-3 Mark III Monochrome.
 
-Raw files from film scanners open too: the DNGs that VueScan and SilverFast write, and the NEFs of Nikon Scan. A scan in color starts in monochrome, as the average of its colors, and *Color* above the tools [keeps them](#monochrome-or-color). If the scanner also saved an infrared channel, to find dust by, the app leaves it out. Scanners turn the picture the right way round themselves, so a scan isn't mirrored when it is opened, unlike a negative copied with a camera. Where SilverFast or Nikon Scan say whether the film is a negative or a positive, a scan starts as that, also when the default says otherwise; other scans of slides need *Positive* in *Film*. A scanner evens out its own light and has no lens profile, so *Flat field* and *Scanning lens* aren't shown for scans, and are never pasted or applied between a scan and a picture from a camera. DNGs that have already been demosaiced, such as those written by some converters, are read the same way as a scan in color, but are always *Monochrome*.
+Raw files from film scanners open too: the DNGs that VueScan and SilverFast write, and the NEFs of Nikon Scan. A scan starts as *Film*, and in *Color* if it was made in color. For black-and-white film that was scanned in color, choose *Monochrome* above the tools, which [averages the colors](#monochrome-or-color). If the scanner also saved an infrared channel, to find dust by, the app leaves it out. Scanners turn the picture the right way round themselves, so a scan isn't mirrored when it is opened, unlike a negative copied with a camera. Where SilverFast or Nikon Scan say whether the film is a negative or a positive, a scan starts as that, also when the default says otherwise; other scans of slides need *Positive* in *Film*. A scanner evens out its own light and has no lens profile, so *Flat field* and *Scanning lens* aren't shown for scans, and are never pasted or applied between a scan and a picture from a camera. DNGs that have already been demosaiced, such as those written by some converters, are read the same way as a scan in color, but are always *Monochrome*.
 
 Not supported for now:
 
@@ -110,7 +110,7 @@ The box is only for looking: it isn't saved, and exports stay the same. It stays
 
 ### Film or digital
 
-*Film* and *Digital*, above the tools, say what the camera took the picture of. *Film* is for negatives and slides copied with a camera, and is what everything starts as. *Digital* is for pictures taken with the camera itself:
+*Film* and *Digital*, above the tools, say what the camera took the picture of. *Film* is for negatives and slides, and is what files from film scanners start as. *Digital* is for pictures taken with the camera itself, and is what files from cameras start as. The app can't tell when a camera was used to copy film, so choose *Film* for those yourself, or [have them all start with it](#starting-with-film). In *Digital*:
 
 - Nothing is inverted or mirrored, and *Film* becomes *White point*, which starts where the sensor is full.
 - *RAW to monochrome* always mixes the picture from red, green, and blue, with the white balance of the camera. More red darkens a blue sky, as a red filter does.
@@ -118,11 +118,20 @@ The box is only for looking: it isn't saved, and exports stay the same. It stays
 - What is only for film isn't there: *Film defects*, *Drying marks* and *Spills* in *Heal*, *Find fog and bands* in *Masks*, *Crop to film*, and *Emulsion side faces the camera*.
 - Below the picture, the light under the pointer is given in stops below white rather than as density. White is the *White point*.
 
-Switching keeps the rest of the edit, but sets the conversion, polarity, and white point or film base to where the other kind starts. What was set for the lens that exposed the film, and for mottle, is kept without effect until you switch back. Repairs of drying marks and spills stay as they are, and can be removed in either. The choice is saved with each version. To switch many pictures, copy *Mode* from one and paste it to the others, or make it part of your default. Files from film scanners are always *Film*.
+Switching keeps the rest of the edit, but sets the conversion, polarity, and white point or film base to where the other kind starts. What was set for the lens that exposed the film, and for mottle, is kept without effect until you switch back. Repairs of drying marks and spills stay as they are, and can be removed in either. The choice is saved with each version. Files from film scanners are always *Film*.
+
+#### Starting with film
+
+If you scan film with a camera, there are two ways to save yourself from choosing *Film* for each picture:
+
+- For one roll, choose *Film*, and *Monochrome* or *Color*, in one picture. Then copy *Mode* from it and paste it to the others in the grid.
+- For all pictures, do the same in one picture, choose *Save as Default…* in the *Presets* menu, and tick *Mode*. Every picture without saved edits then starts that way, files straight from a camera too. Where a file has no colors, it starts in monochrome.
+
+Pictures you have already edited stay as they are.
 
 ### Monochrome or color
 
-*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. Everything starts as *Monochrome*. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, [*Color slices*](#color-slices), which are only there in color, and for digital pictures also [HDR](#hdr). *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
+*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. It starts in *Color* if the file has any. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, [*Color slices*](#color-slices), which are only there in color, and for digital pictures also [HDR](#hdr). *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
 
 ![The editor with a digital picture in color: a vectorscope and a parade above the color wheels on the right, and colored balls in the picture](images/color.jpg)
 
@@ -508,7 +517,7 @@ Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) 
 
 ### Measuring a roll
 
-Select the frames of one roll in the grid, right-click, and choose *Measure as One Roll…* (also in the *Image* menu). This is for negatives, in monochrome or in [color](#rolls-in-color). The clearest film among them becomes the film base of all, so frames cropped to the picture get the base too. The range can be shared as well, that of a typical frame: the roll then prints as at one time and grade under an enlarger, with thin negatives darker and dense ones lighter, and *Exposure* evens them out where wanted. It suits frames that are seen together, such as a studio session or a series, more than a roll of many places and kinds of light, which prints better frame by frame. The app asks which each time unless *Settings* says. Scans made at different camera settings are allowed for by what the camera recorded, so keep the RAWs' shutter speed, aperture, and ISO. Positives, frames without film, and frames whose exposure isn't known when the others' is, are left alone. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
+Select the frames of one roll in the grid, right-click, and choose *Measure as One Roll…* (also in the *Image* menu). This is for negatives, in monochrome or in [color](#rolls-in-color), so if they were scanned with a camera, [switch them to *Film*](#starting-with-film) first. The clearest film among them becomes the film base of all, so frames cropped to the picture get the base too. The range can be shared as well, that of a typical frame: the roll then prints as at one time and grade under an enlarger, with thin negatives darker and dense ones lighter, and *Exposure* evens them out where wanted. It suits frames that are seen together, such as a studio session or a series, more than a roll of many places and kinds of light, which prints better frame by frame. The app asks which each time unless *Settings* says. Scans made at different camera settings are allowed for by what the camera recorded, so keep the RAWs' shutter speed, aperture, and ISO. Positives, frames without film, and frames whose exposure isn't known when the others' is, are left alone. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
 
 #### Rolls in color
 

@@ -38,7 +38,7 @@ pub const Start = struct {
         s.version = if (preset == null) 0 else version | 1;
     }
 
-    /// Whether pictures start as film, if the preset says so.
+    /// The mode pictures start in, if the preset says so. See `modes.first`.
     pub fn medium(s: *Start) ?Medium {
         s.mutex.lockUncancelable(s.io);
         defer s.mutex.unlock(s.io);

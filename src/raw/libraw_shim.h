@@ -57,8 +57,9 @@ int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char *err, size_
 void fc_raw_close(FcRaw *raw);
 
 // Only what is needed for a thumbnail, without decoding the picture: whether a
-// scanner made it, and if so its polarity. False if it can't be read.
-bool fc_raw_scanned(const char *path, bool *scanner, int *polarity);
+// scanner made it, and if so its polarity, and whether there are colors for the modes
+// in color, as `mono` and `colors` above say. False if it can't be read.
+bool fc_raw_scanned(const char *path, bool *scanner, int *polarity, bool *colored);
 
 #ifdef __cplusplus
 }

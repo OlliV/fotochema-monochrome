@@ -1,6 +1,9 @@
 //! Tests that the files of film scanners keep their colors when they are read.
 const std = @import("std");
 const c = @import("c");
+const Document = @import("../document.zig").Document;
+const Medium = @import("../document.zig").Medium;
+const sidecar = @import("../sidecar.zig");
 
 const w = 64;
 const h = 48;
@@ -99,6 +102,11 @@ test "a scanner's file has its three colors, and their average" {
         const scanner = from.ptr == software.ptr;
         try std.testing.expectEqual(scanner, info.scanner);
         try std.testing.expectEqual(scanner, info.colors != null);
+        // Thumbnails are told the same without decoding it.
+        var quick: [2]bool = undefined;
+        var polarity: c_int = undefined;
+        try std.testing.expect(c.fc_raw_scanned(path.ptr, &quick[0], &polarity, &quick[1]));
+        try std.testing.expectEqual([2]bool{ scanner, scanner }, quick);
         if (!scanner) continue;
         for (0..h) |y| for (0..w) |x| for (0..3) |channel| {
             try std.testing.expectEqual(light(x, y, channel), info.colors[(y * w + x) * 3 + channel]);
@@ -111,5 +119,46 @@ test "a scanner's file has its three colors, and their average" {
         try std.testing.expect(info.to_srgb[0] > 1.2);
         // Infrared makes no difference.
         if (channels == 3) without = info.to_srgb else for (without, info.to_srgb) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-3);
+    }
+}
+
+test "a file opens as what it was made to be, but old edits stay monochrome film" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const old = std.fmt.comptimePrint(
+        \\{{"version":1,"edit":{{"geometry":{{"src_w":{d},"src_h":{d},"crop":{{"x0":-5,"y0":-5,"x1":5,"y1":5}}}}}}}}
+    , .{ w, h });
+    const Case = struct { from: []const u8, saved: ?[]const u8 = null, medium: Medium };
+    for ([_]Case{
+        .{ .from = software, .medium = .color_film },
+        // Demosaiced by something else, which leaves no colors to go by.
+        .{ .from = "Converter", .medium = .digital },
+        .{ .from = software, .saved = old, .medium = .film },
+        .{ .from = "Converter", .saved = old, .medium = .film },
+        // Only rated, so there is no edit that could look different.
+        .{ .from = software, .saved = "{\"version\":1,\"rating\":3}", .medium = .color_film },
+    }) |case| {
+        const data = try file(gpa, case.from, 3);
+        defer gpa.free(data);
+        try tmp.dir.writeFile(io, .{ .sub_path = "a.dng", .data = data });
+        if (case.saved) |text| try tmp.dir.writeFile(io, .{ .sub_path = "a.dng" ++ sidecar.extension, .data = text });
+        const path = try tmp.dir.realPathFileAlloc(io, "a.dng", gpa);
+        defer gpa.free(path);
+        var err: [256]u8 = undefined;
+        const d = try Document.open(gpa, io, path, null, &err);
+        defer d.close();
+        try std.testing.expect(!d.foreign_sidecar);
+        try std.testing.expectEqual(case.medium, d.edit.medium);
+        // Opening alone is nothing to save.
+        try std.testing.expect(!d.needsSaving());
+        if (case.medium != .color_film) continue;
+        // Made monochrome, it is as untouched as if it had started so, and back again.
+        const was = d.edit;
+        d.setMedium(&d.edit, .film);
+        try std.testing.expectEqual(d.origin().*, d.edit);
+        d.setMedium(&d.edit, .color_film);
+        try std.testing.expectEqual(was, d.edit);
     }
 }

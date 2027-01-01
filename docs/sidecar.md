@@ -112,7 +112,7 @@ Raise it when an older app would *misread* the file. Don't when it would only *m
 | New layout of the file, or of `flat.light` or `map` | Yes | Read the old layouts as well. |
 | Same settings, but the picture is calculated differently | No | Add a setting that says which way, see below. |
 
-**Defaults.** The default in the struct means “what a file without this setting looked like”, and must never change afterwards. What new pictures should start with is something else, and belongs where they get their starting settings (`Document.open` and `src/edits/start.zig`). The lens profile is an example: off in the struct, on for new pictures.
+**Defaults.** The default in the struct means “what a file without this setting looked like”, and must never change afterwards. What new pictures should start with is something else, and belongs where they get their starting settings (`Document.open` and `src/edits/start.zig`). The lens profile is an example: off in the struct, on for new pictures. So is `medium`: `film` in the struct, but new pictures start as what suits the file (`first` in `src/modes.zig`).
 
 **Better algorithms.** If an improvement would visibly change pictures that are already edited, keep the old way, and add an enum to the settings of that step with the old way as its default. New pictures start with the new one. The format version can't do this job: a file is written anew at every save, so the number says nothing about how the picture was meant to look. Nothing needs this so far.
 

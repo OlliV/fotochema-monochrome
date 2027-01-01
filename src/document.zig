@@ -324,7 +324,8 @@ pub const Document = struct {
     /// The same in color. The film is measured once it is needed.
     color_film: Edit,
     color_digital: Edit,
-    /// `initial` with the user's default preset.
+    /// The one of these that suits the file, or that the user's default preset
+    /// asks for, with the rest of that preset.
     start: Edit,
     start_info: Start.Applied = .{},
     versions: std.ArrayList(Version) = .empty,
@@ -456,12 +457,9 @@ pub const Document = struct {
 
     /// Work out what the picture looks like without edits.
     fn findStart(d: *Document, first: ?*Start) !void {
-        d.start = d.initial;
+        const wanted = if (first) |f| f.medium() else null;
+        d.start = d.originFor(modes.first(wanted, d.source.sensor() == .scan, d.source.hasColors())).*;
         if (first) |f| {
-            // A scanner only ever sees film.
-            if (f.medium()) |m| if (d.allows(m)) {
-                d.start = d.originFor(m).*;
-            };
             d.start_info = try f.applyTo(d.arena.allocator(), &d.start, &d.source);
             if (d.start_info.parts.contains(.flat) and !d.start_info.parts.contains(.levels)) {
                 const new = d.start.flat;
@@ -469,10 +467,11 @@ pub const Document = struct {
                 try d.relight(&d.start, new);
             }
             d.settleOriginal(f.io, &d.start, false);
-            if (modes.of(d.start.medium).levels == .each) try d.measureColors(&d.start);
         }
-        // What the scanner was told about the film outweighs a default.
+        // What the scanner was told about the film outweighs a default. What is measured
+        // depends on it.
         filmFromFile(&d.start, d.source.info.polarity);
+        if (modes.of(d.start.medium).levels == .each) try d.measureColors(&d.start);
     }
 
     /// The untouched starting point of the picture as it is being used now, as
@@ -489,10 +488,8 @@ pub const Document = struct {
         };
     }
 
-    /// Scanners only ever see film, and not every file has colors.
     pub fn allows(d: *const Document, m: Medium) bool {
-        const mode = modes.of(m);
-        return (mode.film or d.source.sensor() != .scan) and (mode.channels == .one or d.source.hasColors());
+        return modes.possible(m, d.source.sensor() == .scan, d.source.hasColors());
     }
 
     /// Those of `parts` that can't go from `from` to this picture. An edit doesn't
@@ -523,6 +520,8 @@ pub const Document = struct {
         if (modes.of(e.medium).film == modes.of(to).film) {
             // Only in color or not. Each has levels of its own.
             if (!modes.of(to).film and !settings.differences(e, from).contains(.white_balance)) settings.keep(e, new, .initOne(.white_balance));
+            // What was only measured for color is not a change. It is known again when going back.
+            if (modes.of(to).levels == .one and std.meta.eql(e.colors, from.colors)) e.colors = new.colors;
             settings.keep(e, new, .initOne(.medium));
             if (modes.of(to).film) settings.keep(e, new, .initMany(&.{ .method, .white_balance }));
             if (modes.of(to).levels == .each and !e.colors.measured) d.measureColors(e) catch {};

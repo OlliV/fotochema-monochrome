@@ -243,6 +243,41 @@ pub fn find(film: bool, in_color: bool) Medium {
     unreachable;
 }
 
+/// Whether a picture can be in this mode. Scanners only ever see film, and not every
+/// file has colors.
+pub fn possible(m: Medium, scanner: bool, has_colors: bool) bool {
+    return (of(m).film or !scanner) and (of(m).channels == .one or has_colors);
+}
+
+/// What a picture without edits starts as: what the user's default says, or the nearest
+/// to it that the file allows. Without one it is what the file was made to be: a scanner's
+/// is of film and a camera's is digital, in color if it has any. That the camera took a
+/// picture of film can't be told.
+pub fn first(wanted: ?Medium, scanner: bool, has_colors: bool) Medium {
+    const film = scanner or if (wanted) |m| of(m).film else false;
+    const in_color = has_colors and if (wanted) |m| of(m).channels == .three else true;
+    return find(film, in_color);
+}
+
+test "pictures start as what the file was made to be, unless the default says otherwise" {
+    const t = std.testing;
+    try t.expectEqual(.color_digital, first(null, false, true));
+    try t.expectEqual(.digital, first(null, false, false));
+    try t.expectEqual(.color_film, first(null, true, true));
+    try t.expectEqual(.film, first(null, true, false));
+    for ([_]bool{ false, true }) |scanner| for ([_]bool{ false, true }) |has_colors| {
+        try t.expect(possible(first(null, scanner, has_colors), scanner, has_colors));
+        for (std.enums.values(Medium)) |m| {
+            const got = first(m, scanner, has_colors);
+            try t.expect(possible(got, scanner, has_colors));
+            if (possible(m, scanner, has_colors)) try t.expectEqual(m, got);
+        }
+    };
+    // What can't be had of the default leaves the rest of it.
+    try t.expectEqual(.film, first(.color_film, false, false));
+    try t.expectEqual(.film, first(.digital, true, true));
+}
+
 test "a mode without a tool has none of its settings, and its repairs go around" {
     const t = std.testing;
     try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off })), parts(.film));

@@ -195,9 +195,13 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
     // As `Document.open` starts a picture.
     var scanner = false;
     var polarity: c_int = c.FC_POLARITY_UNKNOWN;
-    _ = c.fc_raw_scanned(path.ptr, &scanner, &polarity);
-    edit.geometry.mirror = !scanner;
-    if (scanner) edit.source.sensor = .scan;
+    var colored = true;
+    _ = c.fc_raw_scanned(path.ptr, &scanner, &polarity, &colored);
+    edit.source.sensor = if (scanner) .scan else if (colored) .color else .mono;
+    edit.medium = modes.first(if (first) |f| f.medium() else null, scanner, colored);
+    const of_film = modes.of(edit.medium).film;
+    edit.tone.invert = of_film;
+    edit.geometry.mirror = of_film and !scanner;
     const view = edit.view();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -205,11 +209,6 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
     if (saved.edit()) |e| {
         edit = e.*;
     } else {
-        if (first) |f| if (f.medium()) |m| if (!scanner and !modes.of(m).film) {
-            edit.medium = m;
-            edit.tone.invert = false;
-            edit.geometry.mirror = false;
-        };
         if (first) |f| _ = try f.applyTo(arena.allocator(), &edit, null);
         document.filmFromFile(&edit, polarity);
     }
@@ -242,7 +241,7 @@ const Header = extern struct {
     toning: Toning,
 
     /// The version of a grey one. Always even.
-    const greys = 18;
+    const greys = 20;
 };
 
 fn cachePath(buf: []u8, dir: []const u8, path: []const u8) ![]const u8 {

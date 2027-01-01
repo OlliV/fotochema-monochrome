@@ -269,11 +269,13 @@ static int polarity(LibRaw &lib, const char *path) {
     return FC_POLARITY_UNKNOWN;
 }
 
-extern "C" bool fc_raw_scanned(const char *path, bool *scanner, int *film) {
+extern "C" bool fc_raw_scanned(const char *path, bool *scanner, int *film, bool *colored) {
     std::unique_ptr<LibRaw> lib(new (std::nothrow) LibRaw);
     if (!lib || lib->open_file(path) != LIBRAW_SUCCESS) return false;
     *scanner = scanned(*lib);
     *film = *scanner ? polarity(*lib, path) : FC_POLARITY_UNKNOWN;
+    const libraw_iparams_t &p = lib->imgdata.idata;
+    *colored = p.filters != 0 || (*scanner && p.colors >= 3);
     return true;
 }
 
