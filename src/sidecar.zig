@@ -509,26 +509,31 @@ test "several versions survive saving and loading" {
     try std.testing.expect(a.all != b.all and a.edits != b.edits and b.rating == 5);
 }
 
-test "Smart looks are saved with the sky they were made for, and the model that found it" {
+test "Smart looks are saved with what was found for them, and the model that found it" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var e = example();
-    e.smart = .{ .sky = .{ .box = .{ .x0 = 2, .y0 = 2, .x1 = 90, .y1 = 60 }, .map = try .pack(arena, 3, 2, &.{ 1, 1, 0.5, 0, 0, 0 }), .model = @import("models.zig").Name.from("skyseg-1").? } };
-    e.smart.looks.add(.{ .look = .dramatic, .amount = 0.4 });
-    e.smart.looks.add(.{ .look = .deeper });
+    for (@import("tools/smart_looks/looks.zig").Look.all) |look| e.smart.add(look.fresh());
+    e.smart.items[1].amount().* = 0.4;
+    for ([_][]const u8{ "skyseg-1", "vision-people-1-macos-27.2.1", "vision-faces-3-macos-27.2.1" }, [_]@import("tools/smart_looks/looks.zig").Target{ .sky, .people, .faces }) |model, target| {
+        e.smart.tell(target, .{ .where = .{ .box = .{ .x0 = 2, .y0 = 2, .x1 = 90, .y1 = 60 }, .map = try .pack(arena, 3, 2, &.{ 1, 1, 0.5, 0, 0, 0 }), .model = @import("models.zig").Name.from(model).? } });
+    }
+    const in_color = @import("modes.zig").of(e.medium).channels == .three;
+    const shown: usize = if (in_color) 6 else 5;
     // As a mask of its own it still says so.
-    _ = e.masks.append(e.smart.mask(0, true).?);
+    _ = e.masks.append(e.smart.items[0].mask(true).?);
     const bytes = try serialize(arena, .{ .versions = &.{.{ .edit = e }} });
     const loaded = parse(arena, bytes).?.edit().?;
     try std.testing.expect(std.meta.eql(e.smart, loaded.smart));
     try std.testing.expectEqualStrings("skyseg-1", loaded.masks.items[0].shape.found.model.slice());
-    try std.testing.expectEqual(2, std.mem.count(u8, bytes, "skyseg-1"));
+    try std.testing.expectEqual(4, std.mem.count(u8, bytes, "skyseg-1"));
+    try std.testing.expectEqual(2, std.mem.count(u8, bytes, "vision-people-1"));
     // One more mask than there may be doesn't get into a file.
     while (e.masks.append(.{})) |_| {}
     try std.testing.expectEqual(16, e.masks.len);
-    try std.testing.expectEqual(18, e.drawn().masks.len);
-    try std.testing.expectEqual(18, e.drawn().drawn().masks.len);
+    try std.testing.expectEqual(16 + shown, e.drawn().masks.len);
+    try std.testing.expectEqual(16 + shown, e.drawn().drawn().masks.len);
     try std.testing.expect(parse(arena, try serialize(arena, .{ .versions = &.{.{ .edit = e }} })) != null);
     try std.testing.expect(parse(arena, try serialize(arena, .{ .versions = &.{.{ .edit = e.drawn() }} })) == null);
 }

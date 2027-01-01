@@ -1,6 +1,6 @@
 // Neural networks on the GPU, and the models for them: one that takes noise away, see
 // network.m and src/tools/denoiser.zig, one that fills holes, see inpaint.m and
-// src/tools/heal/inpaint.zig, and one that finds the sky, see skyseg.m and src/tools/sky.zig.
+// src/tools/heal/inpaint.zig, and one that finds the sky, see skyseg.m and src/tools/smart_looks/sky.zig.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -57,3 +57,24 @@ FcSkyFinder *fc_sky_open(int model, const char *path);
 // there is sky and 0 elsewhere.
 bool fc_sky_run(FcSkyFinder *n, const float *in, float *out);
 void fc_sky_close(FcSkyFinder *n);
+
+// People, which macOS finds without a model of ours. In pixels of the picture, from the top left.
+typedef struct {
+    float x, y, w, h; // the middle and size; of a face from the eyebrows to the chin
+    float roll;       // how far the head leans, in radians
+} FcFace;
+// What found them, for the edit to keep.
+void fc_people_name(bool faces, char *out, size_t size);
+// `rgba` is a picture as on a screen, `w` by `h`, upright. `out` is as large, 1 where there
+// are people. `bodies`, if any, get everybody from the head to the waist, and `whose` a number
+// for whom each place belongs to, which tells at most four apart and is 0 for nobody. Returns
+// false if it failed. Any thread.
+typedef struct {
+    FcFace *faces, *bodies;
+    int face_count, body_count; // how many there is room for, and then how many there are
+    uint8_t *whose;
+} FcPeople;
+bool fc_people_find(const uint8_t *rgba, size_t w, size_t h, float *out, FcPeople *people);
+// Only the numbers, in a part of the picture that is `stride` wide, where they tell those few
+// people apart better. All 0 if it failed.
+void fc_people_apart(const uint8_t *rgba, size_t stride, size_t w, size_t h, uint8_t *whose);

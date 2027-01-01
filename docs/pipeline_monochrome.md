@@ -167,7 +167,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Evening out mottle | `find` and `apply` in `src/tools/mottle.zig`, called by `Document.evenOut` and by `render` in `src/export/export.zig` |
 | Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks, `src/tools/heal/spill.zig` and `src/tools/heal/edge.zig` for spills, and `src/tools/heal/patch.zig` for patches |
 | Finding dust, drying marks, or spills | `find` in `src/tools/heal/dust.zig`, `src/tools/heal/residue.zig`, or `src/tools/heal/stains.zig`, `Document.addHeals` to repair it |
-| Smart looks | `src/tools/smart.zig`, `src/tools/sky.zig`, `Edit.drawn` in `src/document.zig` |
+| Smart looks | `src/tools/smart_looks/looks.zig`, `src/tools/smart_looks/finder.zig`, `Edit.drawn` in `src/document.zig` |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
 | Detail layers | `Layers` in `src/tools/detail.zig`; `fc_make_layer` in `src/platform/macos.m` makes the full-size ones for the screen |

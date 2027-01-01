@@ -8,16 +8,17 @@
 //! Everything it needs is copied first, so that the picture can change meanwhile.
 const std = @import("std");
 const c = @import("c");
-const fog = @import("masks/fog.zig");
-const geo = @import("frame/geometry.zig");
-const models = @import("../models.zig");
-const parallel = @import("../parallel.zig");
-const tone = @import("../tone.zig");
-const modes = @import("../modes.zig");
-const settings = @import("../settings.zig");
-const toning = @import("toning.zig");
-const thumbnail = @import("../browser/thumbnail.zig");
-const Document = @import("../document.zig").Document;
+const Sampler = @import("../masks/found.zig").Sampler;
+const crowd = @import("crowd.zig");
+const geo = @import("../frame/geometry.zig");
+const models = @import("../../models.zig");
+const parallel = @import("../../parallel.zig");
+const tone = @import("../../tone.zig");
+const modes = @import("../../modes.zig");
+const settings = @import("../../settings.zig");
+const toning = @import("../toning.zig");
+const thumbnail = @import("../../browser/thumbnail.zig");
+const Document = @import("../../document.zig").Document;
 const Rect = geo.Rect;
 
 /// The one that looks, which is the newest there is. Older ones stay known, as edits name them.
@@ -36,7 +37,7 @@ const faint = 2e-3;
 
 pub const Answer = union(enum) {
     found: struct {
-        where: fog.Found,
+        place: crowd.Place,
         /// How much of the picture it is.
         share: f32,
     },
@@ -54,11 +55,14 @@ const least = 0.015;
 /// for each part that it is, it has only seen something like one.
 const doubt = 0.35;
 
-/// A picture to look at.
+/// A picture to look at, for the sky or for people (people.zig).
 pub const Ask = struct {
     /// Red, green and blue, as on a screen, of `frame`, which is upright.
     picture: [3 * side * side]f32,
     frame: Rect,
+    /// The same picture with its own proportions, and as it is now, with all that was done to it.
+    shown: thumbnail.Thumb,
+    now: thumbnail.Thumb,
     /// From places in the source to those in the frame.
     to_frame: geo.Projection,
     /// How light it is in more detail, with the middles of the first and last in the corners
@@ -181,7 +185,12 @@ const Window = struct {
     }
 };
 
-/// Copies what it takes to find the sky in an open picture, which has to be drawn. The
+/// For pictures without toning.
+pub fn greys() @TypeOf(toning.Table.of(.{}).palette()) {
+    return toning.Table.of(.{}).palette();
+}
+
+/// Copies what it takes to find something in an open picture, which has to be drawn. The
 /// picture is as it was before it was worked on, but for exposure, and straight as the
 /// camera or the film was held.
 pub fn askOf(gpa: std.mem.Allocator, d: *const Document) !*Ask {
@@ -202,37 +211,33 @@ pub fn askOf(gpa: std.mem.Allocator, d: *const Document) !*Ask {
         const inside: Rect = .{ .x0 = @max(r.x0, all.x0), .y0 = @max(r.y0, all.y0), .x1 = @min(r.x1, all.x1), .y1 = @min(r.y1, all.y1) };
         if (inside.width() > 16 and inside.height() > 16) g.crop = inside;
     }
-    const shown = try gpa.create(thumbnail.Thumb);
-    defer gpa.destroy(shown);
+    const out = try gpa.create(Ask);
+    errdefer gpa.destroy(out);
+    const shown = &out.shown;
     try thumbnail.sketch(gpa, shown, d, &e);
+    var now = d.edit;
+    now.smart = .{};
+    now.geometry = e.geometry;
+    now.original = e.original;
+    now.lens = e.lens;
+    try thumbnail.sketch(gpa, &out.now, d, &now);
     const plane = try gpa.alloc(f32, shown.w * shown.h);
     defer gpa.free(plane);
     const a = g.toSource(.{ .x = g.crop.x0, .y = g.crop.y0 });
     const b = g.toSource(.{ .x = g.crop.x1, .y = g.crop.y1 });
     const guide = try guideOf(gpa, d.pixels, d.source.info.width, mode.film and e.tone.invert, .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) });
     errdefer gpa.free(guide.data);
-    const out = try gpa.create(Ask);
-    out.* = .{ .picture = undefined, .frame = g.crop, .to_frame = g.frameToSource().inverse(), .guide = guide.data, .w = guide.w, .h = guide.h, .box = guide.box };
-    const greys = toning.Table.of(.{}).palette();
+    out.frame = g.crop;
+    out.to_frame = g.frameToSource().inverse();
+    out.guide = guide.data;
+    out.w = guide.w;
+    out.h = guide.h;
+    out.box = guide.box;
     for (0..3) |k| {
-        for (plane, 0..) |*v, i| v.* = shown.rgb(&greys[0], i % shown.w, i / shown.w)[k] / 255;
+        for (plane, 0..) |*v, i| v.* = shown.rgb(&greys()[0], i % shown.w, i / shown.w)[k] / 255;
         squeeze(out.picture[k * side * side ..][0 .. side * side], plane, shown.w, shown.h);
     }
     return out;
-}
-
-/// Finds it at once if the edit has a look for it but not the place, as after pasting. Where
-/// that can't be done the look does nothing.
-pub fn settle(gpa: std.mem.Allocator, d: *Document) !void {
-    if (!modes.of(d.edit.medium).has(.smart) or !d.edit.smart.lacksSky() or models.path(model()).len == 0) return;
-    d.renderSource();
-    if (modes.of(d.edit.medium).channels == .three) try d.drawColors(&d.edit, false, .srgb);
-    const ask = try askOf(gpa, d);
-    defer ask.deinit(gpa);
-    switch (find(gpa, ask)) {
-        .found => |f| d.edit.smart.sky = f.where,
-        else => {},
-    }
 }
 
 /// What to call the model that found something. Null if only a newer version of the app
@@ -268,7 +273,7 @@ fn judge(gpa: std.mem.Allocator, ask: *const Ask, seen: []const f32) !Answer {
     for (cover) |v| sum += v;
     const share: f32 = @floatCast(sum / @as(f64, @floatFromInt(cover.len)));
     if (share < least) return .none;
-    return .{ .found = .{ .where = .{ .box = ask.box, .map = try .pack(gpa, ask.w, ask.h, cover), .model = models.nameOf(model()) }, .share = share } };
+    return .{ .found = .{ .place = .{ .where = .{ .box = ask.box, .map = try .pack(gpa, ask.w, ask.h, cover), .model = models.nameOf(model()) } }, .share = share } };
 }
 
 fn refined(gpa: std.mem.Allocator, ask: *const Ask, seen: []const f32) ![]f32 {
@@ -352,7 +357,7 @@ fn blur(data: []f32, room: []f32, w: usize, radius: usize) void {
 const testing = std.testing;
 
 /// A skyline: bright above, dark below, with a tower. The network saw it coarsely.
-fn testAsk(gpa: std.mem.Allocator, turned: bool) !*Ask {
+pub fn testAsk(gpa: std.mem.Allocator, turned: bool) !*Ask {
     const w = 600;
     const h = 400;
     const pixels = try gpa.alloc(f16, w * h);
@@ -366,7 +371,7 @@ fn testAsk(gpa: std.mem.Allocator, turned: bool) !*Ask {
     errdefer gpa.destroy(a);
     const g = try guideOf(gpa, pixels, w, false, .{ .x0 = 0, .y0 = 0, .x1 = w, .y1 = h });
     const geometry: geo.Geometry = .init(w, h, if (turned) 2 else 0);
-    a.* = .{ .picture = @splat(0.5), .frame = geometry.full(), .to_frame = geometry.frameToSource().inverse(), .guide = g.data, .w = g.w, .h = g.h, .box = g.box };
+    a.* = .{ .shown = .{ .w = 60, .h = 40, .pixels = @splat(128) }, .now = .{ .w = 60, .h = 40, .pixels = @splat(128) }, .picture = @splat(0.5), .frame = geometry.full(), .to_frame = geometry.frameToSource().inverse(), .guide = g.data, .w = g.w, .h = g.h, .box = g.box };
     return a;
 }
 
@@ -382,12 +387,12 @@ test "the edges of the sky are those of the picture, whichever way up the scan i
         const found = (try judge(gpa, ask, seen)).found;
         try testing.expectApproxEqAbs(0.49, found.share, 0.02);
         // The edit says which model it was, by a name that never changes.
-        try testing.expectEqualStrings("skyseg-1", found.where.model.slice());
-        try testing.expectEqualStrings("Skyseg 1", nameOf(found.where.model.slice()).?);
+        try testing.expectEqualStrings("skyseg-1", found.place.where.model.slice());
+        try testing.expectEqualStrings("Skyseg 1", nameOf(found.place.where.model.slice()).?);
         try testing.expectEqual(null, nameOf("skyseg-99"));
-        const s = found.where.sampler();
+        const s = found.place.where.sampler();
         const at = struct {
-            fn at(of: fog.Sampler, over: bool, x: f32, y: f32) f32 {
+            fn at(of: Sampler, over: bool, x: f32, y: f32) f32 {
                 return of.cover(if (over) .{ .x = 600 - x, .y = 400 - y } else .{ .x = x, .y = y });
             }
         }.at;

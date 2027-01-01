@@ -190,5 +190,5 @@ test "a broken layout is noticed" {
     try std.testing.expectEqual(8, m.fields[1].offset);
     try std.testing.expectEqual(16, m.size);
     try std.testing.expectError(error.NotFound, constant("no_such_thing"));
-    try std.testing.expectEqual(21, try count("max_masks + 1"));
+    try std.testing.expectEqual(23, try count("max_masks + 1"));
 }

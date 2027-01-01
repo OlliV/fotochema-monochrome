@@ -111,9 +111,11 @@ Masks for some colors go by hue and saturation before the grade, with film alrea
 
 ### Smart looks
 
-Each look in the list (`src/tools/smart.zig`) is one more mask, of the kind that fog gets (`found`), with a grade made from the look and its *Amount*. All have the same place. `Edit.drawn()` adds them after the user's own when something is drawn, exported, or made a thumbnail of, and they are never in the list of masks that is saved. So everything that is said about masks goes for them, in monochrome as well.
+Each look in the list (`src/tools/smart_looks/looks.zig`) is one more mask, of the kind that fog gets (`found`), with a grade made from the look and its settings. *Darker background* is the mask of the people, inverted. `Edit.drawn()` adds them after the user's own when something is drawn, exported, or made a thumbnail of, and they are never in the list of masks that is saved. So everything that is said about masks goes for them, in monochrome as well.
 
-**Finding the sky** (`src/tools/sky.zig`) goes on in the background (`App.seekSky`) when an edit has looks but no place for them: after the first is added, or after pasting. Exports of many pictures do it themselves (`sky.settle`).
+What they are for is found in the background (`App.seekParts`, `src/tools/smart_looks/finder.zig`) when an edit has looks that don't know it: after the first for it is added, or after pasting. Exports of many pictures do it themselves (`finder.settle`).
+
+**Finding the sky** (`src/tools/smart_looks/sky.zig`):
 
 1. The picture is drawn small as it was before it was edited, but with its exposure, turned as the user has it but not straightened, and of film only the crop. On its side, hardly any sky is found. It is scaled to 320×320 for the model, a U²-Net, which is built by hand in MPSGraph like the one for noise (`src/platform/skyseg.m`).
 2. Very dark pictures aren't tried. What is too small, or what the model is mostly unsure about, is no sky.
@@ -121,6 +123,17 @@ Each look in the list (`src/tools/smart.zig`) is one more mask, of the kind that
 4. The result is in places on the scan, so it stays right when the picture is turned or cropped. It is compressed and saved with the edit, with the `id` of the model.
 
 The network gives the same numbers as ONNX Runtime. It takes about 1.5 s the first time, and hardly any after that. The last model for the sky in the list is used for new searches, and older ones have to stay, as edits name them.
+
+**Finding people and faces** (`src/tools/smart_looks/people.zig`) is done by Vision, which is part of macOS (`src/platform/people.m`):
+
+1. It gets the picture upright at up to 1536 pixels. The light is that of the scan, stretched to fill the range as for the edges of the sky, so dark pictures work as well. The colors come from the small picture made for the sky. With greys alone, as in monochrome, it takes a few more things for people and misses some faces.
+2. The mask of people is used as it comes, as its edges follow hair well.
+3. For *Light on faces* each face gets an oval with a soft edge, from its place, size, and lean, and only where there are people. Eyes and mouths aren't used: they are wrong for faces from the side.
+4. A face whose highlights are nearly white in the picture as it is now gets less light, down to 15%. That goes by how close to white they are, not by how dark the face is, so that skin makes no difference to how much light somebody gets.
+
+To choose people (`src/tools/smart_looks/crowd.zig`), a second map says whose each place is. Vision has a map of who is who as well, which follows outlines well but has only four numbers, so that people further back share one. It also finds each body, but only as a box. So each place goes to the nearest body, as long as it has the number that most of that body has, and what is left over and large enough is one more person. Neighbours who share a number are then looked at again, two at a time in only their part of the picture, where they get numbers of their own. Faces are found one by one, so there each place goes to the strongest oval. Choosing makes a new map out of these two at once, and everything that draws knows only that one.
+
+It takes about 0.1 s. Apple may change what is behind a revision with an update of macOS, so the edit names both, and keeps what was found.
 
 ### HDR
 
@@ -304,7 +317,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Developing film | `Development` in `src/color_film.zig` |
 | Grade | `graded`, `balanced`, and `RollOff` in `src/color.zig`, `shape` in `src/tone.zig` |
 | Tables | `Curves` in `src/color.zig` |
-| Smart looks | `src/tools/smart.zig`, `src/tools/sky.zig`, `Edit.drawn` in `src/document.zig`; in the background by `App.seekSky` |
+| Smart looks | `src/tools/smart_looks/looks.zig`, `src/tools/smart_looks/finder.zig`, `Edit.drawn` in `src/document.zig`; in the background by `App.seekParts` |
 | Masks | `Finish.masked` in `src/color.zig`, `src/tools/masks/hues.zig` for those limited to some colors |
 | *Saturation*, *Color boost*, and *Hue shift* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
 | *Color slices* | `Ring` in `src/tools/slices.zig`, and `Rings` with those of masks, applied by `Chroma`; `color_slice` and `color_sliced` in the shader |

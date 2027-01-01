@@ -23,7 +23,8 @@ const models = @import("models.zig");
 const patching = @import("tools/heal/patch.zig");
 const mottle = @import("tools/mottle.zig");
 const noise = @import("tools/noise.zig");
-const smart = @import("tools/smart.zig");
+const smart = @import("tools/smart_looks/looks.zig");
+const crowd = @import("tools/smart_looks/crowd.zig");
 const modes = @import("modes.zig");
 const flat = @import("tools/flat/flat.zig");
 const perspective = @import("tools/frame/perspective.zig");
@@ -135,7 +136,7 @@ pub const Edit = struct {
     detail: detail.Detail = .{},
     masks: masks.List = .{},
     /// Drawn on top of those, see `drawn`.
-    smart: smart.Settings = .{},
+    smart: smart.List = .{},
     /// Evened out before the repairs, which may copy from anywhere.
     mottle: mottle.Settings = .{},
     /// That of the sensor. Only in digital pictures in color.
@@ -150,7 +151,7 @@ pub const Edit = struct {
         out.smart = .{};
         const mode = modes.of(e.medium);
         if (!mode.has(.smart)) return out;
-        for (0..e.smart.looks.len) |i| if (e.smart.mask(i, mode.channels == .three)) |m| out.masks.lay(m);
+        for (e.smart.slice()) |*look| if (look.mask(mode.channels == .three)) |m| out.masks.lay(m);
         return out;
     }
 
@@ -795,11 +796,11 @@ pub const Document = struct {
         }
     };
 
-    /// Keeps where the sky is, without a step to undo, as it is what was asked for before.
-    pub fn setSky(d: *Document, where: @FieldType(smart.Settings, "sky")) void {
+    /// Keeps where something is for the looks that need it, without a step to undo, as it is what was asked for before.
+    pub fn setFound(d: *Document, target: smart.Target, where: crowd.Place) void {
         const v = d.version();
         const same = std.meta.eql(d.edit, v.history.items[v.position]);
-        d.edit.smart.sky = where;
+        d.edit.smart.tell(target, where);
         if (same) v.history.items[v.position] = d.edit;
     }
 

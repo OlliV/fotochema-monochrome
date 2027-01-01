@@ -68,7 +68,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | `vignette`, `toning` | Finishing | `src/tools/vignette.zig`, `src/tools/toning.zig` |
 | `hdr` | Highlights brighter than white, and dimmed shadows. Off if missing. `color`, how far each color goes by its own density, is only used in negatives with `color_film`, and `slide_color`, which is 0 if missing, is the same for slides there. Older apps lose both when they save. In `color_digital` only `enabled`, `stops` and `dim` have an effect. Older apps ignore all of them in color, and some only in slides. `smooth` is 1 if missing, but pictures start with 0.5. Where `hdr` is as it was at the start before that, which is off and all at the defaults, it is read as it starts now. Of the exports, JPEG has it, and JPEG XL if asked for | `src/hdr.zig` |
 | `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/tools/detail.zig` |
-| `smart` | *Smart looks*: the list `looks`, each with its `look` (`deeper`, `dramatic` or `warm`, each at most once) and `amount` from 0 to 1, and where the `sky` is for all of them, as in a found mask: `box`, `map`, and `model`, the `id` from `src/platform/weights.m` of the model that found it, such as `skyseg-1`. Without a `map`, as after pasting, the sky is looked for when the picture is opened or exported. None if missing. Older apps ignore it, and lose it when they save. |
+| `smart` | *Smart looks*: an array in the order they were added, see [below](#smart-looks). None if missing. Older apps ignore it, and lose it when they save. |
 | `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to (`tones`), the colors it keeps to (`colors`: `hue`, `width` and `hue_soft` in degrees, a `width` of 360 being all hues, and `from`, `to` and `soft` from 0 to 1 by saturation), and a grade, which may have a paper grade of its own. In color, `lift`, `gamma` and `gain` go from -2 to 2, `wheels`, `chroma` and `slices` are as those of the picture and come on top of them, and `printing` and `fog` have no effect. In monochrome, `wheels`, `chroma` and `slices` have none, and a mask whose `colors` are `on` covers nothing | `src/tools/masks/masks.zig` |
 | `mottle` | How much of the mottle is taken away, 0 to 1; what is taken away is worked out anew | `src/tools/mottle.zig` |
 | `noise` | Noise reduction: `enabled`, how much of the noise in light and dark (`luminance`) and in color (`color`) goes away, and `detail`, all 0 to 1, and whether a neural network finds it (`ai`, false if missing), and which one (`model`, an `id` from `src/platform/weights.m` such as `okeinla-1.2`; empty for the first there was). Off if missing. Ids never change, and models stay in the list when there are newer ones. Where the model isn't there, or only a newer app knows it, the standard way stands in, and the setting stays. `model` is kept while `ai` is off. The noise itself is found anew. Only used with `color_digital`. Older apps ignore it, and lose it when they save | `src/tools/noise.zig`, `src/tools/denoiser.zig` |
@@ -84,11 +84,38 @@ Some are not written the way the struct looks:
 - The point curve is a list of `[x, y]`, `masks` a plain list, and names and paths are strings.
 - A repair with the `kind` `drying` has no use for `from`, which stays `[0, 0]`. Apps from before there were kinds copy the film onto itself then, which changes nothing.
 - The shape of a mask is an object with one field, which says what it is: `{ "linear": { … } }`, `radial`, `brush`, or `found`. The last holds what the search for fog and bands saw, as `box`, the part of the scan it covers, and `map`.
-- `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`. So is the `map` of a found mask; see `Map` in `src/tools/masks/fog.zig`. Fog has version 1, and the sky version 2, which is compressed, as it is much finer. Apps from before *Smart looks* can’t read a file with a mask of version 2, which *Turn into mask* makes, and keep it as `.fcm.bak`.
-- What a model found has the `id` of that model as `model`, next to `box` and `map`. It is empty for fog and bands, which need none.
+- `flat.light` is base64 with a layout and a version number of its own; see `Field.encode`. So is the `map` of a found mask; see `Map` in `src/tools/masks/found.zig`. Fog has version 1, and what Smart looks are for version 2, which is compressed, as it is much finer. Apps from before *Smart looks* can’t read a file with a mask of version 2, which *Turn into mask* makes, and keep it as `.fcm.bak`.
+- What a model found has the `id` of that model as `model`, next to `box` and `map`. It is empty for fog and bands, which need none. What macOS found names that instead, see [Smart looks](#smart-looks).
 - JSON has no infinity, so a focus distance of 0 stands for it.
 
 What an edit depends on is stored in it, not looked up again: the lens coefficients, the measured light, and the fog that was found, not just the paths of the files they came from. The picture stays the same if those files change or go away. New settings should do likewise. `paper` is an exception: it holds only the path of the profile, as it is for looking and changes nothing in the picture.
+
+### Smart looks
+
+`smart` is an array of objects, one for each look. `look` says which one it is, and beside it are the settings of that look, so each can have what it needs:
+
+```json
+"smart": [
+    { "look": "dramatic_sky", "amount": 0.6, "found": { "box": { … }, "map": "…", "model": "skyseg-1" } },
+    { "look": "darker_background", "amount": 0.5, "fade": 0.4, "found": { … } }
+]
+```
+
+| `look` | Settings |
+|---|---|
+| all | `amount`, from 0 to 1; `found`, where it is |
+| `deeper_sky`, `dramatic_sky`, `warm_sky` | No others |
+| `brighter_people`, `light_on_faces` | `who`, the people it is for |
+| `darker_background` | `who`; `fade`, how much of its color goes, from 0 to 1. Its `found` are the people who stay as they are, and it is everywhere else |
+
+- A setting that is missing is as in a look that was just added, so one can be given more settings later. An entry with an unknown `look` is left out, and so is a setting that look doesn't have.
+- Each look is there at most once.
+- `found` is as in a found mask. Its `model` is the `id` from `src/platform/weights.m` of the model that found the sky, or for people and faces the request of Vision with its revision and the version of macOS, such as `vision-people-1-macos-27.2.1`. For faces the map also has how much light each has room for.
+- `who` is there only if more than one person was found. Its `people` have the place of their head in source pixels, as `x` and `y`, and `off` if the look isn't for them. `parts` is a map as large as the one in `found`, with the number of whose each place is: 1 for the first, and 0 for nobody. While somebody is off, `all` is the map for everyone, and `found` the one for those who are left, which is what is drawn.
+- Without `found`, as after pasting, it is looked for when the picture is opened or exported.
+- Looks for the same thing each have a copy of it. That takes some room, but each stays whole on its own.
+
+For a day, before any release, `smart` was an object with `looks` (`deeper`, `dramatic`, `warm`) and one `sky` for all. That is still read.
 
 ## Reading and writing
 

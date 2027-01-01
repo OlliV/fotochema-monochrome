@@ -149,6 +149,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentTexture:blueTexture atIndex:2];
         [encoder setFragmentTexture:maskTexture atIndex:3];
         for (int i = 0; i < FC_LAYERS; i++) [encoder setFragmentTexture:layerTextures[i] atIndex:4 + i];
+        _Static_assert(sizeof colorFinish <= 4096, "the most setFragmentBytes takes");
         [encoder setFragmentBytes:&colorFinish length:sizeof colorFinish atIndex:1];
         [encoder setFragmentBuffer:colorCurves offset:0 atIndex:2];
         [encoder setFragmentBuffer:colorLook offset:0 atIndex:3];

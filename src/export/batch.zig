@@ -4,7 +4,7 @@ const c = @import("c");
 const exporter = @import("export.zig");
 const naming = @import("naming.zig");
 const Start = @import("../edits/start.zig").Start;
-const sky = @import("../tools/sky.zig");
+const finder = @import("../tools/smart_looks/finder.zig");
 const Document = @import("../document.zig").Document;
 
 pub const Batch = struct {
@@ -123,7 +123,7 @@ pub const Batch = struct {
             break :blk try target(&buf, b.io, d, o, b.folder, seq, taken, b.paths);
         };
         const to = found orelse return .skipped;
-        try sky.settle(b.gpa, d);
+        try finder.settle(b.gpa, d);
         _ = try exporter.run(b.gpa, b.io, &d.source, d.edit, to, b.options);
         if (b.first_written[0] == 0) _ = std.fmt.bufPrintSentinel(&b.first_written, "{s}", .{to}, 0) catch {};
         return .written;

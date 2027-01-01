@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
     root.linkLibrary(libjxl.build(b, target));
     const objc_flags: []const []const u8 = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" };
     root.addCSourceFiles(.{
-        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/map.m", "src/platform/settings.m", "src/platform/assistant.m", "src/platform/monitoring.m", "src/platform/network.m", "src/platform/inpaint.m", "src/platform/skyseg.m", "src/platform/weights.m", "src/platform/model.m", "src/raw/tiff.m" },
+        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/map.m", "src/platform/settings.m", "src/platform/assistant.m", "src/platform/monitoring.m", "src/platform/network.m", "src/platform/inpaint.m", "src/platform/skyseg.m", "src/platform/people.m", "src/platform/weights.m", "src/platform/model.m", "src/raw/tiff.m" },
         .flags = objc_flags,
     });
     const decklink = findDeckLink(b);
@@ -55,7 +55,7 @@ pub fn build(b: *std.Build) void {
         root.addCSourceFile(.{ .file = b.path("src/platform/decklink.mm"), .flags = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=c++17" } });
         root.addCSourceFile(.{ .file = include.path(b, "DeckLinkAPIDispatch.cpp"), .flags = &.{ "-std=c++17", "-w" } });
     } else root.addCSourceFile(.{ .file = b.path("src/platform/decklink_none.m"), .flags = objc_flags });
-    for ([_][]const u8{ "AppKit", "Foundation", "Metal", "MetalPerformanceShaders", "MetalPerformanceShadersGraph", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers", "MapKit", "CoreLocation", "CoreFoundation", "IOKit" }) |name| {
+    for ([_][]const u8{ "AppKit", "Foundation", "Metal", "MetalPerformanceShaders", "MetalPerformanceShadersGraph", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "PDFKit", "ColorSync", "UniformTypeIdentifiers", "MapKit", "CoreLocation", "CoreFoundation", "CoreVideo", "IOKit", "Vision" }) |name| {
         root.linkFramework(name, .{});
     }
 

@@ -6,8 +6,8 @@ const noise = @import("tools/noise.zig");
 const denoiser = @import("tools/denoiser.zig");
 const models = @import("models.zig");
 const inpaint = @import("tools/heal/inpaint.zig");
-const sky = @import("tools/sky.zig");
-const smart = @import("tools/smart.zig");
+const finder = @import("tools/smart_looks/finder.zig");
+const smart = @import("tools/smart_looks/looks.zig");
 const tone = @import("tone.zig");
 const detail = @import("tools/detail.zig");
 const calming = @import("tools/calm.zig");
@@ -36,6 +36,7 @@ const dust = @import("tools/heal/dust.zig");
 const residue = @import("tools/heal/residue.zig");
 const stains = @import("tools/heal/stains.zig");
 const fog = @import("tools/masks/fog.zig");
+const Found = @import("tools/masks/found.zig").Found;
 const Progress = @import("progress.zig").Progress;
 const perspective = @import("tools/frame/perspective.zig");
 const settings = @import("settings.zig");
@@ -130,7 +131,7 @@ const Pending = struct {
     other: union(enum) { none, preset: masks.Name, default, version: u32 } = .none,
 };
 
-const Tool = enum { view, crop, pick_base, pick_white, pick_wb, chart, mask, pick_tone, pick_color, heal, guide, strip, area };
+const Tool = enum { view, crop, pick_base, pick_white, pick_wb, chart, mask, pick_tone, pick_color, heal, guide, strip, area, people };
 /// Drawn over the picture to read its tones by. The numbers are the shader's.
 const Marks = enum(u8) { none = 0, clipping = 1, zones = 2 };
 
@@ -218,16 +219,17 @@ const Denoising = struct {
     }
 };
 
-/// Finding the sky, in the background, in copies.
-const SkySearch = struct {
+/// Finding something for the Smart looks, in the background, in copies.
+const LookSearch = struct {
     /// Null if it was waited for.
     thread: ?std.Thread = null,
-    ask: *sky.Ask,
-    answer: sky.Answer = .failed,
+    target: smart.Target,
+    ask: *finder.Ask,
+    answer: finder.Answer = .failed,
     done: std.atomic.Value(bool) = .init(false),
 
-    fn run(s: *SkySearch, gpa: std.mem.Allocator) void {
-        s.answer = sky.find(gpa, s.ask);
+    fn run(s: *LookSearch, gpa: std.mem.Allocator) void {
+        s.answer = finder.find(gpa, s.ask, s.target);
         s.done.store(true, .release);
         c.fc_wake();
     }
@@ -451,17 +453,17 @@ pub const App = struct {
     finding: ?*Finding = null,
     fogging: ?*FogSearch = null,
     denoising: ?*Denoising = null,
-    sky_search: ?*SkySearch = null,
+    look_search: ?*LookSearch = null,
     /// What came of it in the open picture.
-    sky: ?sky.Answer = null,
+    seen_parts: std.EnumArray(smart.Target, ?finder.Answer) = .initFill(null),
     /// The selected one of the Smart looks, and those that are hidden.
     look: ?smart.Look = null,
     hidden_looks: smart.Set = .empty,
-    /// The first look was added, and its sky is to be shown when it is found.
-    flash_sky: bool = false,
+    /// A look was added, and what it is for is to be shown when it is found.
+    flash_look: bool = false,
     /// Show in red what was found, all the time or for a moment.
-    sky_red: bool = false,
-    sky_red_until: i64 = 0,
+    look_red: bool = false,
+    look_red_until: i64 = 0,
     /// The models that were offered already.
     asked_models: std.bit_set.Integer(c.FC_MODELS) = .empty,
     /// What was found and is not repaired yet.
@@ -795,7 +797,7 @@ pub const App = struct {
         if (a.finding) |f| if (f.done.load(.acquire)) a.finishFinding(f);
         a.pollFog();
         a.pollNoise();
-        a.pollSky();
+        a.pollParts();
         a.pollPrint();
         // An export reads from the open document, so let it finish first.
         if (a.exporting != null or a.asked != null) return;
@@ -811,7 +813,7 @@ pub const App = struct {
             a.save();
             a.storeThumb();
             a.stopNoise();
-            a.forgetSky();
+            a.forgetParts();
             if (a.doc) |old| old.close();
             a.doc = doc;
             a.switching = null;
@@ -1965,7 +1967,7 @@ pub const App = struct {
         a.finishMend();
         const d = a.doc orelse return;
         a.stopNoise();
-        a.forgetSky();
+        a.forgetParts();
         a.doc = null;
         a.showAll();
         a.forgetMasks();
@@ -2819,7 +2821,7 @@ pub const App = struct {
         a.stroke.deinit(a.gpa);
         a.stroke_levels.deinit(a.gpa);
         a.stopNoise();
-        a.forgetSky();
+        a.forgetParts();
         if (a.doc) |d| d.close();
         camera_profile.close();
         a.ui.deinit();
@@ -4270,6 +4272,7 @@ pub const App = struct {
             .heal => suits(d, .heal),
             .guide => suits(d, .perspective),
             .strip => suits(d, .grade),
+            .people => suits(d, .smart),
         };
     }
 
@@ -4310,6 +4313,7 @@ pub const App = struct {
                 a.hide(.grade, false);
                 a.strip_press = null;
             },
+            .people => a.hide(.smart, false),
         }
         a.selectHeal(null);
         a.forgetDust();
@@ -4685,7 +4689,7 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.sky_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
     }
 
     /// Bring everything derived from the edit up to date.
@@ -4712,9 +4716,9 @@ pub const App = struct {
             // It belongs to no tool.
             if (seen.medium != d.edit.medium) a.thumb_stale = true;
             // It may see something else then.
-            if (seen.medium != d.edit.medium or seen.tone.invert != d.edit.tone.invert) a.forgetSky();
-            // A picture on its side shows no sky to the model.
-            if (seen.geometry.turns != d.edit.geometry.turns and a.sky != null and a.sky.? != .found) a.forgetSky();
+            if (seen.medium != d.edit.medium or seen.tone.invert != d.edit.tone.invert) a.forgetParts();
+            // Hardly anything is found in a picture on its side.
+            if (seen.geometry.turns != d.edit.geometry.turns) a.forgetMisses();
             a.hidden_masks = bypass.follow(a.hidden_masks, &seen.masks, &d.edit.masks);
             a.hidden_mask_tools = bypass.followTools(&a.hidden_mask_tools, &seen.masks, &d.edit.masks);
         }
@@ -4777,7 +4781,7 @@ pub const App = struct {
             if (!a.compare and a.refreshLayers(d, look.layers())) stale = true;
         }
         a.refreshBefore(d, &look);
-        if (d.edit.smart.lacksSky()) a.seekSky(d);
+        a.seekParts(d);
         const local: masks.List = if (a.compare) .{} else look.masks;
         var params: ShownTone = .{
             .tone = a.visibleTone(&look),
@@ -5436,7 +5440,7 @@ pub const App = struct {
         var e = bypass.without(d.edit, d.origin(), a.hidden);
         bypass.withoutMasks(&e.masks, a.hidden_masks);
         bypass.withoutTools(&e.masks, &a.hidden_mask_tools);
-        for (smart.Look.all) |l| if (a.hidden_looks.contains(l)) e.smart.looks.remove(l);
+        for (smart.Look.all) |l| if (a.hidden_looks.contains(l)) e.smart.remove(l);
         return e.drawn();
     }
 
@@ -5610,7 +5614,7 @@ pub const App = struct {
             .loupe => .loupe,
             .edit => switch (a.tool) {
                 .view => null,
-                .area => .view,
+                .area, .people => .view,
                 .crop, .guide => .frame,
                 .pick_base, .pick_white, .pick_wb, .chart => .film,
                 .heal => .heal,
@@ -5935,6 +5939,10 @@ pub const App = struct {
                 "Draw along something that should be level or upright · `Esc` cancel"
             else
                 "Drag a handle to resize · outside to rotate · " ++ cap(.straighten) ++ " drag a line to straighten · " ++ finish,
+            .people => if (a.look == .darker_background)
+                "Click the people who stay as they are · everyone else gets darker with the background · " ++ finish
+            else
+                "Click the people this look is for, and again to leave them out · " ++ finish,
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
             .pick_white => if (d.edit.tone.invert) "Click the densest highlight" else "Click the darkest black",
             .area => if (a.measured == null)
@@ -6023,7 +6031,7 @@ pub const App = struct {
         } else if (picking) {
             if (u.hot(v, who)) u.cursor = c.FC_CURSOR_CROSSHAIR;
             if (u.grab(v, who)) a.pick(u.mouse);
-        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .pick_color) a.colorPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .chart) a.chartPane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else if (a.tool == .area) a.areaPane(v, who) else a.cropOverlay(who);
+        } else if (a.tool == .mask) a.maskPane(v, who) else if (a.tool == .pick_color) a.colorPane(v, who) else if (a.tool == .heal) a.healPane(v, who) else if (a.tool == .guide) a.guidePane(v, who) else if (a.tool == .chart) a.chartPane(v, who) else if (a.tool == .strip) a.stripPane(v, who) else if (a.tool == .area) a.areaPane(v, who) else if (a.tool == .people) a.peoplePane(v, who) else a.cropOverlay(who);
         a.drawArea();
         const levelling = if (a.panel_turn) |t| t.shift == .down and (t.dial == .middle_ring or t.dial == .middle_ball) else false;
         if (a.show_grid or levelling) a.drawGrid();
@@ -7320,9 +7328,14 @@ pub const App = struct {
     /// be seen at all.
     fn redMask(a: *const App, look: *const Edit) ?usize {
         if (a.page != .edit or a.compare) return null;
-        if (a.sky_red or a.milliseconds() < a.sky_red_until) if (a.doc) |d| {
-            // The first of the looks, which all cover the same.
-            if (!a.panels.collapsed.contains(.smart) and a.unhidden(d).masks.len > d.edit.masks.len) return d.edit.masks.len;
+        if (a.look_red or a.tool == .people or a.milliseconds() < a.look_red_until) if (a.doc) |d| if (!a.panels.collapsed.contains(.smart)) {
+            // They come after the user's own, without those that do nothing or are hidden.
+            var at = d.edit.masks.len;
+            if (!a.bypassed and !a.hidden.contains(.smart)) for (d.edit.smart.slice()) |*s| {
+                if (a.hidden_looks.contains(s.look()) or s.mask(inColor(d)) == null) continue;
+                if (a.look == s.look()) return at;
+                at += 1;
+            };
         };
         const i = a.mask orelse return null;
         // What finishes the picture in color isn't in `look`.
@@ -7512,8 +7525,8 @@ pub const App = struct {
         const was = models.ready;
         models.look(a.io);
         inpaint.rest();
-        if (a.sky) |now| if (now == .failed) {
-            a.sky = null;
+        for (&a.seen_parts.values) |*v| if (v.*) |now| if (now == .failed) {
+            v.* = null;
         };
         const d = a.doc orelse return;
         for (models.ready, was, 0..) |now, before, i| if (now != before) switch (models.about(i).use) {
@@ -7539,54 +7552,70 @@ pub const App = struct {
         s.* = (d.measureNoise(&d.edit) catch return a.notify("Not enough memory to measure noise", .{})) orelse return a.notify("The noise of this picture can’t be measured", .{});
     }
 
-    /// Finds the sky, unless that was done. What is needed of the picture is copied, so it
-    /// can change meanwhile.
-    fn seekSky(a: *App, d: *Document) void {
-        if (a.sky) |now| return switch (now) {
-            .found => |f| if (d.edit.smart.lacksSky()) {
-                d.setSky(f.where);
-                a.flashSky();
-                c.fc_request_redraw();
-            },
-            else => {},
-        };
-        if (a.sky_search != null or !models.ready[sky.model()]) return;
+    /// Finds what the looks lack, one after the other, unless that was done. What is needed of
+    /// the picture is copied, so it can be worked on meanwhile.
+    fn seekParts(a: *App, d: *Document) void {
+        for (smart.Target.all) |target| {
+            if (!d.edit.smart.lacks(target)) continue;
+            if (a.seen_parts.get(target)) |now| switch (now) {
+                .found => |f| {
+                    d.setFound(target, f.place);
+                    // How much light a face has room for changes with the picture.
+                    if (target == .faces) a.seen_parts.set(target, null);
+                    a.flashLook();
+                    c.fc_request_redraw();
+                },
+                else => {},
+            } else a.seekPart(d, target);
+        }
+    }
+
+    fn seekPart(a: *App, d: *Document, target: smart.Target) void {
+        if (a.look_search != null) return;
+        if (finder.model(target)) |m| if (!models.ready[m]) return;
         // It has to be drawn, and will be soon.
         if (a.mend != null or a.remade != null or !d.drawn or a.gradual and a.ui.down) return;
         if (inColor(d) and d.finished() == null) return;
-        const ask = sky.askOf(a.gpa, d) catch {
-            a.sky = .failed;
-            return a.notify("Not enough memory to look for the sky", .{});
+        const ask = finder.askOf(a.gpa, d) catch {
+            a.seen_parts.set(target, .failed);
+            return a.notify("Not enough memory to look for it", .{});
         };
-        const s = a.gpa.create(SkySearch) catch return ask.deinit(a.gpa);
-        s.* = .{ .ask = ask };
-        if (a.gradual) s.thread = std.Thread.spawn(.{}, SkySearch.run, .{ s, a.gpa }) catch null;
+        const s = a.gpa.create(LookSearch) catch return ask.deinit(a.gpa);
+        s.* = .{ .target = target, .ask = ask };
+        if (a.gradual) s.thread = std.Thread.spawn(.{}, LookSearch.run, .{ s, a.gpa }) catch null;
         if (s.thread == null) s.run(a.gpa);
-        a.sky_search = s;
-        if (s.thread == null) a.pollSky();
+        a.look_search = s;
+        if (s.thread == null) a.pollParts();
     }
 
-    fn stopSky(a: *App) void {
-        const s = a.sky_search orelse return;
+    fn stopSearch(a: *App) void {
+        const s = a.look_search orelse return;
         if (s.thread) |t| t.join();
         s.ask.deinit(a.gpa);
         a.gpa.destroy(s);
-        a.sky_search = null;
+        a.look_search = null;
     }
 
-    fn forgetSky(a: *App) void {
-        a.stopSky();
-        a.sky = null;
+    fn forgetParts(a: *App) void {
+        a.stopSearch();
+        a.seen_parts = .initFill(null);
     }
 
-    fn pollSky(a: *App) void {
-        const s = a.sky_search orelse return;
+    /// Looks again for what wasn't there.
+    fn forgetMisses(a: *App) void {
+        a.stopSearch();
+        for (&a.seen_parts.values) |*v| if (v.*) |now| if (now != .found) {
+            v.* = null;
+        };
+    }
+
+    fn pollParts(a: *App) void {
+        const s = a.look_search orelse return;
         if (!s.done.load(.acquire)) return;
-        a.sky = s.answer;
-        a.stopSky();
-        const d = a.doc orelse return;
-        // Somebody waits for it, as after pasting.
-        if (d.edit.smart.lacksSky()) a.seekSky(d);
+        a.seen_parts.set(s.target, s.answer);
+        a.stopSearch();
+        // Somebody waits for it, and maybe for something else.
+        a.seekParts(a.doc orelse return);
         c.fc_request_redraw();
     }
 
@@ -7594,38 +7623,94 @@ pub const App = struct {
     fn addLook(a: *App, d: *Document, look: smart.Look) void {
         if (!suits(d, .smart)) return;
         const s = &d.edit.smart;
-        const first = s.looks.len == 0;
-        s.looks.add(.{ .look = look });
+        const target = look.target();
+        const known = s.place(target);
+        // The first one for it.
+        a.flash_look = a.gradual and known == null;
+        s.add(look.fresh());
+        if (known) |where| s.tell(target, where);
         a.look = look;
         a.hidden_looks.remove(look);
         a.reveal(.smart);
-        if (first) a.flash_sky = a.gradual;
-        if (s.isFound()) a.flashSky() else a.seekSky(d);
+        a.seekParts(d);
     }
 
     fn removeLook(a: *App, d: *Document, look: smart.Look) void {
         const s = &d.edit.smart;
+        const i = s.find(look) orelse return;
+        const target = look.target();
         // The next look doesn't have to search for it.
-        if (a.sky == null and a.sky_search == null and s.isFound()) a.sky = .{ .found = .{ .where = s.sky, .share = shareOf(s.sky) } };
-        const i = s.looks.find(look) orelse return;
+        if (target != .faces and a.seen_parts.get(target) == null) if (s.place(target)) |where| {
+            a.seen_parts.set(target, .{ .found = .{ .place = where, .share = shareOf(where.where) } });
+        };
         s.remove(look);
         a.hidden_looks.remove(look);
-        a.look = if (s.looks.len == 0) null else s.looks.items[@min(i, s.looks.len - 1)].look;
+        a.look = if (s.len == 0) null else s.items[@min(i, s.len - 1)].look();
     }
 
-    /// Shows in red for a moment what was found, for the first look, so that it is clear at
-    /// once whether it is in the right place.
-    fn flashSky(a: *App) void {
-        if (!a.flash_sky) return;
-        a.flash_sky = false;
-        a.sky_red_until = a.milliseconds() + 900;
+    /// The look to choose people for, if there are several.
+    fn crowdedLook(a: *const App) ?*smart.Item {
+        const d = a.doc orelse return null;
+        const s = &d.edit.smart;
+        const i = s.find(a.look orelse return null) orelse return null;
+        return if (s.items[i].who() == null) null else &s.items[i];
+    }
+
+    fn chooseAll(a: *App, item: *smart.Item, on: bool) void {
+        var those = item.who().?.*;
+        for (those.people[0..those.len]) |*p| p.off = !on;
+        item.choose(a.gpa, those) catch a.notify("Not enough memory to choose them", .{});
+    }
+
+    /// Turns the selected look on or off for whom is clicked.
+    fn peoplePane(a: *App, v: Rect, who: ui_mod.Id) void {
+        const u = &a.ui;
+        const item = a.crowdedLook() orelse return a.setTool(.view);
+        const those = item.who().?;
+        const on = a.personAt(item, u.mouse);
+        if (u.hot(v, who)) u.cursor = if (on != null) c.FC_CURSOR_HAND else c.FC_CURSOR_ARROW;
+        if (u.grab(v, who)) if (on) |i| {
+            var new = those.*;
+            new.people[i].off = !new.people[i].off;
+            item.choose(a.gpa, new) catch a.notify("Not enough memory to choose them", .{});
+        };
+        for (item.who().?.slice(), 0..) |p, i| {
+            const at = a.sourceToScreen(.{ .x = p.x, .y = p.y });
+            const r: f32 = if (on == i) 9 else 7;
+            u.box(rect(at.x - r - 1.5, at.y - r - 1.5, 2 * r + 3, 2 * r + 3), .{ 0, 0, 0, 0.6 }, r + 1.5);
+            u.box(rect(at.x - r, at.y - r, 2 * r, 2 * r), grey(0.97), r);
+            u.box(rect(at.x - r + 2, at.y - r + 2, 2 * r - 4, 2 * r - 4), if (p.off) grey(0.15) else theme.accent, r - 2);
+        }
+    }
+
+    /// By their dot first, as somebody may be nearly hidden.
+    fn personAt(a: *const App, item: *const smart.Item, mouse: Vec) ?usize {
+        const those = item.who().?;
+        var best: ?usize = null;
+        var nearest: f32 = 14;
+        for (those.slice(), 0..) |p, i| {
+            const away = masks.length(masks.sub(a.sourceToScreen(.{ .x = p.x, .y = p.y }), mouse));
+            if (away < nearest) {
+                nearest = away;
+                best = i;
+            }
+        }
+        return best orelse those.at(item.found(), a.sourceAt(mouse));
+    }
+
+    /// Shows in red for a moment what was found, so that it is clear at once whether it is in
+    /// the right place.
+    fn flashLook(a: *App) void {
+        if (!a.flash_look) return;
+        a.flash_look = false;
+        a.look_red_until = a.milliseconds() + 900;
         c.fc_request_redraw_in(0.95);
     }
 
     fn lookToMask(a: *App, d: *Document, i: usize) void {
-        const m = d.edit.smart.mask(i, inColor(d)) orelse return;
+        const m = d.edit.smart.items[i].mask(inColor(d)) orelse return;
         const at = d.edit.masks.append(m) orelse return a.notify("{d} masks is the most a picture can have", .{masks.most});
-        a.removeLook(d, d.edit.smart.looks.items[i].look);
+        a.removeLook(d, d.edit.smart.items[i].look());
         a.selectMask(at);
         a.reveal(.masks);
     }
@@ -7635,7 +7720,7 @@ pub const App = struct {
         var n: usize = 0;
         for (smart.Look.all) |look| {
             if (!look.suits(inColor(d))) continue;
-            items[n] = .{ .title = look.name().ptr, .group = look.part().title().ptr, .value = @tagName(look).ptr, .command = c.FC_CMD_SMART_LOOK, .checked = d.edit.smart.looks.find(look) != null };
+            items[n] = .{ .title = look.name().ptr, .group = look.part().title().ptr, .value = @tagName(look).ptr, .command = c.FC_CMD_SMART_LOOK, .checked = d.edit.smart.find(look) != null };
             n += 1;
         }
         c.fc_popup_menu(&items, n, at.x0, at.y1 + 4);
@@ -7646,14 +7731,15 @@ pub const App = struct {
         const s = &d.edit.smart;
         const top = col.row(24);
         if (u.button(top, "+ Add look ▾", .{})) showLookMenu(d, top);
-        if (s.looks.len == 0) return u.label(col.row(20), "Ready-made looks for the sky", .body, theme.dim, .left);
+        if (s.len == 0) return u.label(col.row(20), "Ready-made looks for the sky and for people", .body, theme.dim, .left);
         col.y += 6;
-        if (a.look == null or s.looks.find(a.look.?) == null) a.look = s.looks.items[0].look;
+        if (a.look == null or s.find(a.look.?) == null) a.look = s.items[0].look();
         var remove = false;
-        for (s.looks.slice()) |item| {
+        for (s.slice()) |*item| {
+            const look = item.look();
             const row = col.row(24);
-            const chosen = a.look == item.look;
-            const who = ui_mod.id("look") +% @backingInt(item.look);
+            const chosen = a.look == look;
+            const who = ui_mod.id("look") +% @backingInt(look);
             u.explain(row, "Look");
             if (chosen) {
                 const close = rect(row.x1 - 48, row.y0, 24, 24);
@@ -7662,41 +7748,68 @@ pub const App = struct {
                 if (u.grab(close, ui_mod.id("remove look"))) remove = true;
             }
             const eye = rect(row.x1 - 24, row.y0, 24, 24);
-            if (!u.hovering(eye) and u.grab(row, who)) a.look = item.look;
+            if (!u.hovering(eye) and u.grab(row, who)) a.look = look;
             const over = u.hot(row, who);
             const behind = if (chosen) theme.control_hot else if (over) theme.control else theme.panel;
             if (chosen or over) u.box(row, behind, 4);
-            a.eyeButton(eye, .{ .look = item.look }, behind);
-            const name = item.look.title();
+            a.eyeButton(eye, .{ .look = look }, behind);
+            const name = look.title();
             u.note(.{ .kind = .row, .name = name, .at = rect(row.x0, row.y0, row.width() - 48, row.height()), .on = chosen });
-            const does = item.look.suits(inColor(d)) and !a.hidden_looks.contains(item.look);
+            const does = look.suits(inColor(d)) and !a.hidden_looks.contains(look);
             u.label(.{ .x0 = row.x0 + 8, .y0 = row.y0, .x1 = row.x1, .y1 = row.y1 }, name, .body, if (!does) theme.faint else if (chosen) theme.text else theme.dim, .left);
             if (chosen) u.label(rect(row.x1 - 48, row.y0, 24, 24), "×", .strong, theme.dim, .center);
         }
         if (remove) return a.removeLook(d, a.look.?);
         col.y += 6;
-        if (!s.isFound()) return a.skyState(col);
-        const i = s.looks.find(a.look.?) orelse return;
-        const item = &s.looks.items[i];
-        if (!item.look.suits(inColor(d))) u.label(col.row(20), "Only for color, so without effect here", .body, theme.dim, .left);
-        _ = u.slider(col.row(24), "Amount", &item.amount, .{ .min = 0, .max = 1, .default = smart.usual_amount, .scale = 100, .decimals = 0, .unit = "%" });
+        const i = s.find(a.look.?) orelse return;
+        const item = &s.items[i];
+        const target = item.look().target();
+        if (!item.isFound()) return a.partState(col, target);
+        if (!item.look().suits(inColor(d))) u.label(col.row(20), "Only for color, so without effect here", .body, theme.dim, .left);
+        _ = u.slider(col.row(24), "Amount", item.amount(), .{ .min = 0, .max = 1, .default = smart.usual_amount, .scale = 100, .decimals = 0, .unit = "%" });
+        switch (item.*) {
+            .darker_background => |*b| if (inColor(d)) {
+                _ = u.slider(col.row(24), "Fade color", &b.fade, .{ .min = 0, .max = 1, .default = @TypeOf(b.*).usual_fade, .scale = 100, .decimals = 0, .unit = "%" });
+            },
+            else => {},
+        }
         col.y += 2;
+        if (item.who() != null) {
+            const choosing = a.tool == .people;
+            const row = col.row(24);
+            const choices = Column.cells(row, 3);
+            if (u.button(if (choosing) choices[0] else row, if (choosing) "Done" else if (target == .faces) "Choose faces" else "Choose people", .{ .on = choosing })) a.setTool(if (choosing) .view else .people);
+            if (choosing) {
+                if (u.button(choices[1], "Everyone", .{})) a.chooseAll(item, true);
+                if (u.button(choices[2], "No one", .{})) a.chooseAll(item, false);
+            }
+            col.y += 6;
+        }
         const more = Column.cells(col.row(24), 2);
-        if (u.button(more[0], "Show mask", .{ .on = a.sky_red })) a.sky_red = !a.sky_red;
-        if (u.button(more[1], "Turn into mask", .{ .enabled = s.mask(i, inColor(d)) != null })) return a.lookToMask(d, i);
+        if (u.button(more[0], "Show mask", .{ .on = a.look_red })) a.look_red = !a.look_red;
+        if (u.button(more[1], "Turn into mask", .{ .enabled = item.mask(inColor(d)) != null })) return a.lookToMask(d, i);
         var buf: [128]u8 = undefined;
-        const id = s.sky.model.slice();
+        const where = item.found();
+        const id = where.model.slice();
         const last = col.row(20);
-        u.label(last, std.fmt.bufPrint(&buf, "Sky: {d:.0}% of the picture", .{100 * shareOf(s.sky)}) catch "", .body, theme.dim, .left);
-        if (id.len > 0) u.label(last, sky.nameOf(id) orelse id, .body, theme.dim, .right);
+        const what = switch (target) {
+            .sky => "Sky",
+            .people => "People",
+            .faces => "Faces",
+        };
+        u.label(last, (if (item.who()) |w|
+            std.fmt.bufPrint(&buf, "{s}: {d} of {d}", .{ what, w.chosen(), w.len })
+        else
+            std.fmt.bufPrint(&buf, "{s}: {d:.0}% of the picture", .{ what, 100 * shareOf(where) })) catch "", .body, theme.dim, .left);
+        var by: [64]u8 = undefined;
+        if (id.len > 0) u.label(last, finder.nameOf(&by, id) orelse id, .body, theme.dim, .right);
     }
 
     /// Why the looks do nothing yet, and what to do about it.
-    fn skyState(a: *App, col: *Column) void {
+    fn partState(a: *App, col: *Column, target: smart.Target) void {
         const u = &a.ui;
         var buf: [128]u8 = undefined;
-        const model = sky.model();
-        if (!models.ready[model]) {
+        if (finder.model(target)) |model| if (!models.ready[model]) {
             const state = c.fc_model_state(@intCast(model));
             if (state.loading) {
                 u.label(col.row(20), std.fmt.bufPrint(&buf, "Downloading the sky model: {d:.0}%", .{100 * state.share}) catch "", .body, theme.dim, .left);
@@ -7707,19 +7820,28 @@ pub const App = struct {
             const size = @as(f64, @floatFromInt(models.about(model).size)) / 1e6;
             if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Download {s}, {d:.0} MB", .{ models.about(model).name, size }) catch "", .{})) c.fc_model_download(@intCast(model));
             return;
-        }
-        const now = a.sky orelse return u.label(col.row(20), "Looking for the sky…", .body, theme.dim, .left);
+        };
+        const what = switch (target) {
+            .sky => "the sky",
+            .people => "people",
+            .faces => "faces",
+        };
+        const now = a.seen_parts.get(target) orelse return u.label(col.row(20), std.fmt.bufPrint(&buf, "Looking for {s}…", .{what}) catch "", .body, theme.dim, .left);
         u.label(col.row(20), switch (now) {
             .found => "",
-            .none => "No sky found, so without effect",
+            .none => switch (target) {
+                .sky => "No sky found, so without effect",
+                .people => "No people found, so without effect",
+                .faces => "No faces found, so without effect",
+            },
             .dark => "Too dark to find the sky",
-            .failed => "The search for the sky failed",
+            .failed => std.fmt.bufPrint(&buf, "The search for {s} failed", .{what}) catch "",
         }, .body, theme.dim, .left);
-        if (u.button(col.row(24), "Look again", .{})) a.forgetSky();
+        if (u.button(col.row(24), "Look again", .{})) a.forgetMisses();
     }
 
     /// How much of its map a place covers. It is asked for the same one over and over.
-    fn shareOf(where: fog.Found) f32 {
+    fn shareOf(where: Found) f32 {
         const known = struct {
             var text: []const u8 = "";
             var share: f32 = 0;
@@ -7758,7 +7880,7 @@ pub const App = struct {
         var i = list.len;
         while (i > 0) {
             i -= 1;
-            // The sky isn’t fog.
+            // What a look was for isn’t fog.
             if (list.items[i].shape == .found and !list.items[i].shape.found.map.isPacked()) list.remove(i);
         }
         if (list.len + faults.len > masks.most) return a.notify("{d} masks is the most a picture can have", .{masks.most});

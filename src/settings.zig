@@ -439,8 +439,7 @@ pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, wanted: S
         .orientation, .straighten, .crop, .perspective => {}, // together, below
         .heal => out.heal = try heal.fitted(arena, from.heal, there, here),
         .masks => out.masks = try from.masks.fitted(arena, there, here),
-        // The sky is elsewhere in every picture, and has to be found again.
-        .smart => out.smart = .{ .looks = from.smart.looks },
+        .smart => out.smart = from.smart.unfound(),
         // The film lies elsewhere in every scan.
         .original_center => out.original.offset = from.original.offset,
         // Otherwise it was only measured, and is of no use.
@@ -529,7 +528,7 @@ fn changed(initial: Edit) Edit {
     e.vignette.edges = 0.5;
     e.hdr.enabled = true;
     e.mottle.amount = 0.5;
-    e.smart.looks.add(.{ .look = .dramatic, .amount = 0.3 });
+    e.smart.add(.{ .dramatic_sky = .{ .amount = 0.3 } });
     _ = e.masks.append(.{ .invert = true, .strokes = &.{.{ .points = .{ .xy = &.{.{ 30, 40 }} } }} });
     e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};
     e.geometry.flipHorizontal();

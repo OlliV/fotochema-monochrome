@@ -10,6 +10,8 @@ const geo = @import("../frame/geometry.zig");
 const parallel = @import("../../parallel.zig");
 const local = @import("../detail.zig");
 const fog = @import("fog.zig");
+const Found = @import("found.zig").Found;
+const Sampler = @import("found.zig").Sampler;
 const hues = @import("hues.zig");
 const Field = @import("../vignette.zig").Field;
 const simd = @import("../../simd.zig");
@@ -20,7 +22,7 @@ const Vec = geo.Vec;
 /// How many the user can have.
 pub const most = 16;
 /// How many can be drawn: those, and those of Smart looks (`Edit.drawn`).
-pub const max = most + 4;
+pub const max = most + 6;
 
 /// Added to the grade of the whole picture where the mask covers it.
 pub const Grade = struct {
@@ -235,7 +237,7 @@ pub const Shape = union(enum) {
     /// Only what is painted.
     brush: struct {},
     /// Fog or a band at the edges, as `fog.find` saw it.
-    found: fog.Found,
+    found: Found,
 };
 
 /// What the user calls a mask: UTF-8, then zeros, so that it compares as plain
@@ -580,7 +582,7 @@ pub const Raster = struct {
             l.drawn = s.points.xy.len;
         }
         l.live = live != null;
-        parallel.rows(r.h, Finish{ .r = r, .l = l, .m = m, .found = (if (m.shape == .found) m.shape.found else fog.Found{}).sampler(), .tip = if (live) |s| .of(r, s) else null, .erase = if (live) |s| s.erase else false }, Finish.run);
+        parallel.rows(r.h, Finish{ .r = r, .l = l, .m = m, .found = (if (m.shape == .found) m.shape.found else Found{}).sampler(), .tip = if (live) |s| .of(r, s) else null, .erase = if (live) |s| s.erase else false }, Finish.run);
         l.mask = m;
         l.read = read;
         l.read_hues = read_hues;
@@ -694,7 +696,7 @@ pub const Raster = struct {
         r: *const Raster,
         l: *Layer,
         m: Mask,
-        found: fog.Sampler,
+        found: Sampler,
         /// Of the stroke being painted, if there is one.
         tip: ?Tip,
         erase: bool,
@@ -1123,7 +1125,7 @@ test "a found map covers and moves to a scan of another size" {
     ;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const found = try std.json.parseFromSliceLeaky(fog.Found, arena.allocator(), json, .{});
+    const found = try std.json.parseFromSliceLeaky(Found, arena.allocator(), json, .{});
     var list: List = .{};
     _ = list.append(.{ .shape = .{ .found = found } });
     var r: Raster = .init(testing.allocator, 80, 60, 1);

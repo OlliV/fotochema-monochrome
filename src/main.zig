@@ -601,6 +601,7 @@ test {
     _ = @import("demosaic.zig");
     _ = @import("tools/flat/flat.zig");
     _ = @import("tools/masks/fog.zig");
+    _ = @import("tools/masks/found.zig");
     _ = @import("document.zig");
     _ = @import("tone.zig");
     _ = @import("tools/masks/hues.zig");
@@ -623,8 +624,11 @@ test {
     _ = @import("tools/denoiser.zig");
     _ = @import("models.zig");
     _ = @import("tools/heal/inpaint.zig");
-    _ = @import("tools/sky.zig");
-    _ = @import("tools/smart.zig");
+    _ = @import("tools/smart_looks/sky.zig");
+    _ = @import("tools/smart_looks/people.zig");
+    _ = @import("tools/smart_looks/crowd.zig");
+    _ = @import("tools/smart_looks/finder.zig");
+    _ = @import("tools/smart_looks/looks.zig");
     _ = @import("tools/noise.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");

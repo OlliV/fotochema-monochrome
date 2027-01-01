@@ -27,6 +27,10 @@ pub fn Text(comptime capacity: usize) type {
         pub fn jsonParse(gpa: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Self {
             return from(try std.json.innerParse([]const u8, gpa, source, options)) orelse error.LengthMismatch;
         }
+        pub fn jsonParseFromValue(_: std.mem.Allocator, v: std.json.Value, _: std.json.ParseOptions) !Self {
+            if (v != .string) return error.UnexpectedToken;
+            return from(v.string) orelse error.LengthMismatch;
+        }
     };
 }
 
