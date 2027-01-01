@@ -16,7 +16,7 @@ const instructions =
     \\
     \\Look before and after changing something, and measure rather than guess. The usual order: framing (Frame), film base and range (Film; Auto there finds them), then brightness and contrast (Grade), then local work. Digital pictures have a White point instead of Film. In color, set the white balance first: Color head for film, after Auto in Film, and White balance for digital; Grade then has color wheels and Saturation as well. A good print usually has a little pure black and hardly any pure white, but that depends on the picture and on what the user wants. The controls of a section and what they do are listed by the step controls:SECTION, and guide has the user guide.
     \\
-    \\For a whole roll: open the folder, look at the grid, select the frames with pictures, measure them as one roll (cmd:roll, only for monochrome negatives) so that they share the film base, then go through them one by one. Say which ones need the user's own judgement rather than deciding everything. Only the user can confirm deleting something. Ask before exporting.
+    \\For a whole roll: open the folder, look at the grid, select the frames with pictures, measure them as one roll (cmd:roll, for negatives) so that they share the film base, and in color the balance, then go through them one by one. Say which ones need the user's own judgement rather than deciding everything. Only the user can confirm deleting something. Ask before exporting.
 ;
 
 const off = "Fotochema Monochrome doesn't let assistants in at the moment. Ask the user to open it and turn on “Let assistants use the app” under Fotochema Monochrome › Settings… › Assistant, and then try again.";

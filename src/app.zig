@@ -2031,7 +2031,7 @@ pub const App = struct {
             .ask => {
                 var buf: [96]u8 = undefined;
                 const title = std.fmt.bufPrintSentinel(&buf, "Measure {d} pictures as one roll?", .{a.browser.picked()}, 0) catch return;
-                c.fc_choose(title.ptr, "They all get the film base of the roll. With the range as well, they print alike, as at one time and grade under an enlarger: thin and dense negatives then print darker or lighter. Settings can answer this for you.", c.FC_CMD_ROLL_SHARE, "Base and Range", "both", "Base Only", "base");
+                c.fc_choose(title.ptr, "They all get the film base of the roll, and color negatives its color balance. With the range as well, they print alike, as at one time and grade under an enlarger: thin and dense negatives then print darker or lighter. Settings can answer this for you.", c.FC_CMD_ROLL_SHARE, "Base and Range", "both", "Base Only", "base");
             },
         }
     }
@@ -2616,15 +2616,17 @@ pub const App = struct {
             }
         };
         if (p.rolling) |r| if (r.bending == null) {
-            const found = r.found orelse {
-                a.notify("{s}", .{if (p.cancel) "Stopped measuring" else "Fewer than two of these are monochrome negatives with film to measure"});
+            if (r.found == null and r.found_colors == null) {
+                a.notify("{s}", .{if (p.cancel) "Stopped measuring" else "Fewer than two of these are negatives with film to measure, both in monochrome or both in color"});
                 return p.destroy();
-            };
+            }
             if (p.failed == 0 and !p.cancel) {
                 var left: [96]u8 = undefined;
                 const others = if (r.left > 0) std.fmt.bufPrint(&left, " · {d} left alone, without film to measure", .{r.left}) catch "" else "";
-                if (r.range) {
-                    a.notify("Gave {d} pictures the film base and range of the roll, {d:.2} D{s} · {s}", .{ p.done.items.len, found.range, others, undo });
+                if (r.found_colors != null) {
+                    a.notify("Gave {d} pictures the film base{s} balance of the roll{s} · {s}", .{ p.done.items.len, if (r.range) ", range, and" else " and", others, undo });
+                } else if (r.range) {
+                    a.notify("Gave {d} pictures the film base and range of the roll, {d:.2} D{s} · {s}", .{ p.done.items.len, r.found.?.range, others, undo });
                 } else a.notify("Gave {d} pictures the film base of the roll{s} · {s}", .{ p.done.items.len, others, undo });
                 return a.keepPasted(p);
             }

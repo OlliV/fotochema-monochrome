@@ -156,7 +156,7 @@ What was set in tools that are only for monochrome is kept, and is back when you
 For a negative or a slide:
 
 1. Choose *Film* and *Color*, and for a slide *Positive* in *Film*.
-2. Crop to the picture in *Frame*, then press *Auto* in *Film*, so that only the picture is measured.
+2. Crop to the picture in *Frame*, then press *Auto* in *Film*, so that only the picture is measured. For several frames of one roll, [measure them together](#rolls-in-color) instead, so that their colors match.
 3. Set how light it is with *Density* in *Color head*, then take away what is left of a color cast with *Magenta* and *Yellow*. In the *Parade*, something grey is equally high in all three colors.
 4. Grade it with the wheels, *Contrast*, and *Saturation*, then go on to *Masks* and *Heal*.
 
@@ -481,7 +481,16 @@ Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) 
 
 ### Measuring a roll
 
-Select the frames of one roll in the grid, right-click, and choose *Measure as One Roll…* (also in the *Image* menu). This is for monochrome negatives; pictures in color are left alone. The clearest film among them becomes the film base of all, so frames cropped to the picture get the base too. The range can be shared as well, that of a typical frame: the roll then prints as at one time and grade under an enlarger, with thin negatives darker and dense ones lighter, and *Exposure* evens them out where wanted. It suits frames that are seen together, such as a studio session or a series, more than a roll of many places and kinds of light, which prints better frame by frame. The app asks which each time unless *Settings* says. Scans made at different camera settings are allowed for by what the camera recorded, so keep the RAWs' shutter speed, aperture, and ISO. Positives, frames without film, and frames whose exposure isn't known when the others' is, are left alone. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
+Select the frames of one roll in the grid, right-click, and choose *Measure as One Roll…* (also in the *Image* menu). This is for negatives, in monochrome or in [color](#rolls-in-color). The clearest film among them becomes the film base of all, so frames cropped to the picture get the base too. The range can be shared as well, that of a typical frame: the roll then prints as at one time and grade under an enlarger, with thin negatives darker and dense ones lighter, and *Exposure* evens them out where wanted. It suits frames that are seen together, such as a studio session or a series, more than a roll of many places and kinds of light, which prints better frame by frame. The app asks which each time unless *Settings* says. Scans made at different camera settings are allowed for by what the camera recorded, so keep the RAWs' shutter speed, aperture, and ISO. Positives, frames without film, and frames whose exposure isn't known when the others' is, are left alone. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
+
+#### Rolls in color
+
+On their own, color negatives are each balanced by what is in them, so the colors can change from one frame to the next. Measured as one roll, they all get the same balance, found in all frames together, and the same film base in red, green, and blue each. A frame full of leaves or of sky then no longer shifts the colors.
+
+- With the range as well, all frames are developed exactly alike, and differ only as the negatives do.
+- With the film base only, each frame still goes from black to white by itself, but in the colors of the roll.
+
+The filters of the *Color head* are set to what the roll needs, and what you had changed there is added to them again. Use *Color head* or *Grade* for frames taken in another light. Crop the frames to the picture first, and scan the roll with one camera: frames from another camera than most are left alone. If monochrome and color negatives are selected together, each kind is measured as a roll of its own. [Black and white set by hand](#black-and-white-by-hand) are replaced, as with *Auto*. *Auto* in *Film* measures a frame by itself again.
 
 ### Distortion of the taking lens
 

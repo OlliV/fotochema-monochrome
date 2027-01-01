@@ -226,6 +226,39 @@ pub const Measured = struct {
     }
 };
 
+/// Pixels of several pictures of the same film, for what they have in common.
+/// Only for negatives.
+pub const Pool = struct {
+    greys: Greys = .{},
+    sums: [3]f64 = @splat(0),
+    counts: [3]f64 = @splat(0),
+
+    /// Add pixels of light in FWG, by the levels of their picture.
+    pub fn addAll(p: *Pool, levels: *const Levels, sample: []const [3]f32, gain: f32) void {
+        for (sample) |light| {
+            const codes = codesOf(.{ light[0] * gain, light[1] * gain, light[2] * gain });
+            const tones = levels.stretch(.negative, codes);
+            p.greys.add(tones);
+            for (&p.sums, &p.counts, codes, tones, levels.low, levels.high) |*sum, *count, v, tone, low, high| {
+                if (v < low or v > high) continue;
+                sum.* += tone;
+                count.* += 1;
+            }
+        }
+    }
+
+    pub fn balance(p: *const Pool) Balance {
+        return p.greys.balance();
+    }
+
+    /// As in `Levels`.
+    pub fn mean(p: *const Pool) f32 {
+        var out: f64 = 0;
+        for (p.sums, p.counts) |sum, count| out += if (count > 0) sum / count / 3 else 0.5 / 3.0;
+        return @floatCast(out);
+    }
+};
+
 // ---- developing
 
 /// The filters in the color head of an enlarger, in hundredths of density. For a

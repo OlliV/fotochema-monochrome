@@ -786,10 +786,29 @@ pub const Document = struct {
                 return;
             }
         }
-        d.renderAs(e.rendered());
-        const frame = if (e.tone.invert) (try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return).frame else try analysis.slideFrame(d.gpa, &d.proxy, e.view());
+        const frame = try d.filmFrame(e) orelse return;
         const s = try d.scanColors(e, false);
         e.colors = try color.measure(d.gpa, &d.source, &s.small, e.view(), frame, .{ e.source.wb_r, e.source.wb_b }, e.tone.invert) orelse return;
+    }
+
+    /// Where the film is inside the crop, in color. Null if none can be found.
+    fn filmFrame(d: *Document, e: *const Edit) !?geo.Rect {
+        d.renderAs(e.rendered());
+        if (!e.tone.invert) return try analysis.slideFrame(d.gpa, &d.proxy, e.view());
+        return (try analysis.measureFilm(d.gpa, &d.proxy, e.view()) orelse return null).frame;
+    }
+
+    /// The film in the picture as it is now, whatever levels it was given, with
+    /// light at `n` times `n` places of it in `sample`. Null if there is none.
+    pub fn measureFilmColors(d: *Document, sample: [][3]f32, n: usize) !?color.Measured {
+        var e = d.edit;
+        e.colors.measured = false;
+        try d.measureColors(&e);
+        if (!e.colors.measured) return null;
+        const frame = try d.filmFrame(&e) orelse return null;
+        // Without the edges, as when measuring.
+        color.sampleFilm(&d.source, &(try d.scanColors(&e, false)).small, e.view(), frame, sample, n, 0.05);
+        return e.colors;
     }
 
     /// How much of `list` is made, while `renderSome` is not done.

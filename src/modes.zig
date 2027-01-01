@@ -86,7 +86,7 @@ pub const Mode = struct {
     }
 
     /// Whether a negative has one film base and one range, which can be compared
-    /// with those of others.
+    /// with those of others. Color negatives have one for each channel, see `roll/colors.zig`.
     pub fn comparesFilm(m: *const Mode) bool {
         return m.film and m.levels == .one;
     }
@@ -280,6 +280,6 @@ test "modes can be used to compile code for each on its own" {
     try std.testing.expect(!inverts);
 }
 
-test "only monochrome film is measured as a roll" {
+test "only monochrome film has one base and range to compare" {
     for (std.enums.values(Medium)) |m| try std.testing.expectEqual(m == .film, of(m).comparesFilm());
 }

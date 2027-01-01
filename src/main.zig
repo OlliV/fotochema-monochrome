@@ -590,6 +590,7 @@ test {
     _ = @import("tools/frame/geometry.zig");
     _ = @import("analysis.zig");
     _ = @import("roll/roll.zig");
+    _ = @import("roll/colors.zig");
     _ = @import("roll/development.zig");
     _ = @import("tools/frame/perspective.zig");
     _ = @import("tools/detail.zig");

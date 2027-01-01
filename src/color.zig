@@ -1112,7 +1112,7 @@ const Tables = struct {
     }
 };
 
-fn toWide(to_srgb: [9]f32) [3][3]f32 {
+pub fn toWide(to_srgb: [9]f32) [3][3]f32 {
     const wide = comptime fwg.into(fwg.srgb);
     var out: [3][3]f32 = undefined;
     // A camera that LibRaw doesn't know counts as one that sees sRGB.
@@ -1133,32 +1133,48 @@ pub fn measure(gpa: std.mem.Allocator, source: *const mono.Source, small: *const
     defer gpa.free(colors);
     const peaks = try gpa.alloc(f32, n * n);
     defer gpa.free(peaks);
-    const matrix = toWide(source.info.to_srgb);
-    const map = view.mapping();
-    for (0..n) |iy| for (0..n) |ix| {
-        const p = map.apply(.{
-            .x = std.math.lerp(frame.x0, frame.x1, (@as(f32, @floatFromInt(ix)) + 0.5) / n),
-            .y = std.math.lerp(frame.y0, frame.y1, (@as(f32, @floatFromInt(iy)) + 0.5) / n),
-        });
-        const o = &colors[iy * n + ix];
-        o.* = @splat(0);
-        if (small[0].index(p.x, p.y)) |i| for (o, matrix) |*v, row| {
-            for (row, small) |k, proxy| v.* += k * proxy.data[i];
-        };
-        const rgb = fwg.times(comptime fwg.outOf(fwg.srgb), o.*);
-        peaks[iy * n + ix] = @max(rgb[0], rgb[1], rgb[2]);
-    };
-    // However the scan was exposed.
+    sampleFilm(source, small, view, frame, colors, n, 0);
+    for (peaks, colors) |*peak, rgb| peak.* = peakOf(rgb);
     std.mem.sort(f32, peaks, {}, std.sort.asc(f32));
     const peak = peaks[peaks.len * 999 / 1000];
     if (!(peak > 1e-4)) return null;
-    const gain = 0.7 / peak;
+    const gain = gainFor(peak);
     for (colors) |*rgb| for (rgb) |*v| {
         v.* *= gain;
     };
     const kind: film.Kind = if (invert) .negative else .positive;
     const m = film.Measured.of(colors, n, kind) orelse return null;
     return .{ .measured = true, .gain = gain, .levels = m.levels, .balance = m.balance, .filters = .needed(&m, kind, white.againstPanel(&.of(&source.info), wb)) };
+}
+
+/// Linear light in FWG at `n` times `n` places inside `frame`, without the share
+/// `margin` at each side.
+pub fn sampleFilm(source: *const mono.Source, small: *const [3]mono.Proxy, view: geo.View, frame: geo.Rect, out: [][3]f32, n: usize, margin: f32) void {
+    const matrix = toWide(source.info.to_srgb);
+    const map = view.mapping();
+    const count: f32 = @floatFromInt(n);
+    for (0..n) |iy| for (0..n) |ix| {
+        const x = margin + (1 - 2 * margin) * (@as(f32, @floatFromInt(ix)) + 0.5) / count;
+        const y = margin + (1 - 2 * margin) * (@as(f32, @floatFromInt(iy)) + 0.5) / count;
+        const p = map.apply(.{ .x = std.math.lerp(frame.x0, frame.x1, x), .y = std.math.lerp(frame.y0, frame.y1, y) });
+        const o = &out[iy * n + ix];
+        o.* = @splat(0);
+        if (small[0].index(p.x, p.y)) |i| for (o, matrix) |*v, row| {
+            for (row, small) |k, proxy| v.* += k * proxy.data[i];
+        };
+    };
+}
+
+/// The fullest channel of light in FWG, as sRGB has it.
+pub fn peakOf(wide: [3]f32) f32 {
+    const rgb = fwg.times(comptime fwg.outOf(fwg.srgb), wide);
+    return @max(rgb[0], rgb[1], rgb[2]);
+}
+
+/// What makes a scan whose lightest film has this peak as light as any other,
+/// however it was exposed.
+pub fn gainFor(peak: f32) f32 {
+    return 0.7 / peak;
 }
 
 // ---------------------------------------------------------------- tests

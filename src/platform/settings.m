@@ -139,7 +139,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         @[ empty, note(@"Profiles in this folder, and in the folders inside it, are offered besides those Adobe’s software installs.") ],
         @[ heading(@"Roll") ],
         @[ name(@"When measuring a roll:"), _roll ],
-        @[ empty, note(@"Frames measured as one roll always share the film base. They can share the range as well, that of a typical frame, so that they print alike.") ],
+        @[ empty, note(@"Frames measured as one roll always share the film base, and in color the balance. They can share the range as well, that of a typical frame, so that they print alike.") ],
         @[ heading(@"Film Holder") ],
         @[ name(@"Film runs:"), _film ],
         @[ empty, note(@"Scratches from the camera and the tank run along the film. Once this is set, Find looks for long ones only that way, so that rails and other lines across it aren’t taken for scratches.") ],

@@ -1,4 +1,4 @@
-//! A roll: one film base and range for frames that were developed together, so
+//! A roll in monochrome, see `colors.zig` for color: one film base and range for frames that were developed together, so
 //! that they print alike, as a roll does under an enlarger at one time and grade.
 //!
 //! Each frame is measured as `Document.autoLevels` does it, inside its crop.
@@ -55,7 +55,7 @@ pub fn measure(d: *Document) !?Frame {
 
 /// Frames that are clearer than most of the roll by more than this see
 /// something else than film, such as the light around it.
-const stray = 0.1;
+pub const stray = 0.1;
 /// Clearer than this, the sensor was full and the film could have been
 /// clearer still.
 const clipped = -0.01;

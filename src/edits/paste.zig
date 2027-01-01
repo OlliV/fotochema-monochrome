@@ -1,6 +1,7 @@
 //! Doing the same to several pictures that are not open: pasting settings,
 //! applying a preset, starting a new version with one, or measuring them as
-//! one roll and giving each the film base, and maybe the range, of the roll, or
+//! one roll and giving each the film base, and maybe the range, of the roll, with
+//! its balance for color negatives, or
 //! the distortion of the lens they were taken with.
 //!
 //! One after the other: a worker thread reads the RAW, because what is not
@@ -18,6 +19,7 @@ const Start = @import("start.zig").Start;
 const Change = @import("../document.zig").Change;
 const Document = @import("../document.zig").Document;
 const roll = @import("../roll/roll.zig");
+const colors = @import("../roll/colors.zig");
 const development = @import("../roll/development.zig");
 const bend = @import("../tools/lens/bend.zig");
 
@@ -30,6 +32,9 @@ pub const Rolling = struct {
     /// What each picture measured, by the order of `paths`.
     frames: []?roll.Frame,
     found: ?roll.Roll = null,
+    /// The same for color negatives, which are a roll of their own.
+    color_frames: []?colors.Frame,
+    found_colors: ?colors.Roll = null,
     /// Pictures that could not be measured, or compared with the others.
     left: usize = 0,
     /// Only judging how the film was exposed and developed, changing nothing:
@@ -62,6 +67,10 @@ pub const Rolling = struct {
             e.original.bend = f.bend;
             return;
         }
+        if (r.colorsFor(at)) |m| {
+            e.colors = m;
+            return;
+        }
         const l = r.found.?.levelsFor(r.frames[at].?).?;
         e.tone.base = l.base;
         if (r.range) e.tone.range = l.range;
@@ -70,8 +79,14 @@ pub const Rolling = struct {
     /// Whether the picture gets anything.
     fn gets(r: *const Rolling, at: usize) bool {
         if (r.bending) |all| return if (all[at]) |b| b.alike(all[r.like].?) else false;
-        const f = r.frames[at] orelse return false;
-        return r.found.?.levelsFor(f) != null;
+        if (r.colorsFor(at) != null) return true;
+        const found = r.found orelse return false;
+        return found.levelsFor(r.frames[at] orelse return false) != null;
+    }
+
+    fn colorsFor(r: *const Rolling, at: usize) ?@import("../color.zig").Measured {
+        const found = if (r.found_colors) |*f| f else return null;
+        return found.levelsFor(if (r.color_frames[at]) |*f| f else return null);
     }
 };
 
@@ -141,7 +156,9 @@ pub const Paste = struct {
         errdefer p.destroy();
         const frames = try p.arena.allocator().alloc(?roll.Frame, paths.len);
         @memset(frames, null);
-        p.rolling = .{ .range = range, .frames = frames };
+        const color_frames = try p.arena.allocator().alloc(?colors.Frame, paths.len);
+        @memset(color_frames, null);
+        p.rolling = .{ .range = range, .frames = frames, .color_frames = color_frames };
         return p;
     }
 
@@ -265,8 +282,10 @@ pub const Paste = struct {
             return r.bend != null;
         }
         r.found = roll.combine(p.arena.allocator(), r.frames) catch null;
-        p.at = if (r.found == null) p.paths.len else 0;
-        return r.found != null;
+        r.found_colors = colors.combine(p.gpa, r.color_frames, r.range) catch null;
+        const any = r.found != null or r.found_colors != null;
+        p.at = if (any) 0 else p.paths.len;
+        return any;
     }
 
     /// The distortion the pictures agree on, if it is clear.
@@ -303,7 +322,7 @@ pub const Paste = struct {
             return;
         };
         if (p.measuring()) {
-            p.rolling.?.frames[p.at] = p.measure() catch null;
+            p.measure() catch {};
             p.finished.store(true, .release);
             c.fc_wake();
             return;
@@ -313,17 +332,22 @@ pub const Paste = struct {
         c.fc_wake();
     }
 
-    /// Only negatives: the base of a positive is its white.
+    /// Only negatives: the base of a positive is its white. Those in color are
+    /// compared on their own.
     fn isComparable(d: *const Document) bool {
         return d.edit.tone.invert and modes.of(d.edit.medium).comparesFilm();
     }
 
-    fn measure(p: *Paste) !?roll.Frame {
+    fn measure(p: *Paste) !void {
         var err: [256]u8 = undefined;
         const d = try Document.open(p.gpa, p.io, p.paths[p.at], p.start, &err);
         defer d.close();
-        if (!isComparable(d)) return null;
-        return roll.measure(d);
+        const r = &p.rolling.?;
+        if (isComparable(d)) {
+            r.frames[p.at] = try roll.measure(d);
+        } else if (d.edit.tone.invert and modes.of(d.edit.medium).film) {
+            r.color_frames[p.at] = try colors.measure(p.arena.allocator(), d);
+        }
     }
 
     fn measureFilm(p: *Paste) !?development.Frame {
