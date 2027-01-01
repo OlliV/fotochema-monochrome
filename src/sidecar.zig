@@ -516,11 +516,11 @@ test "Smart looks are saved with what was found for them, and the model that fou
     var e = example();
     for (@import("tools/smart_looks/looks.zig").Look.all) |look| e.smart.add(look.fresh());
     e.smart.items[1].amount().* = 0.4;
-    for ([_][]const u8{ "skyseg-1", "vision-people-1-macos-27.2.1", "vision-faces-3-macos-27.2.1" }, [_]@import("tools/smart_looks/looks.zig").Target{ .sky, .people, .faces }) |model, target| {
+    for ([_][]const u8{ "skyseg-1", "vision-people-1-macos-27.2.1", "vision-faces-3-macos-27.2.1", "vision-landmarks-3-macos-27.2.1+mediapipe-multiclass-1" }, [_]@import("tools/smart_looks/looks.zig").Target{ .sky, .people, .faces, .beard }) |model, target| {
         e.smart.tell(target, .{ .where = .{ .box = .{ .x0 = 2, .y0 = 2, .x1 = 90, .y1 = 60 }, .map = try .pack(arena, 3, 2, &.{ 1, 1, 0.5, 0, 0, 0 }), .model = @import("models.zig").Name.from(model).? } });
     }
     const in_color = @import("modes.zig").of(e.medium).channels == .three;
-    const shown: usize = if (in_color) 6 else 5;
+    const shown: usize = if (in_color) 7 else 6;
     // As a mask of its own it still says so.
     _ = e.masks.append(e.smart.items[0].mask(true).?);
     const bytes = try serialize(arena, .{ .versions = &.{.{ .edit = e }} });
@@ -529,6 +529,7 @@ test "Smart looks are saved with what was found for them, and the model that fou
     try std.testing.expectEqualStrings("skyseg-1", loaded.masks.items[0].shape.found.model.slice());
     try std.testing.expectEqual(4, std.mem.count(u8, bytes, "skyseg-1"));
     try std.testing.expectEqual(2, std.mem.count(u8, bytes, "vision-people-1"));
+    try std.testing.expectEqual(1, std.mem.count(u8, bytes, "27.2.1+mediapipe-multiclass-1\""));
     // One more mask than there may be doesn't get into a file.
     while (e.masks.append(.{})) |_| {}
     try std.testing.expectEqual(16, e.masks.len);

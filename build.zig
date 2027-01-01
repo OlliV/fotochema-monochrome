@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
     root.linkLibrary(libjxl.build(b, target));
     const objc_flags: []const []const u8 = &.{ "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter" };
     root.addCSourceFiles(.{
-        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/map.m", "src/platform/settings.m", "src/platform/assistant.m", "src/platform/monitoring.m", "src/platform/network.m", "src/platform/inpaint.m", "src/platform/skyseg.m", "src/platform/people.m", "src/platform/weights.m", "src/platform/model.m", "src/raw/tiff.m" },
+        .files = &.{ "src/platform/macos.m", "src/platform/fields.m", "src/platform/map.m", "src/platform/settings.m", "src/platform/assistant.m", "src/platform/monitoring.m", "src/platform/network.m", "src/platform/inpaint.m", "src/platform/skyseg.m", "src/platform/parts.m", "src/platform/people.m", "src/platform/weights.m", "src/platform/model.m", "src/raw/tiff.m" },
         .flags = objc_flags,
     });
     const decklink = findDeckLink(b);

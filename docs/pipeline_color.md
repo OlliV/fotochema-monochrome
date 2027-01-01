@@ -66,9 +66,9 @@ Finding takes about 5 seconds for 51 megapixels on an M2 Pro. In the app it goes
 - It takes about 10 seconds for 51 megapixels on an M2 Pro, 2 of them for making the network ready.
 - Where it can't be done, `Found.stand_in` says why and the standard way is used: without the model, with one only a newer app knows, for files without a mosaic, or if the GPU fails.
 
-**Versions.** The models the app knows, for noise, for [repairs](#repairs-with-ai), and for [the sky](#smart-looks), are listed in `src/platform/weights.m`, each with its use, and `src/models.zig` finds them. Each edit has the `id` of its own (`noise.Settings.model`, `heal.Spot.model`). A new one goes at the end of the list, and `FC_MODELS` up by one; the others have to stay, or pictures edited with them would change. If it isn't built like the others for the same use, `network:` in `network.m`, `inpaint.m`, or `skyseg.m` has to build it too. New edits get the last one for their use. `App.askForModel` offers one that is missing, once for each run of the app.
+**Versions.** The models the app knows, for noise, for [repairs](#repairs-with-ai), and for [the sky and the parts of people](#smart-looks), are listed in `src/platform/weights.m`, each with its use, and `src/models.zig` finds them. Each edit has the `id` of its own (`noise.Settings.model`, `heal.Spot.model`). A new one goes at the end of the list, and `FC_MODELS` up by one; the others have to stay, or pictures edited with them would change. If it isn't built like the others for the same use, `network:` in `network.m`, `inpaint.m`, `skyseg.m`, or `parts.m` has to build it too. New edits get the last one for their use. `App.askForModel` offers one that is missing, once for each run of the app.
 
-The models aren't in the app. `src/platform/model.m` downloads them from Hugging Face at a fixed revision to `~/Library/Application Support/Fotochema Monochrome/Models`, for the page *AI Models* in Settings.
+The models aren't in the app. `src/platform/model.m` downloads them, from Hugging Face at a fixed revision or from Google, to `~/Library/Application Support/Fotochema Monochrome/Models`, for the page *AI Models* in Settings.
 
 ## Repairs with AI
 
@@ -133,13 +133,22 @@ The network gives the same numbers as ONNX Runtime. It takes about 1.5 s the fir
 
 To choose people (`src/tools/smart_looks/crowd.zig`), a second map says whose each place is. Vision has a map of who is who as well, which follows outlines well but has only four numbers, so that people further back share one. It also finds each body, but only as a box. So each place goes to the nearest body, as long as it has the number that most of that body has, and what is left over and large enough is one more person. Neighbours who share a number are then looked at again, two at a time in only their part of the picture, where they get numbers of their own. Faces are found one by one, so there each place goes to the strongest oval. Choosing makes a new map out of these two at once, and everything that draws knows only that one.
 
-**Finding skin, eyes, teeth, and eyebrows** (`src/tools/smart_looks/features.zig`) starts with the same faces:
+**Finding skin, eyes, teeth, eyebrows, hair, and beards** (`src/tools/smart_looks/features.zig`) starts with the same faces:
 
 1. The picture is copied once more at up to 3072 pixels, in the finished colors of the picture before it was edited (`sky.Fine`). In monochrome it is the light of the scan.
 2. Each face that is at least 48 of those pixels wide gets an upright close-up, made as bright as a good portrait. Vision finds points along its features there.
 3. The points are only outlines, and always there, also for what is hidden. So past 38° of turn the far eye and eyebrow are left out, and past 62° the face is. Eyes and eyebrows are left out as well if the skin under an eye is less than 6% as light as the cheek, which is sunglasses or a deep shadow, and teeth if the mouth is closed by its inner outline.
 4. What is inside is sorted by color and light, compared with the same face, so that it works for any skin: skin is what is like the cheeks, eyebrows are darker than those, and teeth are less red than the lips. Without color, teeth are what is lighter than the lips.
 5. All faces go into one map, no larger than they need, with a value for every 4 pixels of the scan at most, as masks are no finer.
+
+A model, MediaPipe Multiclass by Google (`src/platform/parts.m`), helps if it is there, and hair and beards need it. It gets each close-up at 256×256 and says how much every pixel is background, hair, body, face, clothes, or something else, such as glasses. It is a file of TensorFlow Lite, whose list of steps is built in MPSGraph one by one, and gives the same numbers as ONNX Runtime. If it doesn't take most of a face for one, as happens now and then without color, that face is done without it.
+
+- Skin is its face, with edges moved to those of the picture, instead of an outline made from the points. Features, glasses, and a beard are taken out.
+- An eye is behind sunglasses if the model sees something else than a face there; of clear glasses that is only the frame. Eyebrows leave out the frame.
+- Hair is looked for twice, as in the close-up and with twice as much around it, for what is long. Only what hangs together with the head counts, and only as far as no other face is nearer. It needs no points, so profiles work too.
+- To the model a beard is face, or hair if it is long. So it is what is darker, less red, or rougher than the cheeks below the nose, without the lips and the hair of the head. If that is too little around the mouth and chin, it is a shadow, and there is no beard.
+
+What was found with it has both names as its model. `finder.isOutdated` tells what was found without it, which isn't used for new looks once it is there.
 
 *Smooth skin* is less *Texture* and *Clarity*, whose sizes go by the picture and not by the face. So a small face in a large group gets smoother than a close-up.
 

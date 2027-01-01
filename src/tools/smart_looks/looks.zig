@@ -33,6 +33,8 @@ pub const Target = enum {
     eyes,
     teeth,
     brows,
+    hair,
+    beard,
 
     pub const all = std.enums.values(Target);
 
@@ -40,7 +42,7 @@ pub const Target = enum {
     pub fn isFeature(t: Target) bool {
         return switch (t) {
             .sky, .people, .faces => false,
-            .skin, .eyes, .teeth, .brows => true,
+            .skin, .eyes, .teeth, .brows, .hair, .beard => true,
         };
     }
 
@@ -54,6 +56,8 @@ pub const Target = enum {
             .eyes => "open eyes",
             .teeth => "teeth",
             .brows => "eyebrows",
+            .hair => "hair",
+            .beard => "beards",
         };
     }
 };
@@ -70,13 +74,15 @@ pub const Look = enum {
     brighter_eyes,
     whiter_teeth,
     darker_eyebrows,
+    defined_hair,
+    darker_beard,
 
     pub const all = std.enums.values(Look);
 
     pub fn part(l: Look) Part {
         return switch (l) {
             .deeper_sky, .dramatic_sky, .warm_sky => .sky,
-            .darker_background, .brighter_people, .light_on_faces, .smooth_skin, .brighter_eyes, .whiter_teeth, .darker_eyebrows => .portrait,
+            .darker_background, .brighter_people, .light_on_faces, .smooth_skin, .brighter_eyes, .whiter_teeth, .darker_eyebrows, .defined_hair, .darker_beard => .portrait,
         };
     }
 
@@ -89,6 +95,8 @@ pub const Look = enum {
             .brighter_eyes => .eyes,
             .whiter_teeth => .teeth,
             .darker_eyebrows => .brows,
+            .defined_hair => .hair,
+            .darker_beard => .beard,
         };
     }
 
@@ -115,6 +123,8 @@ pub const Look = enum {
             .brighter_eyes => "Brighter eyes",
             .whiter_teeth => "Whiter teeth",
             .darker_eyebrows => "Darker eyebrows",
+            .defined_hair => "Defined hair",
+            .darker_beard => "Darker beard",
         };
     }
 
@@ -173,6 +183,8 @@ pub const Item = union(Look) {
     brighter_eyes: Portrait,
     whiter_teeth: Portrait,
     darker_eyebrows: Portrait,
+    defined_hair: Portrait,
+    darker_beard: Portrait,
 
     pub fn look(item: *const Item) Look {
         return item.*;
@@ -242,6 +254,9 @@ pub const Item = union(Look) {
             .brighter_eyes => .{ .exposure = 0.7, .texture = 0.4 },
             .whiter_teeth => if (in_color) .{ .exposure = 0.5, .chroma = .{ .saturation = -0.7 } } else .{ .exposure = 0.6 },
             .darker_eyebrows => .{ .exposure = -0.8 },
+            // Strands and their shine.
+            .defined_hair => if (in_color) .{ .texture = 0.9, .clarity = 0.5, .chroma = .{ .saturation = 0.15 } } else .{ .texture = 0.9, .clarity = 0.5 },
+            .darker_beard => .{ .exposure = -0.9, .texture = 0.4 },
         };
     }
 

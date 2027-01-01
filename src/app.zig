@@ -7511,7 +7511,7 @@ pub const App = struct {
         var text: [512]u8 = undefined;
         c.fc_choose(
             (std.fmt.bufPrintSentinel(&title, "Download the AI model {s}?", .{about.name}, 0) catch return).ptr,
-            (std.fmt.bufPrintSentinel(&text, "This picture was edited with it, and it isn’t on this Mac. It is {d:.0} MB, from Hugging Face. Until it is here, the picture is shown and exported with {s}. The edit itself stays as it is.", .{ @as(f64, @floatFromInt(about.size)) / 1e6, instead }, 0) catch return).ptr,
+            (std.fmt.bufPrintSentinel(&text, "This picture was edited with it, and it isn’t on this Mac. It is {d:.0} MB, from {s}. Until it is here, the picture is shown and exported with {s}. The edit itself stays as it is.", .{ @as(f64, @floatFromInt(about.size)) / 1e6, about.host, instead }, 0) catch return).ptr,
             c.FC_CMD_MODEL,
             "Download",
             about.id,
@@ -7525,8 +7525,10 @@ pub const App = struct {
         const was = models.ready;
         models.look(a.io);
         inpaint.rest();
-        for (&a.seen_parts.values) |*v| if (v.*) |now| if (now == .failed) {
-            v.* = null;
+        for (smart.Target.all) |target| if (a.seen_parts.get(target)) |now| switch (now) {
+            .failed => a.seen_parts.set(target, null),
+            .found => |f| if (finder.isOutdated(target, f.place.where.model.slice())) a.seen_parts.set(target, null),
+            else => {},
         };
         const d = a.doc orelse return;
         for (models.ready, was, 0..) |now, before, i| if (now != before) switch (models.about(i).use) {
@@ -7639,8 +7641,8 @@ pub const App = struct {
         const s = &d.edit.smart;
         const i = s.find(look) orelse return;
         const target = look.target();
-        // The next look doesn't have to search for it.
-        if (target != .faces and a.seen_parts.get(target) == null) if (s.place(target)) |where| {
+        // The next look doesn't have to search for it, unless it would be found better now.
+        if (target != .faces and a.seen_parts.get(target) == null) if (s.place(target)) |where| if (!finder.isOutdated(target, where.where.model.slice())) {
             a.seen_parts.set(target, .{ .found = .{ .place = where, .share = shareOf(where.where) } });
         };
         s.remove(look);
@@ -7813,11 +7815,11 @@ pub const App = struct {
         if (finder.model(target)) |model| if (!models.ready[model]) {
             const state = c.fc_model_state(@intCast(model));
             if (state.loading) {
-                u.label(col.row(20), std.fmt.bufPrint(&buf, "Downloading the sky model: {d:.0}%", .{100 * state.share}) catch "", .body, theme.dim, .left);
+                u.label(col.row(20), std.fmt.bufPrint(&buf, "Downloading the model: {d:.0}%", .{100 * state.share}) catch "", .body, theme.dim, .left);
                 if (u.button(col.row(24), "Stop", .{})) c.fc_model_stop(@intCast(model));
                 return;
             }
-            u.label(col.row(20), if (state.problem[0] != 0) "The download failed" else "Finding the sky needs an AI model", .body, theme.dim, .left);
+            u.label(col.row(20), if (state.problem[0] != 0) "The download failed" else std.fmt.bufPrint(&buf, "Finding {s} needs an AI model", .{target.name()}) catch "", .body, theme.dim, .left);
             const size = @as(f64, @floatFromInt(models.about(model).size)) / 1e6;
             if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Download {s}, {d:.0} MB", .{ models.about(model).name, size }) catch "", .{})) c.fc_model_download(@intCast(model));
             return;

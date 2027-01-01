@@ -1,5 +1,5 @@
 //! Finds what Smart looks are for in a picture: the sky (sky.zig), people (people.zig), or the
-//! features of their faces (features.zig).
+//! features of their faces and their hair (features.zig).
 const std = @import("std");
 const models = @import("../../models.zig");
 const modes = @import("../../modes.zig");
@@ -14,7 +14,19 @@ pub const askOf = sky.askOf;
 
 /// The model of ours that it takes. macOS finds people.
 pub fn model(target: Target) ?usize {
-    return if (target == .sky) sky.model() else null;
+    return switch (target) {
+        .sky => sky.model(),
+        .hair, .beard => features.model(),
+        else => null,
+    };
+}
+
+/// Whether something was found without a model that would do better and is there now.
+pub fn isOutdated(target: Target, id: []const u8) bool {
+    return switch (target) {
+        .skin, .eyes, .brows => models.ready[features.model()] and std.mem.indexOfScalar(u8, id, '+') == null,
+        else => false,
+    };
 }
 
 /// Any thread.
@@ -27,13 +39,21 @@ pub fn find(gpa: std.mem.Allocator, ask: *const Ask, target: Target) Answer {
         .eyes => features.find(gpa, ask, .eyes),
         .teeth => features.find(gpa, ask, .teeth),
         .brows => features.find(gpa, ask, .brows),
+        .hair => features.find(gpa, ask, .hair),
+        .beard => features.find(gpa, ask, .beard),
     };
 }
 
 /// What to call what found something. Null if only a newer version of the app knows it, or if
 /// nothing did.
 pub fn nameOf(buf: []u8, id: []const u8) ?[]const u8 {
-    if (people.nameOf(id)) |version| return std.fmt.bufPrint(buf, "macOS {s}", .{version}) catch null;
+    // Two that worked together.
+    const plus = std.mem.indexOfScalar(u8, id, '+') orelse id.len;
+    if (people.nameOf(id[0..plus])) |version| {
+        if (plus == id.len) return std.fmt.bufPrint(buf, "macOS {s}", .{version}) catch null;
+        const other = models.known(.parts, id[plus + 1 ..]) orelse return null;
+        return std.fmt.bufPrint(buf, "macOS {s}, {s}", .{ version, std.mem.span(models.about(other).kind) }) catch null;
+    }
     return sky.nameOf(id);
 }
 
@@ -59,4 +79,24 @@ pub fn settle(gpa: std.mem.Allocator, d: *Document) !void {
             else => {},
         }
     }
+}
+
+test "what found something is named, also if it was two" {
+    const testing = std.testing;
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("macOS 27.2.1", nameOf(&buf, "vision-faces-3-macos-27.2.1").?);
+    const both = "vision-landmarks-3-macos-27.2.1+mediapipe-multiclass-1";
+    try testing.expectEqualStrings("macOS 27.2.1, MediaPipe", nameOf(&buf, both).?);
+    try testing.expect(models.Name.from(both) != null);
+    try testing.expectEqual(null, nameOf(&buf, "vision-landmarks-3-macos-27.2.1+other-7"));
+    try testing.expectEqualStrings("Skyseg 1", nameOf(&buf, "skyseg-1").?);
+    // Better only once the model is there, and not for what it has no part in.
+    const m = features.model();
+    const was = models.ready[m];
+    defer models.ready[m] = was;
+    models.ready[m] = false;
+    try testing.expect(!isOutdated(.skin, "vision-landmarks-3-macos-27.2.1"));
+    models.ready[m] = true;
+    try testing.expect(isOutdated(.skin, "vision-landmarks-3-macos-27.2.1"));
+    try testing.expect(!isOutdated(.skin, both) and !isOutdated(.teeth, "vision-landmarks-3-macos-27.2.1"));
 }

@@ -111,6 +111,7 @@ static const struct {
     [FC_MODEL_NOISE] = {"Noise Reduction", "For AI under Noise reduction, in digital color from RAW files. It looks at the RAW data, before colors are worked out, and tells the noise from the picture. Luminance and Color then say how much of that noise is taken away.\n\nEach edit keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest."},
     [FC_MODEL_HEAL] = {"Heal", "For AI under Heal, in digital color. It sees what is around the place you paint over and makes up what could be there. The app then matches the light, the color, and the grain to the surroundings.\n\nEach repair keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest."},
     [FC_MODEL_SKY] = {"Smart Looks", "For Smart looks, in any picture. It only finds where the sky is; the looks themselves are made without AI.\n\nAn edit keeps what was found, and doesn’t need the model after that."},
+    [FC_MODEL_PARTS] = {"Smart Looks", "For Smart looks, in any picture. Defined hair and Darker beard need it. Smooth skin, Brighter eyes, and Darker eyebrows work without it, but with it they follow the face more closely and keep clear of glasses. It only finds things; the looks themselves are made without AI.\n\nAn edit keeps what was found, and doesn’t need the model after that."},
 };
 
 // The models of Apple are one more row after ours. They are part of macOS, so there is nothing to
@@ -735,7 +736,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     title.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize + 4];
     NSTextField *use = [NSTextField wrappingLabelWithString:m ? @(modelUses[m->use].how) : @"For Smart looks, in any picture. It only finds people, faces, and their features, and tells people apart; the looks themselves are made without AI.\n\nAn edit keeps what was found, so finished pictures stay as they are after an update of macOS."];
     NSTextField *private = [NSTextField wrappingLabelWithString:!m ? @"It runs on this Mac, and pictures never leave it. It is part of macOS, so there is nothing to download, and it can’t be removed. An update of macOS may bring other models." :
-        @"It runs on this Mac, and pictures never leave it. Only the model is downloaded, from Hugging Face, which sees your network address, as any website does."];
+        [NSString stringWithFormat:@"It runs on this Mac, and pictures never leave it. Only the model is downloaded, from %s, which sees your network address, as any website does.", m->host]];
     use.preferredMaxLayoutWidth = private.preferredMaxLayoutWidth = width;
     NSBox *line = [NSBox new];
     line.boxType = NSBoxSeparator;

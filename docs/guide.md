@@ -421,12 +421,18 @@ And under *Portrait*:
 - *Brighter eyes*: lifts the eyes and brings out their detail.
 - *Whiter teeth*: lighter, and in color less yellow. Lips stay as they are.
 - *Darker eyebrows*: gives light eyebrows more weight.
+- *Defined hair*: brings out strands and shine, and in color a little more of the color.
+- *Darker beard*: gives a light or patchy beard more weight. Short stubble is often left alone, and a hard shadow on a shaved chin may be taken for a beard.
 
-The last four look closely at each face and try to leave out what can't be seen: closed eyes and mouths, eyes behind sunglasses, and the far eye of somebody who is turned away. If an eye is found where there is none, use *Choose faces* to leave that person out. Faces in profile and very small ones are left alone. Thick frames of glasses may be taken for eyebrows.
+From *Smooth skin* on, they look closely at each face and try to leave out what can't be seen: closed eyes and mouths, eyes behind sunglasses, and the far eye of somebody who is turned away. If an eye is found where there is none, use *Choose faces* to leave that person out. Very small faces are left alone, and so are those in profile, except by *Defined hair*. Thick frames of glasses may be taken for eyebrows, and a tattoo on a shaved head for hair.
 
 Several can be on together, each once. In the list they have their full names, such as *Deeper sky*. Click one to select it. *Amount* is how strong it is, × takes it off, and the eye hides it to compare; as with all eyes, exports still use it.
 
-Finding the sky needs a model, which the app downloads once, 176 MB: add a look and press *Download*, or use *Settings › AI Models*. A look you add before that does nothing until the model is there. People and faces are found by macOS itself, without a download; *Settings › AI Models* lists that as *Apple Vision*, with your version of macOS. Either way it works without a connection, and pictures are never sent anywhere.
+Finding the sky needs a model, which the app downloads once, 176 MB: add a look and press *Download*, or use *Settings › AI Models*. A look you add before that does nothing until the model is there.
+
+*Defined hair* and *Darker beard* need another one, 16 MB, in the same way. Once you have it, *Smooth skin*, *Brighter eyes*, and *Darker eyebrows* use it too: the skin reaches the hairline and the ears, and glasses and sunglasses are told apart from the face better. Looks you added before stay as they were; take one off and add it again to have it found anew. This model is less sure without color, so check hair and beards in monochrome with *Show mask*, and by the tests of its maker it is also somewhat less accurate for the darkest skin.
+
+People and faces are found by macOS itself, without a download; *Settings › AI Models* lists that as *Apple Vision*, with your version of macOS. Either way it works without a connection, and pictures are never sent anywhere.
 
 If there are several people, *Choose people* or *Choose faces* lets you say who the selected look is for. Everyone who was found has a dot, which is filled if they are chosen. Click somebody to leave them out, and again to put them back. In a crowd, begin with *No one* and click the few you want. Press *Done* or `Esc` when you are finished. For *Darker background* those you choose stay as they are, and everybody else gets darker with the background. Each look has its own choice, and after pasting to another picture it is for everyone there.
 

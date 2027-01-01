@@ -76,7 +76,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tools/masks/hues.zig` | Keeping masks to some hues and saturations |
 | `src/tools/masks/fog.zig` | Fog and bands at the edges: finding them, and taking fog away |
 | `src/tools/masks/found.zig` | Where something was found, as it is drawn and saved: fog, bands, and what Smart looks are for |
-| `src/tools/smart_looks/` | Smart looks; see [the pipeline](pipeline_color.md#smart-looks): the looks and their settings (`looks.zig`), finding what they are for (`finder.zig`), which is the sky (`sky.zig`) with a model (`src/platform/skyseg.m`), people and faces (`people.zig`) or skin, eyes, teeth, and eyebrows (`features.zig`) with Vision (`src/platform/people.m`), and choosing among people (`crowd.zig`) |
+| `src/tools/smart_looks/` | Smart looks; see [the pipeline](pipeline_color.md#smart-looks): the looks and their settings (`looks.zig`), finding what they are for (`finder.zig`), which is the sky (`sky.zig`) with a model (`src/platform/skyseg.m`), people and faces (`people.zig`) or skin, eyes, teeth, eyebrows, hair, and beards (`features.zig`) with Vision (`src/platform/people.m`) and a model (`src/platform/parts.m`), and choosing among people (`crowd.zig`) |
 | `src/tools/frame/geometry.zig` | Orientation, straighten, crop, perspective transform |
 | `src/tools/frame/perspective.zig` | Finding the perspective from lines |
 | `src/tools/frame/contours.zig` | Contours in the picture, for finding perspective and distortion |

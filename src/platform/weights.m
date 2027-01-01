@@ -4,7 +4,7 @@
 #import "weights.h"
 
 // To add one: its numbers here, last, and FC_MODELS. If it isn't built like the others for
-// the same use, `network:` in network.m, inpaint.m or skyseg.m has to tell them apart as well.
+// the same use, `network:` in network.m, inpaint.m, skyseg.m or parts.m has to tell them apart as well.
 static const FcModel models[FC_MODELS] = {
     {
         .use = FC_MODEL_NOISE,
@@ -16,6 +16,7 @@ static const FcModel models[FC_MODELS] = {
         .license = "GNU General Public License, version 3 only",
         .about = "For RAW files from cameras with a Bayer sensor. Built on RawNIND by Benoit Brummer and Christophe De Vleeschouwer, and on the network NAFNet.",
         .file = "okeinla-1.2-bayer.onnx",
+        .host = "Hugging Face",
         .url = "https://huggingface.co/AyedaOk/okeinla/resolve/58c5c5c732d259ac55250bfb05df68e972e4bf1c/onnx/model_bayer.onnx",
         .page = "https://huggingface.co/AyedaOk/okeinla",
         .sha256 = "7ea8dc9e562eb554e11ad808f551bdc8989258e222bb3846c23d21ce8acf9543",
@@ -32,6 +33,7 @@ static const FcModel models[FC_MODELS] = {
         .license = "Apache License, version 2.0",
         .about = "Fills what you paint over by what is around it. Converted to this format by Carve.",
         .file = "lama-big.onnx",
+        .host = "Hugging Face",
         .url = "https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx",
         .page = "https://huggingface.co/Carve/LaMa-ONNX",
         .sha256 = "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
@@ -48,10 +50,27 @@ static const FcModel models[FC_MODELS] = {
         .license = "MIT License",
         .about = "Finds the sky in any picture. Built on the network U²-Net by Xuebin Qin and others. Its maker doesn’t say which pictures it learned from.",
         .file = "skyseg-1.onnx",
+        .host = "Hugging Face",
         .url = "https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx",
         .page = "https://huggingface.co/JianyuanWang/skyseg",
         .sha256 = "ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39",
         .size = 175997079,
+    },
+    {
+        .use = FC_MODEL_PARTS,
+        .id = "mediapipe-multiclass-1",
+        .name = "MediaPipe Multiclass 1",
+        .kind = "MediaPipe",
+        .version = "Multiclass 1",
+        .maker = "Google",
+        .license = "Apache License, version 2.0",
+        .about = "Tells hair, face, body, clothes, and things like glasses apart. By Google’s own tests it is somewhat less accurate for the darkest skin.",
+        .file = "mediapipe-multiclass-1.tflite",
+        .host = "Google",
+        .url = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite",
+        .page = "https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter",
+        .sha256 = "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0",
+        .size = 16371837,
     },
 };
 
