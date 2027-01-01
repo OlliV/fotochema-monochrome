@@ -4109,10 +4109,9 @@ pub const App = struct {
         return switch (tool) {
             .view => true,
             .crop => suits(d, .frame),
-            // The levels of colour film are one for each channel.
-            .pick_base, .pick_white => suits(d, .film) and d.edit.medium != .color_film,
+            .pick_base, .pick_white => suits(d, .film) and modes.of(d.edit.medium).levels == .one,
             .pick_wb => suits(d, .source),
-            .chart => d.edit.medium == .color_digital,
+            .chart => modes.of(d.edit.medium).light == .kelvin,
             .mask, .pick_tone, .pick_color => suits(d, .masks),
             .heal => suits(d, .heal),
             .guide => suits(d, .perspective),
@@ -8529,7 +8528,7 @@ pub const App = struct {
         }
         const b = Column.cells(col.row(24), 3);
         if (u.button(b[0], "Auto", .{})) d.autoLevels() catch {};
-        if (d.edit.medium == .color_film) return;
+        if (modes.of(d.edit.medium).levels == .each) return;
         if (u.button(b[1], if (t.invert) "Pick base" else "Pick white", .{ .on = a.tool == .pick_base })) a.setTool(.pick_base);
         if (t.invert and u.button(b[2], "Pick highlight", .{ .on = a.tool == .pick_white })) a.setTool(.pick_white);
         col.y += 4;

@@ -418,7 +418,7 @@ pub const Document = struct {
         }
         if (d.versions.items.len == 0) try d.restore(.{});
         // Those that were pasted without opening the picture lack it.
-        if (d.edit.medium == .color_film) {
+        if (modes.of(d.edit.medium).levels == .each) {
             try d.measureOrigin();
             if (!d.edit.colors.measured) try d.measureColors(&d.edit);
         }
@@ -448,7 +448,7 @@ pub const Document = struct {
                 try d.relight(&d.start, new);
             }
             d.settleOriginal(f.io, &d.start, false);
-            if (d.start.medium == .color_film) try d.measureColors(&d.start);
+            if (modes.of(d.start.medium).levels == .each) try d.measureColors(&d.start);
         }
         // What the scanner was told about the film outweighs a default.
         filmFromFile(&d.start, d.source.info.polarity);
@@ -481,7 +481,7 @@ pub const Document = struct {
     /// The rest stays.
     pub fn setMedium(d: *Document, e: *Edit, to: Medium) void {
         if (e.medium == to or !d.allows(to)) return;
-        if (to == .color_film) d.measureOrigin() catch {};
+        if (modes.of(to).levels == .each) d.measureOrigin() catch {};
         const from = d.originFor(e.medium);
         const new = d.originFor(to);
         // They start elsewhere in colour.
@@ -491,7 +491,7 @@ pub const Document = struct {
             if (!modes.of(to).film and !settings.differences(e, from).contains(.white_balance)) settings.keep(e, new, .initOne(.white_balance));
             settings.keep(e, new, .initOne(.medium));
             if (modes.of(to).film) settings.keep(e, new, .initMany(&.{ .method, .white_balance }));
-            if (to == .color_film and !e.colors.measured) d.measureColors(e) catch {};
+            if (modes.of(to).levels == .each and !e.colors.measured) d.measureColors(e) catch {};
             return;
         }
         const lens_changed = settings.differences(e, from).contains(.lens_profile);
@@ -712,7 +712,7 @@ pub const Document = struct {
 
     /// Do beforehand what takes long the first time in `setMedium`.
     pub fn prepare(d: *Document, to: Medium) void {
-        if (to == .color_film and d.allows(to)) d.measureOrigin() catch {};
+        if (modes.of(to).levels == .each and d.allows(to)) d.measureOrigin() catch {};
     }
 
     /// Whether the picture in colour is drawn as this edit has it.
@@ -1041,7 +1041,7 @@ pub const Document = struct {
     }
 
     fn measureLevels(d: *Document, e: *Edit) !void {
-        if (e.medium == .color_film) return d.measureColors(e);
+        if (modes.of(e.medium).levels == .each) return d.measureColors(e);
         d.renderAs(e.rendered());
         if (e.medium == .color_digital) {
             e.tone.base = try analysis.brightest(d.gpa, &d.proxy, e.view()) orelse return;
@@ -1066,7 +1066,7 @@ pub const Document = struct {
         if (e.tone.invert == invert) return;
         var then = e.*;
         if (e.medium == .film) d.measureLevels(&then) catch {};
-        const measured = e.medium == .color_film or then.tone.base == e.tone.base and then.tone.range == e.tone.range;
+        const measured = modes.of(e.medium).levels == .each or then.tone.base == e.tone.base and then.tone.range == e.tone.range;
         e.tone.invert = invert;
         // In colour, a slide begins and ends elsewhere, and needs no balance.
         if (measured) try d.measureLevels(e);
@@ -1084,7 +1084,7 @@ pub const Document = struct {
             e.flat = new;
             return;
         }
-        if (e.medium == .color_film) {
+        if (modes.of(e.medium).levels == .each) {
             e.flat = new;
             return d.measureColors(e);
         }

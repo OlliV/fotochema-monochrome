@@ -11,8 +11,8 @@ const cap = @import("keys.zig").cap;
 /// For the heading of a section.
 pub fn about(s: Section, medium: Medium) []const u8 {
     if (modes.of(medium).channels == .three) switch (s) {
-        .source => return if (medium == .color_film) "Filters in the light of an enlarger. They work as they do there: to take a colour away from a negative, add filter of that colour." else "The colour of the light that the picture was taken in.",
-        .film => if (medium == .color_film) return "Turns the film into a picture: takes away the orange mask of a negative, and sets black, white and balance by what is in it.",
+        .source => return if (modes.of(medium).light == .filters) "Filters in the light of an enlarger. They work as they do there: to take a colour away from a negative, add filter of that colour." else "The colour of the light that the picture was taken in.",
+        .film => if (modes.of(medium).levels == .each) return "Turns the film into a picture: takes away the orange mask of a negative, and sets black, white and balance by what is in it.",
         else => {},
     };
     if (!modes.of(medium).film) switch (s) {
@@ -51,7 +51,7 @@ pub fn reset(s: Section, medium: Medium) Tip {
     return .{
         .name = "Reset",
         .text = switch (s) {
-            .film => if (medium == .color_film) "Goes back to what was measured in the whole scan." else if (!modes.of(medium).film) "White is where the sensor is full again." else "Goes back to the film base and range measured when the picture was first opened.",
+            .film => if (modes.of(medium).levels == .each) "Goes back to what was measured in the whole scan." else if (!modes.of(medium).film) "White is where the sensor is full again." else "Goes back to the film base and range measured when the picture was first opened.",
             .frame => if (!modes.of(medium).film) "Back to the whole picture, not straightened. It stays the right way up." else "Back to the whole scan, not straightened. It stays the right way up.",
             .perspective => "Removes the perspective correction.",
             .grade => "Sets everything in Grade back. Film base, range and point curve stay.",
@@ -116,21 +116,22 @@ pub const sheet = [_]Tip{
 };
 
 pub fn of(s: Section, medium: Medium) []const Tip {
-    if (medium == .color_film) switch (s) {
-        .source => return &.{
+    const mode = modes.of(medium);
+    switch (s) {
+        .source => if (mode.light == .filters) return &.{
             .{ .name = "Cyan", .text = "Cyan filter. For a negative, more of it takes away cyan and makes the picture redder. Usually left at 0." },
             .{ .name = "Magenta", .text = "Magenta filter. For a negative, more of it takes away magenta and makes the picture greener. It starts at what was measured." },
             .{ .name = "Yellow", .text = "Yellow filter. For a negative, more of it takes away yellow and makes the picture bluer. It starts at what was measured." },
             .{ .name = "Density", .text = "Grey filter, which dims all of the light. For a negative, more of it makes the picture lighter. It starts at what the film was measured to need." },
         },
-        .film => return &.{
+        .film => if (mode.levels == .each) return &.{
             .{ .name = "Negative", .text = "For film that shows light as dark.", .keys = cap(.invert) },
             .{ .name = "Positive", .text = "For slides.", .keys = cap(.invert) },
             .{ .name = "Auto", .text = "Measures black, white and colour balance inside the crop. Leave out everything but the picture.", .keys = cap(.auto) },
         },
         else => {},
-    };
-    if (medium == .color_digital and s == .source) return &.{
+    }
+    if (mode.light == .kelvin and s == .source) return &.{
         .{ .name = "Process", .text = "How what the camera saw becomes colours. Embedded goes by the data in the RAW file. Some cameras have more, and you can import .cube tables and Lightroom profiles, or match a color chart." },
         .{ .name = "Gamma 2.4", .text = "The imported .cube table is made for video graded on a display with a gamma of 2.4, in and out. Try the other one if the picture is too dark or its colors look off." },
         .{ .name = "Rec. 709", .text = "The imported .cube table is made for the camera curve of Rec. 709, in and out. Try the other one if the picture looks wrong." },

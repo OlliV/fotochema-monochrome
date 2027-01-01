@@ -49,6 +49,9 @@ pub const Mode = struct {
     /// There is a piece of film in the scan: its base and frame can be found, it
     /// has a side with emulsion, and light may have leaked in at its edges.
     film: bool,
+    /// What black and white go by: one pair for the picture, set by hand or picked in it,
+    /// or a pair for each channel, which are only ever measured, with their balance.
+    levels: enum { one, each },
     /// Prints as on variable-contrast paper. Colour paper has no grades.
     grades: bool,
     /// The lens may have been shifted, as on a technical camera. One that copies
@@ -82,9 +85,9 @@ pub const Mode = struct {
     }
 
     /// Whether a negative has one film base and one range, which can be compared
-    /// with those of others. Colour film has them for each channel.
+    /// with those of others.
     pub fn comparesFilm(m: *const Mode) bool {
-        return m.film and m.channels == .one;
+        return m.film and m.levels == .one;
     }
 
     fn parts(m: *const Mode) settings.Set {
@@ -115,6 +118,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .monochrome = true,
         .light = .strengths,
         .film = true,
+        .levels = .one,
         .grades = true,
         .shifts = false,
         .focus = .nearest,
@@ -148,6 +152,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .monochrome = false,
         .light = .strengths,
         .film = false,
+        .levels = .one,
         .grades = true,
         .shifts = true,
         .focus = .farthest,
@@ -161,6 +166,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .monochrome = false,
         .light = .filters,
         .film = true,
+        .levels = .each,
         .grades = false,
         .shifts = false,
         .focus = .nearest,
@@ -174,6 +180,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .monochrome = false,
         .light = .kelvin,
         .film = false,
+        .levels = .one,
         .grades = false,
         .shifts = true,
         .focus = .farthest,
