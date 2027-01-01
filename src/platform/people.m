@@ -4,6 +4,19 @@
 #import <Vision/Vision.h>
 #import "network.h"
 
+// Every model of Apple that the app uses has to be here, as Settings lists them under AI Models.
+const FcVisionModel *fc_vision_model(int i) {
+    static FcVisionModel all[FC_VISION_MODELS];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        all[0] = (FcVisionModel){"Where people are", "Person Segmentation", (int)VNGeneratePersonSegmentationRequestRevision1};
+        all[1] = (FcVisionModel){"Who is who, up to four people", "Person Instance Mask", (int)VNGeneratePersonInstanceMaskRequestRevision1};
+        all[2] = (FcVisionModel){"Faces", "Face Rectangles", (int)VNDetectFaceRectanglesRequestRevision3};
+        all[3] = (FcVisionModel){"People from the head to the waist", "Human Rectangles", (int)VNDetectHumanRectanglesRequestRevision2};
+    });
+    return &all[i];
+}
+
 // An update of macOS may bring other models under the same revision, so it is named as well.
 void fc_people_name(bool faces, char *out, size_t size) {
     const NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;

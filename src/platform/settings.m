@@ -113,6 +113,18 @@ static const struct {
     [FC_MODEL_SKY] = {"Smart Looks", "For Smart looks, in any picture. It only finds where the sky is; the looks themselves are made without AI.\n\nAn edit keeps what was found, and doesn’t need the model after that."},
 };
 
+// The models of Apple are one more row after ours. They are part of macOS, so there is nothing to
+// download or to remove, and their version is that of macOS.
+enum { kVision = FC_MODELS };
+static const char *const kVisionId = "apple-vision";
+static NSString *const kVisionPage = @"https://developer.apple.com/documentation/vision";
+
+static NSString *macos(void) {
+    const NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
+    NSString *s = [NSString stringWithFormat:@"macOS %ld.%ld", (long)v.majorVersion, (long)v.minorVersion];
+    return v.patchVersion ? [s stringByAppendingFormat:@".%ld", (long)v.patchVersion] : s;
+}
+
 // The details of a model, as a sheet. Return and Esc close it.
 @interface ModelDetails : NSViewController
 @end
@@ -329,8 +341,21 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     for (int use = 0; use < FC_MODEL_USES; use++)
         for (int i = FC_MODELS - 1; i >= 0; i--)
             if (fc_model(i)->use == use) [_modelRows addObject:@(i)];
+    NSMutableDictionary<NSString *, NSView *> *vision = [NSMutableDictionary new];
+    for (NSArray<NSString *> *t in @[ @[ @"model", @"Apple Vision" ], @[ @"version", macos() ], @[ @"use", @(modelUses[FC_MODEL_SKY].title) ], @[ @"size", @"–" ], @[ @"status", @"In macOS" ] ]) {
+        NSTextField *label = [NSTextField labelWithString:t[1]];
+        label.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+        if ([t[0] isEqualToString:@"size"] || [t[0] isEqualToString:@"status"]) label.textColor = NSColor.secondaryLabelColor;
+        vision[t[0]] = label;
+    }
+    NSButton *visionDetails = icon(@"info.circle", self, @selector(showModel:));
+    visionDetails.toolTip = visionDetails.accessibilityLabel = @"Details of Apple Vision";
+    visionDetails.tag = kVision;
+    vision[@"details"] = visionDetails;
+    [_modelCells addObject:vision];
+    [_modelRows addObject:@(kVision)];
     _modelTable = [NSTableView new];
-    for (NSArray *column in @[ @[ @"model", @"Model", @58 ], @[ @"version", @"Version", @76 ], @[ @"use", @"Used For", @98 ], @[ @"size", @"Size", @56 ], @[ @"status", @"Status", @68 ], @[ @"do", @"", @22 ], @[ @"details", @"", @22 ] ]) {
+    for (NSArray *column in @[ @[ @"model", @"Model", @72 ], @[ @"version", @"Version", @80 ], @[ @"use", @"Used For", @98 ], @[ @"size", @"Size", @56 ], @[ @"status", @"Status", @68 ], @[ @"do", @"", @22 ], @[ @"details", @"", @22 ] ]) {
         NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:column[0]];
         c.title = column[1];
         c.width = [column[2] doubleValue];
@@ -352,11 +377,12 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     modelFrame.hasVerticalScroller = YES;
     modelFrame.autohidesScrollers = YES;
     modelFrame.borderType = NSLineBorder;
-    [modelFrame.widthAnchor constraintEqualToConstant:474].active = YES;
+    [modelFrame.widthAnchor constraintEqualToConstant:492].active = YES;
     // All of them, until there are too many.
     const CGFloat rowsShown = MIN(_modelRows.count, 14u);
     [modelFrame.heightAnchor constraintEqualToConstant:NSHeight(_modelTable.headerView.frame) + rowsShown * 26 + 2].active = YES;
     _modelProblem = note(@"");
+    _modelProblem.hidden = YES; // before the page is measured
     _modelProblem.preferredMaxLayoutWidth = 470;
     NSStackView *modelBox = [NSStackView stackViewWithViews:@[ modelFrame, _modelProblem ]];
     modelBox.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -469,6 +495,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
 - (NSView *)modelCell:(NSString *)column row:(NSInteger)row {
     NSView *inside = _modelCells[_modelRows[(NSUInteger)row].unsignedIntegerValue][column];
     NSTableCellView *cell = [NSTableCellView new];
+    if (!inside) return cell; // nothing to download or remove
     inside.translatesAutoresizingMaskIntoConstraints = NO;
     [cell addSubview:inside];
     const bool middle = [inside isKindOfClass:NSButton.class];
@@ -702,17 +729,23 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
 // How the app uses a model, and below a line what the model itself is.
 - (NSViewController *)modelDetails:(int)i {
     const CGFloat width = 400;
-    const FcModel *m = fc_model(i);
+    const FcModel *m = i == kVision ? NULL : fc_model(i);
     ModelDetails *c = [ModelDetails new];
-    NSTextField *title = [NSTextField labelWithString:@(m->name)];
+    NSTextField *title = [NSTextField labelWithString:m ? @(m->name) : @"Apple Vision"];
     title.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize + 4];
-    NSTextField *use = [NSTextField wrappingLabelWithString:@(modelUses[m->use].how)];
-    NSTextField *private = [NSTextField wrappingLabelWithString:@"It runs on this Mac, and pictures never leave it. Only the model is downloaded, from Hugging Face, which sees your network address, as any website does."];
+    NSTextField *use = [NSTextField wrappingLabelWithString:m ? @(modelUses[m->use].how) : @"For Smart looks, in any picture. It only finds people and faces, and tells people apart; the looks themselves are made without AI.\n\nAn edit keeps what was found, so finished pictures stay as they are after an update of macOS."];
+    NSTextField *private = [NSTextField wrappingLabelWithString:!m ? @"It runs on this Mac, and pictures never leave it. It is part of macOS, so there is nothing to download, and it can’t be removed. An update of macOS may bring other models." :
+        @"It runs on this Mac, and pictures never leave it. Only the model is downloaded, from Hugging Face, which sees your network address, as any website does."];
     use.preferredMaxLayoutWidth = private.preferredMaxLayoutWidth = width;
     NSBox *line = [NSBox new];
     line.boxType = NSBoxSeparator;
-    NSTextField *about = note(@(m->about));
-    NSTextField *place = note([@(fc_app_model_path(i)) stringByAbbreviatingWithTildeInPath]);
+    NSMutableArray<NSString *> *finds = [NSMutableArray new];
+    for (int k = 0; k < FC_VISION_MODELS; k++) {
+        const FcVisionModel *v = fc_vision_model(k);
+        [finds addObject:[NSString stringWithFormat:@"%s: %s, revision %d", v->finds, v->name, v->revision]];
+    }
+    NSTextField *about = note(m ? @(m->about) : [finds componentsJoinedByString:@"\n"]);
+    NSTextField *place = note(m ? [@(fc_app_model_path(i)) stringByAbbreviatingWithTildeInPath] : @"");
     for (NSTextField *n in @[ about, place ]) n.preferredMaxLayoutWidth = width - 70;
     NSMutableArray<NSArray<NSView *> *> *rows = [NSMutableArray new];
     void (^add)(NSString *, NSTextField *) = ^(NSString *name, NSTextField *what) {
@@ -720,13 +753,14 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         label.textColor = NSColor.labelColor;
         [rows addObject:@[ label, what ]];
     };
-    add(@"About:", about);
-    add(@"Made by:", note(@(m->maker)));
-    add(@"License:", note(@(m->license)));
-    if (fc_model_state(i).there) add(@"File:", place);
+    add(m ? @"About:" : @"Finds:", about);
+    if (!m) add(@"Version:", note(macos()));
+    add(@"Made by:", note(m ? @(m->maker) : @"Apple"));
+    add(@"License:", note(m ? @(m->license) : @"That of macOS"));
+    if (m && fc_model_state(i).there) add(@"File:", place);
     NSButton *open = [NSButton buttonWithTitle:@"Open Its Page…" target:self action:@selector(openModelPage:)];
     open.tag = i;
-    open.toolTip = @(m->page);
+    open.toolTip = m ? @(m->page) : kVisionPage;
     NSButton *done = [NSButton buttonWithTitle:@"Done" target:c action:@selector(dismissController:)];
     done.keyEquivalent = @"\r";
     NSStackView *buttons = [NSStackView new];
@@ -734,7 +768,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     [buttons addView:done inGravity:NSStackViewGravityTrailing];
     NSGridView *facts = grid(rows);
     [facts columnAtIndex:0].width = 55; // or it takes what the other leaves
-    NSTextField *model = heading(@"The Model");
+    NSTextField *model = heading(m ? @"The Model" : @"The Models");
     NSStackView *inside = [NSStackView stackViewWithViews:@[ title, heading(@"How It Is Used"), use, private, line, model, facts, buttons ]];
     inside.orientation = NSUserInterfaceLayoutOrientationVertical;
     inside.alignment = NSLayoutAttributeLeading;
@@ -762,7 +796,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
 
 - (void)showModel:(NSButton *)sender { [self presentViewControllerAsSheet:[self modelDetails:(int)sender.tag]]; }
 
-- (void)openModelPage:(NSButton *)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@(fc_model((int)sender.tag)->page)]]; }
+- (void)openModelPage:(NSButton *)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:sender.tag == kVision ? kVisionPage : @(fc_model((int)sender.tag)->page)]]; }
 
 - (void)refresh {
     [self refreshModel];
@@ -897,6 +931,7 @@ bool fc_headless_settings(const char *path, const char *tab) {
         for (int i = 0; i < FC_MODELS; i++) {
             if (strcmp(tab, fc_model(i)->id) == 0) details = [s modelDetails:i];
         }
+        if (strcmp(tab, kVisionId) == 0) details = [s modelDetails:kVision];
         if (details) content = details.view;
         [content setFrameSize:content.fittingSize];
         [content layoutSubtreeIfNeeded];

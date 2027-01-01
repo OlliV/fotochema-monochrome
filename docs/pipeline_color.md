@@ -133,7 +133,7 @@ The network gives the same numbers as ONNX Runtime. It takes about 1.5 s the fir
 
 To choose people (`src/tools/smart_looks/crowd.zig`), a second map says whose each place is. Vision has a map of who is who as well, which follows outlines well but has only four numbers, so that people further back share one. It also finds each body, but only as a box. So each place goes to the nearest body, as long as it has the number that most of that body has, and what is left over and large enough is one more person. Neighbours who share a number are then looked at again, two at a time in only their part of the picture, where they get numbers of their own. Faces are found one by one, so there each place goes to the strongest oval. Choosing makes a new map out of these two at once, and everything that draws knows only that one.
 
-It takes about 0.1 s. Apple may change what is behind a revision with an update of macOS, so the edit names both, and keeps what was found.
+It takes about 0.1 s. Apple may change what is behind a revision with an update of macOS, so the edit names both, and keeps what was found. `fc_vision_model` lists every model of Apple that the app uses, for *AI Models* in Settings; another one, or another revision, has to go there as well.
 
 ### HDR
 

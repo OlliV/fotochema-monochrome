@@ -63,6 +63,13 @@ typedef struct {
     float x, y, w, h; // the middle and size; of a face from the eyebrows to the chin
     float roll;       // how far the head leans, in radians
 } FcFace;
+// The models of Apple for that, all of them in the framework Vision, for Settings to list.
+enum { FC_VISION_MODELS = 4 };
+typedef struct {
+    const char *finds, *name;
+    int revision;
+} FcVisionModel;
+const FcVisionModel *fc_vision_model(int i);
 // What found them, for the edit to keep.
 void fc_people_name(bool faces, char *out, size_t size);
 // `rgba` is a picture as on a screen, `w` by `h`, upright. `out` is as large, 1 where there

@@ -420,7 +420,7 @@ And under *Portrait*:
 
 Several can be on together, each once. In the list they have their full names, such as *Deeper sky*. Click one to select it. *Amount* is how strong it is, × takes it off, and the eye hides it to compare; as with all eyes, exports still use it.
 
-Finding the sky needs a model, which the app downloads once, 176 MB: add a look and press *Download*, or use *Settings › AI Models*. A look you add before that does nothing until the model is there. People and faces are found by macOS itself, without a download. Either way it works without a connection, and pictures are never sent anywhere.
+Finding the sky needs a model, which the app downloads once, 176 MB: add a look and press *Download*, or use *Settings › AI Models*. A look you add before that does nothing until the model is there. People and faces are found by macOS itself, without a download; *Settings › AI Models* lists that as *Apple Vision*, with your version of macOS. Either way it works without a connection, and pictures are never sent anywhere.
 
 If there are several people, *Choose people* or *Choose faces* lets you say who the selected look is for. Everyone who was found has a dot, which is filled if they are chosen. Click somebody to leave them out, and again to put them back. In a crowd, begin with *No one* and click the few you want. Press *Done* or `Esc` when you are finished. For *Darker background* those you choose stay as they are, and everybody else gets darker with the background. Each look has its own choice, and after pasting to another picture it is for everyone there.
 
