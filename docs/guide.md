@@ -398,7 +398,7 @@ There has to be something above white for this: raise *Exposure* or *Gain* until
 
 Below them is how much the screen has room for. It has more when its brightness is turned down. If there is less than you chose, highlights are only shown that bright, but your setting is kept.
 
-HDR is saved with each version, and can be copied and put in presets like the rest. Exported files of pictures in color don't have it yet. In monochrome, JPEG files get it too, and JPEG XL files if you ask for it, see [Export](#export). TIFF files, prints, thumbnails, copied previews, the histogram, and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
+HDR is saved with each version, and can be copied and put in presets like the rest. JPEG files get it too, and JPEG XL files if you ask for it, see [Export](#export). TIFF files, prints, thumbnails, copied previews, the histogram, and the waveform show the normal picture. It is not shown while proofing, or with clipping or zones on.
 
 ## Dust and scratches
 
@@ -594,7 +594,7 @@ One picture or many, exporting starts with the same window. *Export to* is a fol
 
 [Pictures in color](#monochrome-or-color) are RGB files, and *Color space* says in which colors. *sRGB* looks right everywhere, but has no very strong reds, oranges, and greens. *Display P3* keeps more of them, for phones and screens that show them. The file says which it is, but a program that doesn’t read that shows Display P3 too dull. Pictures in monochrome are always in sRGB, toned ones as well.
 
-JPEG files of pictures with [HDR](#hdr) on hold the normal picture and a gain map (ISO 21496-1, also readable as Ultra HDR), which says how much brighter or darker each part of it gets in HDR. Preview and other programs that know gain maps show HDR where the screen can, up to all of *Above white*, whatever your own screen had room for. Everything else shows the normal picture. These files are always RGB, even without toning, and somewhat larger. Turn off *HDR* in the export options for files without the map.
+JPEG files of pictures with [HDR](#hdr) on hold the normal picture and a gain map (ISO 21496-1, also readable as Ultra HDR), which says how much brighter or darker each part of it gets in HDR. Preview and other programs that know gain maps show HDR where the screen can, up to all of *Above white*, whatever your own screen had room for. Everything else shows the normal picture. These files are always RGB, even without toning, and somewhat larger. Digital pictures in color have it in either *Color space*, but not if *Color* is *Always greyscale*. Turn off *HDR* in the export options for files without the map.
 
 For JPEG XL, *HDR* offers three choices for pictures that have it on:
 

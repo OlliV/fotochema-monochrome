@@ -59,7 +59,7 @@ extern "C" uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32
     return output(enc.get(), size_t(width) * height * channels / 2 + 65536, out_len);
 }
 
-extern "C" uint8_t *fc_jxl_encode_map(const uint16_t *pixels, uint32_t width, uint32_t height, float quality, bool lossless, size_t *out_len) {
+extern "C" uint8_t *fc_jxl_encode_map(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, float quality, bool lossless, size_t *out_len) {
     auto enc = JxlEncoderMake(nullptr);
     auto runner = JxlThreadParallelRunnerMake(nullptr, JxlThreadParallelRunnerDefaultNumWorkerThreads());
     if (!enc || !runner) return nullptr;
@@ -72,21 +72,21 @@ extern "C" uint8_t *fc_jxl_encode_map(const uint16_t *pixels, uint32_t width, ui
     // A bare codestream has nowhere to say that it exceeds level 5, as 16 bits
     // without loss would. This is a few thousandths of a stop.
     info.bits_per_sample = 10;
-    info.num_color_channels = 1;
+    info.num_color_channels = uint32_t(channels);
     info.uses_original_profile = lossless ? JXL_TRUE : JXL_FALSE;
     if (JxlEncoderSetBasicInfo(enc.get(), &info) != JXL_ENC_SUCCESS) return nullptr;
     JxlColorEncoding color;
-    JxlColorEncodingSetToSRGB(&color, JXL_TRUE); // the numbers are what counts
+    JxlColorEncodingSetToSRGB(&color, channels == 1 ? JXL_TRUE : JXL_FALSE); // the numbers are what counts
     if (JxlEncoderSetColorEncoding(enc.get(), &color) != JXL_ENC_SUCCESS) return nullptr;
     JxlEncoderFrameSettings *frame = JxlEncoderFrameSettingsCreate(enc.get(), nullptr);
     if (!frame) return nullptr;
     if (JxlEncoderFrameSettingsSetOption(frame, JXL_ENC_FRAME_SETTING_EFFORT, lossless ? 3 : 7) != JXL_ENC_SUCCESS) return nullptr;
     if (lossless ? JxlEncoderSetFrameLossless(frame, JXL_TRUE) != JXL_ENC_SUCCESS
                  : JxlEncoderSetFrameDistance(frame, JxlEncoderDistanceFromQuality(quality)) != JXL_ENC_SUCCESS) return nullptr;
-    const JxlPixelFormat format = {1, JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
-    if (JxlEncoderAddImageFrame(frame, &format, pixels, size_t(width) * height * 2) != JXL_ENC_SUCCESS) return nullptr;
+    const JxlPixelFormat format = {uint32_t(channels), JXL_TYPE_UINT16, JXL_NATIVE_ENDIAN, 0};
+    if (JxlEncoderAddImageFrame(frame, &format, pixels, size_t(width) * height * channels * 2) != JXL_ENC_SUCCESS) return nullptr;
     JxlEncoderCloseInput(enc.get());
-    return output(enc.get(), size_t(width) * height / 4 + 65536, out_len);
+    return output(enc.get(), size_t(width) * height * channels / 4 + 65536, out_len);
 }
 
 // All that is encoded, or null.

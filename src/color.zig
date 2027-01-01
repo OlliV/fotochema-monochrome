@@ -906,6 +906,46 @@ pub const Finish = struct {
         parallel.balanced(out[0].len / out_w, &work, Work.rows);
     }
 
+    /// As `run`, but what `pixelAbove` makes of it with all the room, for exports. The
+    /// light is divided by 2 to the power of `hdr_stops` to fit into tones.
+    pub fn runAbove(f: *const Finish, gpa: std.mem.Allocator, comptime In: type, in: [3][]const In, w: usize, x0: usize, y0: usize, out: [3][]f32, out_w: usize, cover: Cover) !void {
+        const each = 1 + f.masks.len;
+        const curves = try gpa.alloc(Curves, 2 * each);
+        defer gpa.free(curves);
+        Curves.bakeAll(curves[0..each], f);
+        for (curves[each..], 0..) |*o, i| o.bakeAbove(f, i);
+        const tables: Tables = .of(f, curves[0..each]);
+        const Work = struct {
+            f: *const Finish,
+            tables: *const Tables,
+            above: []const Curves,
+            in: [3][]const In,
+            w: usize,
+            x0: usize,
+            y0: usize,
+            out: [3][]f32,
+            out_w: usize,
+            cover: Cover,
+            fn rows(j: *const @This(), first: usize, last: usize) void {
+                const count = j.f.masks.len;
+                var under: [masks.max][simd.n]f32 = undefined;
+                var own: [masks.max]f32 = undefined;
+                for (first..last) |y| for (0..j.out_w) |x| {
+                    const lane = x % simd.n;
+                    if (lane == 0) for (under[0..count], 0..) |*v, m| {
+                        v.* = j.cover.lanes(m, j.x0 + x, j.y0 + y);
+                    };
+                    for (own[0..count], under[0..count]) |*v, lanes| v.* = lanes[lane];
+                    var camera: [3]f32 = undefined;
+                    for (&camera, j.in) |*v, plane| v.* = @floatCast(plane[(j.y0 + y) * j.w + j.x0 + x]);
+                    for (j.out, j.tables.pixelAbove(j.above, j.f, camera, own[0..count])) |plane, v| plane[y * j.out_w + x] = v;
+                };
+            }
+        };
+        const work: Work = .{ .f = f, .tables = &tables, .above = curves[each..], .in = in, .w = w, .x0 = x0, .y0 = y0, .out = out, .out_w = out_w, .cover = cover };
+        parallel.balanced(out[0].len / out_w, &work, Work.rows);
+    }
+
     /// What the shader needs besides the `Curves`, which are, for each of the
     /// `bands`, those of the picture and then of each mask. With `hdr_stops`, those by
     /// `bakeAbove` follow in the same order.
@@ -1194,18 +1234,53 @@ const Tables = struct {
     }
 
     fn pixel(t: *const Tables, f: *const Finish, camera: [3]f32, cover: []const f32) [3]f32 {
+        var out = t.fitted(f, t.gradedBy(t.curves, f, f.light(camera), cover));
+        for (&out) |*v| v.* = at(&t.tone, @sqrt(std.math.clamp(v.*, 0, 1)));
+        return out;
+    }
+
+    /// `Finish.pixelAbove` with all the room, its light divided by the most there is.
+    /// `above` are the tables for HDR.
+    fn pixelAbove(t: *const Tables, above: []const Curves, f: *const Finish, camera: [3]f32, cover: []const f32) [3]f32 {
+        const most = @exp2(f.hdr_stops);
         const wide = f.light(camera);
-        var done = t.curves[0].apply(wide, t.reach);
+        var bright = t.gradedBy(above, f, wide, cover);
+        var least: f32 = 1;
+        for (camera, f.scale) |v, by| least = @min(least, v * by / f.full);
+        if (least > blank_from) {
+            const usual = t.gradedBy(t.curves, f, wide, cover);
+            const top = @max(bright[0], bright[1], bright[2]);
+            const gain = @log2(@max(top, 1e-6) / @max(usual[0], usual[1], usual[2], 1e-6));
+            const blank = ramp(least, blank_from, blank_to) * ramp(gain, 0, 1);
+            for (&bright) |*v| v.* = std.math.lerp(v.*, top, blank);
+        }
+        var out = t.fitted(f, bright);
+        const by = 1 / @max(out[0], out[1], out[2], most);
+        for (&out) |*v| v.* = at(&t.tone, @sqrt(std.math.clamp(v.* * by, 0, 1)));
+        return out;
+    }
+
+    /// Light after the grade by `curves`, masks and chroma.
+    fn gradedBy(t: *const Tables, curves: []const Curves, f: *const Finish, wide: [3]f32, cover: []const f32) [3]f32 {
+        var done = curves[0].apply(wide, t.reach);
         if (anyOf(cover)) {
+            // Normal light ends at 1, which the tables are for.
+            const normal = curves.ptr == t.curves.ptr;
             var plainly = done;
-            for (&plainly) |*v| v.* = at(&t.tone, @sqrt(std.math.clamp(v.*, 0, 1)));
+            for (&plainly) |*v| v.* = if (normal) at(&t.tone, @sqrt(std.math.clamp(v.*, 0, 1))) else srgb.toTone(v.*);
             var sum = plainly;
-            for (t.curves[1..][0..cover.len], cover) |*own, k| if (k != 0) {
+            for (curves[1..][0..cover.len], cover) |*own, k| if (k != 0) {
                 for (&sum, plainly, own.apply(wide, t.reach)) |*v, a, b| v.* += k * (b - a);
             };
-            for (&done, sum) |*v, x| v.* = at(&t.light, std.math.clamp(x, 0, 1));
+            const most = srgb.toTone(@exp2(f.hdr_stops));
+            for (&done, sum) |*v, x| v.* = if (normal) at(&t.light, std.math.clamp(x, 0, 1)) else srgb.toLight(std.math.clamp(x, 0, most));
         }
-        const rgb = f.gamut.of(f.chromaUnder(cover).apply(done));
+        return f.chromaUnder(cover).apply(done);
+    }
+
+    /// Light in the space of the picture, with what that lacks eased into it.
+    fn fitted(t: *const Tables, f: *const Finish, light: [3]f32) [3]f32 {
+        const rgb = f.gamut.of(light);
         const top = @max(rgb[0], rgb[1], rgb[2]);
         var out = rgb;
         if (top > 0) {
@@ -1215,7 +1290,6 @@ const Tables = struct {
                 if (top - v.* > far) v.* = top - top * at(table, (top - v.*) / (top * far_off));
             }
         }
-        for (&out) |*v| v.* = at(&t.tone, @sqrt(std.math.clamp(v.*, 0, 1)));
         return out;
     }
 };
@@ -1697,6 +1771,50 @@ test "the shader shows colors in HDR as the exact maths has them" {
         }
     };
     try testing.expect(brightest > srgb.toTone(3.5));
+}
+
+test "exports in HDR are what the screen shows with all the room" {
+    const gpa = testing.allocator;
+    const source = testSource();
+    const w = 200;
+    const h = 20;
+    var planes: [3][]f16 = undefined;
+    var out: [3][]f32 = undefined;
+    for (&planes, &out) |*p, *o| {
+        p.* = try gpa.alloc(f16, w * h);
+        o.* = try gpa.alloc(f32, w * h);
+    }
+    defer for (planes, out) |p, o| {
+        gpa.free(p);
+        gpa.free(o);
+    };
+    var random: std.Random.DefaultPrng = .init(10);
+    for (0..w * h) |i| for (planes, sampleColor(random.random(), i)) |p, v| {
+        p[i] = @floatCast(v);
+    };
+    for (brightSamples()) |e| for (std.enums.values(fwg.Gamut)) |gamut| {
+        var f: Finish = .of(&source, &e);
+        f.gamut = gamut;
+        try f.runAbove(gpa, f16, .{ planes[0], planes[1], planes[2] }, w, 0, 0, out, w, .{});
+        for (0..w * h) |i| {
+            const camera: [3]f32 = .{ planes[0][i], planes[1][i], planes[2][i] };
+            for (f.pixelAbove(camera, &.{}, f.hdr_stops), out) |want, o| try testing.expectApproxEqAbs(want, srgb.toTone(srgb.toLight(o[i]) * @exp2(f.hdr_stops)), 3.0 / 255.0);
+        }
+        // With masks as well.
+        if (f.masks.len == 0) continue;
+        const each = 1 + f.masks.len;
+        const curves = try gpa.alloc(Curves, 2 * each);
+        defer gpa.free(curves);
+        Curves.bakeAll(curves[0..each], &f);
+        for (curves[each..], 0..) |*o, i| o.bakeAbove(&f, i);
+        const tables: Tables = .of(&f, curves[0..each]);
+        for (0..1000) |i| {
+            const camera: [3]f32 = .{ planes[0][i], planes[1][i], planes[2][i] };
+            const cover = sampleCover(random.random().float(f32));
+            const got = tables.pixelAbove(curves[each..], &f, camera, cover[0..f.masks.len]);
+            for (f.pixelAbove(camera, cover[0..f.masks.len], f.hdr_stops), got) |want, o| try testing.expectApproxEqAbs(want, srgb.toTone(srgb.toLight(o) * @exp2(f.hdr_stops)), 3.0 / 255.0);
+        }
+    };
 }
 
 test "HDR leaves what is below the knee, and a full sensor is white" {

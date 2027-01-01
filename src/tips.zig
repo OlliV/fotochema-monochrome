@@ -36,7 +36,7 @@ pub fn about(s: Section, medium: Medium) []const u8 {
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
-        .hdr => "Lets highlights shine brighter than white on screens that can show it. The rest stays as it is. In monochrome, JPEG files get it as well, and JPEG XL files if you choose so.",
+        .hdr => "Lets highlights shine brighter than white on screens that can show it. The rest stays as it is. JPEG files get it as well, and JPEG XL files if you choose so.",
         .defects => "Evens out flaws that are all over the film. For single specks, lines and patches there is Heal.",
         .heal => "Replaces dust and scratches with film from nearby, and takes away drying marks, spills and patches. The scan itself is not touched.",
         .masks => "Up to sixteen parts of the picture, each with a grade of its own on top of the main one.",

@@ -1,9 +1,11 @@
 //! HDR in files. A JPEG file holds the picture as always, and after it a
-//! second, grey one that says how many stops brighter or darker each pixel is
+//! second one that says how many stops brighter or darker each pixel is
 //! in HDR: a gain map. Programs that don't know it show the picture.
 //!
 //! It is described twice: as ISO 21496-1, which macOS and newer browsers read,
 //! and as XMP, which is how Android and Adobe began (Ultra HDR 1.1).
+//!
+//! In color it has three channels, as each gets brighter by itself.
 //!
 //! JPEG XL has a box for a gain map as well, described the first way, but macOS
 //! 27 doesn't look there. So those files can also be the picture in HDR itself,
@@ -18,11 +20,16 @@ const Allocator = std.mem.Allocator;
 pub const offset = 1.0 / 64.0;
 
 pub const Map = struct {
-    /// From 0 for `least` to 65535 for `most`.
+    /// From 0 for `least` to 65535 for `most`. With three channels, they are
+    /// beside each other, and `image.w` is still the width of the picture.
     image: Image,
+    channels: u32 = 1,
     /// Stops.
     least: f32,
     most: f32,
+    /// How far above white the picture goes, if that isn't `most`: a channel that
+    /// was dark can gain more than that.
+    stops: ?f32 = null,
 
     pub fn deinit(m: Map, gpa: Allocator) void {
         gpa.free(m.image.data);
@@ -70,7 +77,7 @@ pub const Map = struct {
 
     /// The picture in HDR, as RGB with the PQ curve. `samples` are grey or RGB.
     pub fn apply(m: Map, gpa: Allocator, samples: []const u16) ![]u16 {
-        const n = m.image.data.len;
+        const n = m.image.data.len / m.channels;
         const table = try gpa.create([65536]f32);
         defer gpa.destroy(table);
         for (table, 0..) |*v, i| v.* = srgb.toLight(@as(f32, @floatFromInt(i)) / 65535);
@@ -82,11 +89,14 @@ pub const Map = struct {
             out: []u16,
             fn run(j: @This(), y0: usize, y1: usize) void {
                 const w: usize = j.m.image.w;
-                for (j.m.image.data[y0 * w .. y1 * w], y0 * w..) |g, i| {
-                    const times = @exp2(j.m.least + @as(f32, @floatFromInt(g)) / 65535 * (j.m.most - j.m.least));
+                const each = j.m.channels;
+                var times: [3]f32 = undefined;
+                for (y0 * w..y1 * w) |i| {
+                    for (times[0..each], j.m.image.data[i * each ..][0..each]) |*t, g| t.* = @exp2(j.m.least + @as(f32, @floatFromInt(g)) / 65535 * (j.m.most - j.m.least));
+                    if (each == 1) times = @splat(times[0]);
                     const to = j.out[i * 3 ..][0..3];
-                    for (to[0..j.channels], j.in[i * j.channels ..][0..j.channels]) |*o, v| {
-                        o.* = @intFromFloat(pq(@max((j.table[v] + offset) * times - offset, 0) * white) * 65535 + 0.5);
+                    for (to[0..j.channels], j.in[i * j.channels ..][0..j.channels], times[0..j.channels]) |*o, v, by| {
+                        o.* = @intFromFloat(pq(@max((j.table[v] + offset) * by - offset, 0) * white) * 65535 + 0.5);
                     }
                     if (j.channels == 1) to.* = @splat(to[0]);
                 }
@@ -99,12 +109,70 @@ pub const Map = struct {
 
     /// The brightest there may be in it, in nits.
     pub fn peak(m: Map) f32 {
-        return white * @exp2(m.most);
+        return white * @exp2(m.stops orelse m.most);
     }
 
     /// How far above white a screen has to go to show all of it, in stops.
     fn capacity(m: Map) f32 {
-        return @max(m.most, 1);
+        return m.stops orelse @max(m.most, 1);
+    }
+};
+
+/// How many stops each channel of a picture in color gets brighter, an image for
+/// each, before they are made smaller.
+pub const Colors = struct {
+    planes: [3]Image,
+    /// How far above white the picture goes.
+    stops: f32,
+
+    /// The numbers for a stop, and for none.
+    const unit = 2000;
+    const none = 32768;
+
+    /// From the light of the normal picture to that in HDR.
+    pub fn encode(from: f32, to: f32) u16 {
+        return @intFromFloat(@round(std.math.clamp(@log2((to + offset) / (from + offset)) * unit + none, 0, 65535)));
+    }
+
+    pub fn deinit(g: Colors, gpa: Allocator) void {
+        for (g.planes) |p| gpa.free(p.data);
+    }
+
+    /// For the normal picture as it goes into the file. Resizing and sharpening
+    /// overshoot, so no channel may get brighter than `stops`. Null if nothing changes.
+    pub fn map(g: Colors, gpa: Allocator, normal: [3]Image) !?Map {
+        const Job = struct {
+            g: Colors,
+            normal: [3]Image,
+            fn run(j: @This(), y0: usize, y1: usize) void {
+                const most = @exp2(j.g.stops);
+                for (j.g.planes, j.normal) |p, n| for (p.data[y0 * p.w .. y1 * p.w], n.data[y0 * p.w .. y1 * p.w]) |*o, v| {
+                    // What gets no brighter never goes too far.
+                    if (o.* > none) o.* = @min(o.*, encode(srgb.toLight(@as(f32, @floatFromInt(v)) / 65535), most));
+                };
+            }
+        };
+        parallel.balanced(g.planes[0].h, Job{ .g = g, .normal = normal }, Job.run);
+        var low: u16 = none;
+        var high: u16 = none;
+        for (g.planes) |p| {
+            const a, const b = std.mem.minMax(u16, p.data);
+            low = @min(low, a);
+            high = @max(high, b);
+        }
+        const range = @as(f32, @floatFromInt(high - low));
+        if (range < 0.02 * unit) return null;
+        const data = try gpa.alloc(u16, 3 * g.planes[0].data.len);
+        for (g.planes, 0..) |p, k| for (p.data, 0..) |v, i| {
+            data[3 * i + k] = @intFromFloat(@as(f32, @floatFromInt(v - low)) / range * 65535 + 0.5);
+        };
+        return .{
+            .image = .{ .w = g.planes[0].w, .h = g.planes[0].h, .data = data },
+            .channels = 3,
+            .least = (@as(f32, @floatFromInt(low)) - none) / unit,
+            .most = (@as(f32, @floatFromInt(high)) - none) / unit,
+            .stops = g.stops,
+        };
     }
 };
 
@@ -202,7 +270,7 @@ fn describe(arena: Allocator, encoded: []const u8, m: Map) ![]u8 {
         \\ hdrgm:BaseRenditionIsHDR="False"/>
     , .{ m.least, m.most, offset, offset, m.capacity() });
     try marked(arena, &out, 0xe1, &.{ xmp_mark, packet_start, about, packet_end });
-    var buf: [numbers_len]u8 = undefined;
+    var buf: [most_numbers]u8 = undefined;
     try marked(arena, &out, 0xe2, &.{ iso_mark, try numbers(&buf, m) });
     var at: usize = 2;
     while (segment(encoded, at)) |s| : (at += s.len) {
@@ -217,28 +285,33 @@ fn describe(arena: Allocator, encoded: []const u8, m: Map) ![]u8 {
 /// What goes into the `jhgm` box of a JPEG XL file. `encoded` is the map as a
 /// bare codestream.
 pub fn bundle(arena: Allocator, encoded: []const u8, m: Map) ![]u8 {
-    var buf: [numbers_len]u8 = undefined;
+    var buf: [most_numbers]u8 = undefined;
+    const meaning = try numbers(&buf, m);
     // The version, then the numbers with their length, then the colors and
     // the profile of the picture in HDR, which are those of the normal one.
-    return std.mem.concat(arena, u8, &.{ "\x00\x00" ++ .{numbers_len}, try numbers(&buf, m), "\x00" ++ "\x00\x00\x00\x00", encoded });
+    return std.mem.concat(arena, u8, &.{ "\x00\x00", &.{@intCast(meaning.len)}, meaning, "\x00" ++ "\x00\x00\x00\x00", encoded });
 }
 
-const numbers_len = 61;
+const most_numbers = 5 + 8 * 17;
 
 /// What the map means, by ISO 21496-1.
-fn numbers(buf: *[numbers_len]u8, m: Map) ![]const u8 {
+fn numbers(buf: *[most_numbers]u8, m: Map) ![]const u8 {
     var w: std.Io.Writer = .fixed(buf);
-    // Versions; one channel, in the colors of the picture.
-    try w.writeAll("\x00\x00\x00\x00\x40");
+    // Versions; one channel or three, in the colors of the picture.
+    try w.writeAll("\x00\x00\x00\x00");
+    try w.writeByte(if (m.channels == 3) 0xc0 else 0x40);
     // What each is for: a screen that shows only white, and one that shows it
-    // all. Then least, most, gamma and what was added to the light of either.
-    for ([_]f32{ 0, m.capacity(), m.least, m.most, 1, offset, offset }) |v| {
-        const unit = 1_000_000;
-        try w.writeInt(i32, @intFromFloat(@round(@as(f64, v) * unit)), .big);
-        try w.writeInt(u32, unit, .big);
-    }
-    std.debug.assert(w.end == numbers_len);
+    // all. Then for each channel least, most, gamma and what was added to the light
+    // of either.
+    for ([_]f32{ 0, m.capacity() }) |v| try fraction(&w, v);
+    for (0..m.channels) |_| for ([_]f32{ m.least, m.most, 1, offset, offset }) |v| try fraction(&w, v);
     return w.buffered();
+}
+
+fn fraction(w: *std.Io.Writer, v: f32) !void {
+    const unit = 1_000_000;
+    try w.writeInt(i32, @intFromFloat(@round(@as(f64, v) * unit)), .big);
+    try w.writeInt(u32, unit, .big);
 }
 
 fn marked(arena: Allocator, out: *std.ArrayList(u8), mark: u8, parts: []const []const u8) !void {
@@ -334,9 +407,51 @@ test "the box of a JPEG XL file" {
     const gpa = std.testing.allocator;
     const box = try bundle(gpa, "codestream", .{ .image = undefined, .least = -0.5, .most = 1.75 });
     defer gpa.free(box);
-    try std.testing.expectEqual(1 + 2 + numbers_len + 1 + 4 + "codestream".len, box.len);
+    try std.testing.expectEqual(1 + 2 + 61 + 1 + 4 + "codestream".len, box.len);
     try std.testing.expectEqual(0, box[0]);
-    try std.testing.expectEqual(numbers_len, std.mem.readInt(u16, box[1..3], .big));
+    try std.testing.expectEqual(61, std.mem.readInt(u16, box[1..3], .big));
     try std.testing.expectEqual(1_750_000, std.mem.readInt(i32, box[3 + 5 + 8 ..][0..4], .big));
     try std.testing.expect(std.mem.endsWith(u8, box, "\x00\x00\x00\x00\x00codestream"));
+}
+
+test "a map for each color" {
+    const gpa = std.testing.allocator;
+    // Of two pixels, one as it was and one that only gets brighter in red and green.
+    const normal = [2][3]f32{ .{ 0.2, 0.1, 0.05 }, .{ 1, 0.9, 0.5 } };
+    const bright = [2][3]f32{ .{ 0.2, 0.1, 0.05 }, .{ 4, 2, 0.4 } };
+    var data: [3][2]u16 = undefined;
+    for (&data, 0..) |*plane, k| for (plane, 0..) |*o, i| {
+        o.* = Colors.encode(normal[i][k], bright[i][k]);
+    };
+    const g: Colors = .{ .planes = .{ .{ .w = 2, .h = 1, .data = &data[0] }, .{ .w = 2, .h = 1, .data = &data[1] }, .{ .w = 2, .h = 1, .data = &data[2] } }, .stops = 2 };
+    var plain: [3][2]u16 = undefined;
+    for (&plain, 0..) |*plane, k| for (plane, 0..) |*o, i| {
+        o.* = @intFromFloat(srgb.toTone(normal[i][k]) * 65535 + 0.5);
+    };
+    const images: [3]Image = .{ .{ .w = 2, .h = 1, .data = &plain[0] }, .{ .w = 2, .h = 1, .data = &plain[1] }, .{ .w = 2, .h = 1, .data = &plain[2] } };
+    const m = (try g.map(gpa, images)).?;
+    defer m.deinit(gpa);
+    try std.testing.expect(m.least < 0 and m.most > 1.9);
+    try std.testing.expectApproxEqAbs(812, m.peak(), 0.1);
+    var samples: [6]u16 = undefined;
+    for (0..2) |i| for (0..3) |k| {
+        samples[3 * i + k] = @intFromFloat(srgb.toTone(normal[i][k]) * 65535 + 0.5);
+    };
+    const made = try m.apply(gpa, &samples);
+    defer gpa.free(made);
+    for (0..2) |i| for (0..3) |k| try std.testing.expectApproxEqAbs(pq(bright[i][k] * white), @as(f32, @floatFromInt(made[3 * i + k])) / 65535, 1e-3);
+    var buf: [most_numbers]u8 = undefined;
+    const meaning = try numbers(&buf, m);
+    try std.testing.expectEqual(most_numbers, meaning.len);
+    try std.testing.expectEqual(0xc0, meaning[4]);
+    try std.testing.expectEqual(2_000_000, std.mem.readInt(i32, meaning[5 + 8 ..][0..4], .big));
+    try std.testing.expectEqualStrings(meaning[21..61], meaning[101..141]);
+    // Sharpening made red lighter in the first, which must not go beyond the rest.
+    data[0][0] = Colors.encode(0.2, 4);
+    plain[0][0] = 65535;
+    const held = (try g.map(gpa, images)).?;
+    defer held.deinit(gpa);
+    try std.testing.expectApproxEqAbs(@log2((4 + offset) / (1 + offset)), held.least + @as(f32, @floatFromInt(held.image.data[0])) / 65535 * (held.most - held.least), 1e-3);
+    for (&data) |*plane| @memset(plane, Colors.encode(0.3, 0.3));
+    try std.testing.expectEqual(null, try g.map(gpa, images));
 }

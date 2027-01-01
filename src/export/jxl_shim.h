@@ -18,8 +18,8 @@ uint8_t *fc_jxl_encode(const uint16_t *pixels, uint32_t width, uint32_t height, 
                        bool lossless, const uint8_t *exif, size_t exif_len, const uint8_t *xmp, size_t xmp_len,
                        const uint8_t *gain_map, size_t gain_map_len, size_t *out_len);
 
-// The grey picture of a gain map as a bare codestream. The rest is as above.
-uint8_t *fc_jxl_encode_map(const uint16_t *pixels, uint32_t width, uint32_t height, float quality, bool lossless, size_t *out_len);
+// The picture of a gain map, of one channel or three, as a bare codestream. The rest is as above.
+uint8_t *fc_jxl_encode_map(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, float quality, bool lossless, size_t *out_len);
 
 #ifdef __cplusplus
 }

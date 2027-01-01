@@ -45,8 +45,8 @@ const Weights = struct {
     count: usize,
     values: []f32,
 
-    fn init(arena: std.mem.Allocator, from: usize, to: usize) !Weights {
-        const lobes = 3;
+    fn init(arena: std.mem.Allocator, from: usize, to: usize, filter: Filter) !Weights {
+        const lobes: f64 = if (filter == .soft) 1 else 3;
         const step = @as(f64, @floatFromInt(from)) / @as(f64, @floatFromInt(to));
         const wide = @max(1, step); // averages when it gets smaller
         const count = @min(from, @as(usize, @intFromFloat(@ceil(2 * lobes * wide))) + 1);
@@ -58,7 +58,7 @@ const Weights = struct {
             var sum: f64 = 0;
             for (row, first.*..) |*v, k| {
                 const x = (@as(f64, @floatFromInt(k)) - middle) / wide;
-                const value = if (@abs(x) >= lobes) 0 else sinc(x) * sinc(x / lobes);
+                const value = if (@abs(x) >= lobes) 0 else if (filter == .soft) 1 - @abs(x) else sinc(x) * sinc(x / lobes);
                 v.* = @floatCast(value);
                 sum += value;
             }
@@ -72,9 +72,22 @@ const Weights = struct {
     }
 };
 
+/// Lanczos for pictures. For gain maps one that never overshoots.
+const Filter = enum { sharp, soft };
+
 /// Resample to another size (Lanczos). Frees the old pixels and makes the new
 /// ones with the same allocator.
 pub fn scale(gpa: std.mem.Allocator, image: *Image, size: [2]u32) !void {
+    return resample(gpa, image, size, .sharp);
+}
+
+/// The same for a part of a gain map: the numbers as they are, rather than as
+/// tones, and never beyond those around them.
+pub fn scaleMap(gpa: std.mem.Allocator, image: *Image, size: [2]u32) !void {
+    return resample(gpa, image, size, .soft);
+}
+
+fn resample(gpa: std.mem.Allocator, image: *Image, size: [2]u32, filter: Filter) !void {
     if (size[0] == image.w and size[1] == image.h) return;
     var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena_state.deinit();
@@ -84,7 +97,10 @@ pub fn scale(gpa: std.mem.Allocator, image: *Image, size: [2]u32) !void {
     const to_h: usize = size[1];
     // With light rather than tones, so that fine patterns keep their brightness.
     const table = try arena.create([65536]f32);
-    for (table, 0..) |*v, i| v.* = toLight(@as(f32, @floatFromInt(i)) / 65535);
+    for (table, 0..) |*v, i| {
+        const t = @as(f32, @floatFromInt(i)) / 65535;
+        v.* = if (filter == .soft) t else toLight(t);
+    }
     const across = try arena.alloc(f32, to_w * image.h);
     const Job = struct {
         in: []const u16,
@@ -94,6 +110,7 @@ pub fn scale(gpa: std.mem.Allocator, image: *Image, size: [2]u32) !void {
         w: usize,
         to_w: usize,
         weights: Weights,
+        filter: Filter,
         fn wide(j: @This(), y0: usize, y1: usize) void {
             for (y0..y1) |y| {
                 const in = j.in[y * j.w ..][0..j.w];
@@ -114,14 +131,14 @@ pub fn scale(gpa: std.mem.Allocator, image: *Image, size: [2]u32) !void {
                     for (j.weights.values[y * j.weights.count ..][0..j.weights.count], j.weights.first[y]..) |k, row| {
                         for (s, j.across[row * j.to_w + x0 ..][0..s.len]) |*o, v| o.* += k * v;
                     }
-                    for (j.out[y * j.to_w + x0 ..][0..s.len], s) |*o, v| o.* = store(toTone(std.math.clamp(v, 0, 1)));
+                    for (j.out[y * j.to_w + x0 ..][0..s.len], s) |*o, v| o.* = store(if (j.filter == .soft) v else toTone(std.math.clamp(v, 0, 1)));
                 }
             }
         }
     };
-    var job: Job = .{ .in = image.data, .table = table, .across = across, .w = w, .to_w = to_w, .weights = try .init(arena, w, to_w) };
+    var job: Job = .{ .in = image.data, .table = table, .across = across, .w = w, .to_w = to_w, .weights = try .init(arena, w, to_w, filter), .filter = filter };
     parallel.balanced(image.h, job, Job.wide);
-    job.weights = try .init(arena, image.h, to_h);
+    job.weights = try .init(arena, image.h, to_h, filter);
     job.out = try gpa.alloc(u16, to_w * to_h);
     parallel.balanced(to_h, job, Job.high);
     gpa.free(image.data);
@@ -220,6 +237,19 @@ test "resampling keeps tones, and the light of fine patterns" {
     for (image.data, 0..) |*v, i| v.* = if (i % 2 == 0) 0 else 65535;
     try scale(gpa, &image, .{ 30, 22 });
     try std.testing.expectApproxEqAbs(0.735, @as(f32, @floatFromInt(image.data[11 * 30 + 15])) / 65535, 0.01);
+}
+
+test "gain maps never overshoot, and keep their numbers" {
+    const gpa = std.testing.allocator;
+    for ([_][2]u32{ .{ 17, 20 }, .{ 95, 31 } }) |size| {
+        var image: Image = .{ .w = 40, .h = 20, .data = try gpa.alloc(u16, 800) };
+        defer gpa.free(image.data);
+        for (image.data, 0..) |*v, i| v.* = if (i % 40 < 20) 20000 else 50000;
+        try scaleMap(gpa, &image, size);
+        for (image.data) |v| try std.testing.expect(v >= 19999 and v <= 50001);
+        try std.testing.expectApproxEqAbs(20000, @as(f32, @floatFromInt(image.data[0])), 1);
+        try std.testing.expectApproxEqAbs(50000, @as(f32, @floatFromInt(image.data[image.w - 1])), 1);
+    }
 }
 
 test "output sharpening steepens contours only" {

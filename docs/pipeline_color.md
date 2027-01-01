@@ -199,6 +199,8 @@ flowchart TB
 
 Files are in sRGB or Display P3, whatever the window shows. Choose the same for both to see what the file will look like. Prints go through the same steps in sRGB, and thumbnails are made from the small copy, also in sRGB.
 
+With *HDR* on, for JPEG files, and JPEG XL files if asked for, `Finish.runAbove` makes the picture a second time as on a screen with all the room. `Compare` works out how many stops brighter each channel of it is than the normal one, after both are turned and straightened. Only that is resized, and it becomes the gain map, or is applied to the picture (`Map.apply` in `src/export/gain.zig`) if the file is to be in HDR itself.
+
 ## What a change costs
 
 Opening a file and decoding others meanwhile is [as in monochrome](pipeline_monochrome.md#what-a-change-costs). "The finish" here is the tables and the small copy, and with it the scopes.
@@ -248,6 +250,6 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Scopes | `Traces` in `src/color_scopes.zig`, `Scopes` in `src/analysis.zig` |
 | Proofing | `InColors` in `src/proof.zig`, `on_paper` in the shader |
 | Deciding what to do again | `App.refreshColors` in `src/app.zig`, by `Scan`, `Key`, and `Origin` in `src/color.zig` |
-| Export | `renderColors` and `runColors` in `src/export/export.zig` |
+| Export | `renderColors` and `runColors` in `src/export/export.zig`; for HDR `Compare` there, and `Colors` in `src/export/gain.zig` |
 
 The finish exists for the GPU and for the CPU, and both have to agree; see [what has to stay in sync](development.md#what-has-to-stay-in-sync). [Development](development.md#how-some-of-it-works) tells more about why some of it is as it is.

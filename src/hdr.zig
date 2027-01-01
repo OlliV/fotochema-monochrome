@@ -61,6 +61,12 @@ pub fn change(v: [4]f32, risen: f32, dim: f32, t: f32) f32 {
     return risen * ramp(t, v[3] - 0.15, v[3]) - dim * (1 - ramp(t, 0, 0.5));
 }
 
+/// What the light of a pixel in color is multiplied by to dim shadows. `t` is the tone
+/// of its brightest channel. As in `color_fragment`.
+pub fn dimmed(dim: f32, t: f32) f32 {
+    return @exp2(-dim * (1 - ramp(t, 0, 0.5)));
+}
+
 fn ramp(x: f32, from: f32, to: f32) f32 {
     const t = std.math.clamp((x - from) / (to - from), 0, 1);
     return t * t * (3 - 2 * t);

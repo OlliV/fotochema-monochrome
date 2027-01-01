@@ -8893,7 +8893,7 @@ pub const App = struct {
         else
             std.fmt.bufPrint(&buf, "The screen has room for {d:.1} EV", .{now}) catch "";
         u.label(col.row(20), says, .body, theme.dim, .left);
-        u.label(col.row(20), if (in_color) "Exports in color don’t have it yet" else "JPEG exports have it too, JPEG XL if asked", .body, theme.dim, .left);
+        u.label(col.row(20), "JPEG exports have it too, JPEG XL if asked", .body, theme.dim, .left);
     }
 
     fn filmSection(a: *App, col: *Column, d: *Document) void {

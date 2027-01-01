@@ -93,6 +93,19 @@ pub const Options = struct {
     pattern: Text(256) = Text(256).from(naming.default_pattern).?,
     existing: naming.Existing = .number,
 
+    fn wantsHdr(o: *const Options) bool {
+        return switch (o.format) {
+            .jpeg => o.hdr,
+            .jxl => o.jxl_hdr != .off,
+            .tiff => false,
+        };
+    }
+
+    /// Whether the file is the picture in HDR, without the normal one.
+    fn hdrOnly(o: *const Options) bool {
+        return o.format == .jxl and o.jxl_hdr == .only;
+    }
+
     pub fn fromC(o: c.FcExportOptions) Options {
         return .{
             .format = choice(Format, o.format),
@@ -228,6 +241,16 @@ fn renderBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, wa
 
 /// Render the cropped picture in color, as an image for each of red, green and blue.
 pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, gamut: fwg.Gamut) ![3]Image {
+    return (try renderColorsBoth(gpa, source, edit, gamut, false)).rgb;
+}
+
+const BothColors = struct {
+    rgb: [3]Image,
+    /// What HDR changes, if it is wanted, and the picture has it on and anything for it.
+    gains: ?gain.Colors = null,
+};
+
+fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, gamut: fwg.Gamut, want_hdr: bool) !BothColors {
     const pages = std.heap.page_allocator;
     const w: usize = source.info.width;
     const h: usize = source.info.height;
@@ -235,9 +258,12 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
     const n = area.w * area.h;
     const toned = try pages.alloc(f32, 3 * n);
     defer pages.free(toned);
+    const parts: [3][]f32 = .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] };
+    var out: BothColors = .{ .rgb = undefined };
     {
         const pixels = try pages.alloc(f16, 3 * w * h);
-        defer pages.free(pixels);
+        var held = true;
+        defer if (held) pages.free(pixels);
         var raster: masks.Raster = .init(gpa, w, h, masks.Raster.detail);
         defer raster.deinit();
         const planes: colors.Planes = .{ pixels[0 .. w * h], pixels[w * h ..][0 .. w * h], pixels[2 * w * h ..] };
@@ -257,17 +283,76 @@ pub fn renderColors(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
         if (edit.masks.readsColors()) raster.reading.setHues(gpa, try .of(gpa, &last, f16, .{ planes[0], planes[1], planes[2] }, w, masks.Raster.detail, 1));
         try raster.drawAll(&edit.masks);
         try colors.applyDetail(gpa, planes, w, &last, &edit, &raster, .{ .x0 = area.x0, .y0 = area.y0, .x1 = area.x0 + area.w, .y1 = area.y0 + area.h });
-        try last.run(gpa, f16, f32, planes, w, area.x0, area.y0, .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] }, area.w, .{ .raster = &raster });
+        const dim = hdr.dimming(edit.hdr, std.math.inf(f32));
+        const shines = want_hdr and last.hdr_stops > 0 and (dim > 0 or last.goesAbove());
+        try last.run(gpa, f16, f32, planes, w, area.x0, area.y0, parts, area.w, .{ .raster = &raster });
+        if (!shines) {
+            pages.free(pixels); // not needed for the rest, and large
+            held = false;
+        }
+        out.rgb = try reframeAll(gpa, parts, w, h, area, edit);
+        errdefer for (out.rgb) |image| gpa.free(image.data);
+        if (shines) {
+            try last.runAbove(gpa, f16, planes, w, area.x0, area.y0, parts, area.w, .{ .raster = &raster });
+            pages.free(pixels);
+            held = false;
+            // The vignette knows nothing above white, so it comes afterwards.
+            var bare = edit;
+            bare.vignette.edges = 0;
+            const bright = try reframeAll(gpa, parts, w, h, area, bare);
+            const job: Compare = .{ .r = .of(edit, &.{}, w, h, area, &.{}), .rgb = out.rgb, .bright = bright, .dim = dim, .stops = last.hdr_stops };
+            parallel.balanced(bright[0].h, job, Compare.run);
+            out.gains = .{ .planes = bright, .stops = last.hdr_stops };
+        }
     }
+    return out;
+}
+
+fn reframeAll(gpa: std.mem.Allocator, toned: [3][]const f32, w: usize, h: usize, area: Area, edit: Edit) ![3]Image {
     var out: [3]Image = undefined;
     var made: usize = 0;
     errdefer for (out[0..made]) |image| gpa.free(image.data);
-    for (&out, 0..) |*image, i| {
-        image.* = try reframe(gpa, toned[i * n ..][0..n], w, h, area, edit);
+    for (&out, toned) |*image, plane| {
+        image.* = try reframe(gpa, plane, w, h, area, edit);
         made += 1;
     }
     return out;
 }
+
+/// Turns the picture in HDR into how many stops brighter it is than the normal one.
+/// The vignette and dimmed shadows are as in `color_fragment`.
+const Compare = struct {
+    r: Reframe,
+    rgb: [3]Image,
+    bright: [3]Image,
+    dim: f32,
+    stops: f32,
+
+    fn run(j: Compare, y0: usize, y1: usize) void {
+        const most = @exp2(j.stops);
+        for (y0..y1) |y| for (0..j.r.w) |x| {
+            const i = y * j.r.w + x;
+            const place = j.r.place(x, y);
+            var light: [3]f32 = undefined;
+            var top: f32 = 0;
+            for (&light, j.bright) |*v, image| {
+                var l = srgb.toLight(@as(f32, @floatFromInt(image.data[i])) / 65535) * most;
+                if (j.r.vignette.stops != 0) {
+                    const t = srgb.toTone(l);
+                    // What is above white gets no brighter.
+                    const edged = j.r.vignette.apply(t, place);
+                    l = srgb.toLight(if (t > 1) @min(edged, t) else edged);
+                }
+                top = @max(top, l);
+                v.* = l;
+            }
+            const dimmer = if (j.dim > 0) hdr.dimmed(j.dim, srgb.toTone(top)) else 1;
+            for (light, j.rgb, j.bright) |v, normal, image| {
+                image.data[i] = gain.Colors.encode(srgb.toLight(@as(f32, @floatFromInt(normal.data[i])) / 65535), v * dimmer);
+            }
+        };
+    }
+};
 
 /// A picture in color for what only knows grey.
 fn inGrey(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit) !Image {
@@ -679,32 +764,63 @@ pub fn interleaved(gpa: std.mem.Allocator, rgb: *const [3]Image) ![]u16 {
 
 /// `run` for a picture in color.
 fn runColors(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
-    var rgb = try renderColors(gpa, source, edit, options.gamut);
+    const both = try renderColorsBoth(gpa, source, edit, options.gamut, options.wantsHdr());
+    var rgb = both.rgb;
     defer for (rgb) |image| gpa.free(image.data);
+    const to = finish.target(rgb[0].w, rgb[0].h, options.resize, options.size, options.enlarge);
     for (&rgb) |*image| {
-        try finish.scale(gpa, image, finish.target(image.w, image.h, options.resize, options.size, options.enlarge));
+        try finish.scale(gpa, image, to);
         try finish.sharpen(gpa, image, options.sharpen, options.strength);
     }
+    var map: ?gain.Map = null;
+    defer if (map) |m| m.deinit(gpa);
+    if (both.gains) |found| {
+        var gains = found;
+        defer gains.deinit(gpa);
+        for (&gains.planes) |*image| try finish.scaleMap(gpa, image, to);
+        map = try gains.map(gpa, rgb);
+    }
     const pages = std.heap.page_allocator;
-    const samples = try interleaved(pages, &rgb);
+    var samples = try interleaved(pages, &rgb);
     defer pages.free(samples);
     var arena: std.heap.ArenaAllocator = .init(pages);
     defer arena.deinit();
     const info = edit.info.only(options.include);
     const size: tags.Size = .{ .w = rgb[0].w, .h = rgb[0].h };
-    const file = try encode(arena.allocator(), samples, size, .{ .rgb = options.gamut }, 0, "", &info, options);
+    var peak: f32 = 0;
+    if (map) |m| if (options.hdrOnly()) {
+        const bright = try m.apply(pages, samples);
+        pages.free(samples);
+        samples = bright;
+        peak = m.peak();
+    };
+    const file = try encodeWith(arena.allocator(), samples, size, .{ .rgb = options.gamut }, peak, map, &info, options);
     try files.writeAtomic(io, path, file);
     return file.len;
+}
+
+/// `encode`, with the map unless the picture itself is in HDR.
+fn encodeWith(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind: Samples, peak: f32, map: ?gain.Map, info: *const Metadata, options: Options) ![]const u8 {
+    const m = map orelse return encode(arena, samples, size, kind, peak, "", info, options);
+    if (options.hdrOnly()) return encode(arena, samples, size, kind, peak, "", info, options);
+    const channels: c_int = @intCast(m.channels);
+    const profile: []const u8 = if (m.channels == 1) &icc.grey_srgb else &icc.srgb;
+    var len: usize = 0;
+    const encoded = switch (options.format) {
+        .jxl => c.fc_jxl_encode_map(m.image.data.ptr, m.image.w, m.image.h, channels, @min(options.quality, 99), options.lossless, &len),
+        .jpeg => c.fc_encode_image(m.image.data.ptr, m.image.w, m.image.h, channels, @backingInt(options.format), options.quality, profile.ptr, profile.len, &len),
+        .tiff => unreachable, // has no HDR
+    };
+    if (encoded == null) return error.EncodingFailed;
+    defer std.c.free(encoded);
+    if (options.format == .jxl) return encode(arena, samples, size, kind, 0, try gain.bundle(arena, encoded[0..len], m), info, options);
+    return gain.join(arena, try encode(arena, samples, size, kind, 0, "", info, options), encoded[0..len], m);
 }
 
 /// Render, encode and write. Returns the size of the file.
 pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit: Edit, path: []const u8, options: Options) !usize {
     if (modes.of(edit.medium).channels == .three and options.color != .never) return runColors(gpa, io, source, edit, path, options);
-    const both = try renderBoth(gpa, source, edit, switch (options.format) {
-        .jpeg => options.hdr,
-        .jxl => options.jxl_hdr != .off,
-        .tiff => false,
-    });
+    const both = try renderBoth(gpa, source, edit, options.wantsHdr());
     var image = both.image;
     defer gpa.free(image.data);
     const to = finish.target(image.w, image.h, options.resize, options.size, options.enlarge);
@@ -728,7 +844,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit:
     const size: tags.Size = .{ .w = image.w, .h = image.h };
     // Last of all, so that everything before it only has grey to deal with.
     const pages = std.heap.page_allocator;
-    const hdr_only = options.format == .jxl and options.jxl_hdr == .only;
+    const hdr_only = options.hdrOnly();
     // macOS shows no HDR for greyscale files.
     var rgb = try colored(pages, image, &edit, options.color) orelse if (map != null and !hdr_only) try spread(pages, image) else null;
     defer if (rgb) |x| pages.free(x);
@@ -739,22 +855,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const mono.Source, edit:
         rgb = bright;
         peak = m.peak();
     };
-    var box: []const u8 = "";
-    if (map) |m| if (options.format == .jxl and !hdr_only) {
-        var map_len: usize = 0;
-        const grey = c.fc_jxl_encode_map(m.image.data.ptr, m.image.w, m.image.h, @min(options.quality, 99), options.lossless, &map_len);
-        if (grey == null) return error.EncodingFailed;
-        defer std.c.free(grey);
-        box = try gain.bundle(arena, grey[0..map_len], m);
-    };
-    var file = try encode(arena, rgb orelse image.data, size, if (rgb != null) .{ .rgb = .srgb } else .grey, peak, box, &info, options);
-    if (map) |m| if (options.format == .jpeg) {
-        var map_len: usize = 0;
-        const grey = c.fc_encode_image(m.image.data.ptr, m.image.w, m.image.h, 1, @backingInt(options.format), options.quality, &icc.grey_srgb, icc.grey_srgb.len, &map_len);
-        if (grey == null) return error.EncodingFailed;
-        defer std.c.free(grey);
-        file = try gain.join(arena, file, grey[0..map_len], m);
-    };
+    const file = try encodeWith(arena, rgb orelse image.data, size, if (rgb != null) .{ .rgb = .srgb } else .grey, peak, map, &info, options);
     try files.writeAtomic(io, path, file);
     return file.len;
 }
