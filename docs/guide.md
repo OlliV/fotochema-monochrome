@@ -131,7 +131,7 @@ Pictures you have already edited stay as they are.
 
 ### Monochrome or color
 
-*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. It starts in *Color* if the file has any. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, [*Color slices*](#color-slices), which are only there in color, and [HDR](#hdr), but not for slides. *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
+*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. It starts in *Color* if the file has any. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, [*Color slices*](#color-slices), which are only there in color, and [HDR](#hdr). *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
 
 ![The editor with a digital picture in color: a vectorscope and a parade above the color wheels on the right, and colored balls in the picture](images/color.jpg)
 
@@ -413,11 +413,13 @@ It goes by how dense the film is, and dense film often holds differences that ha
 
 - *Above white* is how many stops brighter highlights may get.
 - *Start* is the tone from which on they get brighter. Lower takes in more of the picture.
-- *Highlight color* is only there for color negatives. At 100% each color gets brighter by its own density, which brings out the most color and tones in a sky. At 0% all colors get brighter alike and keep the look of the normal picture, which suits fireworks and flames, as they could turn greenish otherwise.
-- *Smooth grain* goes by shapes rather than single grains, so that grain in a bright sky stands out less. It starts at 50%. With more, skies can look too smooth and sparkles dull, above all in monochrome. In color negatives it leaves fine detail such as sparks alone. Dust still stands out more than in the normal picture.
+- *Highlight color* is only there for film in color. At 100% each color gets brighter by its own density, which brings out the most color and tones in a sky. At 0% all colors get brighter alike and keep the look of the normal picture, which suits fireworks and flames, as they could turn greenish otherwise. Negatives start at 50% and slides at 0%, as white water or the edge of the sun easily gets a tint in them. Each kind keeps its own value if you switch between *Negative* and *Positive*.
+- *Smooth grain* goes by shapes rather than single grains, so that grain in a bright sky stands out less. It starts at 50%. With more, skies can look too smooth and sparkles dull, above all in monochrome. In film in color it leaves fine detail such as sparks or falling water alone. Dust still stands out more than in the normal picture.
 - *Dim shadows* makes the deepest shadows up to 2 stops darker, for more contrast with the highlights. It does less in lighter shadows and nothing from the middle tones on. Pure black is as dark as the screen gets already.
 
-Slides in color have no HDR yet. In digital pictures in color, HDR goes by your grade instead of the film. What the grade pushes above white runs into white in the normal picture, where it loses its color. In HDR it goes on above white, so the sky around a low sun keeps its color and glows. It begins where *Roll-off* does, so there is no *Start*, *Highlight color*, or *Smooth grain*. Where the sensor was full, as in the sun itself, the picture is white whatever the grade.
+A color slide has little left between its light tones and clear film, so HDR makes more of those differences than there was in the scene. That suits the sun, lamps, and reflections best. In a plain white sky there may be nothing to bring out but grain; raise *Start* or lower *Above white* there.
+
+In digital pictures in color, HDR goes by your grade instead of the film. What the grade pushes above white runs into white in the normal picture, where it loses its color. In HDR it goes on above white, so the sky around a low sun keeps its color and glows. It begins where *Roll-off* does, so there is no *Start*, *Highlight color*, or *Smooth grain*. Where the sensor was full, as in the sun itself, the picture is white whatever the grade.
 
 There has to be something above white for this: raise *Exposure* or *Gain* until the rest of the picture looks right. If there is nothing, it says so below the sliders.
 

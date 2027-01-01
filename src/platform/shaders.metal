@@ -430,7 +430,7 @@ static float3 color_fitted(constant ColorFinish &f, float3 wide) {
 
 // With room for HDR, `room` stops above white, tones go above 1. That has to match
 // Finish.pixelAbove. `above` has the tables for it. `calm` is the scan without grain,
-// which the colors of a negative are brightened by.
+// which the colors of film are brightened by.
 static float3 color_finished(constant ColorFinish &f, constant float *curves, constant float *above, float room, device const float *look, float3 scan, float3 calm, thread const float *cover, thread float &brightest) {
     scan = min(scan * f.scale.xyz, f.scale.w);
     float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));

@@ -568,7 +568,7 @@ pub const Finish = struct {
     roll_off: f32,
     /// How many stops above white the picture goes in HDR, 0 for no HDR.
     hdr_stops: f32 = 0,
-    /// The same of color negatives, whose density says it, rather than the grade.
+    /// The same of film, whose density says it, rather than the grade.
     shine: ?Shine = null,
     /// The brightest light there is before the grade: white where the sensor is
     /// full, or where the paper is.
@@ -614,45 +614,48 @@ pub const Finish = struct {
         if (!is_film) out.top = @min(16, gain * out.full);
         if (out.film == null) out.white = 1 / gain;
         out.rollOff();
-        if (out.film) |*d| if (out.hdr_stops > 0 and d.kind == .negative) {
+        if (out.film) |*d| if (out.hdr_stops > 0) {
             out.shine = .of(&out, d, &e.hdr);
         };
-        // Slides have none yet.
+        // Film that wasn't measured has none.
         if (is_film and out.shine == null) out.hdr_stops = 0;
         return out;
     }
 
-    /// How many stops brighter a color of a negative gets in HDR. Film goes on recording
-    /// above the density that gets white, or nearly, in the normal picture.
+    /// How many stops brighter a color on film gets in HDR. A negative goes on recording
+    /// above the density that gets white, or nearly, in the normal picture. A slide does
+    /// so only a little, see `hdr.slide_stop`.
     const Shine = struct {
         /// By the developed code of a channel, 0 to 1.
         stops: [steps + 1]f32,
-        /// `color` of hdr.Settings.
+        /// `color` or `slide_color` of hdr.Settings.
         color: f32,
         start: f32,
 
         const steps = 512;
 
         fn of(f: *const Finish, d: *const film.Development, s: *const hdr.Settings) Shine {
-            // The mean density of film that is grey with each code.
+            const negative = d.kind == .negative;
+            // The mean density of film that is grey with each code, or for slides how thin it
+            // is, so that it rises with the light in either.
             var density: [steps + 1]f32 = @splat(0);
             var next: [3]usize = @splat(0);
             const fine = 4 * steps;
             for (0..fine + 1) |j| {
                 const x = @as(f32, @floatFromInt(j)) / fine;
                 var codes: [3]f32 = undefined;
-                for (&codes, d.levels.low, d.levels.high) |*v, low, high| v.* = high - x * (high - low);
+                for (&codes, d.levels.low, d.levels.high) |*v, low, high| v.* = if (negative) high - x * (high - low) else low + x * (high - low);
                 for (&next, d.finish(codes), codes) |*i, got, code| {
-                    while (i.* <= steps and (@as(f32, @floatFromInt(i.*)) / steps <= got or j == fine)) : (i.* += 1) density[i.*] -= std.math.log10(@max(srgb.toLight(code), 1e-5)) / 3;
+                    while (i.* <= steps and (@as(f32, @floatFromInt(i.*)) / steps <= got or j == fine)) : (i.* += 1) density[i.*] -= std.math.log10(@max(srgb.toLight(code), 1e-5)) / @as(f32, if (negative) 3 else -3);
                 }
             }
-            var out: Shine = .{ .stops = @splat(0), .color = std.math.clamp(s.color, 0, 1), .start = s.start };
+            var out: Shine = .{ .stops = @splat(0), .color = std.math.clamp(if (negative) s.color else s.slide_color, 0, 1), .start = s.start };
             const more = @exp2(f.grade.exposure);
             const begin = for (density, 0..) |v, i| {
                 const u = @as(f32, @floatFromInt(i)) / steps;
                 if (f.channel_curves.of()[1].eval(graded(f.gradeFor(1), f.ends, u * more / (1 + u * (more - 1)))) >= s.start) break v;
             } else return out;
-            for (&out.stops, density) |*o, v| o.* = hdr.rise(.{ begin, grading.stop, f.hdr_stops, s.start }, v);
+            for (&out.stops, density) |*o, v| o.* = hdr.rise(.{ begin, if (negative) grading.stop else hdr.slide_stop, f.hdr_stops, s.start }, v);
             return out;
         }
 
@@ -1917,12 +1920,12 @@ test "the shader gives the colors of the exact maths" {
 }
 
 /// Pictures with something above white, with HDR on.
-fn brightSamples() [9]Edit {
+fn brightSamples() [11]Edit {
     var negative = masked_sample;
     negative.medium = .color_film;
     negative.colors = samples[2].colors;
     negative.tone.invert = true;
-    var out = [_]Edit{ samples[0], samples[1], samples[6], masked_sample, sliced_sample, sliced_masks_sample, samples[2], samples[3], negative };
+    var out = [_]Edit{ samples[0], samples[1], samples[6], masked_sample, sliced_sample, sliced_masks_sample, samples[2], samples[3], negative, samples[4], samples[4] };
     for (&out) |*e| {
         e.tone.exposure += 2;
         e.hdr = .{ .enabled = true, .stops = 2 };
@@ -1932,6 +1935,7 @@ fn brightSamples() [9]Edit {
     out[7].hdr.color = 1;
     out[7].hdr.start = 0.6;
     out[8].hdr.color = 0.2;
+    out[10].hdr.slide_color = 0.7;
     return out;
 }
 
@@ -2067,18 +2071,16 @@ test "HDR leaves what is below the knee, and a full sensor is white" {
     e.masks.items[0].grade.exposure = 1;
     e.masks.len = 1;
     try testing.expect(Finish.of(&source, &e).goesAbove());
-    // Slides have none yet.
-    e = samples[4];
-    e.hdr.enabled = true;
-    try testing.expectEqual(0, Finish.of(&source, &e).hdr_stops);
 }
 
-test "a color negative gets brighter where it is dense, and stays as it is below that" {
+test "film in color gets brighter where it was light, and stays as it is below that" {
     const source = testSource();
     var random: std.Random.DefaultPrng = .init(12);
-    for ([_]f32{ 0, 0.5, 1 }) |share| {
-        var e = samples[2];
-        e.hdr = .{ .enabled = true, .color = share };
+    for ([_]Edit{ samples[2], samples[4] }) |sample| for ([_]f32{ 0, 0.5, 1 }) |share| {
+        var e = sample;
+        e.hdr = .{ .enabled = true };
+        // Each kind goes by its own.
+        if (e.tone.invert) e.hdr.color = share else e.hdr.slide_color = share;
         const f: Finish = .of(&source, &e);
         try testing.expect(f.goesAbove());
         var below: usize = 0;
@@ -2098,7 +2100,28 @@ test "a color negative gets brighter where it is dense, and stays as it is below
             }
         }
         try testing.expect(below > 50 and above > 50);
+    };
+}
+
+test "at 0% of Highlight color, slides keep the colors of their highlights" {
+    const source = testSource();
+    var e = samples[4];
+    e.hdr = .{ .enabled = true };
+    const f: Finish = .of(&source, &e);
+    try testing.expectEqual(0, f.shine.?.color);
+    const d = &f.film.?;
+    var random: std.Random.DefaultPrng = .init(13);
+    var bright: usize = 0;
+    for (0..5000) |i| {
+        const wide = f.light(sampleColor(random.random(), i));
+        const got = f.shine.?.gains(f.shine.?.each(d, wide), @splat(1));
+        for (got) |v| try testing.expectEqual(got[0], v);
+        if (got[0] > 1.5) bright += 1;
     }
+    try testing.expect(bright > 50);
+    // A negative starts with some of it.
+    e.tone.invert = true;
+    try testing.expectEqual(0.5, Finish.of(&source, &e).shine.?.color);
 }
 
 test "colors in Display P3 are the same but for what sRGB lacks" {

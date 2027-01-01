@@ -45,7 +45,7 @@ None of this is needed, but the app can use it:
 - **[Color panel](docs/guide.md#a-color-panel)**: the DaVinci Resolve Micro Color Panel from Blackmagic Design, over USB or Bluetooth. Its knobs, rings, trackballs, and keys work on the *Edit* page.
 - **Pen tablets and pen displays**, such as the Wacom One: paint [masks](docs/guide.md#masks) with the pressure of the pen, and erase with its eraser.
 - **[A second screen](docs/guide.md#full-screen)**: the picture alone on one, a pen display for example, and the controls on the other.
-- **HDR screens**, such as those of a MacBook Pro, show highlights brighter than white in pictures with [HDR](docs/guide.md#hdr) on: in monochrome, and in color from negatives and digital cameras.
+- **HDR screens**, such as those of a MacBook Pro, show highlights brighter than white in pictures with [HDR](docs/guide.md#hdr) on: in monochrome, and in color from negatives, slides, and digital cameras.
 - **[Video monitors](docs/guide.md#a-video-monitor)**: a reference monitor or television, also in HDR, through a Blackmagic UltraStudio or DeckLink device. The app has to be [built with their SDK](docs/development.md#with-video-output) for this.
 
 ## Installing

@@ -78,7 +78,7 @@ typedef struct {
     float profile[4];   // of a profile of Lightroom: how much of the cooler light there is, and 1 to use its tone curve
     float measured[3][4]; // from Fotochema Wide Gamut to where clipping is marked
     float above[4];     // HDR: how many stops above white it goes, 0 for none; from where to where a sensor that gets full loses its color; what is added to light before comparing it
-    float shine[4];     // HDR of a color negative: 1 if it is one, whose tables for HDR say how many stops brighter each color gets; `color` and `start` of hdr.Settings
+    float shine[4];     // HDR of film in color: 1 if it is that, whose tables for HDR say how many stops brighter each color gets; `color` or `slide_color`, and `start` of hdr.Settings
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.

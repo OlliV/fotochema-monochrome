@@ -69,7 +69,7 @@ Masks for some colors go by hue and saturation before the grade, with film alrea
 
 **Digital pictures.** The grade runs a second time, `Finish.finishedAbove`, with tables of its own: *Roll-off* then goes to *Above white* instead of to 1, from the same knee, so what is below the knee is the same. Masks, *Saturation*, *Color boost*, and the fitting follow as above. Where the sensor is full in all channels, the light fades to white after that, or the grade would tint the sun. If the screen has less room than *Above white*, it shows something between both pictures, each channel by itself. *Dim shadows* comes last, after the vignette.
 
-**Color negatives.** The normal picture gets its light multiplied, after the grade and the masks and before *Saturation* and what follows. By how much goes by the density of the film, as in monochrome: `Finish.Shine` has the stops for each developed code of a channel. *Highlight color* goes from those of the densest channel for all to those of each. The density is that of the scan with its grain calmed, `Calm` in `src/tools/calm.zig`: a copy of 1/4 size without grain, and how much of what is missing there is detail. Slides have no HDR.
+**Film.** The normal picture gets its light multiplied, after the grade and the masks and before *Saturation* and what follows. By how much goes by the density of the film, as in monochrome: `Finish.Shine` has the stops for each developed code of a channel. *Highlight color* goes from those of the densest channel for all to those of each. The density is that of the scan with its grain calmed, `Calm` in `src/tools/calm.zig`: a copy of 1/4 size without grain, and how much of what is missing there is detail. Slides do the same with thin film instead of dense, but a stop is only 0.1 of density (`hdr.slide_stop`) rather than 0.18, or the 0.3 that light itself would say, as there is hardly half a stop of that above *Start*. They have a *Highlight color* of their own, `slide_color`.
 
 It is left out while proofing or marking clipping, and the scopes know nothing of it. [Development](development.md#how-some-of-it-works) has the reasons.
 
@@ -214,7 +214,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | The box that the scopes measure | Scopes | Nothing |
 | Vignette | Scopes | A few numbers |
 | Grade, wheels, curves, *Roll-off*, *Saturation*, *Color boost*, *Hue shift*, *Color slices* | The finish | Tables of 4097 values, three for the picture and for each mask, and a few numbers |
-| HDR | A second set of tables; for a negative the scan without grain, the first time | The tables, and a few numbers; that scan the first time |
+| HDR | A second set of tables; for film the scan without grain, the first time | The tables, and a few numbers; that scan the first time |
 | *White point*, film range, filters of the *Color head* | The finish; the layer for haze, if there is any; masks limited to some colors | The same, and that layer and those masks |
 | Process | The finish; masks limited to some colors | The same, and the table or profile if it is another |
 | White balance, while dragging | The monochrome copy, the finish | The same |
@@ -246,7 +246,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | *Saturation*, *Color boost*, and *Hue shift* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
 | *Color slices* | `Ring` in `src/tools/slices.zig`, and `Rings` with those of masks, applied by `Chroma`; `color_slice` and `color_sliced` in the shader |
 | FWG, its log, and fitting | `src/fwg.zig`: `toLog`, `Gamut`, and `Compressor` |
-| HDR | `Finish.pixelAbove` exactly, `Curves.bakeAbove` for the tables; `color_finished` in the shader. For negatives `Finish.Shine`, and `src/tools/calm.zig` with `calming` in the shader |
+| HDR | `Finish.pixelAbove` exactly, `Curves.bakeAbove` for the tables; `color_finished` in the shader. For film `Finish.Shine`, and `src/tools/calm.zig` with `calming` in the shader |
 | All of the finish | `Finish.pixel` exactly, for one pixel; `Finish.run` by tables; `color_finished` in the shader |
 | Drawing | `color_fragment` in `src/platform/shaders.metal` |
 | Small copy | `Document.drawColors` |

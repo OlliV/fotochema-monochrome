@@ -22,6 +22,8 @@ pub const Settings = struct {
     /// Of color negatives, how far each color is brightened by its own density rather
     /// than all of them by that of the brightest, 0 to 1.
     color: f32 = 0.5,
+    /// The same of slides in color, whose white easily gets a tint.
+    slide_color: f32 = 0,
     /// How many stops darker the shadows get, the most in black.
     dim: f32 = 0,
 
@@ -34,6 +36,11 @@ pub const Settings = struct {
         return if (std.meta.eql(s, Settings{})) starting else s;
     }
 };
+
+/// How much thinner the film of a slide in color is where the scene was taken to be a
+/// stop brighter. A slide has hardly half a stop left between light tones and clear film,
+/// so this makes three times as much of it.
+pub const slide_stop = 0.1;
 
 /// What the shader needs: log2 of the light where it starts, how much more of
 /// that makes a stop, how many stops there may be, 0 for none, and the tone

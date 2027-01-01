@@ -287,7 +287,7 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
         const shines = want_hdr and last.hdr_stops > 0 and (dim > 0 or last.goesAbove());
         // Grain is found in the scan as it is, as on the screen.
         const calms = shines and last.shine != null and edit.hdr.smooth > 0;
-        var calm: calming.Calm = if (calms) try .of(gpa, .{ planes[0], planes[1], planes[2] }, w) else .{};
+        var calm: calming.Calm = if (calms) try .of(gpa, .{ planes[0], planes[1], planes[2] }, w, edit.tone.invert) else .{};
         defer calm.deinit(gpa);
         const as_scanned: []f16 = if (calms and colors.layersFor(&edit).any) try pages.dupe(f16, pixels) else &.{};
         defer pages.free(as_scanned);

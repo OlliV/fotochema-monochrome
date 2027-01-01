@@ -1,7 +1,7 @@
-//! What HDR of color negatives goes by instead of every grain: the scan with its grain
+//! What HDR of film in color goes by instead of every grain: the scan with its grain
 //! calmed. Only the brightening goes by it. The picture itself keeps its grain.
 //!
-//! What varies more than the calmest places do is detail, such as sparks, and stays. In
+//! What varies more than the calmest light places do is detail, such as sparks, and stays. In
 //! the rest, such as sky, some of the texture that the three colors share stays too, or it
 //! would no longer look like film. Most of what they don't share is colored speckle.
 const std = @import("std");
@@ -17,7 +17,8 @@ pub const Calm = struct {
     /// Source pixels per texel.
     factor: f32 = 1,
 
-    pub fn of(gpa: std.mem.Allocator, planes: [3][]const f16, src_w: usize) !Calm {
+    /// `negative` says at which end the highlights are.
+    pub fn of(gpa: std.mem.Allocator, planes: [3][]const f16, src_w: usize, negative: bool) !Calm {
         var guides: [3]detail.Guide = @splat(.{});
         defer for (&guides) |*g| g.deinit(gpa);
         for (&guides, planes) |*g, plane| g.* = try .of(gpa, plane, src_w);
@@ -32,7 +33,7 @@ pub const Calm = struct {
         const work: Work = .{ .planes = planes, .src_w = src_w, .guides = &guides, .w = w, .h = h, .squares = squares, .rough = rough, .texels = texels };
         parallel.balanced(h, &work, Work.measure);
         parallel.balanced(h, &work, Work.spread);
-        const grain = try grainOf(gpa, &guides[1], rough);
+        const grain = try grainOf(gpa, &guides[1], rough, negative);
         for (texels, rough, 0..) |*t, r, i| t.* = .{ guides[0].data[i], guides[1].data[i], guides[2].data[i], ramp(r / grain, 1.3, 2.2) };
         return .{ .texels = texels, .w = w, .h = h, .factor = guides[0].factor };
     }
@@ -114,9 +115,10 @@ const Work = struct {
     }
 };
 
-/// How rough the calmest places are among the densest film, which is where HDR is.
+/// How rough the calmest places are where HDR is: among the densest film of a negative,
+/// or the thinnest of a slide.
 /// Without the edges, where there may be no picture.
-fn grainOf(gpa: std.mem.Allocator, green: *const detail.Guide, rough: []const f32) !f32 {
+fn grainOf(gpa: std.mem.Allocator, green: *const detail.Guide, rough: []const f32, negative: bool) !f32 {
     const least = 1e-5;
     var light: std.ArrayList(f32) = .empty;
     defer light.deinit(gpa);
@@ -124,13 +126,14 @@ fn grainOf(gpa: std.mem.Allocator, green: *const detail.Guide, rough: []const f3
     defer some.deinit(gpa);
     const step = 4;
     for ([_]bool{ false, true }) |second| {
-        const limit = if (second) light.items[light.items.len / 20] + 0.3 else 0;
+        const twentieth = light.items.len / 20;
+        const limit = if (!second) 0 else if (negative) light.items[twentieth] + 0.3 else light.items[light.items.len - 1 - twentieth] - 0.3;
         var y = green.h / 10;
         while (y < green.h - green.h / 10) : (y += step) {
             var x = green.w / 10;
             while (x < green.w - green.w / 10) : (x += step) {
                 const i = y * green.w + x;
-                if (!second) try light.append(gpa, green.data[i]) else if (green.data[i] <= limit) try some.append(gpa, rough[i]);
+                if (!second) try light.append(gpa, green.data[i]) else if (if (negative) green.data[i] <= limit else green.data[i] >= limit) try some.append(gpa, rough[i]);
             }
         }
         if (!second) std.mem.sort(f32, light.items, {}, std.sort.asc(f32));
@@ -159,7 +162,7 @@ test "grain is calmed, and sparks are not" {
         const spark: f32 = if (i % w > 300 and (i % w + i / w) % 11 == 0) -0.8 else 0;
         for (planes) |p| p[i] = @floatCast(0.1 * @exp2(shared + 0.03 * r.floatNorm(f32) + spark));
     }
-    var calm: Calm = try .of(gpa, .{ planes[0], planes[1], planes[2] }, w);
+    var calm: Calm = try .of(gpa, .{ planes[0], planes[1], planes[2] }, w, true);
     defer calm.deinit(gpa);
     var before: f32 = 0;
     var after: f32 = 0;
@@ -184,4 +187,26 @@ test "grain is calmed, and sparks are not" {
     try std.testing.expect(after < 0.45 * before);
     try std.testing.expect(after > 0.1 * before);
     try std.testing.expect(kept / sparks < 0.05);
+}
+
+test "the grain of a slide is that of its thin film" {
+    const gpa = std.testing.allocator;
+    const w = 400;
+    const h = 240;
+    const plane = try gpa.alloc(f16, w * h);
+    defer gpa.free(plane);
+    var random: std.Random.DefaultPrng = .init(4);
+    // Coarse grain in the dark half, fine in the light one.
+    for (plane, 0..) |*v, i| {
+        const dark = i % w < w / 2;
+        v.* = @floatCast(@as(f32, if (dark) 0.02 else 0.6) * @exp2(@as(f32, if (dark) 0.2 else 0.03) * random.random().floatNorm(f32)));
+    }
+    const at = [2]usize{ 30, 20 };
+    for ([_]bool{ true, false }) |negative| {
+        var calm: Calm = try .of(gpa, @splat(plane), w, negative);
+        defer calm.deinit(gpa);
+        // What is coarser than the grain it goes by is taken for detail.
+        try std.testing.expectEqual(@as(f32, if (negative) 0 else 1), @round(calm.texels[at[1] * calm.w + at[0]][3]));
+        try std.testing.expectEqual(0, @round(calm.texels[at[1] * calm.w + calm.w - at[0]][3]));
+    }
 }

@@ -295,6 +295,7 @@ pub const App = struct {
     /// scan it was made from, also if that failed.
     calm: calming.Calm = .{},
     calm_of: ?u32 = null,
+    calm_negative: bool = false,
     /// The radii that the GPU has made its layers of single pixels for, in monochrome too.
     made_radii: [c.FC_LAYERS]f32 = @splat(0),
     /// Whether what masks limited to some tones go by is out of date.
@@ -5104,23 +5105,25 @@ pub const App = struct {
         for ([_]usize{ c.FC_LAYER_SOFT, c.FC_LAYER_SOFT_GREEN, c.FC_LAYER_SOFT_BLUE }, 0..) |which, k| a.makeLayer(which, radii[1], &detail.recipe(.soft, detail.only(k), radii[1], full), again);
     }
 
-    /// For *Smooth grain* of a color negative in HDR.
+    /// For *Smooth grain* of film in color in HDR.
     fn refreshCalm(a: *App, d: *const Document) void {
         const s = if (d.colors) |*s| s else return a.forgetCalm();
         const own = a.shownHdr(d);
-        if (!own.enabled or !(own.smooth > 0) or d.edit.medium != .color_film or !d.edit.tone.invert) return a.forgetCalm();
+        if (!own.enabled or !(own.smooth > 0) or d.edit.medium != .color_film) return a.forgetCalm();
+        const negative = d.edit.tone.invert;
         // As with the layers, the last one is good enough during a drag.
-        if (a.calm_of == s.stamp or a.calm_of != null and a.ui.down) return;
+        if (a.calm_of == s.stamp and a.calm_negative == negative or a.calm_of != null and a.ui.down) return;
         a.calm.deinit(a.gpa);
         a.calm_of = s.stamp;
-        a.makeCalm(s.planes, d.source.info.width) catch {
+        a.calm_negative = negative;
+        a.makeCalm(s.planes, d.source.info.width, negative) catch {
             a.calm.deinit(a.gpa);
             a.notify("Not enough memory for Smooth grain", .{});
         };
         a.sendLayer(c.FC_LAYER_CALM, undefined, a.calm.w > 0 and a.shown_layers[c.FC_LAYER_CALM], false, 0, 0);
     }
-    fn makeCalm(a: *App, planes: color.Planes, w: usize) !void {
-        a.calm = try .of(a.gpa, .{ planes[0], planes[1], planes[2] }, w);
+    fn makeCalm(a: *App, planes: color.Planes, w: usize, negative: bool) !void {
+        a.calm = try .of(a.gpa, .{ planes[0], planes[1], planes[2] }, w, negative);
         const small = try a.gpa.alloc([4]f16, a.calm.texels.len);
         defer a.gpa.free(small);
         for (small, a.calm.texels) |*to, texel| for (to, texel) |*o, v| {
@@ -8995,14 +8998,14 @@ pub const App = struct {
         if (u.checkbox(col.row(20), "Enable HDR", s.enabled)) s.enabled = !s.enabled;
         if (!s.enabled) return;
         col.y += 4;
-        if (d.edit.medium == .color_film and !d.edit.tone.invert) return u.label(col.row(20), "Slides in color have no HDR yet", .body, theme.dim, .left);
         const part: Ui.Slider = .{ .min = 0, .max = 1, .default = usual.smooth, .scale = 100, .decimals = 0, .unit = "%", .salt = 4 };
         _ = u.slider(col.row(24), "Above white", &s.stops, .{ .min = 0, .max = 3, .default = usual.stops, .decimals = 1, .unit = " EV" });
         // Digital color goes by the grade, which begins to make room for what is above white
         // where *Roll-off* does.
         const by_grade = d.edit.medium == .color_digital;
         if (!by_grade) _ = u.slider(col.row(24), "Start", &s.start, .{ .min = 0.5, .max = 0.98, .default = usual.start, .scale = 100, .decimals = 0, .unit = "%" });
-        if (d.edit.medium == .color_film) _ = u.slider(col.row(24), "Highlight color", &s.color, .{ .min = 0, .max = 1, .default = usual.color, .scale = 100, .decimals = 0, .unit = "%", .salt = 5 });
+        const negative = d.edit.tone.invert;
+        if (d.edit.medium == .color_film) _ = u.slider(col.row(24), "Highlight color", if (negative) &s.color else &s.slide_color, .{ .min = 0, .max = 1, .default = if (negative) usual.color else usual.slide_color, .scale = 100, .decimals = 0, .unit = "%", .salt = 5 });
         if (!by_grade) _ = u.slider(col.row(24), "Smooth grain", &s.smooth, part);
         _ = u.slider(col.row(24), "Dim shadows", &s.dim, .{ .min = 0, .max = 2, .default = usual.dim, .decimals = 1, .unit = " EV" });
         var best: f32 = 1;
