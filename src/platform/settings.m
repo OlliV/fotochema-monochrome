@@ -306,8 +306,8 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         [modelLists[(NSUInteger)m->use] insertRowAtIndex:0 withViews:@[ title, version, size, how, button, details ]];
     }
     NSMutableArray<NSView *> *modelParts = [NSMutableArray new];
-    NSArray<NSString *> *titles = @[ @"Noise Reduction", @"Heal" ];
-    NSArray<NSString *> *notes = @[ @"For AI under Noise reduction, in digital color from RAW files.", @"For AI under Heal, in digital color." ];
+    NSArray<NSString *> *titles = @[ @"Noise Reduction", @"Heal", @"Smart Looks" ];
+    NSArray<NSString *> *notes = @[ @"For AI under Noise reduction, in digital color from RAW files.", @"For AI under Heal, in digital color.", @"Finds the sky, in any picture. An edit keeps what was found, and doesn’t need the model after that." ];
     for (NSUInteger use = 0; use < FC_MODEL_USES; use++) {
         NSGridView *list = modelLists[use];
         NSMutableArray<NSView *> *heads = [NSMutableArray new];

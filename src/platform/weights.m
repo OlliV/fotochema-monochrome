@@ -4,7 +4,7 @@
 #import "weights.h"
 
 // To add one: its numbers here, last, and FC_MODELS. If it isn't built like the others for
-// the same use, `network:` in network.m or inpaint.m has to tell them apart as well.
+// the same use, `network:` in network.m, inpaint.m or skyseg.m has to tell them apart as well.
 static const FcModel models[FC_MODELS] = {
     {
         .use = FC_MODEL_NOISE,
@@ -37,6 +37,21 @@ static const FcModel models[FC_MODELS] = {
         .sha256 = "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
         .size = 208044816,
         .first = 20204,
+    },
+    {
+        .use = FC_MODEL_SKY,
+        .id = "skyseg-1",
+        .name = "Skyseg 1",
+        .kind = "Skyseg",
+        .version = "1",
+        .maker = "xiongzhu666",
+        .license = "MIT License",
+        .about = "Finds the sky in any picture. Built on the network U²-Net by Xuebin Qin and others. Its maker doesn’t say which pictures it learned from.",
+        .file = "skyseg-1.onnx",
+        .url = "https://huggingface.co/JianyuanWang/skyseg/resolve/3ba8c6df1d9ba9ff26f637c7ba9568ac11a9aa7f/skyseg.onnx",
+        .page = "https://huggingface.co/JianyuanWang/skyseg",
+        .sha256 = "ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39",
+        .size = 175997079,
     },
 };
 
@@ -89,13 +104,31 @@ static bool field(Bytes *b, uint64_t *number, Bytes *inside, uint64_t *value) {
     _file = file; // the data points into it
     _data = [NSMutableDictionary new];
     _shapes = [NSMutableDictionary new];
+    _convs = [NSMutableArray new];
     Bytes model = {file.bytes, (const uint8_t *)file.bytes + file.length}, graph, tensor;
     uint64_t number, value;
     while (field(&model, &number, &graph, &value)) {
         if (number != 7 || !graph.at) continue;
-        while (field(&graph, &number, &tensor, &value)) if (number == 5 && tensor.at) [self take:tensor];
+        while (field(&graph, &number, &tensor, &value)) {
+            if (number == 5 && tensor.at) [self take:tensor];
+            if (number == 1 && tensor.at) [self step:tensor];
+        }
     }
     return self;
+}
+
+- (void)step:(Bytes)node {
+    NSMutableArray<NSString *> *names = [NSMutableArray new];
+    bool conv = false;
+    uint64_t number, value;
+    Bytes inside;
+    while (field(&node, &number, &inside, &value)) {
+        if ((number != 1 && number != 4) || !inside.at) continue;
+        NSString *text = [[NSString alloc] initWithBytes:inside.at length:(NSUInteger)(inside.end - inside.at) encoding:NSUTF8StringEncoding];
+        if (number == 1) [names addObject:text ? text : @""];
+        else conv = [text isEqualToString:@"Conv"];
+    }
+    if (conv) [_convs addObject:names];
 }
 
 - (void)take:(Bytes)tensor {

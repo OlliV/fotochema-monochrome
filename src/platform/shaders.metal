@@ -3,7 +3,7 @@ using namespace metal;
 
 // ---- picture ----------------------------------------------------------------
 
-constant int max_masks = 16, max_bands = 9, max_slices = 7, max_rings = 136; // FC_MASKS, FC_BANDS, FC_SLICES and FC_RINGS; checked by shaders.zig, as are the structs
+constant int max_masks = 20, max_bands = 9, max_slices = 7, max_rings = 168; // FC_MASKS, FC_BANDS, FC_SLICES and FC_RINGS; checked by shaders.zig, as are the structs
 
 struct ImageView {
     float4 view, to_source_x, to_source_y, to_source_w, crop, background, lens_center, lens_k, film_center, film_k, film_r;

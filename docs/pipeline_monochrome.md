@@ -145,6 +145,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Vignette | Tone tables, scopes | A few numbers, and the tables |
 | Grade, point curve, film base, and range | Tone tables, scopes | Tables of 4096 values |
 | Mask: its grade | Tone tables, scopes | The same |
+| One of the Smart looks, which are masks; see [the pipeline in color](pipeline_color.md#smart-looks) | Tone tables, scopes | The same, and the first time that mask |
 | Mask: its shape, strokes, or tones | That mask, scopes; tones without grain the first time | That mask |
 | Film base and range, with masks limited to some tones | Also those masks | Also those masks |
 | Texture, clarity, dehaze, sharpening, and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
@@ -166,6 +167,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Evening out mottle | `find` and `apply` in `src/tools/mottle.zig`, called by `Document.evenOut` and by `render` in `src/export/export.zig` |
 | Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks, `src/tools/heal/spill.zig` and `src/tools/heal/edge.zig` for spills, and `src/tools/heal/patch.zig` for patches |
 | Finding dust, drying marks, or spills | `find` in `src/tools/heal/dust.zig`, `src/tools/heal/residue.zig`, or `src/tools/heal/stains.zig`, `Document.addHeals` to repair it |
+| Smart looks | `src/tools/smart.zig`, `src/tools/sky.zig`, `Edit.drawn` in `src/document.zig` |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
 | Detail layers | `Layers` in `src/tools/detail.zig`; `fc_make_layer` in `src/platform/macos.m` makes the full-size ones for the screen |

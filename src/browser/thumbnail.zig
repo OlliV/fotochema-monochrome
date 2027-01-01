@@ -42,6 +42,17 @@ pub const Thumb = struct {
     pub fn colors(t: *const Thumb) ?[*]const u8 {
         return if (t.colored) &t.tints[0] else null;
     }
+
+    /// Red, green and blue of a pixel, 0 to 255, as the shader shows them.
+    pub fn rgb(t: *const Thumb, palette: [*]const u8, x: usize, y: usize) [3]f32 {
+        const v = t.pixels[y * t.w + x];
+        if (!t.colored) return .{ @floatFromInt(palette[@as(usize, v) * 4]), @floatFromInt(palette[@as(usize, v) * 4 + 1]), @floatFromInt(palette[@as(usize, v) * 4 + 2]) };
+        const g: f32 = @floatFromInt(v);
+        const tint = t.tints[y / tint_step * tint_side + x / tint_step];
+        const r = g + (@as(f32, @floatFromInt(tint[0])) - 128) / 127 * 255;
+        const b = g + (@as(f32, @floatFromInt(tint[1])) - 128) / 127 * 255;
+        return .{ std.math.clamp(r, 0, 255), std.math.clamp((g - weights[0] * r - weights[2] * b) / weights[1], 0, 255), std.math.clamp(b, 0, 255) };
+    }
 };
 const tint_side = c.FC_TINT_SIZE;
 const tint_step = side / tint_side;
@@ -116,18 +127,26 @@ fn at(i: usize, n: usize) f32 {
 /// Of an open picture, which has to be drawn if it is in color. `raster` may be
 /// given if the masks have been drawn already.
 pub fn fromDocument(gpa: std.mem.Allocator, out: *Thumb, d: *const document.Document, raster: ?*const masks.Raster) !void {
-    if (modes.of(d.edit.medium).channels == .three) return fromColors(gpa, out, d.finished() orelse return error.NotDrawn, &color.plain(d.edit));
+    if (modes.of(d.edit.medium).channels == .three) return fromColors(gpa, out, d.finished() orelse return error.NotDrawn, &color.plain(d.edit), 1);
     try develop(gpa, out, &d.proxy, &d.edit, raster, .{ .x = 1, .y = 1 });
+}
+
+/// An open picture with another edit, in little detail.
+pub fn sketch(gpa: std.mem.Allocator, out: *Thumb, d: *const document.Document, edit: *const Edit) !void {
+    if (modes.of(edit.medium).channels == .one) return fromEdit(gpa, out, &d.proxy, edit, null);
+    const s = try d.sketch(gpa, edit, side);
+    defer s.deinit(gpa);
+    try fromColors(gpa, out, &s.planes, &color.plain(edit.*), s.scale);
 }
 
 pub fn fromEdit(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster) !void {
     try develop(gpa, out, proxy, edit, raster, .{ .x = 1, .y = 1 });
 }
 
-fn fromColors(gpa: std.mem.Allocator, out: *Thumb, colors: *const [3]mono.Proxy, edit: *const Edit) !void {
+fn fromColors(gpa: std.mem.Allocator, out: *Thumb, colors: *const [3]mono.Proxy, edit: *const Edit, scale: f32) !void {
     const planes = try gpa.alloc(Thumb, 3);
     defer gpa.free(planes);
-    for (planes, colors) |*plane, *proxy| draw(true, plane, proxy, edit, {}, null, null, .{ .x = 1, .y = 1 });
+    for (planes, colors) |*plane, *proxy| draw(true, plane, proxy, edit, {}, null, null, .{ .x = scale, .y = scale });
     combine(out, planes[0..3]);
 }
 
@@ -161,7 +180,8 @@ pub fn combine(out: *Thumb, planes: *const [3]Thumb) void {
     };
 }
 
-fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, raster: ?*const masks.Raster, scale: geo.Vec) !void {
+fn develop(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, given: *const Edit, raster: ?*const masks.Raster, scale: geo.Vec) !void {
+    const edit = &given.drawn();
     out.toning = edit.toning;
     out.colored = false;
     const curves = try gpa.create(masks.Curves);

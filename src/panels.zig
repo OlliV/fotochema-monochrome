@@ -75,15 +75,15 @@ pub const Layout = struct {
 test "sections move to the gap they are dropped in" {
     var l: Layout = .{};
     l.move(.vignette, 1);
-    try std.testing.expectEqual([count]Section{ .source, .vignette, .flat, .film, .lens, .original, .frame, .perspective, .grade, .curve, .slices, .toning, .noise, .presence, .detail, .hdr, .defects, .heal, .masks }, l.order);
-    l.move(.vignette, count - 4);
+    try std.testing.expectEqual([count]Section{ .source, .vignette, .flat, .film, .lens, .original, .frame, .perspective, .grade, .curve, .slices, .toning, .noise, .presence, .detail, .hdr, .defects, .heal, .smart, .masks }, l.order);
+    l.move(.vignette, count - 5);
     try std.testing.expectEqual((Layout{}).order, l.order);
     // Both gaps next to a section leave it where it is.
     l.move(.lens, 3);
     l.move(.lens, 4);
     try std.testing.expectEqual((Layout{}).order, l.order);
     l.move(.source, 3);
-    try std.testing.expectEqual([count]Section{ .flat, .film, .source, .lens, .original, .frame, .perspective, .grade, .curve, .slices, .toning, .noise, .presence, .detail, .vignette, .hdr, .defects, .heal, .masks }, l.order);
+    try std.testing.expectEqual([count]Section{ .flat, .film, .source, .lens, .original, .frame, .perspective, .grade, .curve, .slices, .toning, .noise, .presence, .detail, .vignette, .hdr, .defects, .heal, .smart, .masks }, l.order);
 }
 
 test "layout survives being saved, and odd text is tolerated" {
@@ -91,7 +91,7 @@ test "layout survives being saved, and odd text is tolerated" {
     var l: Layout = .{};
     l.move(.grade, 0);
     l.collapsed.insert(.lens);
-    try std.testing.expectEqualStrings("grade,source,flat,film,-lens,original,frame,perspective,curve,slices,toning,noise,presence,detail,vignette,hdr,defects,heal,masks", l.format(&buf));
+    try std.testing.expectEqualStrings("grade,source,flat,film,-lens,original,frame,perspective,curve,slices,toning,noise,presence,detail,vignette,hdr,defects,heal,smart,masks", l.format(&buf));
     try std.testing.expectEqual(l, Layout.parse(l.format(&buf)));
     l.mask_collapsed = .full;
     l.collapsed = .full;
@@ -100,5 +100,5 @@ test "layout survives being saved, and odd text is tolerated" {
     try std.testing.expectEqual(l, Layout.parse(l.format(&buf)));
     try std.testing.expectEqual(Layout{}, Layout.parse(""));
     const odd: Layout = .parse("-,future,info,film,film,-grade");
-    try std.testing.expectEqual([count]Section{ .source, .flat, .film, .lens, .original, .frame, .perspective, .grade, .curve, .slices, .toning, .noise, .presence, .detail, .vignette, .hdr, .defects, .heal, .masks }, odd.order);
+    try std.testing.expectEqual([count]Section{ .source, .flat, .film, .lens, .original, .frame, .perspective, .grade, .curve, .slices, .toning, .noise, .presence, .detail, .vignette, .hdr, .defects, .heal, .smart, .masks }, odd.order);
 }

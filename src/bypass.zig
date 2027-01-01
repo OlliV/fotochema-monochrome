@@ -154,6 +154,7 @@ test "each tool is left out on its own" {
     e.vignette.edges = 0.5;
     e.hdr.enabled = true;
     e.mottle.amount = 0.5;
+    e.smart.looks.add(.{ .look = .warm });
     _ = e.masks.append(.{ .invert = true });
     e.heal = &.{.{}};
     e.geometry.mirror = true;

@@ -201,7 +201,8 @@ const Both = struct {
     dim: f32 = 0,
 };
 
-fn renderBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, want_hdr: bool) !Both {
+fn renderBoth(gpa: std.mem.Allocator, source: *const mono.Source, given: Edit, want_hdr: bool) !Both {
+    const edit = given.drawn();
     if (modes.of(edit.medium).channels == .three) return .{ .image = try inGrey(gpa, source, edit) };
     // Straight from the system, as malloc holds on to large blocks that are
     // freed, and these are a few hundred megabytes.
@@ -253,7 +254,8 @@ const BothColors = struct {
     gains: ?gain.Colors = null,
 };
 
-fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Edit, gamut: fwg.Gamut, want_hdr: bool) !BothColors {
+fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, given: Edit, gamut: fwg.Gamut, want_hdr: bool) !BothColors {
+    const edit = given.drawn();
     const pages = std.heap.page_allocator;
     const w: usize = source.info.width;
     const h: usize = source.info.height;

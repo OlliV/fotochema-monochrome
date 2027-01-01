@@ -60,7 +60,7 @@ Finding takes about 5 seconds for 51 megapixels on an M2 Pro. In the app it goes
 - It takes about 10 seconds for 51 megapixels on an M2 Pro, 2 of them for making the network ready.
 - Where it can't be done, `Found.stand_in` says why and the standard way is used: without the model, with one only a newer app knows, for files without a mosaic, or if the GPU fails.
 
-**Versions.** The models the app knows, for noise and for [repairs](#repairs-with-ai), are listed in `src/platform/weights.m`, each with its use, and `src/models.zig` finds them. Each edit has the `id` of its own (`noise.Settings.model`, `heal.Spot.model`). A new one goes at the end of the list, and `FC_MODELS` up by one; the others have to stay, or pictures edited with them would change. If it isn't built like the others for the same use, `network:` in `network.m` or `inpaint.m` has to build it too. New edits get the last one for their use. `App.askForModel` offers one that is missing, once for each run of the app.
+**Versions.** The models the app knows, for noise, for [repairs](#repairs-with-ai), and for [the sky](#smart-looks), are listed in `src/platform/weights.m`, each with its use, and `src/models.zig` finds them. Each edit has the `id` of its own (`noise.Settings.model`, `heal.Spot.model`). A new one goes at the end of the list, and `FC_MODELS` up by one; the others have to stay, or pictures edited with them would change. If it isn't built like the others for the same use, `network:` in `network.m`, `inpaint.m`, or `skyseg.m` has to build it too. New edits get the last one for their use. `App.askForModel` offers one that is missing, once for each run of the app.
 
 The models aren't in the app. `src/platform/model.m` downloads them from Hugging Face at a fixed revision to `~/Library/Application Support/Fotochema Monochrome/Models`, for the page *AI Models* in Settings.
 
@@ -102,6 +102,19 @@ Film and these four go into one table for each channel, `Curves`, of 4097 values
 Each mask has three tables more, as if it covered everything. They start from the same light as those of the picture, and hold tones: where a mask covers a pixel, the difference it makes is added in tones, by its coverage, and several masks add up. *Saturation*, *Color boost*, *Hue shift*, and *Color slices* can't be in the tables, as they mix the channels, so the shader gets those of each mask as numbers and adds them up before it applies them.
 
 Masks for some colors go by hue and saturation before the grade, with film already developed (`Finish.ungraded`). Masks for some tones go by the monochrome picture, see below.
+
+### Smart looks
+
+Each look in the list (`src/tools/smart.zig`) is one more mask, of the kind that fog gets (`found`), with a grade made from the look and its *Amount*. All have the same place. `Edit.drawn()` adds them after the user's own when something is drawn, exported, or made a thumbnail of, and they are never in the list of masks that is saved. So everything that is said about masks goes for them, in monochrome as well.
+
+**Finding the sky** (`src/tools/sky.zig`) goes on in the background (`App.seekSky`) when an edit has looks but no place for them: after the first is added, or after pasting. Exports of many pictures do it themselves (`sky.settle`).
+
+1. The picture is drawn small as it was before it was edited, but with its exposure, turned as the user has it but not straightened, and of film only the crop. On its side, hardly any sky is found. It is scaled to 320×320 for the model, a U²-Net, which is built by hand in MPSGraph like the one for noise (`src/platform/skyseg.m`).
+2. Very dark pictures aren't tried. What is too small, or what the model is mostly unsure about, is no sky.
+3. What comes out is coarse, so its edges are moved to those of the scan, at up to 1536 pixels along the long side, with a guided filter.
+4. The result is in places on the scan, so it stays right when the picture is turned or cropped. It is compressed and saved with the edit, with the `id` of the model.
+
+The network gives the same numbers as ONNX Runtime. It takes about 1.5 s the first time, and hardly any after that. The last model for the sky in the list is used for new searches, and older ones have to stay, as edits name them.
 
 ### HDR
 
@@ -263,6 +276,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | *Noise reduction* turned on, its *Detail*, or *Standard* or *AI* | The noise, in the background, and then the same | Everything |
 | Repair | The film around it in each plane and in the monochrome copy, layers in use, the finish | That part of the scan, and the layers |
 | Mask: its grade | The finish | Tables and a few numbers |
+| One of the *Smart looks* | As for a mask | The same |
 | Mask: its shape, strokes, tones, or colors | That mask, the finish | That mask, and the tables |
 | Texture, clarity, dehaze | The finish; layers the first time | A few numbers, and the tables; layers the first time |
 | Sharpening and blur | Layers the first time | A few numbers; the GPU makes the layers of single pixels itself |
@@ -284,6 +298,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Developing film | `Development` in `src/color_film.zig` |
 | Grade | `graded`, `balanced`, and `RollOff` in `src/color.zig`, `shape` in `src/tone.zig` |
 | Tables | `Curves` in `src/color.zig` |
+| Smart looks | `src/tools/smart.zig`, `src/tools/sky.zig`, `Edit.drawn` in `src/document.zig`; in the background by `App.seekSky` |
 | Masks | `Finish.masked` in `src/color.zig`, `src/tools/masks/hues.zig` for those limited to some colors |
 | *Saturation*, *Color boost*, and *Hue shift* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
 | *Color slices* | `Ring` in `src/tools/slices.zig`, and `Rings` with those of masks, applied by `Chroma`; `color_slice` and `color_sliced` in the shader |

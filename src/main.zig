@@ -610,6 +610,8 @@ test {
     _ = @import("tools/denoiser.zig");
     _ = @import("models.zig");
     _ = @import("tools/heal/inpaint.zig");
+    _ = @import("tools/sky.zig");
+    _ = @import("tools/smart.zig");
     _ = @import("tools/noise.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");

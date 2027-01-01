@@ -20,7 +20,7 @@ typedef struct {
     float kind, radius, width, pad;
 } FcInstance;
 
-enum { FC_MASKS = 16, FC_BANDS = 9, FC_SLICES = 7, FC_RINGS = (FC_MASKS + 1) * (FC_SLICES + 1) };
+enum { FC_MASKS = 20, FC_BANDS = 9, FC_SLICES = 7, FC_RINGS = (FC_MASKS + 1) * (FC_SLICES + 1) };
 
 typedef struct {
     float view[4];        // viewer area in points
@@ -538,9 +538,10 @@ enum {
     FC_CMD_LIBRARY_ADD,    // the value is a folder, or empty to ask for one
     FC_CMD_LIBRARY_REMOVE, // the value is one of its folders
     FC_CMD_PROCESS,        // the value is "embedded", "film", or the name of an imported file
-    FC_CMD_MODEL,       // download a model for AI noise reduction; the value is its id, or empty for none
+    FC_CMD_MODEL,       // download an AI model; the value is its id, or empty for none
     FC_CMD_PROCESS_FILE,   // import one; the value is its path, or empty to ask for one
     FC_CMD_PROCESS_FOLDER, // show the imported ones in the Finder
+    FC_CMD_SMART_LOOK,     // add one; the value is its name in src/tools/smart.zig
     FC_CMD_LENS_OWN,       // show the app's folder for lens profiles in the Finder
 };
 

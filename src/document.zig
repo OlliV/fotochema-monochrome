@@ -23,6 +23,7 @@ const models = @import("models.zig");
 const patching = @import("tools/heal/patch.zig");
 const mottle = @import("tools/mottle.zig");
 const noise = @import("tools/noise.zig");
+const smart = @import("tools/smart.zig");
 const modes = @import("modes.zig");
 const flat = @import("tools/flat/flat.zig");
 const perspective = @import("tools/frame/perspective.zig");
@@ -133,6 +134,8 @@ pub const Edit = struct {
     presence: detail.Presence = .{},
     detail: detail.Detail = .{},
     masks: masks.List = .{},
+    /// Drawn on top of those, see `drawn`.
+    smart: smart.Settings = .{},
     /// Evened out before the repairs, which may copy from anywhere.
     mottle: mottle.Settings = .{},
     /// That of the sensor. Only in digital pictures in color.
@@ -140,6 +143,16 @@ pub const Edit = struct {
     /// In the order they are made.
     heal: heal.List = heal.none,
     info: Metadata = .{},
+
+    /// As it is to be drawn: with each of the Smart looks as one more mask. Nothing if that was done already.
+    pub fn drawn(e: *const Edit) Edit {
+        var out = e.*;
+        out.smart = .{};
+        const mode = modes.of(e.medium);
+        if (!mode.has(.smart)) return out;
+        for (0..e.smart.looks.len) |i| if (e.smart.mask(i, mode.channels == .three)) |m| out.masks.lay(m);
+        return out;
+    }
 
     /// Everything done to the light before tone.
     pub fn optics(e: *const Edit) lens.Optics {
@@ -646,7 +659,8 @@ pub const Document = struct {
     /// Bring `colors` up to date for an edit of such a mode. `quick` is for while a
     /// control is dragged: then another white balance only scales the scan.
     /// Thumbnails need sRGB, and the scopes what exports are in.
-    pub fn drawColors(d: *Document, e: *const Edit, quick: bool, gamut: fwg.Gamut) !void {
+    pub fn drawColors(d: *Document, edit: *const Edit, quick: bool, gamut: fwg.Gamut) !void {
+        const e = &edit.drawn();
         const s = try d.scanColors(e, quick);
         const key = s.keyOf(e);
         if (s.drawn) |now| if (s.drawn_in == gamut and std.meta.eql(now, key)) return;
@@ -710,6 +724,80 @@ pub const Document = struct {
         color.see(&s.done, gamut, &s.seen);
         s.drawn = key;
         s.drawn_in = gamut;
+    }
+
+    /// Another edit of the picture in color, drawn from every so many pixels of the small
+    /// copy, so that its longer side has about `long`. For as long as the scan stays as it is.
+    pub fn sketch(d: *const Document, gpa: std.mem.Allocator, edit: *const Edit, long: usize) !Sketch {
+        const e = &edit.drawn();
+        const s = if (d.colors) |*s| s else return error.NotDrawn;
+        const held = s.held orelse return error.NotDrawn;
+        const src_w = d.source.info.width;
+        const step = @max(1, @max(s.small[0].w, s.small[0].h) / long);
+        const w = @max(2, s.small[0].w / step);
+        const h = @max(2, s.small[0].h / step);
+        const n = w * h;
+        const all = try gpa.alloc(f32, 3 * n);
+        defer gpa.free(all);
+        var in: [3][]f32 = undefined;
+        for (&in, &s.small, 0..) |*o, *p, k| {
+            o.* = all[k * n ..][0..n];
+            for (o.*, 0..) |*v, i| {
+                const x0 = @min(p.w - 1, i % w * step);
+                const y0 = @min(p.h - 1, i / w * step);
+                const x1 = @min(p.w, x0 + step);
+                const y1 = @min(p.h, y0 + step);
+                var sum: f32 = 0;
+                for (y0..y1) |y| for (p.data[y * p.w + x0 .. y * p.w + x1]) |u| {
+                    sum += u;
+                };
+                v.* = sum / @as(f32, @floatFromInt((x1 - x0) * (y1 - y0)));
+            }
+        }
+        const factor = mono.Proxy.factor * step;
+        const finish: color.Finish = .from(&d.source, e, held.wb);
+        var raster: masks.Raster = .init(gpa, src_w, d.source.info.height, factor);
+        defer raster.deinit();
+        raster.reading.tone = e.tone;
+        if (e.masks.readsTones()) raster.reading.guide = try .fromSmall(gpa, d.proxy.data, d.proxy.w, @floatFromInt(src_w));
+        if (e.masks.readsColors()) raster.reading.setHues(gpa, try .of(gpa, &finish, f32, in, w, 1, @floatFromInt(factor)));
+        try raster.drawAll(&e.masks);
+        const cover: color.Cover = .{ .raster = &raster, .step = @floatFromInt(factor) };
+        if (color.hasPresence(e)) {
+            var layers: detail.InColors = try .fromSmall(gpa, in, finish.full, w, @floatFromInt(w * factor), color.tonesFor(&finish, e));
+            defer layers.deinit();
+            color.changeArea(f32, in, &layers, w, &finish, e, cover, .{ .x1 = w, .y1 = h });
+        }
+        const curves = try gpa.alloc(color.Curves, 1 + e.masks.len);
+        defer gpa.free(curves);
+        color.Curves.bakeAll(curves, &finish);
+        var out: Sketch = .{ .planes = undefined, .scale = 1 / @as(f32, @floatFromInt(step)) };
+        const done = try gpa.alloc(f32, 3 * n);
+        var to: [3][]f32 = undefined;
+        for (&to, &out.planes, 0..) |*o, *p, k| {
+            o.* = done[k * n ..][0..n];
+            p.* = .{ .w = w, .h = h, .data = o.* };
+        }
+        finish.runWith(curves, f32, f32, in, w, 0, 0, to, w, cover);
+        return out;
+    }
+
+    pub const Sketch = struct {
+        planes: [3]mono.Proxy,
+        /// From pixels of the usual small copy to its own.
+        scale: f32,
+
+        pub fn deinit(s: *const Sketch, gpa: std.mem.Allocator) void {
+            gpa.free(s.planes[0].data.ptr[0 .. 3 * s.planes[0].data.len]);
+        }
+    };
+
+    /// Keeps where the sky is, without a step to undo, as it is what was asked for before.
+    pub fn setSky(d: *Document, where: @FieldType(smart.Settings, "sky")) void {
+        const v = d.version();
+        const same = std.meta.eql(d.edit, v.history.items[v.position]);
+        d.edit.smart.sky = where;
+        if (same) v.history.items[v.position] = d.edit;
     }
 
     /// The scan in color with its repairs, unless it is there.
@@ -803,7 +891,8 @@ pub const Document = struct {
     }
 
     /// Whether the picture in color is drawn as this edit has it.
-    pub fn showsColors(d: *const Document, e: *const Edit) bool {
+    pub fn showsColors(d: *const Document, edit: *const Edit) bool {
+        const e = &edit.drawn();
         const s = if (d.colors) |*s| s else return false;
         const held = s.held orelse return false;
         // Noise can't be seen from afar, and may still have to be found.

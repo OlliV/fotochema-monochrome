@@ -42,6 +42,7 @@ pub fn about(s: Section, medium: Medium) []const u8 {
         .hdr => "Lets highlights shine brighter than white on screens that can show it. The rest stays as it is. JPEG files get it as well, and JPEG XL files if you choose so.",
         .defects => "Evens out flaws that are all over the film. For single specks, lines and patches there is Heal.",
         .heal => "Replaces dust and scratches with film from nearby, and takes away drying marks, spills and patches. The scan itself is not touched.",
+        .smart => "Ready-made looks for the sky, which is found by itself. They come on top of everything else and change none of your settings.",
         .masks => "Up to sixteen parts of the picture, each with a grade of its own on top of the main one.",
         .info => "",
     };
@@ -464,6 +465,16 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Forget", .text = "Takes the outlines of what was found away without repairing anything.", .keys = cap(.find_dust) },
             .{ .name = "Repair", .text = "Repairs everything outlined in red. Click an outline in the picture first to leave that one alone.", .keys = cap(.repair_dust) },
             .{ .name = "Sensitivity", .text = "How faint a mark may be. Higher finds more, but also more of the picture's own detail." },
+        },
+        .smart => &.{
+            .{ .name = "+ Add look ▾", .text = "Choose a look to add to the list. Several can be on together, each once." },
+            .{ .name = "Look", .text = "Click to select a look and change how strong it is." },
+            .{ .name = "Remove look", .text = "Takes the look off the picture." },
+            .{ .name = "Amount", .text = "How strong the selected look is. At 0% it does nothing." },
+            .{ .name = "Show mask", .text = "Shows in red what was found to be sky." },
+            .{ .name = "Turn into mask", .text = "Makes an ordinary mask of the selected look, under Masks, where you can change all its settings, and paint to add to the sky or take away from it." },
+            .{ .name = "Look again", .text = "Looks for the sky once more. It may find one after the picture was made lighter, or cropped to the film." },
+            .{ .name = "Stop", .text = "Ends the download." },
         },
         .masks => &.{
             .{ .name = "+ Gradient", .text = "Drag across the picture, from where the effect is full to where it ends.", .keys = cap(.gradient) },

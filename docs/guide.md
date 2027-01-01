@@ -372,7 +372,7 @@ It works best on RAW files. A TIFF has been through another program, which has c
 
 *AI* finds the noise with a neural network, which has learned what pictures look like. It is better at telling fine detail from strong noise, so use it for pictures with very little light or that were brightened a lot. With less noise there is little difference, and *Standard* is quicker. *AI* needs a model, which the app downloads once, 117 MB, when you press *Download* in *Settings › AI Models*. After that it works without a connection: pictures are never sent anywhere. It only works on RAW files.
 
-Each edit remembers which version of the model it was made with, and the panel names it. So when there is a newer one, pictures you have finished stay as they are; to use the newer one, press *Change to*. *Settings › AI Models* lists every version the app knows, the older ones too, with its size and whether it is downloaded. The icon at the end of a line downloads or removes that version, and ⓘ shows who made it and its license. You can remove one and download it again at any time. If you open a picture whose version isn’t on this Mac, the app asks whether to download it. Until it is there, the picture is shown and exported with *Standard*, and the edit stays as it was.
+Each edit remembers which version of the model it was made with, and the panel names it. So when there is a newer one, pictures you have finished stay as they are; to use the newer one, press *Change to*. *Settings › AI Models* lists every version the app knows, the older ones too, for this and for [Smart looks](#smart-looks), with its size and whether it is downloaded. The icon at the end of a line downloads or removes that version, and ⓘ shows who made it and its license. You can remove one and download it again at any time. If you open a picture whose version isn’t on this Mac, the app asks whether to download it. Until it is there, the picture is shown and exported with *Standard*, and the edit stays as it was.
 
 Here are three pictures at 1:1. In each, the left is without noise reduction, the middle, marked *ours*, is *Standard*, and the right, marked *ai_neg*, is the model for *AI*.
 
@@ -395,6 +395,28 @@ A Canon EOS 10D from 2003 at ISO 800. *AI* is a little cleaner, with about as mu
 *Texture* brings out or softens fine structure, *Clarity* broader contrast within the picture, and *Dehaze* removes or adds a veil. *Sharpening* has a radius and a masking that spares even areas, and with them the grain. *Blur* softens, and with *Keep edges* smooths grain without losing contours. They work on density, and each is also available in masks, where it adds to the main setting.
 
 In [color](#monochrome-or-color), *Texture*, *Clarity* and *Sharpening* go by how light things are and leave their colors alone, so contours get no colored fringes. *Blur* softens the colors too, and with them colored noise. *Dehaze* takes away the grey that haze puts over everything, so colors get stronger as well; if they become too strong, lower *Saturation*.
+
+### Smart looks
+
+Ready-made looks for the sky, which the app finds by itself. They come on top of everything else and change none of your settings, so you can turn them down or take them off at any time. They work in monochrome and in color, for film and for digital pictures.
+
+*+ Add look* opens a menu, in which the looks are grouped by what they are for. What you choose there is added to the list below it. Under *Sky* there are:
+
+- *Deeper*: darker, with richer color.
+- *Dramatic*: darker, with clouds that stand out.
+- *Warm*: late sunlight. Only in color.
+
+Several can be on together, each once. In the list they have their full names, such as *Deeper sky*. Click one to select it. *Amount* is how strong it is, × takes it off, and the eye hides it to compare; as with all eyes, exports still use it.
+
+Finding the sky needs a model, which the app downloads once, 176 MB: add a look and press *Download*, or use *Settings › AI Models*. After that it works without a connection, and pictures are never sent anywhere. A look you add before that does nothing until the model is there.
+
+*Show mask* shows in red what was found to be sky; it also lights up for a moment when you add the first look. Check it, as the app can be wrong: it may take a pale wall for sky, or miss sky seen through a window. Where the sky is pure white there is nothing to bring out, and it only turns grey or, with *Warm sky*, cream.
+
+*Turn into mask* makes an ordinary [mask](#masks) of the selected look, with all its settings to change. There you can also paint to add to the sky or take away from it.
+
+If it says that no sky was found, or that the picture is too dark, the looks do nothing. Turn the picture upright first if it lies on its side. *Look again* may help after you changed the exposure or, on film, framed the picture.
+
+What was found is kept with the edit, along with the version of the model that found it. So finished pictures stay as they are when there is a newer version, and don’t need the model any more.
 
 ### Masks
 
@@ -578,7 +600,7 @@ Edits save automatically to a JSON sidecar next to the RAW (`B0002669.3FR.fcm`) 
 
 ### Copy and paste
 
-*Copy…* lists the tools of the picture and their parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs, and masks. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. Between a color and a monochrome camera, *RAW to monochrome* and *Flat field* are left out, as they only suit the sensor they were made for; the same goes for presets. Between film and digital pictures, the conversion, *Film*, and both lenses are left out, unless *Film or digital* is ticked and the picture becomes the same kind. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
+*Copy…* lists the tools of the picture and their parts; tick what to take along. Red dots mark what was changed in the picture, and *Changed* ticks exactly those. The choice is remembered. *Paste* applies it to the open picture, or to everything selected in the grid. What belongs to one picture starts unticked: film base and range, orientation, straighten, crop, repairs, *Smart looks*, and masks. Pasted *Smart looks* find the sky of the other picture. Pasted repairs and masks replace the ones already there. A crop lands on the same part of the scan, and a lens profile is worked out again for the other picture's aperture. Ratings are never copied. Between a color and a monochrome camera, *RAW to monochrome* and *Flat field* are left out, as they only suit the sensor they were made for; the same goes for presets. Between film and digital pictures, the conversion, *Film*, and both lenses are left out, unless *Film or digital* is ticked and the picture becomes the same kind. <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes back the last paste, leaving out pictures edited since. Pictures whose sidecar can't be read are skipped.
 
 ### Measuring a roll
 

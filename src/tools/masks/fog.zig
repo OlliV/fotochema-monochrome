@@ -19,6 +19,7 @@ const mono = @import("../../mono.zig");
 const tone = @import("../../tone.zig");
 const simd = @import("../../simd.zig");
 const Progress = @import("../../progress.zig").Progress;
+const ModelName = @import("../../models.zig").Name;
 const Rect = geo.Rect;
 const Vec = geo.Vec;
 
@@ -60,6 +61,8 @@ pub const Found = struct {
     /// What the map covers, in source pixels. Its border goes on outside.
     box: Rect = .{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 },
     map: Map = .{},
+    /// The model that found it, by its id in weights.m, if it was one (sky.zig).
+    model: ModelName = .{},
 
     /// For looking up many places.
     pub fn sampler(f: Found) Sampler {
@@ -102,6 +105,55 @@ pub const Map = struct {
     pub const shared = true;
 
     pub const Values = struct { w: usize = 0, h: usize = 0, data: []const u16 = &.{} };
+
+    /// More than any map has.
+    const most = 1 << 24;
+    /// Steps in a map that is packed, enough for what has an edge.
+    const steps = 63;
+
+    /// The layout, which is the first number: 1, or 2 if it is packed.
+    pub fn isPacked(m: Map) bool {
+        // The first four letters are its first three bytes.
+        return std.mem.startsWith(u8, m.text, "AgA");
+    }
+
+    /// For many values that are mostly 0 or 1. The text holds numbers of 16 bits: 2 and the
+    /// size. Then the values from 0 to `steps`, a byte each, compressed with zlib.
+    pub fn pack(gpa: std.mem.Allocator, w: usize, h: usize, data: []const f32) !Map {
+        const flate = std.compress.flate;
+        const values_ = try gpa.alloc(u8, w * h);
+        defer gpa.free(values_);
+        for (values_, data[0 .. w * h]) |*o, v| o.* = @intFromFloat(std.math.clamp(v, 0, 1) * steps + 0.5);
+        var out: std.Io.Writer.Allocating = try .initCapacity(gpa, 4096);
+        defer out.deinit();
+        for ([_]usize{ 2, w, h }) |v| out.writer.writeInt(u16, @intCast(v), .little) catch return error.OutOfMemory;
+        const room = try gpa.alloc(u8, flate.max_window_len);
+        defer gpa.free(room);
+        const packer = try gpa.create(flate.Compress);
+        defer gpa.destroy(packer);
+        packer.* = flate.Compress.init(&out.writer, room, .zlib, .default) catch return error.OutOfMemory;
+        packer.writer.writeAll(values_) catch return error.OutOfMemory;
+        packer.finish() catch return error.OutOfMemory;
+        const coder = std.base64.standard.Encoder;
+        const text = try gpa.alloc(u8, coder.calcSize(out.written().len));
+        defer gpa.free(text);
+        return keep(coder.encode(text, out.written()));
+    }
+
+    fn unpack(data: []u16, bytes: []const u8) !void {
+        const flate = std.compress.flate;
+        const values_ = try keeper.alloc(u8, data.len);
+        defer keeper.free(values_);
+        const window = try keeper.alloc(u8, flate.max_window_len);
+        defer keeper.free(window);
+        var packed_: std.Io.Reader = .fixed(bytes);
+        var inflate: flate.Decompress = .init(&packed_, .zlib, window);
+        inflate.reader.readSliceAll(values_) catch return error.Damaged;
+        for (data, values_) |*o, v| {
+            if (v > steps) return error.Damaged;
+            o.* = @intCast((@as(u32, v) * 65535 + steps / 2) / steps);
+        }
+    }
 
     const keeper = std.heap.page_allocator;
     var known: std.StringHashMapUnmanaged(Values) = .empty;
@@ -146,13 +198,14 @@ pub const Map = struct {
                 return std.mem.readInt(u16, b[2 * i ..][0..2], .little);
             }
         }.number;
-        if (bytes.len < 6 or number(bytes, 0) != 1) return error.Damaged;
+        if (bytes.len < 6 or number(bytes, 0) != 1 and number(bytes, 0) != 2) return error.Damaged;
+        const is_packed = number(bytes, 0) == 2;
         const w: usize = number(bytes, 1);
         const h: usize = number(bytes, 2);
-        if (w < 2 or h < 2 or bytes.len != 6 + 2 * w * h) return error.Damaged;
+        if (w < 2 or h < 2 or w * h > most or !is_packed and bytes.len != 6 + 2 * w * h) return error.Damaged;
         const data = try keeper.alloc(u16, w * h);
         errdefer keeper.free(data);
-        for (data, 3..) |*v, i| v.* = number(bytes, i);
+        if (is_packed) try unpack(data, bytes[6..]) else for (data, 3..) |*v, i| v.* = number(bytes, i);
         const own = try keeper.dupe(u8, text);
         errdefer keeper.free(own);
         try known.put(keeper, own, .{ .w = w, .h = h, .data = data });
@@ -844,4 +897,24 @@ test "clearing several pixels at once gives what one at a time does" {
         const v: [simd.n]f32 = clearLanes(l, f, base);
         for (l, f, v) |a, b, got| try std.testing.expect(simd.same(clear(a, b, base), got));
     }
+}
+
+test "a packed map comes back as it was, and a damaged one is refused" {
+    const t = std.testing;
+    const w = 300;
+    const h = 200;
+    const data = try t.allocator.alloc(f32, w * h);
+    defer t.allocator.free(data);
+    for (data, 0..) |*v, i| v.* = std.math.clamp(@as(f32, @floatFromInt(i % w)) / 40 - 3, 0, 1);
+    const m: Map = try .pack(t.allocator, w, h, data);
+    try t.expect(m.isPacked());
+    try t.expect(m.text.len < 3000);
+    const got = m.values();
+    try t.expectEqual(w, got.w);
+    try t.expectEqual(h, got.h);
+    for (data, got.data) |v, o| try t.expectApproxEqAbs(v, @as(f32, @floatFromInt(o)) / 65535, 0.009);
+    try t.expect(!(try Map.from(t.allocator, 2, 2, &.{ 0, 1, 0, 1 })).isPacked());
+    const short = try t.allocator.dupe(u8, m.text[0 .. m.text.len / 8 * 4]);
+    defer t.allocator.free(short);
+    try t.expectError(error.Damaged, Map.keep(short));
 }

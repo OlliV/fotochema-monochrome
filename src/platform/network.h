@@ -1,6 +1,6 @@
 // Neural networks on the GPU, and the models for them: one that takes noise away, see
-// network.m and src/tools/denoiser.zig, and one that fills holes, see inpaint.m and
-// src/tools/heal/inpaint.zig.
+// network.m and src/tools/denoiser.zig, one that fills holes, see inpaint.m and
+// src/tools/heal/inpaint.zig, and one that finds the sky, see skyseg.m and src/tools/sky.zig.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -12,8 +12,8 @@ typedef struct FcNetwork FcNetwork;
 
 // The models the app knows, from the oldest to the newest. They stay here when there are
 // newer ones, as pictures were edited with them.
-#define FC_MODELS 2
-enum { FC_MODEL_NOISE, FC_MODEL_HEAL, FC_MODEL_USES };
+#define FC_MODELS 3
+enum { FC_MODEL_NOISE, FC_MODEL_HEAL, FC_MODEL_SKY, FC_MODEL_USES };
 typedef struct {
     int use;
     const char *id;   // in saved edits, so it never changes
@@ -48,3 +48,12 @@ FcInpainter *fc_inpainter_open(int model, const char *path);
 // filled, and 0 elsewhere. `out` is as `in`, and only means something in the hole.
 bool fc_inpainter_run(FcInpainter *n, const float *in, const float *hole, float *out);
 void fc_inpainter_close(FcInpainter *n);
+
+// The same for the one that finds the sky. Its side in pixels.
+#define FC_SKY_SIDE 320
+typedef struct FcSkyFinder FcSkyFinder;
+FcSkyFinder *fc_sky_open(int model, const char *path);
+// `in` is red, green and blue, each SIDE by SIDE, from 0 to 1. `out` is as large, 1 where
+// there is sky and 0 elsewhere.
+bool fc_sky_run(FcSkyFinder *n, const float *in, float *out);
+void fc_sky_close(FcSkyFinder *n);

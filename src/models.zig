@@ -11,7 +11,7 @@ pub const count = c.FC_MODELS;
 /// As it is saved. One that is too long would make the whole file unreadable.
 pub const Name = Text(64);
 
-pub const Use = enum(c_int) { noise = c.FC_MODEL_NOISE, heal = c.FC_MODEL_HEAL };
+pub const Use = enum(c_int) { noise = c.FC_MODEL_NOISE, heal = c.FC_MODEL_HEAL, sky = c.FC_MODEL_SKY };
 
 var paths: [count][4096]u8 = @splat(@splat(0));
 /// Which models are there. A file of the right size counts; whether it is the right one is
@@ -81,6 +81,7 @@ test "models are found by the names in saved edits" {
     const testing = std.testing;
     try testing.expectEqual(0, known(.noise, "okeinla-1.2"));
     try testing.expectEqual(1, known(.heal, "lama-big"));
+    try testing.expectEqual(2, known(.sky, "skyseg-1"));
     try testing.expectEqual(null, known(.noise, "okeinla-9"));
     try testing.expectEqual(null, known(.noise, "lama-big"));
     for (std.enums.values(Use)) |use| try testing.expectEqual(@backingInt(use), about(newest(use)).use);

@@ -33,6 +33,7 @@ pub const Section = enum {
     /// Those all over the film; `heal` is for single places.
     defects,
     heal,
+    smart,
     masks,
     /// Not a tool: it has a window of its own.
     info,
@@ -62,6 +63,7 @@ pub const Section = enum {
             .hdr => "HDR",
             .defects => "Film defects",
             .heal => "Heal",
+            .smart => "Smart looks",
             .masks => "Masks",
             .info => "Metadata",
         };
@@ -137,6 +139,7 @@ pub const Part = enum {
     hdr,
     mottle,
     heal,
+    smart,
     masks,
     info_camera,
     info_lens,
@@ -204,6 +207,7 @@ pub const Part = enum {
             .hdr => .{ .section = .hdr, .title = "HDR", .fields = &.{"hdr"} },
             .mottle => .{ .section = .defects, .title = "Mottle", .fields = &.{"mottle"} },
             .heal => .{ .section = .heal, .title = "Heal", .fields = &.{"heal"}, .usual = false },
+            .smart => .{ .section = .smart, .title = "Smart looks", .fields = &.{"smart"}, .usual = false },
             .masks => .{ .section = .masks, .title = "Masks", .fields = &.{"masks"}, .usual = false },
             .info_camera => .{ .section = .info, .title = "Camera", .fields = &.{ "info.camera_make", "info.camera" }, .usual = false },
             .info_lens => .{ .section = .info, .title = "Lens and focal length", .fields = &.{ "info.lens_make", "info.lens", "info.focal" }, .usual = false },
@@ -435,6 +439,8 @@ pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, wanted: S
         .orientation, .straighten, .crop, .perspective => {}, // together, below
         .heal => out.heal = try heal.fitted(arena, from.heal, there, here),
         .masks => out.masks = try from.masks.fitted(arena, there, here),
+        // The sky is elsewhere in every picture, and has to be found again.
+        .smart => out.smart = .{ .looks = from.smart.looks },
         // The film lies elsewhere in every scan.
         .original_center => out.original.offset = from.original.offset,
         // Otherwise it was only measured, and is of no use.
@@ -523,6 +529,7 @@ fn changed(initial: Edit) Edit {
     e.vignette.edges = 0.5;
     e.hdr.enabled = true;
     e.mottle.amount = 0.5;
+    e.smart.looks.add(.{ .look = .dramatic, .amount = 0.3 });
     _ = e.masks.append(.{ .invert = true, .strokes = &.{.{ .points = .{ .xy = &.{.{ 30, 40 }} } }} });
     e.heal = &.{.{ .from = .{ 20, 0 }, .points = .{ .xy = &.{.{ 50, 60 }} } }};
     e.geometry.flipHorizontal();

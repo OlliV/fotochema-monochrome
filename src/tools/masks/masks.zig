@@ -17,7 +17,10 @@ const color = @import("../../color.zig");
 const slices = @import("../slices.zig");
 const Vec = geo.Vec;
 
-pub const max = 16;
+/// How many the user can have.
+pub const most = 16;
+/// How many can be drawn: those, and those of Smart looks (`Edit.drawn`).
+pub const max = most + 4;
 
 /// Added to the grade of the whole picture where the mask covers it.
 pub const Grade = struct {
@@ -389,10 +392,15 @@ pub const List = struct {
         return true;
     }
     pub fn append(l: *List, m: Mask) ?usize {
-        if (l.len == max) return null;
+        if (l.len >= most) return null;
         l.items[l.len] = m;
         l.len += 1;
         return l.len - 1;
+    }
+    /// One more on top, only to be drawn.
+    pub fn lay(l: *List, m: Mask) void {
+        l.items[l.len] = m;
+        l.len += 1;
     }
     pub fn remove(l: *List, i: usize) void {
         std.mem.copyForwards(Mask, l.items[i .. l.len - 1], l.items[i + 1 .. l.len]);
@@ -451,7 +459,7 @@ pub const List = struct {
     }
     pub fn jsonParse(arena: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !List {
         const items = try std.json.innerParse([]const Mask, arena, source, options);
-        if (items.len > max) return error.LengthMismatch;
+        if (items.len > most) return error.LengthMismatch;
         var l: List = .{ .len = items.len };
         @memcpy(l.items[0..items.len], items);
         return l;

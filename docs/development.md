@@ -74,6 +74,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tools/masks/masks.zig` | Masks: shapes, brush strokes, and their tone curves |
 | `src/tools/masks/hues.zig` | Keeping masks to some hues and saturations |
 | `src/tools/masks/fog.zig` | Fog and bands at the edges: finding them, and taking fog away |
+| `src/tools/smart.zig`, `src/tools/sky.zig` | Smart looks: the looks, and finding the sky for them with a model (`src/platform/skyseg.m`); see [the pipeline](pipeline_color.md#smart-looks) |
 | `src/tools/frame/geometry.zig` | Orientation, straighten, crop, perspective transform |
 | `src/tools/frame/perspective.zig` | Finding the perspective from lines |
 | `src/tools/frame/contours.zig` | Contours in the picture, for finding perspective and distortion |
@@ -297,7 +298,9 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 - How mottle is taken away: `apply` in `src/tools/mottle.zig` and the lines with `v.mottle` in `image_fragment`, which only stand in for it during a drag.
 - Noise is taken away in two places, before the flat field: `Document.scanWithout` for the screen and `withoutNoise` in `src/export/export.zig`. What is left of it depends on `Found.without`, which both use.
 - The most bands of a test strip: `max` in `src/strip.zig`, `FC_BANDS` in `src/platform/platform.h`, and `max_bands` in the shader (checked).
-- The number of masks: `max` in `src/tools/masks/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked).
+- The number of masks: `max` in `src/tools/masks/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked). It is more than a picture can have (`most`), by as many Smart looks as there can be.
+- Whatever draws a picture has to use `Edit.drawn()`, which adds the masks of Smart looks, and not `Edit` as it is saved. The compiler doesn’t notice.
+- One of the Smart looks that changes, in `src/tools/smart.zig`, changes the pictures it was used on. The menu sends its name, as in `menu:smart_look,dramatic`.
 - The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`, including `Place` and `Existing` in `src/export/naming.zig`. Its *Insert* menu is made from `tokens` there.
 
 **Keys and commands.** What a key does is in `App.key` or the menus in `src/platform/macos.m`; how it is shown is in `src/keys.zig`. What a key or knob of the color panel does is in `App.panelPress` and `src/dials.zig`; the overview in `src/keys.zig` and the tables in [the guide](guide.md#a-color-panel) are written by hand. The tests only notice a key missing from the overview. Menu titles that name a key (“key H”) and the table in [the guide](guide.md#keys) are written by hand.

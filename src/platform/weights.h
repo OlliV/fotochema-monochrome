@@ -4,6 +4,7 @@
 @interface Weights : NSObject
 @property(nonatomic) NSMutableDictionary<NSString *, NSData *> *data;
 @property(nonatomic) NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *shapes;
+@property(nonatomic) NSMutableArray<NSArray<NSString *> *> *convs; // the names of what goes into each, in the order they are used
 - (instancetype)initWithFile:(NSData *)file;
 @end
 

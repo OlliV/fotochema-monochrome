@@ -151,6 +151,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
             .hdr = .usual,
             .defects = .none,
             .heal = .usual,
+            .smart = .usual,
             .masks = .usual,
             .info = .usual,
         }),
@@ -216,6 +217,7 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool, hdr: T
         .hdr = hdr,
         .defects = .none,
         .heal = .usual,
+        .smart = .usual,
         .masks = .usual,
         .info = .usual,
     });
