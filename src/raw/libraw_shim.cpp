@@ -1,4 +1,5 @@
 #include "libraw_shim.h"
+#include "tiff.h"
 #include <time.h>
 #define LIBRAW_LIBRARY_BUILD // for the decoders' own functions, see Cosines
 #include "libraw/libraw.h"
@@ -153,6 +154,8 @@ struct FcRaw {
     std::unique_ptr<uint16_t[]> folded;
     // The three as they were, for pictures in color. Only of a scanner's.
     std::unique_ptr<uint16_t[]> colors;
+    // What an ordinary TIFF holds, in color or not.
+    std::unique_ptr<uint16_t, Free> finished;
 };
 
 // Silver film has no color, so the three colors of a scan only differ by the
@@ -269,7 +272,28 @@ static int polarity(LibRaw &lib, const char *path) {
     return FC_POLARITY_UNKNOWN;
 }
 
-extern "C" bool fc_raw_scanned(const char *path, bool *scanner, int *film, bool *colored) {
+// Whether the file is an ordinary TIFF. LibRaw would take some of them for RAWs.
+static bool is_finished(const char *path, bool *colored) {
+    switch (fc_tiff_kind(path, colored)) {
+    case FC_TIFF_NOT: case FC_TIFF_RAW: return false;
+    case FC_TIFF_FINISHED: return true;
+    case FC_TIFF_MAYBE: break;
+    }
+    std::unique_ptr<LibRaw> lib(new (std::nothrow) LibRaw);
+    return !lib || lib->open_file(path) != LIBRAW_SUCCESS || lib->imgdata.idata.filters == 0;
+}
+
+extern "C" bool fc_raw_in_tiff(const char *path) {
+    return fc_tiff_kind(path, nullptr) != FC_TIFF_NOT && !is_finished(path, nullptr);
+}
+
+extern "C" bool fc_raw_scanned(const char *path, bool *scanner, int *film, bool *colored, bool *finished) {
+    *finished = is_finished(path, colored);
+    if (*finished) {
+        *scanner = false;
+        *film = FC_POLARITY_UNKNOWN;
+        return true;
+    }
     std::unique_ptr<LibRaw> lib(new (std::nothrow) LibRaw);
     if (!lib || lib->open_file(path) != LIBRAW_SUCCESS) return false;
     *scanner = scanned(*lib);
@@ -399,6 +423,25 @@ static void leaf_colors(const libraw_colordata_t &c, FcRawInfo *info) {
     }
 }
 
+// The picture in an ordinary TIFF. In monochrome its colors are mixed as those of a
+// camera are at first, see `mix` in src/mono.zig.
+static bool read_finished(FcRaw *raw, const void *bytes, size_t size, FcRawInfo *info) {
+    std::unique_ptr<uint16_t, Free> read(fc_tiff_read(bytes, size, info));
+    if (!read) return false;
+    const size_t n = size_t(info->width) * info->height;
+    raw->finished = std::move(read);
+    info->data = raw->finished.get();
+    info->stride = info->width;
+    if (!info->rgb) return true;
+    raw->folded.reset(new (std::nothrow) uint16_t[n]);
+    if (!raw->folded) return false;
+    const uint16_t *p = raw->finished.get();
+    for (size_t i = 0; i < n; i++, p += 3) raw->folded[i] = uint16_t((p[0] * 3u + p[1] * 5u + p[2] * 2u + 5) / 10);
+    info->data = raw->folded.get();
+    info->colors = raw->finished.get();
+    return true;
+}
+
 static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
     snprintf(err, n, "%s", msg);
     delete raw;
@@ -415,6 +458,13 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     size_t size = 0;
     Bytes bytes = read_whole(path, &size, done);
     if (!bytes) return fail(raw, err, n, libraw_strerror(LIBRAW_IO_ERROR));
+    if (is_finished(path, nullptr)) {
+        if (!read_finished(raw, bytes.get(), size, info)) return fail(raw, err, n, "This TIFF is damaged, or of a kind that can't be read");
+        // More than a texture can hold.
+        if (info->width > 16384 || info->height > 16384) return fail(raw, err, n, "TIFFs more than 16384 pixels wide or high are not supported");
+        *out = raw;
+        return 0;
+    }
     raw->file.reset(new (std::nothrow) Whole(bytes.get(), size, done));
     if (!raw->file) return fail(raw, err, n, "Out of memory");
     int rc = lib.open_datastream(raw->file.get());

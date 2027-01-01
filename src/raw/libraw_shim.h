@@ -1,4 +1,5 @@
 // Minimal C ABI over LibRaw. Everything LibRaw-specific stays behind this file.
+// Ordinary TIFFs come through here too, read by tiff.m.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -18,9 +19,10 @@ typedef struct {
     const uint16_t *data;    // first active photosite, black NOT subtracted
     bool mono;               // the sensor has no color filters; cfa is all green
     bool rgb;                // and mono: red, green and blue at every pixel, averaged
-    const uint16_t *colors;  // those three for each pixel, without gaps, if a scanner made them; or null
+    const uint16_t *colors;  // those three for each pixel, without gaps, if a scanner made them or it is `finished`; or null
     float colors_black[3];   // black level of each, with the same `white`
     bool scanner;            // made by a film scanner, not a camera
+    bool finished;           // an ordinary TIFF, whoever made it: a picture rather than what a sensor measured. Always mono, and rgb if it has colors
     bool incomplete;         // the file ends before its picture does, and the rest is black
     int polarity;            // FC_NEGATIVE or FC_POSITIVE if the scanner says so
     uint8_t cfa[4];          // color (0=R 1=G 2=B) at (row&1)*2 + (col&1)
@@ -58,8 +60,12 @@ void fc_raw_close(FcRaw *raw);
 
 // Only what is needed for a thumbnail, without decoding the picture: whether a
 // scanner made it, and if so its polarity, and whether there are colors for the modes
-// in color, as `mono` and `colors` above say. False if it can't be read.
-bool fc_raw_scanned(const char *path, bool *scanner, int *polarity, bool *colored);
+// in color, as `mono` and `colors` above say. `finished` as above. False if it can't be read.
+bool fc_raw_scanned(const char *path, bool *scanner, int *polarity, bool *colored, bool *finished);
+
+// Whether a file named as a TIFF is a camera's RAW, as some old ones wrote them.
+// Reads the start of the file, which downloads one that is only in the cloud.
+bool fc_raw_in_tiff(const char *path);
 
 #ifdef __cplusplus
 }

@@ -40,6 +40,7 @@ pub const Job = struct {
             if (j.problem[0] == 0) {
                 const name = std.fs.path.basename(j.path);
                 _ = switch (e) {
+                    error.Finished => std.fmt.bufPrint(j.problem[0..255], "{s} is an ordinary TIFF. Use a RAW from the same camera.", .{name}),
                     error.TooDark => std.fmt.bufPrint(j.problem[0..255], "{s} is too dark to measure the light", .{name}),
                     error.Overexposed => std.fmt.bufPrint(j.problem[0..255], "{s} is overexposed. Take one with a shorter exposure time.", .{name}),
                     error.Picture => std.fmt.bufPrint(j.problem[0..255], "{s} is film with a picture on it. Take one of the empty film holder.", .{name}),
@@ -63,6 +64,7 @@ fn measure(gpa: std.mem.Allocator, path: [:0]const u8, problem: *[256]u8) !flat.
         return error.Unreadable;
     }
     defer c.fc_raw_close(raw);
+    if (info.finished) return error.Finished;
     const source: mono.Source = .{ .info = info };
     var field = try flat.measure(gpa, source.mosaic());
     defer field.deinit();

@@ -115,11 +115,11 @@ pub const Batch = struct {
         // Better to stop here than to export a picture without its edits.
         if (d.foreign_sidecar) return error.UnreadableSidecar;
         var buf: [4096]u8 = undefined;
-        const found = target(&buf, b.io, d, b.options, b.folder, seq, taken) catch |e| blk: {
+        const found = target(&buf, b.io, d, b.options, b.folder, seq, taken, b.paths) catch |e| blk: {
             if (e != error.Exists) return e;
             var o = b.options;
             o.existing = b.ask(std.mem.sliceTo(&buf, 0), seq < b.paths.len) orelse return .stopped;
-            break :blk try target(&buf, b.io, d, o, b.folder, seq, taken);
+            break :blk try target(&buf, b.io, d, o, b.folder, seq, taken, b.paths);
         };
         const to = found orelse return .skipped;
         _ = try exporter.run(b.gpa, b.io, &d.source, d.edit, to, b.options);
@@ -129,15 +129,16 @@ pub const Batch = struct {
 };
 
 /// The file to export the open version of `d` to, or null to leave it out.
-/// `chosen` is the folder asked for after the options. Makes the subfolder.
+/// `chosen` is the folder asked for after the options. Makes the subfolder. None of
+/// `pictures`, all that are being exported, is ever replaced.
 /// `error.Exists` as from `naming.destination`.
-pub fn target(buf: []u8, io: std.Io, d: *const Document, o: exporter.Options, chosen: []const u8, seq: usize, taken: ?*naming.Taken) !?[:0]const u8 {
+pub fn target(buf: []u8, io: std.Io, d: *const Document, o: exporter.Options, chosen: []const u8, seq: usize, taken: ?*naming.Taken, pictures: []const [:0]const u8) !?[:0]const u8 {
     var dir_buf: [4096]u8 = undefined;
     const dir = try naming.folder(&dir_buf, o.place, o.folder.slice(), if (o.in_subfolder) o.subfolder.slice() else null, d.path, chosen);
     try std.Io.Dir.cwd().createDirPath(io, dir);
     var name_buf: [256]u8 = undefined;
     const name = try naming.fileName(&name_buf, o.pattern.slice(), picture(d, seq));
-    return naming.destination(buf, io, dir, name, o.format.extension(), o.existing, taken);
+    return naming.destination(buf, io, dir, name, o.format.extension(), o.existing, taken, pictures);
 }
 
 pub fn picture(d: *const Document, seq: usize) naming.Picture {

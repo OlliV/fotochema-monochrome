@@ -1116,7 +1116,7 @@ void fc_wake(void) {
 static NSOpenPanel *raw_panel(void) {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeRAWImage];
-    for (NSString *ext in @[ @"3fr", @"fff", @"dng" ]) {
+    for (NSString *ext in @[ @"3fr", @"fff", @"dng", @"tif" ]) {
         UTType *t = [UTType typeWithFilenameExtension:ext];
         if (t) [types addObject:t];
     }
@@ -1187,6 +1187,11 @@ bool fc_file_info(const char *path, int64_t *modified, uint64_t *size, bool *off
     *size = (uint64_t)s.st_size;
     if (offline) *offline = (s.st_flags & SF_DATALESS) != 0;
     return true;
+}
+
+bool fc_same_file(const char *a, const char *b) {
+    struct stat x, y;
+    return stat(a, &x) == 0 && stat(b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 
 static NSProgress *download;

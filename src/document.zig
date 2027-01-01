@@ -382,13 +382,16 @@ pub const Document = struct {
 
         var geometry: geo.Geometry = .init(@floatFromInt(info.width), @floatFromInt(info.height), @intCast(info.orientation & 3));
         // Negatives are normally copied emulsion side up, which mirrors them.
-        // Scanners turn them the right way round themselves.
-        geometry.mirror = !info.scanner;
+        // Scanners turn them the right way round themselves, and a TIFF is as it
+        // was wanted.
+        geometry.mirror = !info.scanner and !info.finished;
+        // Nor does its lens need to be corrected again.
+        const lenses = if (info.finished) null else if (first) |f| &f.lenses else null;
         var start: Edit = .{
             .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b },
             .geometry = geometry,
             .hdr = .starting,
-            .lens = if (first) |f| f.lenses.settingsFor(&source.info, .film) else .{},
+            .lens = if (lenses) |l| l.settingsFor(&source.info, .film) else .{},
         };
         filmFromFile(&start, info.polarity);
         const d = try gpa.create(Document);
@@ -414,7 +417,7 @@ pub const Document = struct {
         try d.autoLevels();
         d.initial = d.edit;
         d.digital = digitalFrom(&d.initial, &d.source);
-        if (first) |f| d.digital.lens = f.lenses.settingsFor(&d.source.info, .digital);
+        if (lenses) |l| d.digital.lens = l.settingsFor(&d.source.info, .digital);
         d.color_film = d.initial;
         d.color_film.medium = .color_film;
         d.color_film.source = d.digital.source;

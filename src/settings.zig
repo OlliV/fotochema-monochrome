@@ -234,6 +234,10 @@ pub const sensor_bound: Set = Section.parts(.source).differenceWith(.initOne(.me
 /// evens out its own light, and its lens has no profile.
 pub const scan_bound: Set = sensor_bound.unionWith(Section.parts(.lens)).unionWith(.initOne(.medium));
 
+/// What doesn't go between an ordinary TIFF and a RAW: the lens was most likely
+/// corrected before it was made.
+pub const finished_bound: Set = sensor_bound.unionWith(Section.parts(.lens));
+
 /// What means something else in every mode. The settings of tools that one of
 /// them doesn't have come on top.
 pub const medium_bound: Set = Section.parts(.film).unionWith(Section.parts(.lens)).unionWith(.initMany(&.{ .method, .white_balance }));
@@ -243,7 +247,8 @@ pub fn unfit(from: *const Edit, to: *const Edit, parts: Set) Set {
     var out: Set = .empty;
     if (from.source.sensor != to.source.sensor) {
         const scan = from.source.sensor == .scan or to.source.sensor == .scan;
-        out = if (scan) scan_bound else sensor_bound;
+        const finished = from.source.sensor == .finished or to.source.sensor == .finished;
+        out = if (scan) scan_bound else if (finished) finished_bound else sensor_bound;
     }
     // A scan may have them: `Document.unfit` knows.
     if (to.source.sensor == .mono and modes.of(from.medium).channels == .three) out.insert(.medium);

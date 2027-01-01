@@ -36,6 +36,15 @@
 				<string>com.adobe.raw-image</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>TIFF image</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.tiff</string>
+			</array>
+		</dict>
 	</array>
 	<!-- macOS asks before an app opens files in these places. -->
 	<key>NSDesktopFolderUsageDescription</key><string>To open scans and save your edits next to them.</string>

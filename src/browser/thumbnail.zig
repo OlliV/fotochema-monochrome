@@ -196,12 +196,13 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
     var scanner = false;
     var polarity: c_int = c.FC_POLARITY_UNKNOWN;
     var colored = true;
-    _ = c.fc_raw_scanned(path.ptr, &scanner, &polarity, &colored);
-    edit.source.sensor = if (scanner) .scan else if (colored) .color else .mono;
+    var finished = false;
+    _ = c.fc_raw_scanned(path.ptr, &scanner, &polarity, &colored, &finished);
+    edit.source.sensor = if (finished) .finished else if (scanner) .scan else if (colored) .color else .mono;
     edit.medium = modes.first(if (first) |f| f.medium() else null, scanner, colored);
     const of_film = modes.of(edit.medium).film;
     edit.tone.invert = of_film;
-    edit.geometry.mirror = of_film and !scanner;
+    edit.geometry.mirror = of_film and !scanner and !finished;
     const view = edit.view();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();

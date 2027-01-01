@@ -130,6 +130,8 @@ Opening a file goes on in a thread that tells how far it has got through `docume
 
 Other files may be decoded meanwhile: for thumbnails, exports, prints, pasting, and the flat field, each on a thread of its own. So nothing in LibRaw may be shared between files, which is why it is never built with `LIBRAW_NOTHREADS`.
 
+An ordinary TIFF is read by ImageIO instead and converted by its color profile to linear light in Rec. 2020 at 16 bits, or to one channel if it is grey. `fc_tiff_kind` tells it from a camera's RAW in a `.tif` by the directories in the file, as LibRaw would take some finished pictures for RAWs. In monochrome its colors are mixed when it is opened.
+
 Repairs that take longer than a tenth of a second are made between redraws, with their progress at the bottom of the window: `Document.renderSome` when they are made again, `mendSome` when what was found is repaired. Until the last one is made, the screen keeps the picture from before.
 
 | Change | Done again on the CPU | Sent to the GPU |
@@ -159,7 +161,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 
 | Step | Code |
 |---|---|
-| Decode | `src/raw/libraw_shim.cpp` |
+| Decode | `src/raw/libraw_shim.cpp`, and `src/raw/tiff.m` for ordinary TIFFs |
 | Light through the film | `Source.render` and `Source.flatten` in `src/mono.zig`, called by `Document.renderAs` |
 | Evening out mottle | `find` and `apply` in `src/tools/mottle.zig`, called by `Document.evenOut` and by `render` in `src/export/export.zig` |
 | Repairs | `apply` in `src/tools/heal/heal.zig`, in `src/tools/heal/drying.zig` for drying marks, `src/tools/heal/spill.zig` and `src/tools/heal/edge.zig` for spills, and `src/tools/heal/patch.zig` for patches |

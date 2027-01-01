@@ -140,18 +140,20 @@ pub fn label(arena: std.mem.Allocator, name: [:0]const u8) ![]const u8 {
     return arena.dupe(u8, std.mem.sliceTo(&buf, 0));
 }
 
+/// Whether the app opens such files: RAWs, and TIFFs, which may be either.
 pub fn isRaw(name: []const u8) bool {
-    const known = [_][]const u8{ "3fr", "fff", "dng", "iiq", "cap", "mos", "mef", "cr2", "cr3", "crw", "nef", "nrw", "arw", "raf", "orf", "rw2", "rwl", "pef", "srw", "x3f", "erf", "kdc", "dcr" };
+    const known = [_][]const u8{ "3fr", "fff", "dng", "iiq", "cap", "mos", "mef", "cr2", "cr3", "crw", "nef", "nrw", "arw", "raf", "orf", "rw2", "rwl", "pef", "srw", "x3f", "erf", "kdc", "dcr", "tif", "tiff" };
     const ext = std.fs.path.extension(name);
     if (ext.len < 2) return false;
     for (known) |k| if (std.ascii.eqlIgnoreCase(ext[1..], k)) return true;
     return false;
 }
 
-test "only RAW files are listed" {
+test "only RAW files and TIFFs are listed" {
     try std.testing.expect(isRaw("B0002671-2.3FR"));
     try std.testing.expect(isRaw("a.b.dng"));
-    for ([_][]const u8{ "B0002671.3FR.fcm", "B0002671.3FR.phos", "3fr", "a.", "a.jpg" }) |n| try std.testing.expect(!isRaw(n));
+    try std.testing.expect(isRaw("a.TIF") and isRaw("a.tiff"));
+    for ([_][]const u8{ "B0002671.3FR.fcm", "B0002671.3FR.phos", "3fr", "a.", "a.jpg", "a.tif.fcm" }) |n| try std.testing.expect(!isRaw(n));
 }
 
 test "folders come first, then files in number order" {

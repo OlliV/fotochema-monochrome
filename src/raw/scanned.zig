@@ -103,9 +103,10 @@ test "a scanner's file has its three colors, and their average" {
         try std.testing.expectEqual(scanner, info.scanner);
         try std.testing.expectEqual(scanner, info.colors != null);
         // Thumbnails are told the same without decoding it.
+        var finished = true;
         var quick: [2]bool = undefined;
         var polarity: c_int = undefined;
-        try std.testing.expect(c.fc_raw_scanned(path.ptr, &quick[0], &polarity, &quick[1]));
+        try std.testing.expect(c.fc_raw_scanned(path.ptr, &quick[0], &polarity, &quick[1], &finished) and !finished);
         try std.testing.expectEqual([2]bool{ scanner, scanner }, quick);
         if (!scanner) continue;
         for (0..h) |y| for (0..w) |x| for (0..3) |channel| {

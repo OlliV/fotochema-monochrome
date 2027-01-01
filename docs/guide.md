@@ -23,13 +23,25 @@ The scans have to be RAW files, from a camera whose sensor is either of these:
 
 Raw files from film scanners open too: the DNGs that VueScan and SilverFast write, and the NEFs of Nikon Scan. A scan starts as *Film*, and in *Color* if it was made in color. For black-and-white film that was scanned in color, choose *Monochrome* above the tools, which [averages the colors](#monochrome-or-color). If the scanner also saved an infrared channel, to find dust by, the app leaves it out. Scanners turn the picture the right way round themselves, so a scan isn't mirrored when it is opened, unlike a negative copied with a camera. Where SilverFast or Nikon Scan say whether the film is a negative or a positive, a scan starts as that, also when the default says otherwise; other scans of slides need *Positive* in *Film*. A scanner evens out its own light and has no lens profile, so *Flat field* and *Scanning lens* aren't shown for scans, and are never pasted or applied between a scan and a picture from a camera. DNGs that have already been demosaiced, such as those written by some converters, are read the same way as a scan in color, but are always *Monochrome*.
 
+**TIFF files** open as well, whether another program, a scanner, or this app wrote them, in color or greyscale. They are finished pictures, so they differ a little from RAW files:
+
+- A TIFF starts as *Digital*, and in *Color* if it has any, looking as it does elsewhere. Its color profile is respected, and one without a profile is taken for sRGB.
+- The TIFFs of scanner programs are most often finished positives, so they start as *Digital* too. If the film is still a negative in the file, choose *Film*. Scans saved as RAW DNGs hold more, and are measured better, as a TIFF has usually had its tones changed already.
+- In *Monochrome* its colors are mixed in fixed shares, mostly from green. To choose how, work in *Color* first.
+- *Flat field* isn't shown, and no lens profile is used unless you turn it on, as the lens was most likely corrected before. Neither is pasted between TIFFs and RAW files.
+- What was cut off at black or white when the TIFF was made can't be brought back.
+
+Some early digital cameras, such as the Canon EOS D2000, named their RAW files `.tif`. The app looks inside and opens those as the RAW files they are.
+
+Exports never replace an original. If a TIFF would get the name of the picture it is made from, of any picture that has edits or a rating, or of a camera's RAW, it gets a number instead, also when the export is set to replace files.
+
 Not supported for now:
 
 - Fujifilm's **X-Trans** sensors, which are in most of its X cameras. Fujifilm's GFX cameras and a few of its older X cameras have Bayer sensors, and their files open.
 - Sigma's **Foveon** sensors.
 - Reduced-size RAWs such as Canon's sRAW.
-- JPEG and TIFF files, which also rules out the TIFFs scanners write.
-- Scans more than 16384 pixels wide or high.
+- JPEG files.
+- Scans and TIFFs more than 16384 pixels wide or high.
 
 RAW files of those kinds are listed in the browser, but say why when you open them.
 

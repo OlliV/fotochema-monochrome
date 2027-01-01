@@ -36,7 +36,7 @@ Edits are saved next to the pictures, and the pictures themselves are never chan
 
 ## Cameras and scanners
 
-Pictures have to be RAW files: from nearly any camera with a Bayer sensor, from monochrome cameras, or from film scanners through VueScan, SilverFast, or Nikon Scan. Color needs a camera with a Bayer sensor or a scan in color. Fujifilm X-Trans, Sigma Foveon, JPEG, and TIFF are not supported for now. [Cameras and scanners](docs/guide.md#cameras-and-scanners) has the details.
+Pictures are RAW files: from nearly any camera with a Bayer sensor, from monochrome cameras, or from film scanners through VueScan, SilverFast, or Nikon Scan. TIFF files open too. Color needs a camera with a Bayer sensor, or a scan or TIFF in color. Fujifilm X-Trans, Sigma Foveon, and JPEG are not supported for now. [Cameras and scanners](docs/guide.md#cameras-and-scanners) has the details.
 
 ## Other hardware
 

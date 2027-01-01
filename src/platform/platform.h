@@ -436,6 +436,8 @@ bool fc_load_preview(const char *path, float *pixels, uint32_t max, uint32_t *wi
 // False if there is no such file. `offline` (may be null): reading it would
 // download it first. Any thread.
 bool fc_file_info(const char *path, int64_t *modified_ns, uint64_t *size, bool *offline);
+// Whether both are there and are the same file, however they are spelled. Any thread.
+bool fc_same_file(const char *a, const char *b);
 // Follow the download of a file by whatever keeps it in the cloud, until called
 // for another one or null. Main thread, as is the next.
 void fc_follow_download(const char *path);

@@ -31,8 +31,9 @@ const flat = @import("tools/flat/flat.zig");
 pub const Mode = enum { neutral, color };
 
 /// What the photosites of a camera can tell apart. A scanner's file counts as a
-/// kind of its own, as the light and the lens were the scanner's business.
-pub const Sensor = enum { color, mono, scan };
+/// kind of its own, as the light and the lens were the scanner's business. So does
+/// an ordinary TIFF, which is a finished picture of any of them.
+pub const Sensor = enum { color, mono, scan, finished };
 
 pub const Settings = struct {
     /// Not a setting, but what the others were made for. They mean nothing for
@@ -72,11 +73,11 @@ pub const Source = struct {
     }
 
     pub fn sensor(s: *const Source) Sensor {
-        return if (s.info.scanner) .scan else if (s.info.mono) .mono else .color;
+        return if (s.info.finished) .finished else if (s.info.scanner) .scan else if (s.info.mono) .mono else .color;
     }
 
     /// Whether there is anything for the modes in color: color filters, or a scan
-    /// with all three colors.
+    /// or TIFF with all three colors.
     pub fn hasColors(s: *const Source) bool {
         return !s.info.mono or s.info.colors != null;
     }

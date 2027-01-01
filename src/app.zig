@@ -1449,6 +1449,12 @@ pub const App = struct {
     pub fn exportTo(a: *App, path: []const u8, options: exporter.Options) void {
         const d = a.doc orelse return;
         if (a.exporting != null) return;
+        // Scripts say where themselves.
+        var to: [4096]u8 = undefined;
+        const z = std.fmt.bufPrintSentinel(&to, "{s}", .{path}, 0) catch return;
+        if (std.Io.Dir.cwd().access(a.io, z, .{})) {
+            if (naming.isOriginal(a.io, z, &.{d.path})) return a.notify("{s} is an original, so it was not replaced. Choose another name.", .{std.fs.path.basename(path)});
+        } else |_| {}
         const e = a.gpa.create(Export) catch return;
         const copy = a.gpa.dupe(u8, path) catch return a.gpa.destroy(e);
         e.* = .{ .thread = undefined, .path = copy, .edit = d.edit, .options = options };
@@ -1528,7 +1534,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         if (a.exporting != null or a.asked != null) return;
         var buf: [4096]u8 = undefined;
-        const found = batch.target(&buf, a.io, d, options, folder, 1, null) catch |e| {
+        const found = batch.target(&buf, a.io, d, options, folder, 1, null, &.{d.path}) catch |e| {
             if (e != error.Exists) return a.notify("Export could not start ({s})", .{@errorName(e)});
             const path = std.mem.sliceTo(&buf, 0);
             const folder_copy = a.gpa.dupe(u8, folder) catch return;
@@ -1565,7 +1571,7 @@ pub const App = struct {
             // Only the file that was asked about, should the picture have
             // changed its name since, such as by going to another version.
             var buf: [4096]u8 = undefined;
-            const to = (batch.target(&buf, a.io, d, o, asked.folder, 1, null) catch null) orelse "";
+            const to = (batch.target(&buf, a.io, d, o, asked.folder, 1, null, &.{d.path}) catch null) orelse "";
             if (!std.mem.eql(u8, to, asked.path)) o.existing = .ask;
         }
         a.exportOpen(asked.folder, o);
@@ -1604,7 +1610,9 @@ pub const App = struct {
             var real_buf: [4096]u8 = undefined;
             const real = naming.folder(&real_buf, o.place, o.folder.slice(), if (o.in_subfolder) o.subfolder.slice() else null, first.path, "") catch return say(out, "", false);
             var to_buf: [4096]u8 = undefined;
-            if (naming.destination(&to_buf, a.io, real, name, o.format.extension(), o.existing, null)) |found| {
+            var own_buf: [4096]u8 = undefined;
+            const own = std.fmt.bufPrintSentinel(&own_buf, "{s}", .{first.path}, 0) catch return say(out, "", false);
+            if (naming.destination(&to_buf, a.io, real, name, o.format.extension(), o.existing, null, &.{own})) |found| {
                 if (found) |to| {
                     path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir, std.fs.path.basename(to) }) catch path;
                 } else there = " · is there already, so it is skipped";
@@ -2150,6 +2158,7 @@ pub const App = struct {
                 .color => "a color sensor",
                 .mono => "a monochrome sensor",
                 .scan => "a scanner",
+                .finished => "an ordinary TIFF",
             };
             if (unfit.eql(what.parts)) a.notify("What is in {s} only suits {s}", .{ name, kind }) //
             else a.notify("{s} {s}, except what only suits {s}", .{ if (pasted) "Pasted from" else "Applied", name, kind });
@@ -5574,7 +5583,7 @@ pub const App = struct {
         const loading = opening != null;
         const failed = !loading and a.message[0] != 0;
         u.label(rect(v.x0, m.y - 60, v.width(), 30), if (opening) |o| o.text else if (failed) "Could not open the file" else "Open a picture", .title, theme.text, .center);
-        const hint = if (failed) std.mem.sliceTo(&a.message, 0) else if (loading) "" else "Drop a RAW file here";
+        const hint = if (failed) std.mem.sliceTo(&a.message, 0) else if (loading) "" else "Drop a RAW or TIFF file here";
         u.label(rect(v.x0, m.y - 24, v.width(), 20), hint, .body, theme.dim, .center);
         if (!loading and u.button(rect(m.x - 55, m.y + 12, 110, 28), "Open…", .{})) c.fc_show_open_dialog();
     }
@@ -5603,18 +5612,13 @@ pub const App = struct {
         var buf: [256]u8 = undefined;
         const i = d.source.info;
         const lens = std.mem.sliceTo(&i.lens, 0);
-        const exposure = if (i.shutter > 0 and i.shutter < 0.6)
-            std.fmt.bufPrint(buf[200..], "1/{d:.0} s", .{1 / i.shutter}) catch ""
-        else
-            std.fmt.bufPrint(buf[200..], "{d:.1} s", .{i.shutter}) catch "";
-        const meta = std.fmt.bufPrint(buf[0..200], "{s}{s}{s}   {s}   f/{d:.1}   ISO {d:.0}", .{
-            std.mem.sliceTo(&i.camera, 0),
-            if (lens.len > 0) " · " else "",
-            lens,
-            exposure,
-            i.aperture,
-            i.iso,
-        }) catch "";
+        // Files don't always say, least of all TIFFs.
+        var out: std.Io.Writer = .fixed(&buf);
+        out.print("{s}{s}{s}", .{ std.mem.sliceTo(&i.camera, 0), if (lens.len > 0) " · " else "", lens }) catch {};
+        if (i.shutter > 0 and i.shutter < 0.6) out.print("   1/{d:.0} s", .{1 / i.shutter}) catch {} else if (i.shutter > 0) out.print("   {d:.1} s", .{i.shutter}) catch {};
+        if (i.aperture > 0) out.print("   f/{d:.1}", .{i.aperture}) catch {};
+        if (i.iso > 0) out.print("   ISO {d:.0}", .{i.iso}) catch {};
+        const meta = std.mem.trimStart(u8, out.buffered(), " ");
         const meta_x = 128 + u.textWidth(.strong, name) + 18;
         const end = a.size.x - inspector_w;
         // It stays, unlike the notice on opening.
@@ -8328,6 +8332,8 @@ pub const App = struct {
             gap.* = col.y;
             // A scanner evens out its own light, and its lens has no profile.
             if (d.source.sensor() == .scan and (s == .flat or s == .lens)) continue;
+            // Nor does an ordinary TIFF have photosites to even out.
+            if (d.source.sensor() == .finished and s == .flat) continue;
             if (!s.suits(d.edit.medium)) continue;
             u.tips = tips.of(s, d.edit.medium);
             u.inGroup(s.titleFor(d.edit.medium));
@@ -8664,7 +8670,7 @@ pub const App = struct {
     fn sourceSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.source;
-        if (d.source.info.mono and modes.of(d.edit.medium).channels == .one) return u.label(col.row(18), if (d.source.info.rgb) "Scanned in color. The colors are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
+        if (d.source.info.mono and modes.of(d.edit.medium).channels == .one) return u.label(col.row(18), if (d.source.info.finished) (if (d.source.info.rgb) "A TIFF in color. Its colors are mixed." else "A TIFF in greyscale. Nothing to convert.") else if (d.source.info.rgb) "Scanned in color. The colors are averaged." else if (d.source.info.scanner) "Scanned in greyscale. Nothing to convert." else "Monochrome sensor. Nothing to convert.", .body, theme.dim, .left);
         const mode = modes.of(d.edit.medium);
         const monochrome = mode.monochrome;
         if (mode.light == .kelvin) a.processRow(col, d);

@@ -2,6 +2,9 @@
 //! subfolder in it, and a file name made from a pattern such as
 //! `{name}-{seq:3}`.
 const std = @import("std");
+const c = @import("c");
+const listing = @import("../browser/listing.zig");
+const sidecar = @import("../sidecar.zig");
 const Metadata = @import("../metadata.zig").Metadata;
 
 pub const Place = enum(c_int) {
@@ -202,9 +205,28 @@ pub const Taken = struct {
     }
 };
 
+/// Whether the file at `path`, which is there, is a picture to edit rather than an
+/// earlier export: one of `pictures`, one with edits or a rating, or a camera's RAW.
+/// TIFFs may be either, and an export must never take the place of an original.
+pub fn isOriginal(io: std.Io, path: [:0]const u8, pictures: []const [:0]const u8) bool {
+    if (!listing.isRaw(path)) return false; // it can't be opened
+    for (pictures) |p| if (listing.isRaw(p) and c.fc_same_file(path.ptr, p.ptr)) return true;
+    var buf: [4096]u8 = undefined;
+    const edits = std.fmt.bufPrint(&buf, "{s}" ++ sidecar.extension, .{path}) catch return true;
+    if (std.Io.Dir.cwd().access(io, edits, .{})) return true else |e| if (e != error.FileNotFound) return true;
+    // To look into one that is only in the cloud would download it.
+    var modified: i64 = 0;
+    var size: u64 = 0;
+    var offline = false;
+    if (c.fc_file_info(path.ptr, &modified, &size, &offline) and offline) return true;
+    return c.fc_raw_in_tiff(path.ptr);
+}
+
 /// The file to write, or null if it is there and should be left alone.
-/// `error.Exists` if that has to be asked; `buf` then holds its path.
-pub fn destination(buf: []u8, io: std.Io, dir: []const u8, name: []const u8, extension: []const u8, existing: Existing, taken: ?*Taken) !?[:0]const u8 {
+/// `error.Exists` if that has to be asked; `buf` then holds its path. `pictures` are
+/// those being exported. Originals are never replaced, nor is there anything to ask
+/// about them: the new file gets a number.
+pub fn destination(buf: []u8, io: std.Io, dir: []const u8, name: []const u8, extension: []const u8, existing: Existing, taken: ?*Taken, pictures: []const [:0]const u8) !?[:0]const u8 {
     for (1..10000) |n| {
         const path = if (n == 1)
             try std.fmt.bufPrintSentinel(buf, "{s}/{s}{s}", .{ std.mem.trimEnd(u8, dir, "/"), name, extension }, 0)
@@ -214,6 +236,7 @@ pub fn destination(buf: []u8, io: std.Io, dir: []const u8, name: []const u8, ext
         const there = if (std.Io.Dir.cwd().access(io, path, .{})) true else |e| e != error.FileNotFound;
         if (there and existing == .skip) return null;
         if (there and existing == .number) continue;
+        if (there and isOriginal(io, path, pictures)) continue;
         if (there and existing == .ask) return error.Exists;
         if (taken) |t| try t.add(path);
         return path;
@@ -381,20 +404,45 @@ test "folders and files are found and made" {
     const out = try folder(&dir_buf, .beside, "", "out", raw, "");
     try std.Io.Dir.cwd().createDirPath(io, out);
     var path_buf: [600]u8 = undefined;
-    const first = (try destination(&path_buf, io, out, "a", ".tif", .number, null)).?;
+    const first = (try destination(&path_buf, io, out, "a", ".tif", .number, null, &.{})).?;
     try tmp.dir.writeFile(io, .{ .sub_path = "out/a.tif", .data = "" });
-    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .number, null)).?, "/a-2.tif"));
-    try std.testing.expectEqualStrings(first, (try destination(&path_buf, io, out, "a", ".tif", .replace, null)).?);
-    try std.testing.expectEqual(null, try destination(&path_buf, io, out, "a", ".tif", .skip, null));
-    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "b", ".tif", .ask, null)).?, "/b.tif"));
-    try std.testing.expectError(error.Exists, destination(&path_buf, io, out, "a", ".tif", .ask, null));
+    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .number, null, &.{})).?, "/a-2.tif"));
+    try std.testing.expectEqualStrings(first, (try destination(&path_buf, io, out, "a", ".tif", .replace, null, &.{})).?);
+    try std.testing.expectEqual(null, try destination(&path_buf, io, out, "a", ".tif", .skip, null, &.{}));
+    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "b", ".tif", .ask, null, &.{})).?, "/b.tif"));
+    try std.testing.expectError(error.Exists, destination(&path_buf, io, out, "a", ".tif", .ask, null, &.{}));
     try std.testing.expect(std.mem.endsWith(u8, std.mem.sliceTo(&path_buf, 0), "/a.tif"));
 
     // Two of the same name in one export are kept apart, even when replacing.
     var taken: Taken = .{ .gpa = std.testing.allocator };
     defer taken.deinit();
-    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .replace, &taken)).?, "/a.tif"));
-    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .replace, &taken)).?, "/a-2.tif"));
+    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .replace, &taken, &.{})).?, "/a.tif"));
+    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .replace, &taken, &.{})).?, "/a-2.tif"));
     // Nor is there anything to ask about a file this export wrote itself.
-    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .ask, &taken)).?, "/a-3.tif"));
+    try std.testing.expect(std.mem.endsWith(u8, (try destination(&path_buf, io, out, "a", ".tif", .ask, &taken, &.{})).?, "/a-3.tif"));
+}
+
+test "originals are never replaced" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [512]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dir_buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var buf: [600]u8 = undefined;
+    for ([_][]const u8{ "open.tif", "edited.tif", "edited.tif.fcm", "export.tif" }) |n| try tmp.dir.writeFile(io, .{ .sub_path = n, .data = "" });
+    // A camera's: big-endian, with a directory that only says color filters.
+    try tmp.dir.writeFile(io, .{ .sub_path = "raw.tif", .data = "MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x06\x00\x03\x00\x00\x00\x01\x80\x23\x00\x00\x00\x00\x00\x00" });
+    try tmp.dir.symLink(io, "open.tif", "link.tif", .{});
+    var open_buf: [600]u8 = undefined;
+    // However it is spelled.
+    const pictures = [_][:0]const u8{try std.fmt.bufPrintSentinel(&open_buf, "{s}/./link.tif", .{dir}, 0)};
+    for ([_][]const u8{ "open", "edited", "raw" }) |name| {
+        for ([_]Existing{ .replace, .ask, .number }) |existing| {
+            const to = (try destination(&buf, io, dir, name, ".tif", existing, null, &pictures)).?;
+            try std.testing.expect(std.mem.endsWith(u8, to, "-2.tif"));
+        }
+        try std.testing.expectEqual(null, try destination(&buf, io, dir, name, ".tif", .skip, null, &pictures));
+    }
+    try std.testing.expect(std.mem.endsWith(u8, (try destination(&buf, io, dir, "export", ".tif", .replace, null, &pictures)).?, "/export.tif"));
+    try std.testing.expectError(error.Exists, destination(&buf, io, dir, "export", ".tif", .ask, null, &pictures));
 }
