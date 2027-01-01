@@ -700,12 +700,17 @@ pub const Document = struct {
     /// The finished tone, as light as the colours are, at a place in the source,
     /// for an edit that may be another than the one drawn. Null in monochrome.
     pub fn toneOfColors(d: *const Document, e: *const Edit, x: f32, y: f32) ?f32 {
+        return color.greyOf(d.finishedColor(e, x, y) orelse return null);
+    }
+
+    /// The finished colour there, in sRGB.
+    pub fn finishedColor(d: *const Document, e: *const Edit, x: f32, y: f32) ?[3]f32 {
         const s = if (d.colors) |*s| s else return null;
         const i = s.small[0].index(x, y) orelse return null;
         const f: color.Finish = .from(&d.source, e, (s.held orelse return null).wb);
         var room: [masks.max]f32 = undefined;
         const cover = s.coverAt(e, &room, x, y);
-        return color.greyOf(f.pixel(s.lightAt(e, &f, cover, i, x, y), cover));
+        return f.pixel(s.lightAt(e, &f, cover, i, x, y), cover);
     }
 
     /// Find the white balance and the matrix with a chart that is in this place in the

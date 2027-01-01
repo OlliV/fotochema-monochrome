@@ -45,7 +45,7 @@ typedef struct {
     float mix_b[FC_MASKS + 1][4];    // dehaze, fog; the first says whether there is any fog
     float vignette_at[4]; // its centre, in points, and what makes a distance from there relative
     float vignette[4];    // where it begins and ends, and its stops
-    float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then
+    float proof[4];       // 1 = as in print, but not left of the split, where it is the edited picture then; in colour the second is 1 to mark what the paper can't show
     float marks[4];       // 1 = pure black and white marked, 2 = tones shown as zones; the zone to show in red, or -1
     float strip_line[4];  // test strip: its darkest or softest and its lightest or hardest end, as shares of the crop
     float strip[4];       // its number of bands, 0 for none, the light that each band adds, and how many tone tables each has of its own, 0 if they share those of the picture
@@ -69,7 +69,7 @@ typedef struct {
     float chroma[4];    // saturation, colour boost, how strong a colour is that gets half of the boost, and the number of masks
     float mask_chroma[FC_MASKS][4]; // what each mask adds to the first two
     float tone_base[4]; // InColors.Tones in src/tools/detail.zig; the fourth is 1 for a negative
-    float tone_range[4];
+    float tone_range[4]; // the fourth is the gamut that `screen` goes to, an fwg.Gamut
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.
@@ -195,9 +195,9 @@ void fc_choose_paper(int command, const char *message);
 // The same for a table of colours: .cube, or a profile of Lightroom.
 void fc_choose_process(int command, const char *message);
 // What `count` colours look like in print, with the paper as white. Both are
-// display-encoded sRGB, three numbers each, and may be the same memory. `white`
+// display-encoded sRGB, or Display P3 if `wide`, three numbers each, and may be the same memory. `white`
 // becomes the XYZ of the paper. Any thread. False if the profile can't be used.
-bool fc_proof(const char *path, bool relative, const float *rgb, size_t count, float *out, float *white);
+bool fc_proof(const char *path, bool relative, bool wide, const float *rgb, size_t count, float *out, float *white);
 
 // Which metadata to write into exported files.
 enum { FC_INCLUDE_INFO = 1, FC_INCLUDE_LOCATION = 2, FC_INCLUDE_COPYRIGHT = 4 };
@@ -364,8 +364,8 @@ void fc_upload_color_look(const float *values, size_t count);
 // For tests: what the shader makes of `n` colours of the camera, four floats
 // each. The fourth is how much there is of every other mask, the first included;
 // of the rest there is what is left. With `detail` in `view`, that is applied as well,
-// with layers made up from the fourth. 0 if it worked, 1 without a GPU, 2 if the shader failed.
-int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *in, float *out, size_t n);
+// with layers made up from the fourth, and with `proof` the paper, whose fourth value comes out too. 0 if it worked, 1 without a GPU, 2 if the shader failed.
+int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *papers, size_t paper_count, const float *in, float *out, size_t n);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 // The same after `fc_upload_colors`.
@@ -380,6 +380,8 @@ void fc_upload_before_curve(const float *values, size_t count);
 void fc_upload_toning(const float *values, size_t count);
 // The same to show the picture as in print, toning included.
 void fc_upload_proof(const float *values, size_t count);
+// What paper makes of colours: InColors.grids in src/proof.zig.
+void fc_upload_color_proof(const float *values, size_t count);
 // What local contrast (four 16-bit floats per sample), sharpening and blur
 // (one per pixel) are made of, mottle, and log2 of the light without grain.
 // Null frees the memory. A picture in colour has the first three as well, of which

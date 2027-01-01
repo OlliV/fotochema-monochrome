@@ -31,7 +31,7 @@ static NSPasteboard *pasteboard; // nil for the usual one
 static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, tintTexture, paletteTexture, beforeTexture;
 static id<MTLTexture> greenTexture, blueTexture; // with imageTexture as red, or nil in monochrome
 static id<MTLTexture> layerTextures[FC_LAYERS];
-static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer;
+static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer, colorProof;
 static id<MTLBuffer> colorCurves; // for pictures in colour, with
 static FcColorFinish colorFinish, videoFinish, hdrVideoFinish;
 static id<MTLBuffer> colorLook; // and the table of the process
@@ -109,6 +109,7 @@ static bool gpuInit(const char *shaders) {
     static const float untoned[256 * 4];
     fc_upload_toning(untoned, 256 * 4);
     fc_upload_proof(untoned, 256 * 4);
+    fc_upload_color_proof(untoned, 4);
     return imagePipeline && colorPipeline && uiPipeline;
 }
 
@@ -140,6 +141,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentBytes:&colorFinish length:sizeof colorFinish atIndex:1];
         [encoder setFragmentBuffer:colorCurves offset:0 atIndex:2];
         [encoder setFragmentBuffer:colorLook offset:0 atIndex:3];
+        [encoder setFragmentBuffer:colorProof offset:0 atIndex:4];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     } else if (f->has_image && imageTexture && !greenTexture && curveBuffer) {
         [encoder setRenderPipelineState:imagePipeline];
@@ -412,7 +414,7 @@ void fc_upload_color_look(const float *values, size_t count) {
     colorLook = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
-int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *in, float *out, size_t n) {
+int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *papers, size_t paper_count, const float *in, float *out, size_t n) {
     @autoreleasepool {
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
         if (!gpu) return 1;
@@ -434,6 +436,7 @@ int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFi
         [compute setBuffer:results offset:0 atIndex:3];
         [compute setBuffer:[gpu newBufferWithBytes:look length:look_count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:4];
         [compute setBytes:view length:sizeof *view atIndex:5];
+        [compute setBuffer:[gpu newBufferWithBytes:papers length:paper_count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:6];
         [compute dispatchThreads:MTLSizeMake(n, 1, 1) threadsPerThreadgroup:MTLSizeMake(MIN(n, pipeline.maxTotalThreadsPerThreadgroup), 1, 1)];
         [compute endEncoding];
         [commands commit];
@@ -608,6 +611,11 @@ void fc_upload_before_curve(const float *values, size_t count) {
 void fc_upload_toning(const float *values, size_t count) {
     uploads++;
     toningBuffer = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+void fc_upload_color_proof(const float *values, size_t count) {
+    uploads++;
+    colorProof = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
 void fc_upload_proof(const float *values, size_t count) {
@@ -1264,11 +1272,11 @@ static NSDictionary *step(ColorSyncProfileRef profile, CFStringRef intent, CFStr
     };
 }
 
-bool fc_proof(const char *path, bool relative, const float *rgb, size_t count, float *out, float *white) {
+bool fc_proof(const char *path, bool relative, bool wide, const float *rgb, size_t count, float *out, float *white) {
     @autoreleasepool {
         ColorSyncProfileRef paper = open_paper([NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil]);
         if (!paper) return false;
-        ColorSyncProfileRef screen_ = ColorSyncProfileCreateWithName(kColorSyncSRGBProfile);
+        ColorSyncProfileRef screen_ = ColorSyncProfileCreateWithName(wide ? kColorSyncDisplayP3Profile : kColorSyncSRGBProfile);
         // Three numbers of 16.16 bits after eight bytes, big-endian.
         NSData *tag = CFBridgingRelease(ColorSyncProfileCopyTag(paper, CFSTR("wtpt")));
         const uint8_t *b = tag.bytes;

@@ -48,7 +48,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/camera_profile.zig` | The process: matrices of cameras, tables from `.cube` files and Lightroom profiles, and what was found with colour charts |
 | `src/white.zig` | White balance as kelvin and tint, by the colours of the camera |
 | `src/color.zig` | The pipeline of the modes in colour, from the planes of the RAW to finished tones |
-| `src/proof.zig` | Soft proofing: papers, and how they change each tone |
+| `src/proof.zig` | Soft proofing: papers, and how they change each tone or colour |
 | `src/hdr.zig` | Highlights brighter than white, on the screen and in JPEG files |
 | `src/tools/vignette.zig` | Vignette of the finished picture |
 | `src/strip.zig` | Test strip: which band a point is in, the light each band adds, and the paper grade of each |
@@ -133,6 +133,8 @@ The mode also picks where the edit starts: `Document.origin` is the untouched pi
 **Masks in colour.** `Finish.masked` in `src/color.zig` is the finish with what one mask adds to the grade, and `Curves.bakeOne` makes its tables. The tables of the picture hold light, and those of masks tones: what masks do adds up in tones, as in monochrome, because small errors in dark light would grow otherwise. *Saturation* and *Color boost* add up by coverage before they are applied. `Raster` is the one of monochrome, and so are the tones that masks go by: they come from `Document.pixels`, also in exports. `Document.colors` has a small raster of its own for the scopes and thumbnails. `color.plain` leaves masks out, as finished tones have them already.
 
 **Proofing.** Each tone has one colour once it is toned, so the whole effect of a paper is a table like that of toning, and takes its place in the shader. ColorSync converts the 256 colours to the profile and back with the paper as white; the white of the paper comes from the `wtpt` tag afterwards. Black point compensation is done in `src/proof.zig`, since ColorSync's own gets white wrong on the way back to the screen. The warnings are just red entries in the table.
+
+**Proofing in colour.** There each colour changes, so `proof.InColors` is a table with three sides, 33 colours along each, from finished colours to those in print. There is one for each `fwg.Gamut`, as the window and a video monitor may be finished in different ones; `tone_range[3]` of `FcColorFinish` says which to read. `on_paper` in the shader must match `InColors.apply`, which a test checks. The fourth value of each entry is above 0 where the paper falls short: closer than 1 to its black in CIE Lab, or, for a profile, more than 4 off by CIE94 when converted with the relative intent, whichever is chosen for the picture. The shader marks those, so *Warnings* needs no new table.
 
 **HDR.** An optional last step, on the screen and in JPEG exports. The finished picture stays as it is, and the shader (`brightened`) multiplies its light afterwards. `src/hdr.zig` finds the light that gets the tone *Start* in the main tone table; from there on, each 0.18 of density is a stop, that of the scene at a film gamma of 0.6. The density comes from `Guide`, as for masks for some tones, so that grain isn't amplified, plus what detail and fog changed; `brightened` fades out by the finished tone of the pixel itself, which keeps twigs before a sky from getting halos. *Dim shadows* goes by the finished tone alone, and only where there is room for HDR, too. The limit is *Above white* or the room that `NSScreen` says there is, whichever is less, with a soft shoulder. Only the first is saved. The room changes with the brightness of the screen and grows slowly after HDR is turned on, so the view asks for it ten times a second while it is on. Anything but the window has no room, so copies and screenshots show the usual tones; in script runs, `dim:2` gives them room and makes them that much darker.
 
@@ -246,6 +248,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 | Vignette | `vignette`, in `image_fragment` and `color_fragment` | `Field.apply` in `src/tools/vignette.zig` |
 | Bands of the test strip | `strip_band`, and the lines with `v.strip` in `image_fragment` | `Strip.band` and `shift` in `src/strip.zig`, used by the status bar through `Curves.evalBand`, after detail and fog. For paper grades each band has its own tables, made in `App.uploadCurves` |
 | Toning | `toned` | `Table` in `src/tools/toning.zig` |
+| Paper, in colour (checked) | `on_paper` | `InColors.apply` in `src/proof.zig`, for the status bar |
 | HDR | `brightened`, and the lines with `hdr` in `image_fragment` | `rise` and `change` in `src/hdr.zig`, used by `Shine` and `Brighten` in `src/export/export.zig` |
 
 **Exports, several pixels at a time.** Exports go through the steps in the table above eight pixels at once, with functions ending in `Lanes` (`Curves.evalLanes`, `applyLanes` in `src/tools/detail.zig`, `clearLanes` in `src/tools/masks/fog.zig`, `Field.applyLanes`, `Mapping.applyLanes`, `Lut.atLanes`, and the others next to them), and `bicubicLanes` in `src/export/export.zig`. Each does the same arithmetic in the same order as the function for one pixel beside it, so exports come out the same to the bit; a change to one needs the same change to the other. The tests compare them bit for bit, as they do `log2` and `exp2` in `src/simd.zig` with Zig's own; after a new version of Zig, run those over every float with `FC_EXHAUSTIVE=1 zig build test -Doptimize=ReleaseFast`.
@@ -258,6 +261,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 
 - `FcImageView` in `src/platform/platform.h` and `ImageView` in the shader: names, order, and offsets of the fields (checked).
 - `FcColorFinish` and `ColorFinish`, and `Curves.size` in `src/color.zig` and `color_size` (checked).
+- `InColors.size` and `InColors.black` in `src/proof.zig`, and `paper_size` and `paper_black` (checked).
 - `FcVideo` and `Video`, and `FC_WHITE_NITS` and `white_nits` (checked).
 - `FcInstance` and `Instance` (checked), and the `FC_KIND_` numbers and `Kind` in the shader (checked).
 - `[[buffer(n)]]` and `[[texture(n)]]` in the shader and the indices in `src/platform/macos.m`. Only the textures of the layers, `FC_LAYER_`, are checked.

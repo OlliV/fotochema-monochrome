@@ -323,6 +323,9 @@ pub const App = struct {
     /// What `proof_table` was made from. There is no table if that failed.
     shown_proof: ?proof.Key = null,
     proof_table: ?proof.Table = null,
+    /// The same for pictures in colour, made from `shown_color_proof`.
+    color_proof: ?*proof.InColors = null,
+    shown_color_proof: ?proof.Choice = null,
 
     tool: Tool = .view,
     aspect: usize = 0,
@@ -2637,6 +2640,7 @@ pub const App = struct {
     }
 
     pub fn deinit(a: *App) void {
+        if (a.color_proof) |t| a.gpa.destroy(t);
         a.finishExport();
         a.stopBatch();
         if (a.asked) |x| a.forgetAsked(x);
@@ -3979,7 +3983,7 @@ pub const App = struct {
             c.FC_CMD_HDR => suits(d, .hdr),
             c.FC_CMD_RESET_GRADE => suits(d, .grade),
             c.FC_CMD_MASK_LINEAR, c.FC_CMD_MASK_RADIAL, c.FC_CMD_MASK_BRUSH, c.FC_CMD_MASK_OVERLAY => suits(d, .masks),
-            c.FC_CMD_SPLIT, c.FC_CMD_PROOF, c.FC_CMD_CLIPPING, c.FC_CMD_ZONES, c.FC_CMD_PAPER_VERSION => !inColor(d),
+            c.FC_CMD_SPLIT, c.FC_CMD_CLIPPING, c.FC_CMD_ZONES => !inColor(d),
             c.FC_CMD_EXPORT => a.exporting == null and a.batch == null,
             else => true,
         };
@@ -4387,9 +4391,9 @@ pub const App = struct {
             .to_source_y = .{ t.c / g.src_h, t.d / g.src_h, t.ty / g.src_h, 0 },
             .to_source_w = .{ t.gx, t.gy, t.w, 0 },
             .crop = .{ crop.x0, crop.y0, crop.x1, crop.y1 },
-            .proof = .{ if (a.printed() != null) 1 else 0, 0, 0, 0 },
+            .proof = .{ if (a.printed() != null) 1 else 0, if (a.proof.warnings) 1 else 0, 0, 0 },
             .marks = .{ @floatFromInt(@backingInt(a.marks)), a.pointer_zone orelse -1, 0, 0 },
-            .background = if (a.printed()) |p| .{ p.paper[0], p.paper[1], p.paper[2], 1 } else if (a.solo or a.bare) .{ 0, 0, 0, 1 } else theme.viewer,
+            .background = if (a.printed()) |p| .{ p[0], p[1], p[2], 1 } else if (a.solo or a.bare) .{ 0, 0, 0, 1 } else theme.viewer,
             .outside = if (a.tool == .crop) 0.3 else 0,
             .nearest = if (a.scale / k >= 2) 1 else 0,
             .lens_center = .{ warp.center.x, warp.center.y, g.src_w, g.src_h },
@@ -4666,6 +4670,7 @@ pub const App = struct {
 
     /// Returns whether the picture in colour is another one now.
     fn refreshColors(a: *App, d: *Document) bool {
+        if (a.proofing) a.refreshColorProof();
         const look = a.finishedLook(d);
         const dragging = a.gradual and (a.ui.down or a.panel_turn != null);
         d.drawColors(&look, dragging) catch {
@@ -4816,6 +4821,18 @@ pub const App = struct {
         a.shown_proof = want;
         a.proof_table = proof.Table.of(want) catch null;
         if (a.proof_table) |*t| c.fc_upload_proof(&t.data[0], proof.Table.size * 4);
+    }
+
+    fn refreshColorProof(a: *App) void {
+        var want = a.proof;
+        want.paper = a.paper();
+        // The shader marks them.
+        want.warnings = false;
+        if (a.shown_color_proof) |now| if (std.meta.eql(now, want)) return;
+        a.shown_color_proof = want;
+        if (a.color_proof) |t| a.gpa.destroy(t);
+        a.color_proof = proof.InColors.of(a.gpa, &want) catch null;
+        if (a.color_proof) |t| c.fc_upload_color_proof(&t.grids[0][0][0], t.grids.len * proof.InColors.nodes * 4);
     }
 
     /// What masks limited to some tones read them from. Hiding *Film* does not
@@ -4999,11 +5016,11 @@ pub const App = struct {
         return if (out.x0 < out.x1 and out.y0 < out.y1) out else null;
     }
 
-    /// How the picture is changed by the paper, if it is shown on one now.
-    fn printed(a: *const App) ?*const proof.Table {
+    /// The colour of the paper, if the picture is shown on one now.
+    fn printed(a: *const App) ?[3]f32 {
         if (!a.proofing or a.compare or a.tool == .crop or a.inGrid()) return null;
-        if (a.doc) |d| if (inColor(d)) return null;
-        return if (a.proof_table) |*t| t else null;
+        if (a.doc) |d| if (inColor(d)) return if (a.color_proof) |t| t.paper else null;
+        return if (a.proof_table) |*t| t.paper else null;
     }
 
     /// Where the split is, kept on the picture.
@@ -5344,7 +5361,7 @@ pub const App = struct {
         if (u.button(rect(end - 188, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
         a.exportButton("Export…", true);
         if (u.button(rect(end - 144, 8, 70, 24), "Compare", .{ .on = a.split and !inColor(d), .enabled = !inColor(d) })) a.command(c.FC_CMD_SPLIT);
-        if (u.button(rect(end - 70, 8, 58, 24), "Proof", .{ .on = a.proofing and !inColor(d), .enabled = !inColor(d) })) a.command(c.FC_CMD_PROOF);
+        if (u.button(rect(end - 70, 8, 58, 24), "Proof", .{ .on = a.proofing })) a.command(c.FC_CMD_PROOF);
     }
 
     fn copyButtons(a: *App, x: f32, can_paste: bool) void {
@@ -5469,10 +5486,19 @@ pub const App = struct {
             const p = a.sourceAt(u.mouse);
             var look = a.finishedLook(d);
             if (a.tool == .strip and !a.compare) look = a.bandLook(&look, a.strip.band(a.rectToScreen(look.geometry.crop), u.mouse));
-            const plain = d.toneOfColors(&look, p.x, p.y) orelse return;
+            const rgb = d.finishedColor(&look, p.x, p.y) orelse return;
             const edges = (if (a.compare) Vignette{} else look.vignette).over(look.geometry.crop);
-            const tone_ = a.curves.finished(null, null, color.asLight(plain), p, .{}, &edges, a.toFrame(u.mouse));
-            var line: [32]u8 = undefined;
+            const shade = struct {
+                fn of(app: *const App, v: f32, place: Vec, around: anytype) f32 {
+                    return app.curves.finished(null, null, color.asLight(v), place, .{}, around, app.toFrame(app.ui.mouse));
+                }
+            }.of;
+            const tone_ = shade(a, color.greyOf(rgb), p, &edges);
+            var line: [64]u8 = undefined;
+            if (a.printed() != null) {
+                const seen: [3]f32 = .{ shade(a, rgb[0], p, &edges), shade(a, rgb[1], p, &edges), shade(a, rgb[2], p, &edges) };
+                return u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, std.fmt.bufPrint(&line, "Tone {d:.0}%   Printed {d:.0}%", .{ tone_ * 100, a.color_proof.?.lightOf(seen) * 100 }) catch return, .body, theme.text, .right);
+            }
             return u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, std.fmt.bufPrint(&line, "Tone {d:.0}%", .{tone_ * 100}) catch return, .body, theme.text, .right);
         }
         // It measures the edited picture.
@@ -5496,7 +5522,7 @@ pub const App = struct {
         }
         const value = a.curves.finished(&a.raster, &coarse, t, a.sourceAt(u.mouse), band, &edges, a.toFrame(u.mouse));
         var in_print: [32]u8 = undefined;
-        const print = if (a.printed()) |p| std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{p.lightOf(value) * 100}) catch "" else "";
+        const print = if (a.printed() != null) std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{a.proof_table.?.lightOf(value) * 100}) catch "" else "";
         if (a.marks == .zones) a.pointer_zone = @round(curve.zone(value));
         // Film adds density to its base; a sensor is full at white.
         var in_light: [48]u8 = undefined;
@@ -5525,7 +5551,7 @@ pub const App = struct {
             else if (a.marks == .zones)
                 "Each zone in its own grey, the one under the pointer in red · exports are not affected · " ++ cap(.zones) ++ " back to normal"
             else if (a.printed() != null)
-                "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side"
+                (if (inColor(d)) "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal" else "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side")
             else if (inColor(d))
                 cap(.overview) ++ " all keys · double-click for 1:1 · scroll to pan · pinch to zoom"
             else
@@ -7930,7 +7956,7 @@ pub const App = struct {
     fn paperControls(a: *App, col: *Column, d: *const Document) void {
         const u = &a.ui;
         const now = a.paper();
-        const failed = a.shown_proof != null and a.proof_table == null;
+        const failed = if (inColor(d)) a.shown_color_proof != null and a.color_proof == null else a.shown_proof != null and a.proof_table == null;
         const row = col.row(24);
         u.label(row, "Paper", .body, theme.dim, .left);
         const at = rect(row.x0 + 46, row.y0, row.width() - 46, 24);

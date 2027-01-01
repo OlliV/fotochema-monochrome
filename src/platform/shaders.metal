@@ -367,9 +367,36 @@ static float4 color_out(constant ColorFinish &f, float4 value) {
 
 // What is left is to frame it, the masks and the vignette. Apart from `image_fragment`, so
 // that monochrome pays nothing for it. The place is found in the same way.
+// What paper makes of a finished colour, and above 0 if it can't show it. Must match
+// InColors.apply in proof.zig; `paper_black` is InColors.black.
+constant int paper_size = 33;
+constant float paper_black = 0.0143031;
+static float4 on_paper(constant ColorFinish &f, device const float4 *papers, float3 value) {
+    device const float4 *grid = papers + int(f.tone_range.w) * paper_size * paper_size * paper_size;
+    float3 x = saturate(value) * (paper_size - 1);
+    int3 i = min(int3(x), paper_size - 2);
+    float3 part = x - float3(i);
+    int3 strides = int3(paper_size * paper_size, paper_size, 1);
+    int corner = i.x * strides.x + i.y * strides.y + i.z;
+    // From the channel that is furthest on to the one that is least.
+    int3 order = int3(0, 1, 2);
+    if (part[order.x] < part[order.y]) order = order.yxz;
+    if (part[order.y] < part[order.z]) order = order.xzy;
+    if (part[order.x] < part[order.y]) order = order.yxz;
+    float4 now = grid[corner], done = now;
+    for (int k = 0; k < 3; k++) {
+        corner += strides[order[k]];
+        float4 next = grid[corner];
+        done += part[order[k]] * (next - now);
+        now = next;
+    }
+    return done;
+}
+
 fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [[buffer(0)]],
                                constant ColorFinish &finish [[buffer(1)]], constant float *curves [[buffer(2)]],
                                device const float *look [[buffer(3)]],
+                               device const float4 *papers [[buffer(4)]],
                                texture2d<float> red [[texture(0)]], texture2d<float> green [[texture(1)]],
                                texture2d<float> blue [[texture(2)]], texture2d_array<float> masks [[texture(3)]],
                                texture2d<float> color_bands [[texture(4)]], texture2d<float> color_fine [[texture(5)]],
@@ -408,6 +435,10 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     // Steps on the finished picture go above this, where the values are those that exports
     // have. Below it only what is drawn over the picture, for the window. Every return
     // goes through `color_out`, or video gets tones for light.
+    if (v.proof.x > 0.5) {
+        float4 print = on_paper(finish, papers, value);
+        value = v.proof.y > 0.5 && print.w > 0 && max3(value.r, value.g, value.b) > paper_black ? marked_red : print.rgb;
+    }
     if (finish.bend.w > 0.5 && finish.bend.w < 1.5) {
         // The window is in sRGB, where what only Display P3 has is below 0 or above 1.
         float3 light = by_rows(finish.window, srgb_light(value));
@@ -420,13 +451,15 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // Only for tests, through fc_test_colors.
 kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant float *curves [[buffer(1)]],
                        constant float4 *in [[buffer(2)]], device float4 *out [[buffer(3)]],
-                       device const float *look [[buffer(4)]], constant ImageView &v [[buffer(5)]], uint i [[thread_position_in_grid]]) {
+                       device const float *look [[buffer(4)]], constant ImageView &v [[buffer(5)]],
+                       device const float4 *papers [[buffer(6)]], uint i [[thread_position_in_grid]]) {
     float cover[max_masks];
     for (int m = 0; m < max_masks; m++) cover[m] = m % 2 == 0 ? in[i].w : 1 - in[i].w;
     float3 scan = in[i].rgb;
     float k = in[i].w;
     if (v.detail.w > 0.5) scan = color_detail(v, finish, scan, v.mix_a[0], v.mix_b[0].x, float4(k - 0.5, 0.5 - k, 0.6 * k, 0.5 * k), 0.4 * k - 0.2, float3(k - 0.5, 0.3 * k, -0.2 * k));
     out[i] = float4(color_finished(finish, curves, look, scan, cover), 1);
+    if (v.proof.x > 0.5) out[i] = on_paper(finish, papers, out[i].rgb);
 }
 
 // ---- video ---------------------------------------------------------------------

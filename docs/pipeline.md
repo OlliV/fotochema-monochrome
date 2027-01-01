@@ -88,7 +88,7 @@ Opening a file happens on a worker thread. While editing, the CPU steps run on t
 
 *Before and after* has a second set: a tone table of its own, and a texture of its own if the light differs. It gets no detail, masks, vignette, or toning.
 
-*Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, with a table each. Exports know nothing of it.
+*Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, with a table each. Exports know nothing of it. In colour it is a step of its own on the finished colours, after the vignette, with a table that has three sides.
 
 *HDR* comes last and brightens what is denser than the light tones, by the density without grain. It is left out while proofing. Scopes know nothing of it. For JPEG exports, `Shine` in `src/export/export.zig` works out the brightening by density for each place of the scan, and `Brighten` makes a second picture in HDR from the finished one after cropping. Both are resized, and their difference becomes the gain map. JPEG XL files have none of this unless asked for: either the gain map, or the finished picture with it applied (`Map.apply` in `src/export/gain.zig`), so that the file is in HDR itself.
 
@@ -136,7 +136,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 |---|---|---|
 | Zoom, pan | Nothing | A few numbers |
 | Toning | Toning table, and proof table while proofing | 256 colours, or twice that |
-| Proofing, its paper | Proof table | 256 colours |
+| Proofing, its paper | Proof table | 256 colours; in colour two tables of 35,937 |
 | Crop, rotation, perspective, distortion | Scopes | A few numbers |
 | HDR | Nothing; tones without grain the first time | A few numbers; those tones the first time |
 | Vignette | Tone tables, scopes | A few numbers, and the tables |
@@ -171,7 +171,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Tone tables, masks | `Curves` and `Raster` in `src/tools/masks/masks.zig`, `Lut` in `src/tone.zig` |
 | Vignette | `Field` in `src/tools/vignette.zig` |
 | Toning | `Table` in `src/tools/toning.zig`, in the wide space of `src/fwg.zig` and fitted into sRGB |
-| Proofing | `Table` in `src/proof.zig`, `fc_proof` in `src/platform/macos.m` |
+| Proofing | `Table` and `InColors` in `src/proof.zig`, `fc_proof` in `src/platform/macos.m`, `on_paper` in the shader |
 | HDR | `src/hdr.zig`, `brightened` in `src/platform/shaders.metal` |
 | Deciding what to do again | `App.refresh` in `src/app.zig` |
 | Video monitor | `video_yuv` and `video_rgb` in `src/platform/shaders.metal`, `sendVideo` in `src/platform/macos.m` |

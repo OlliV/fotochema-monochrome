@@ -14,6 +14,7 @@ const masks = @import("../tools/masks/masks.zig");
 const strip = @import("../strip.zig");
 const tone = @import("../tone.zig");
 const color = @import("../color.zig");
+const proof = @import("../proof.zig");
 
 const Field = struct { name: []const u8, offset: usize, size: usize };
 
@@ -120,6 +121,8 @@ test "the shaders agree on the numbers they share" {
     try std.testing.expectEqual(@as(f64, tone.Lut.max_log2), try constant("lut_max"));
     try std.testing.expectEqual(@as(f64, color.Curves.size), try constant("color_size"));
     try std.testing.expectEqual(@as(f64, @import("../camera_profile.zig").Table.steps), try constant("look_steps"));
+    try std.testing.expectEqual(@as(f64, proof.InColors.size), try constant("paper_size"));
+    try std.testing.expectApproxEqAbs(@as(f64, proof.InColors.black), try constant("paper_black"), 1e-6);
     try std.testing.expectEqual(@as(f64, c.FC_WHITE_NITS), try constant("white_nits"));
     const kinds = .{
         .{ "kind_box", c.FC_KIND_BOX },
@@ -143,6 +146,9 @@ test "finished colours are turned into those of the window or of video last" {
     try std.testing.expect(n > 0);
     const turned = std.mem.indexOf(u8, body, "if (finish.bend.w") orelse return error.NotFound;
     try std.testing.expect((std.mem.lastIndexOf(u8, body, "vignette(") orelse return error.NotFound) < turned);
+    // Paper comes after all that changes the picture.
+    const print = std.mem.indexOf(u8, body, "on_paper(") orelse return error.NotFound;
+    try std.testing.expect(print < turned and std.mem.lastIndexOf(u8, body, "vignette(").? < print);
 }
 
 test "the layers are the textures the shader reads them from" {

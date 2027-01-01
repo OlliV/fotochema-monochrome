@@ -129,7 +129,8 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 - The rest of *Grade*, and *Point curve* with the white circle, work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as colour paper has none.
 - Pictures in color are shown in sRGB, or in Display P3 if you choose it under *Settings › General*. Display P3 has stronger reds, oranges, and greens, if your screen can show them. [Exports](#export) have a choice of their own, so choose the same for both to see what the file will look like.
 - The histogram shows only how light the colours are. Exported files and pages from *Print* are in colour, unless the export options say greyscale.
-- *Compare*, *Proof*, and showing clipping or zones are only there in monochrome.
+- [*Proof*](#proofing-for-paper) works in color too, and can also warn of colours the paper can’t show.
+- *Compare*, and showing clipping or zones, are only there in monochrome.
 
 What was set in the missing tools is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
 
@@ -465,9 +466,9 @@ In the grid, <kbd>Cmd</kbd>+<kbd>'</kbd> starts a new version of every selected 
 
 While it is on, the paper is chosen above the *Version* menu in the side panel. The list has the printer profiles installed on the Mac, and *Choose a Profile…* takes any other `.icc` or `.icm` file for a printer and paper. *Matte*, *Glossy*, and *Baryta* are for when you have no profile. They are typical papers, not yours, so take them as a rough guide. For a profile, choose *Perceptual* or *Relative* as you will when printing; *Relative* is with black point compensation.
 
-*Paper white* shows how dark and tinted the paper is. The picture looks dull at first, until your eyes get used to it. *Warnings* marks shadows in red that differ in the picture but will look the same as black in print. What is pure black already isn't marked. With the pointer on the picture, the status bar also shows how light that spot will be in print.
+*Paper white* shows how dark and tinted the paper is. The picture looks dull at first, until your eyes get used to it. *Warnings* marks shadows in red that differ in the picture but will look the same as black in print. What is pure black already isn't marked. In color, and with a profile, it also marks colours that the printer has no ink for and that will look clearly different, such as strong blues and greens. The approximate papers only know how light and dark a print gets, so they mark shadows alone. With the pointer on the picture, the status bar also shows how light that spot will be in print.
 
-With *Compare* on as well, the line divides the edited picture on the left from the print on the right.
+In monochrome, with *Compare* on as well, the line divides the edited picture on the left from the print on the right.
 
 *New version for this paper* starts a version named after the paper to make changes in, so that the other versions stay as they are. Whenever you go back to it, it is proofed on that paper. Choosing another paper there is only for looking, and is forgotten when you leave.
 

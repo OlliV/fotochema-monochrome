@@ -2,11 +2,13 @@
 //! the screen: the edit, and so saving and exporting, never goes through here.
 //!
 //! Every tone has one colour once it is toned, so all that a paper does to the
-//! picture fits in a table of the same kind as that of toning.
+//! picture fits in a table of the same kind as that of toning. Colours need a table with
+//! three sides, `InColors`.
 const std = @import("std");
 const c = @import("c");
 const toning = @import("tools/toning.zig");
 const srgb = @import("srgb.zig");
+const fwg = @import("fwg.zig");
 const Text = @import("tools/lens/correction.zig").Text;
 const Name = @import("tools/masks/masks.zig").Name;
 
@@ -88,8 +90,8 @@ pub const Table = struct {
         var absolute: [size][3]f32 = undefined;
         const paper = &key.choice.paper;
         if (paper.kind == .profile) {
-            const white = try throughProfile(paper, &seen, &relative);
-            for (&absolute, relative) |*a, r| a.* = onPaper(r, white);
+            const white = try throughProfile(paper, paper.intent, .srgb, &seen, &relative);
+            for (&absolute, relative) |*a, r| a.* = onPaper(&to_xyz, &from_xyz, r, white);
         } else {
             const s = sheet(paper.kind);
             for (&relative, &absolute, seen) |*r, *a, rgb| for (r, a, rgb, s.white) |*x, *y, v, w| {
@@ -121,37 +123,189 @@ pub const Table = struct {
     }
 };
 
+/// What paper makes of each finished colour: for a grid of them what is seen in print,
+/// display-encoded like they are, with what lies between worked out by the shader.
+pub const InColors = struct {
+    /// Colours along each side.
+    pub const size = 33;
+    pub const nodes = size * size * size;
+    /// The fourth is above 0 for colours that the paper can't show: shadows that look like
+    /// its black, and colours it has no ink for.
+    pub const Grid = [nodes][4]f32;
+
+    /// For pictures finished in each `fwg.Gamut`, one after the other.
+    grids: [std.enums.values(fwg.Gamut).len]Grid,
+    /// What to surround the picture with, in sRGB.
+    paper: [3]f32,
+    /// How much light the paper has of a perfect white, if it is shown without that.
+    hidden_white: f32,
+
+    /// The lightest tone that counts as black already, and gets no warning.
+    pub const black = 12.92 / 903.3;
+    /// How far off a colour may be in print, as the eye sees it (CIE94). Profiles are about
+    /// half of that off for colours that fit.
+    const far_off = 4;
+
+    /// Fails if the profile is gone or can't be used.
+    pub fn of(gpa: std.mem.Allocator, choice: *const Choice) error{ BadProfile, OutOfMemory }!*InColors {
+        const out = try gpa.create(InColors);
+        errdefer gpa.destroy(out);
+        const room = try gpa.alloc([3]f32, 4 * nodes);
+        defer gpa.free(room);
+        for (std.enums.values(fwg.Gamut), &out.grids) |gamut, *grid| try out.make(choice, gamut, grid, room);
+        for (&out.paper, out.grids[@backingInt(fwg.Gamut.srgb)][nodes - 1][0..3]) |*p, v| p.* = v;
+        return out;
+    }
+
+    fn make(t: *InColors, choice: *const Choice, gamut: fwg.Gamut, grid: *Grid, room: [][3]f32) error{BadProfile}!void {
+        const seen = room[0..nodes];
+        const relative = room[nodes..][0..nodes];
+        const wanted = room[2 * nodes ..][0..nodes];
+        const got = room[3 * nodes ..][0..nodes];
+        for (seen, 0..) |*rgb, i| rgb.* = .{ toneAt(i / (size * size)), toneAt(i / size % size), toneAt(i % size) };
+        const into = spaceOf(gamut);
+        const back = narrow(fwg.inverse(widen(into)));
+        const paper = &choice.paper;
+        var white: [3]f32 = undefined;
+        if (paper.kind == .profile) {
+            @memcpy(wanted, seen);
+            white = try throughProfile(paper, paper.intent, gamut, seen, relative);
+            // Whether the paper has a colour shows when it isn't fitted into those it has.
+            _ = try throughProfile(paper, .relative, gamut, wanted, got);
+        } else {
+            const s = sheet(paper.kind);
+            // That is in sRGB.
+            const xyz = times(to_xyz, s.white);
+            const sheet_white = times(back, xyz);
+            for (&white, xyz, times(to_xyz, .{ 1, 1, 1 })) |*w, v, perfect| w.* = v / perfect;
+            for (relative, seen) |*r, rgb| for (r, rgb, sheet_white) |*x, v, w| {
+                x.* = (s.black + (w - s.black) * srgb.toLight(v)) / w;
+            };
+        }
+        t.hidden_white = if (choice.white) 1 else white[1];
+        const darkest = labOf(times(into, onPaper(&into, &back, relative[0], white)));
+        for (grid, relative, wanted, got) |*o, r, want, is| {
+            const absolute = onPaper(&into, &back, r, white);
+            for (o[0..3], if (choice.white) absolute else r) |*v, x| v.* = encode(x);
+            var lost = 1 - distance(labOf(times(into, absolute)), darkest);
+            if (paper.kind == .profile) lost = @max(lost, differs(labOf(times(into, decode(want))), labOf(times(into, is))) / far_off - 1);
+            o[3] = lost;
+        }
+    }
+
+    fn toneAt(i: usize) f32 {
+        return @as(f32, @floatFromInt(i)) / (size - 1);
+    }
+
+    /// A finished colour in print. Must match `on_paper` in shaders.metal.
+    pub fn apply(t: *const InColors, gamut: fwg.Gamut, rgb: [3]f32) [4]f32 {
+        const grid = &t.grids[@backingInt(gamut)];
+        var part: [3]f32 = undefined;
+        var corner: usize = 0;
+        const strides = [3]usize{ size * size, size, 1 };
+        for (&part, rgb, strides) |*p, v, stride| {
+            const x = std.math.clamp(v, 0, 1) * (size - 1);
+            const i = @min(@as(usize, @intFromFloat(x)), size - 2);
+            p.* = x - @as(f32, @floatFromInt(i));
+            corner += i * stride;
+        }
+        // From the channel that is furthest on to the one that is least.
+        var order = [3]usize{ 0, 1, 2 };
+        if (part[order[0]] < part[order[1]]) std.mem.swap(usize, &order[0], &order[1]);
+        if (part[order[1]] < part[order[2]]) std.mem.swap(usize, &order[1], &order[2]);
+        if (part[order[0]] < part[order[1]]) std.mem.swap(usize, &order[0], &order[1]);
+        var now = grid[corner];
+        var out = now;
+        for (order) |k| {
+            corner += strides[k];
+            const next = grid[corner];
+            for (&out, now, next) |*o, a, b| o.* += part[k] * (b - a);
+            now = next;
+        }
+        return out;
+    }
+
+    /// How light a finished colour in sRGB is in print, as `Table.lightOf`.
+    pub fn lightOf(t: *const InColors, rgb: [3]f32) f32 {
+        return encode(t.hidden_white * toning.lightOf(decode(t.apply(.srgb, rgb)[0..3].*)));
+    }
+};
+
+/// Linear light of a space to XYZ adapted to D50.
+fn spaceOf(gamut: fwg.Gamut) [3][3]f32 {
+    if (gamut == .srgb) return to_xyz;
+    return narrow(fwg.product(widen(to_xyz), fwg.product(fwg.outOf(fwg.srgb), fwg.inverse(gamut.matrix()))));
+}
+fn widen(m: [3][3]f32) fwg.Matrix {
+    var out: fwg.Matrix = undefined;
+    for (&out, m) |*to, row| for (to, row) |*o, v| {
+        o.* = v;
+    };
+    return out;
+}
+fn narrow(m: fwg.Matrix) [3][3]f32 {
+    var out: [3][3]f32 = undefined;
+    for (&out, m) |*to, row| for (to, row) |*o, v| {
+        o.* = @floatCast(v);
+    };
+    return out;
+}
+
+/// CIE Lab of XYZ adapted to D50.
+fn labOf(xyz: [3]f32) [3]f32 {
+    var f: [3]f32 = undefined;
+    for (&f, xyz, d50) |*o, v, w| o.* = (lightness(@max(v / w, 0)) + 16) / 116;
+    return .{ 116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2]) };
+}
+fn distance(a: [3]f32, b: [3]f32) f32 {
+    return @sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+}
+/// How different two colours look, by CIE94: strong ones may differ more.
+fn differs(a: [3]f32, b: [3]f32) f32 {
+    const l = a[0] - b[0];
+    const strong = std.math.hypot(a[1], a[2]);
+    const chroma = strong - std.math.hypot(b[1], b[2]);
+    const all = distance(a, b);
+    const hue = @max(0, all * all - l * l - chroma * chroma);
+    const by_chroma = chroma / (1 + 0.045 * strong);
+    const by_hue = 1 + 0.015 * strong;
+    return @sqrt(l * l + by_chroma * by_chroma + hue / (by_hue * by_hue));
+}
+
+/// Colours with the tone curve of sRGB through the paper and back. With the relative
+/// intent `in` becomes what was asked of the paper, its black being the darkest.
 /// Returns the white of the paper as XYZ relative to a perfect one.
-fn throughProfile(paper: *const Paper, seen: *const [Table.size][3]f32, out: *[Table.size][3]f32) error{BadProfile}![3]f32 {
+fn throughProfile(paper: *const Paper, intent: Intent, gamut: fwg.Gamut, in: [][3]f32, out: [][3]f32) error{BadProfile}![3]f32 {
     var buf: [1025]u8 = @splat(0);
     const path = paper.path.slice();
     if (path.len == 0) return error.BadProfile;
     @memcpy(buf[0..path.len], path);
-    const relative = paper.intent == .relative;
-    var in = seen.*;
+    const relative = intent == .relative;
+    const wide = gamut == .display_p3;
     var white: [3]f32 = undefined;
     if (relative) {
         // Black point compensation: black becomes the black of the paper, and
         // the rest moves along. ColorSync has it too, but gets white wrong when
         // it goes on to the screen.
         var black: [1][3]f32 = .{.{ 0, 0, 0 }};
-        if (!c.fc_proof(&buf, true, &black[0], 1, &black[0], &white)) return error.BadProfile;
+        if (!c.fc_proof(&buf, true, wide, &black[0], 1, &black[0], &white)) return error.BadProfile;
         const least = std.math.clamp(toning.lightOf(decode(black[0])), 0, 0.5);
-        for (&in) |*rgb| for (rgb) |*x| {
+        for (in) |*rgb| for (rgb) |*x| {
             x.* = srgb.toTone(least + (1 - least) * srgb.toLight(x.*));
         };
     }
-    if (!c.fc_proof(&buf, relative, &in[0], in.len, &out[0], &white)) return error.BadProfile;
+    if (!c.fc_proof(&buf, relative, wide, &in[0], in.len, &out[0], &white)) return error.BadProfile;
     for (out) |*rgb| {
         for (rgb) |x| if (!std.math.isFinite(x)) return error.BadProfile;
         rgb.* = decode(rgb.*);
     }
-    const perfect = [3]f32{ 0.9642, 1, 0.8249 };
-    for (&white, perfect) |*w, p| w.* /= p;
+    for (&white, d50) |*w, p| w.* /= p;
     // Some profiles have nonsense there.
     if (!(white[1] > 0.3 and white[1] < 1.1)) white = @splat(1);
     return white;
 }
+
+const d50 = [3]f32{ 0.9642, 1, 0.8249 };
 
 // Linear sRGB to XYZ adapted to D50, and back.
 const to_xyz = [3][3]f32{ .{ 0.4360747, 0.3850649, 0.1430804 }, .{ 0.2225045, 0.7168786, 0.0606169 }, .{ 0.0139322, 0.0971045, 0.7141733 } };
@@ -163,10 +317,10 @@ fn times(m: [3][3]f32, v: [3]f32) [3]f32 {
     return out;
 }
 
-fn onPaper(rgb: [3]f32, white: [3]f32) [3]f32 {
-    var xyz = times(to_xyz, rgb);
+fn onPaper(into: *const [3][3]f32, back: *const [3][3]f32, rgb: [3]f32, white: [3]f32) [3]f32 {
+    var xyz = times(into.*, rgb);
     for (&xyz, white) |*x, w| x.* *= w;
-    return times(from_xyz, xyz);
+    return times(back.*, xyz);
 }
 
 fn encode(light: f32) f32 {
@@ -244,4 +398,65 @@ test "a printer profile" {
     // A display isn't a paper.
     choice.paper.path = Text(1024).from("/System/Library/ColorSync/Profiles/sRGB Profile.icc").?;
     try std.testing.expectError(error.BadProfile, Table.of(.{ .choice = choice, .toning = .{} }));
+}
+
+test "colours on papers without a profile are those of the tones" {
+    for ([_]Kind{ .matte, .glossy, .baryta }) |kind| for ([_]bool{ true, false }) |white| {
+        const choice: Choice = .{ .paper = .{ .kind = kind }, .white = white };
+        const t: *InColors = try .of(std.testing.allocator, &choice);
+        defer std.testing.allocator.destroy(t);
+        const grey: Table = try .of(.{ .choice = choice, .toning = .{} });
+        for (t.paper, grey.paper) |a, b| try std.testing.expectApproxEqAbs(b, a, 1e-4);
+        for (0..Table.size) |i| {
+            const v = @as(f32, @floatFromInt(i)) / (Table.size - 1);
+            const got = t.apply(.srgb, @splat(v));
+            for (got[0..3], grey.data[i][0..3]) |a, d| try std.testing.expectApproxEqAbs(v + d, a, 1.0 / 255.0);
+            try std.testing.expectApproxEqAbs(grey.printed[i], t.lightOf(@splat(v)), 1.0 / 255.0);
+            // One tone more or less at the edge can't be seen.
+            if (v > InColors.black and (i < 2 or grey.lost[i - 1] == grey.lost[i]) and grey.lost[i + @intFromBool(i + 1 < Table.size)] == grey.lost[i]) try expect((got[3] > 0) == grey.lost[i]);
+        }
+    };
+}
+
+test "colours through a printer profile, and those it has no ink for" {
+    const gpa = std.testing.allocator;
+    var choice: Choice = .{ .paper = .{ .kind = .profile, .path = Text(1024).from("/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc").? } };
+    for (std.enums.values(Intent)) |intent| {
+        choice.paper.intent = intent;
+        const t: *InColors = try .of(gpa, &choice);
+        defer gpa.destroy(t);
+        // What lies between is close to what the profile says itself.
+        var random: std.Random.DefaultPrng = .init(4);
+        for (std.enums.values(fwg.Gamut)) |gamut| {
+            const into = spaceOf(gamut);
+            const back = narrow(fwg.inverse(widen(into)));
+            var colours: [2000][3]f32 = undefined;
+            for (&colours) |*rgb| for (rgb) |*v| {
+                v.* = random.random().float(f32);
+            };
+            var asked = colours;
+            var out: [colours.len][3]f32 = undefined;
+            const white = try throughProfile(&choice.paper, intent, gamut, &asked, &out);
+            var sum: f32 = 0;
+            for (colours, out) |rgb, r| for (t.apply(gamut, rgb)[0..3], onPaper(&into, &back, r, white)) |a, b| {
+                sum += @abs(a - encode(b));
+                try std.testing.expectApproxEqAbs(encode(b), a, 0.05);
+            };
+            try expect(sum / (3 * colours.len) < 1.0 / 255.0);
+            for ([_]f32{ 0.3, 0.5, 0.7, 0.9 }) |v| try expect(t.apply(gamut, @splat(v))[3] <= 0);
+            // No ink is as green or as blue as a screen.
+            for ([_][3]f32{ .{ 0, 1, 0 }, .{ 0, 0, 1 }, .{ 0.1, 1, 0.2 } }) |rgb| try expect(t.apply(gamut, rgb)[3] > 0);
+            // A skin tone is no trouble.
+            try expect(t.apply(gamut, .{ 0.78, 0.6, 0.5 })[3] <= 0);
+        }
+        // The same colour looks the same, whatever it is finished in.
+        const inside = [3]f32{ 0.6, 0.5, 0.4 };
+        const wide = narrow(fwg.product(fwg.Gamut.matrix(.display_p3), fwg.inverse(fwg.Gamut.matrix(.srgb))));
+        var in_p3 = times(wide, decode(inside));
+        for (&in_p3) |*v| v.* = encode(v.*);
+        var seen = times(narrow(fwg.product(fwg.Gamut.matrix(.srgb), fwg.inverse(fwg.Gamut.matrix(.display_p3)))), decode(t.apply(.display_p3, in_p3)[0..3].*));
+        for (&seen, t.apply(.srgb, inside)[0..3]) |*v, want| try std.testing.expectApproxEqAbs(want, encode(v.*), 0.01);
+    }
+    choice.paper.path = Text(1024).from("/nowhere.icc").?;
+    try std.testing.expectError(error.BadProfile, InColors.of(gpa, &choice));
 }

@@ -72,7 +72,7 @@ pub const top = [_]Tip{
     .{ .name = "Perceptual", .text = "Fits all tones into those of the paper as its profile suggests. Choose the same when printing." },
     .{ .name = "Relative", .text = "Moves black to that of the paper and keeps the rest as close as it gets. Choose the same when printing, with black point compensation." },
     .{ .name = "Paper white", .text = "Shows how dark and tinted the paper is. Without it, the paper is as white as the screen, but black stays that of the ink." },
-    .{ .name = "Warnings", .text = "Marks shadows in red that differ in the picture but will look the same as black in print." },
+    .{ .name = "Warnings", .text = "Marks shadows in red that differ in the picture but will look the same as black in print. In color, also what the printer of a profile has no ink for." },
     .{ .name = "New version for this paper", .text = "Starts a version named after the paper, to edit for it. It shows on this paper again whenever you go back to it." },
     .{ .name = "Version", .text = "Switch between versions of this picture, or start a new one. Each has its own edits and undo history." },
     .{ .name = "Film", .text = "For film that was copied with a camera: it is inverted, and the lens that made the copy and the one that exposed the film are corrected on their own." },

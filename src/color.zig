@@ -737,7 +737,7 @@ pub const Finish = struct {
         };
         const ends = f.tones();
         out.tone_base = ends.base ++ .{@as(f32, if (ends.invert) 1 else 0)};
-        out.tone_range = ends.range ++ .{@as(f32, 0)};
+        out.tone_range = ends.range ++ .{@as(f32, @floatFromInt(@backingInt(gamut)))};
         for (out.mask_chroma[0..f.masks.len], f.masks) |*o, *m| o.* = .{ m.grade.chroma.saturation, m.grade.chroma.boost, 0, 0 };
         for (&out.camera, f.matrix) |*o, row| o.* = .{ row[0], row[1], row[2], 0 };
         return out;
@@ -1242,6 +1242,7 @@ test "how light colours are, by tables" {
 }
 
 test "the shader gives the colours of the exact maths" {
+    const unproofed: [4]f32 = @splat(0);
     const gpa = testing.allocator;
     const n = 5000;
     const source = testSource();
@@ -1287,7 +1288,7 @@ test "the shader gives the colours of the exact maths" {
         const tables: Tables = .of(&f, all);
         for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{random.random().float(f32)};
         const finish = f.forShader(1, .window);
-        switch (c.fc_test_colors(@import("platform/shaders.zig").source, &view, &finish, &curves[0].channels[0], all.len * Curves.floats, look.ptr, look.len, &in[0], &out[0], n)) {
+        switch (c.fc_test_colors(@import("platform/shaders.zig").source, &view, &finish, &curves[0].channels[0], all.len * Curves.floats, look.ptr, look.len, &unproofed, unproofed.len, &in[0], &out[0], n)) {
             0 => {},
             // Where tests run without a GPU.
             1 => return error.SkipZigTest,
@@ -1554,5 +1555,42 @@ test "masks go by the colours of the finished picture without its grade" {
             try testing.expectEqual(now, other.ungraded(camera));
             for (tonesOf(now), tonesOf(f.finished(f.light(camera)))) |a, b| try testing.expectApproxEqAbs(b, a, 0.003);
         }
+    }
+}
+
+test "the shader shows colours on paper as the table says" {
+    const gpa = testing.allocator;
+    const proof = @import("proof.zig");
+    const n = 5000;
+    const source = testSource();
+    const curves = try gpa.create(Curves);
+    defer gpa.destroy(curves);
+    const in = try gpa.alloc([4]f32, n);
+    defer gpa.free(in);
+    const out = try gpa.alloc([4]f32, n);
+    defer gpa.free(out);
+    var choice: proof.Choice = .{ .paper = .{ .kind = .profile } };
+    choice.paper.path = @TypeOf(choice.paper.path).from("/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc").?;
+    const papers: *proof.InColors = try .of(gpa, &choice);
+    defer gpa.destroy(papers);
+    var random: std.Random.DefaultPrng = .init(8);
+    for (std.enums.values(fwg.Gamut)) |gamut| {
+        var f: Finish = .of(&source, &samples[0]);
+        f.gamut = gamut;
+        curves.bakeOne(&f, 0);
+        for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{0};
+        const finish = f.forShader(1, .window);
+        var view = std.mem.zeroes(c.FcImageView);
+        var finished: [n][4]f32 = undefined;
+        // Without paper first, as what goes in must be the very same.
+        for ([_]f32{ 0, 1 }, [_][]([4]f32){ &finished, out }) |on, to| {
+            view.proof[0] = on;
+            switch (c.fc_test_colors(@import("platform/shaders.zig").source, &view, &finish, &curves.channels[0], Curves.floats, &camera_profile.Table.none, camera_profile.Table.none.len, &papers.grids[0][0][0], papers.grids.len * proof.InColors.nodes * 4, &in[0], &to[0], n)) {
+                0 => {},
+                1 => return error.SkipZigTest,
+                else => return error.Shader,
+            }
+        }
+        for (finished, out) |before, got| for (papers.apply(gamut, before[0..3].*), got) |want, x| try testing.expectApproxEqAbs(want, x, 0.002);
     }
 }
