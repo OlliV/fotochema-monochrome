@@ -10,7 +10,6 @@ const std = @import("std");
 const color = @import("../color.zig");
 const film = @import("../color_film.zig");
 const fwg = @import("../fwg.zig");
-const white = @import("../white.zig");
 const roll = @import("roll.zig");
 const Document = @import("../document.zig").Document;
 
@@ -52,7 +51,7 @@ pub fn measure(arena: std.mem.Allocator, d: *Document) !?Frame {
         .sample = sample,
         .matrix = undefined,
         .wb = wb,
-        .white = white.againstPanel(&.of(&d.source.info), wb),
+        .white = color.whiteOf(&d.source, wb),
         .exposure = roll.exposureOf(&d.source.info),
     };
     for (&out.clear, &out.dense) |*a, *b| {
