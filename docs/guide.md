@@ -128,7 +128,7 @@ The first tools are not the same for film and for digital pictures:
 
 What each does:
 
-- With *Film*, a negative is inverted and its orange mask taken away. Black, white and the balance of the colors are measured in the scan once. Crop to the picture and press *Auto* in *Film* to measure it better, as the light around the film counts as well otherwise. Choose *Positive* for slides. A slide in its mount is measured without the mount and the light around it, but cropping to the picture first is still surer.
+- With *Film*, a negative is inverted and its orange mask taken away. Black, white and the balance of the colors are measured in the scan once. Crop to the picture and press *Auto* in *Film* to measure it better, as the light around the film counts as well otherwise. Choose *Positive* for slides. A slide in its mount is measured without the mount and the light around it, but cropping to the picture first is still surer. [Black and white](#black-and-white-by-hand) can also be set by hand.
 - *Color head* has the dials of an enlarger for film: *Cyan*, *Magenta*, *Yellow*, and *Density*, in hundredths of density. They work as in the darkroom. For a negative, adding a filter takes its own color away from the picture, and adding density makes it lighter; for a slide it is the other way round. They start at what the film was measured to need, on the scale of real enlargers: about 50 magenta and 50 yellow for film with an orange mask, and more for film without one. No paper or enlarger is quite like another, so take the numbers as a guide. *Density* is lower for thick negatives, which need more light. If you copy the *Color head* to another picture, it gets the same numbers. Change magenta and yellow first, and leave cyan at 0.
 - With *Digital*, *White point* says how light the picture is. *Auto* there makes its lightest part white.
 - *White balance* has *Temp* in kelvin and *Tint* for digital pictures. A higher temperature makes the picture warmer, and a higher tint more magenta. Other programs may give slightly different numbers for the same light. *As shot* goes back to what the camera has written into the file. The Leaf Aptus-II 5 writes the same there whatever the light, so its pictures start in daylight, and the button is called *Daylight*.
@@ -168,6 +168,15 @@ For a digital picture:
 4. Set *White point*, or press *Auto* there, then grade as above. *Roll-off* eases bright parts into white.
 
 To do the same to more pictures, [copy and paste](#copy-and-paste) the settings, or save them as a [preset](#presets).
+
+#### Black and white by hand
+
+If *Auto* in *Film* doesn't get black and white right, set them yourself. Each color of the film has its own, and the numbers are the mean of the three:
+
+- *Pick base* (<kbd>B</kbd>): click clear film, such as the border of a frame, and it becomes black. *Pick highlight* (<kbd>W</kbd>): click the densest part, and it becomes white. For a slide the buttons are *Pick white* (<kbd>B</kbd>) and *Pick black* (<kbd>W</kbd>). What you click loses its color, so choose something that was white or black, and not a red sunset.
+- *Film base*, or *White point* for a slide, moves black and white together. *Range* says how far apart they are: less gives more contrast. Both move all three colors along, so they stay balanced.
+
+The balance of the middle tones and the numbers of the *Color head* stay as they are. What you have set stays when you change the flat field or switch between *Negative* and *Positive*. *Auto* measures it anew.
 
 #### Scopes for color
 

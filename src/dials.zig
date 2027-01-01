@@ -44,6 +44,10 @@ pub fn filter(measured: f32) Slider {
 pub fn density(initial_base: f32) Slider {
     return .{ .min = 0, .max = 3, .default = -initial_base, .unit = " D" };
 }
+/// The same of color film, where light of one color can be above white.
+pub fn densityOfColors(initial: f32) Slider {
+    return .{ .min = -0.5, .max = 3, .default = initial, .unit = " D" };
+}
 pub fn range(initial: f32) Slider {
     return .{ .min = 0.1, .max = 3.5, .default = initial, .unit = " D" };
 }

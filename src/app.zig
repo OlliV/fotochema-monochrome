@@ -4159,7 +4159,7 @@ pub const App = struct {
         return switch (tool) {
             .view => true,
             .crop => suits(d, .frame),
-            .pick_base, .pick_white => suits(d, .film) and modes.of(d.edit.medium).levels == .one,
+            .pick_base, .pick_white => suits(d, .film),
             .pick_wb => suits(d, .source),
             .chart => modes.of(d.edit.medium).light == .kelvin,
             .mask, .pick_tone, .pick_color => suits(d, .masks),
@@ -5717,7 +5717,7 @@ pub const App = struct {
             else
                 "Drag a handle to resize · outside to rotate · " ++ cap(.straighten) ++ " drag a line to straighten · " ++ finish,
             .pick_base => if (d.edit.tone.invert) "Click clear, unexposed film" else "Click the brightest white",
-            .pick_white => "Click the densest highlight",
+            .pick_white => if (d.edit.tone.invert) "Click the densest highlight" else "Click the darkest black",
             .pick_wb => "Click something that should be neutral",
             .chart => if (a.chart_at == null) "Drag from one corner patch of the chart to the opposite one · `Esc` cancel" else "Drag the corners until each square lies inside its patch · `Enter` match · `Esc` cancel",
             .mask => a.maskHint(),
@@ -5890,6 +5890,9 @@ pub const App = struct {
             const wb = d.evened(d.edit.flat.use()).pickWhiteBalance(p.x, p.y) orelse return;
             d.edit.source.wb_r = wb[0];
             d.edit.source.wb_b = wb[1];
+        } else if (modes.of(d.edit.medium).levels == .each) {
+            const found = d.pickEnd(if (a.tool == .pick_base) .thin else .dense, p.x, p.y) catch return a.notify("Not enough memory to measure the film", .{});
+            if (!found) return;
         } else {
             const t = @max(1e-6, d.proxy.sample(p.x, p.y) orelse return);
             if (a.tool == .pick_base) {
@@ -8773,10 +8776,24 @@ pub const App = struct {
         }
         const b = Column.cells(col.row(24), 3);
         if (u.button(b[0], "Auto", .{})) d.autoLevels() catch {};
-        if (modes.of(d.edit.medium).levels == .each) return;
+        const each = modes.of(d.edit.medium).levels == .each;
         if (u.button(b[1], if (t.invert) "Pick base" else "Pick white", .{ .on = a.tool == .pick_base })) a.setTool(.pick_base);
-        if (t.invert and u.button(b[2], "Pick highlight", .{ .on = a.tool == .pick_white })) a.setTool(.pick_white);
+        if ((t.invert or each) and u.button(b[2], if (t.invert) "Pick highlight" else "Pick black", .{ .on = a.tool == .pick_white })) a.setTool(.pick_white);
         col.y += 4;
+        if (each) {
+            const m = &d.edit.colors;
+            if (!m.measured) return;
+            const first = &d.origin().colors;
+            var base = m.base();
+            var range = m.range();
+            const based = u.slider(col.row(24), if (t.invert) "Film base" else "White point", &base, dials.densityOfColors(first.base()));
+            if (based) m.setBase(base);
+            const ranged = u.slider(col.row(24), "Range", &range, dials.range(first.range()));
+            if (ranged) m.setRange(range);
+            // Exactly, or there would still be something to reset.
+            if ((based or ranged) and d.origin().tone.invert == t.invert and m.isNear(first)) m.* = first.*;
+            return;
+        }
         const start = d.origin().tone;
         // Shown as density, so a larger number is darker film.
         var density = -t.base;

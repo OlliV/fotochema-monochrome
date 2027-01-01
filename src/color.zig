@@ -48,6 +48,96 @@ pub const Measured = struct {
     balance: film.Balance = .{},
     /// Those that an enlarger would need for it, as far as that can be told.
     filters: Filters = .{ .magenta = 50, .yellow = 50, .density = 50 },
+    /// The user has set the levels, so they aren't measured again along with something else.
+    by_hand: bool = false,
+
+    /// An end of the film: the thinnest is black in a negative and white in a slide.
+    pub const End = enum { thin, dense };
+
+    /// The least density between the two ends of a channel.
+    const least = 0.1;
+
+    /// The light of both ends in each channel, where 1 is where the sensor is full, or about.
+    const Span = struct { thin: [3]f32, dense: [3]f32 };
+
+    fn ends(m: *const Measured) Span {
+        var out: Span = undefined;
+        for (&out.thin, &out.dense, film.lightAt(m.levels.high), film.lightAt(m.levels.low)) |*thin, *dense, high, low| {
+            thin.* = @max(1e-5, @as(f32, @floatCast(high))) / m.gain;
+            dense.* = @max(1e-5, @as(f32, @floatCast(low))) / m.gain;
+        }
+        return out;
+    }
+
+    /// Takes these as the ends. Everything else that was measured stays, such as the balance.
+    fn setEnds(m: *Measured, to: Span) void {
+        // What is above the highest code is lost, so the scan may have to be darker.
+        const most = @max(to.thin[0], to.thin[1], to.thin[2]) * film.codes_per_light;
+        m.gain = @min(m.gain, 1 / most);
+        for (&m.levels.high, &m.levels.low, to.thin, to.dense) |*high, *low, thin, dense| {
+            high.* = @min(1, film.codeOf(thin * m.gain));
+            low.* = film.codeOf(dense * m.gain);
+        }
+        m.by_hand = true;
+    }
+
+    /// The density of the thinnest film, as the mean of the channels.
+    pub fn base(m: *const Measured) f32 {
+        var out: f32 = 0;
+        for (m.ends().thin) |v| out -= @log10(v) / 3;
+        return out;
+    }
+
+    /// How much denser the densest film is, as the mean of the channels.
+    pub fn range(m: *const Measured) f32 {
+        const e = m.ends();
+        var out: f32 = 0;
+        for (e.thin, e.dense) |thin, dense| out += @log10(thin / dense) / 3;
+        return out;
+    }
+
+    /// Moves both ends by the same density in each channel, so that colors stay balanced.
+    pub fn setBase(m: *Measured, density: f32) void {
+        const by = std.math.pow(f32, 10, m.base() - density);
+        var e = m.ends();
+        for (&e.thin, &e.dense) |*thin, *dense| {
+            thin.* *= by;
+            dense.* *= by;
+        }
+        m.setEnds(e);
+    }
+
+    /// Moves the dense end, in each channel by its share, as the layers of film
+    /// differ in contrast.
+    pub fn setRange(m: *Measured, density: f32) void {
+        const by = density / @max(1e-3, m.range());
+        var e = m.ends();
+        for (e.thin, &e.dense) |thin, *dense| dense.* = thin * std.math.pow(f32, dense.* / thin, by);
+        m.setEnds(e);
+    }
+
+    /// Makes an end what was found somewhere in the scan, in light as `Finish.scanned`
+    /// has it, so that it gets no color there. The other end stays where it is.
+    pub fn pick(m: *Measured, end: End, light: [3]f32) void {
+        var e = m.ends();
+        const apart = comptime std.math.pow(f32, 10, -least);
+        for (light, &e.thin, &e.dense) |v, *thin, *dense| switch (end) {
+            .thin => {
+                thin.* = @max(1e-5, v);
+                dense.* = @min(dense.*, thin.* * apart);
+            },
+            .dense => dense.* = std.math.clamp(v, 1e-5, thin.* * apart),
+        };
+        m.setEnds(e);
+    }
+
+    /// The same levels but for rounding, as after dials went back to where they were.
+    pub fn isNear(m: *const Measured, other: *const Measured) bool {
+        const a = m.ends();
+        const b = other.ends();
+        for (a.thin ++ a.dense, b.thin ++ b.dense) |x, y| if (@abs(@log10(x / y)) > 1e-3) return false;
+        return true;
+    }
 };
 
 /// *Toe* and *Shoulder* of an untouched picture. In monochrome they ease in
@@ -571,6 +661,16 @@ pub const Finish = struct {
         return if (f.look) |*look| look.apply(out) else out;
     }
 
+    /// The light of film as it was scanned, before anything that was measured, for
+    /// `Measured.pick`.
+    pub fn scanned(f: *const Finish, e: *const Edit, camera: [3]f32) [3]f32 {
+        var out = f.light(camera);
+        if (e.colors.measured) for (&out) |*v| {
+            v.* /= e.colors.gain;
+        };
+        return out;
+    }
+
     /// The colors of the picture before grading, with film developed: what masks
     /// may go by. Linear light in FWG.
     pub fn ungraded(f: *const Finish, camera: [3]f32) [3]f32 {
@@ -1064,6 +1164,63 @@ pub fn measure(gpa: std.mem.Allocator, source: *const mono.Source, small: *const
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+
+const sample_film: Measured = .{ .measured = true, .gain = 1.4, .levels = .{ .low = .{ 0.2, 0.15, 0.1 }, .high = .{ 0.9, 0.6, 0.45 }, .mean = 0.5 } };
+
+test "the ends of film move by density, and colors stay balanced" {
+    var m = sample_film;
+    const first = m.ends();
+    const base = m.base();
+    const range = m.range();
+    m.setBase(base + 0.3);
+    try testing.expect(m.by_hand);
+    try testing.expectApproxEqAbs(base + 0.3, m.base(), 1e-4);
+    try testing.expectApproxEqAbs(range, m.range(), 1e-4);
+    for (first.thin, m.ends().thin) |a, b| try testing.expectApproxEqAbs(0.3, @log10(a / b), 1e-3);
+    try testing.expect(!m.isNear(&sample_film));
+    m.setBase(base);
+    try testing.expect(m.isNear(&sample_film));
+    m.setRange(range * 1.5);
+    try testing.expectApproxEqAbs(base, m.base(), 1e-4);
+    const now = m.ends();
+    for (first.thin, first.dense, now.dense) |thin, a, b| try testing.expectApproxEqAbs(1.5 * @log10(thin / a), @log10(thin / b), 1e-3);
+}
+
+test "film thinner than what was measured makes the scan darker rather than being lost" {
+    var m = sample_film;
+    m.setBase(m.base() - 0.4);
+    try testing.expectApproxEqAbs(sample_film.base() - 0.4, m.base(), 1e-4);
+    try testing.expectApproxEqAbs(sample_film.range(), m.range(), 1e-4);
+    try testing.expect(m.gain < sample_film.gain);
+    for (m.levels.high) |v| try testing.expect(v <= 1);
+}
+
+test "what is picked becomes black or white without a color" {
+    const settings: film.Settings = .{ .blacks = 0, .whites = 0 };
+    inline for (.{ film.Kind.negative, film.Kind.positive }) |kind| {
+        var s = settings;
+        s.kind = kind;
+        var m = sample_film;
+        const thin = [3]f32{ 0.8, 0.4, 0.2 }; // above what counted as white in red
+        const dense = [3]f32{ 0.05, 0.02, 0.015 };
+        m.pick(.thin, thin);
+        m.pick(.dense, dense);
+        const d: film.Development = .of(m.levels, &s, .{});
+        inline for (.{ .{ thin, 1 }, .{ dense, 0 } }) |case| {
+            var light = case[0];
+            for (&light) |*v| v.* *= m.gain;
+            const want: f32 = if (kind == .negative) 1 - case[1] else case[1];
+            for (d.finish(film.codesOf(light))) |v| try testing.expectApproxEqAbs(want, v, 2e-3);
+        }
+    }
+    // The wrong way round there is still some range left.
+    var m = sample_film;
+    m.pick(.dense, .{ 1, 1, 1 });
+    try testing.expectApproxEqAbs(Measured.least, m.range(), 1e-3);
+    m.pick(.thin, @splat(0));
+    try testing.expect(m.range() > 0.09);
+    for (m.levels.low, m.levels.high) |low, high| try testing.expect(high > low);
+}
 
 test "lift, gamma and gain are those of Resolve" {
     // Read from the tables it exports.

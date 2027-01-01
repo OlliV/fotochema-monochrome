@@ -18,12 +18,19 @@ pub const Kind = enum { negative, positive };
 
 /// How much lighter the scan is made first. What is above white then is lost.
 const lift = 1.28;
+/// Light of one over this has the code 1.
+pub const codes_per_light = lift;
 
 /// The codes of a scan's light.
 pub fn codesOf(scan: [3]f32) [3]f32 {
     var out = scan;
     for (&out) |*v| v.* = srgb.toTone(unit(v.* * lift));
     return out;
+}
+
+/// The code of light of any strength, for an end of the film. Above 1 it would be lost.
+pub fn codeOf(light: f32) f32 {
+    return srgb.toTone(@max(0, light) * lift);
 }
 
 /// The scan's light with these codes.

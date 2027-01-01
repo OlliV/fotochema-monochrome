@@ -133,6 +133,13 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Negative", .text = "For film that shows light as dark.", .keys = cap(.invert) },
             .{ .name = "Positive", .text = "For slides.", .keys = cap(.invert) },
             .{ .name = "Auto", .text = "Measures black, white and color balance inside the crop. Leave out everything but the picture.", .keys = cap(.auto) },
+            .{ .name = "Pick base", .text = "Click clear film, such as the border of a frame, to make it black without a color cast.", .keys = cap(.pick_base) },
+            .{ .name = "Pick highlight", .text = "Click the densest part of the negative. It becomes white without a color cast, so choose something that was white.", .keys = cap(.pick_highlight) },
+            .{ .name = "Pick white", .text = "Click what should be white. A color cast it has is taken away.", .keys = cap(.pick_base) },
+            .{ .name = "Pick black", .text = "Click what should be black. A color cast it has is taken away.", .keys = cap(.pick_highlight) },
+            .{ .name = "Film base", .text = "Density of the clear film, which becomes black, as the mean of red, green and blue. Higher makes the picture darker." },
+            .{ .name = "White point", .text = "Density that becomes white, as the mean of red, green and blue. Higher makes the picture brighter." },
+            .{ .name = "Range", .text = "How much denser the film is at the other end of the scale: where a negative becomes white, or a slide black. A smaller range gives more contrast." },
         },
         else => {},
     }

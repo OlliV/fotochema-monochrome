@@ -50,7 +50,8 @@ pub const Mode = struct {
     /// has a side with emulsion, and light may have leaked in at its edges.
     film: bool,
     /// What black and white go by: one pair for the picture, set by hand or picked in it,
-    /// or a pair for each channel, which are only ever measured, with their balance.
+    /// or a pair for each channel, which are measured with their balance, and can be picked
+    /// or moved together by hand.
     levels: enum { one, each },
     /// Prints as on variable-contrast paper. Color paper has no grades.
     grades: bool,

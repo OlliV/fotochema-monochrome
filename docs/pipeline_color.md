@@ -44,7 +44,7 @@ The *White point* only scales, and 1 is where the first channel is full if it is
 
 The matrix is that of LibRaw, as the matrices of cameras are made for scenes, and not for the dyes of film. Then `src/color_film.zig` works on each channel alone, so no dyes are modelled:
 
-1. The channel is stretched between the thinnest and the densest film in the picture, which were measured and are saved with the edit. For a negative this also inverts. As each channel has its own ends, the orange mask is gone after it.
+1. The channel is stretched between the thinnest and the densest film in the picture, which were measured, or set by hand, and are saved with the edit. For a negative this also inverts. As each channel has its own ends, the orange mask is gone after it.
 2. A curve takes out the different contrast of the layers, which would tint shadows and highlights in opposite ways, and for negatives also sets the middle tones and adds a little contrast.
 3. The filters of the *Color head* and *Density* weigh light against dark in each channel. Black and white stay where they are.
 

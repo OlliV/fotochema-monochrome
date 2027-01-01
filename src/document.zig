@@ -1111,10 +1111,30 @@ pub const Document = struct {
         if (e.tone.invert == invert) return;
         var then = e.*;
         if (e.medium == .film) d.measureLevels(&then) catch {};
-        const measured = modes.of(e.medium).levels == .each or then.tone.base == e.tone.base and then.tone.range == e.tone.range;
+        const each = modes.of(e.medium).levels == .each;
+        const set = e.colors;
+        const measured = each or then.tone.base == e.tone.base and then.tone.range == e.tone.range;
         e.tone.invert = invert;
         // In color, a slide begins and ends elsewhere, and needs no balance.
         if (measured) try d.measureLevels(e);
+        if (each and set.by_hand) {
+            e.colors.gain = set.gain;
+            e.colors.levels.low = set.levels.low;
+            e.colors.levels.high = set.levels.high;
+            e.colors.by_hand = true;
+        }
+    }
+
+    /// Make an end of color film what is at a place in the source. Returns whether there
+    /// was anything.
+    pub fn pickEnd(d: *Document, end: color.Measured.End, x: f32, y: f32) !bool {
+        const e = &d.edit;
+        if (!e.colors.measured) return false;
+        const s = try d.scanColors(e, false);
+        const i = s.small[0].index(x, y) orelse return false;
+        const f: color.Finish = .from(&d.source, e, s.held.?.wb);
+        e.colors.pick(end, f.scanned(e, .{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] }));
+        return true;
     }
 
     /// Change the light a picture is corrected for. Levels that were measured
@@ -1131,7 +1151,8 @@ pub const Document = struct {
         }
         if (modes.of(e.medium).levels == .each) {
             e.flat = new;
-            return d.measureColors(e);
+            if (!e.colors.by_hand) try d.measureColors(e);
+            return;
         }
         var then = e.*;
         var measured = then.tone.base == d.initial.tone.base and then.tone.range == d.initial.tone.range;
