@@ -3,11 +3,18 @@ const std = @import("std");
 const lcp = @import("lcp.zig");
 const natural = @import("../../natural.zig");
 
-pub const Origin = enum { custom, user, builtin };
+/// Whose folder a profile is in: the app's own, one added in Settings › Paths, or
+/// one of Adobe's, where the user or the installer put it.
+pub const Origin = enum { own, extra, user, builtin };
+
+pub const Folder = struct { path: []const u8, origin: Origin };
 
 pub const Item = struct {
     path: []const u8,
     origin: Origin,
+    /// Its folder, and how many are looked in before that.
+    folder: []const u8 = "",
+    place: usize = 0,
     header: lcp.Header,
 
     /// The profile's own name. For showing it, see `label`.
@@ -44,23 +51,37 @@ const lightroom = "/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic
 /// Where the user can put profiles for this app alone.
 pub const own = "/Library/Application Support/Fotochema Monochrome/Lens Profiles";
 
+/// Where to look, in that order: what an earlier one has for a lens wins. `extra`
+/// has one folder per line.
+pub fn folders(arena: std.mem.Allocator, io: std.Io, home: []const u8, extra: []const u8) ![]const Folder {
+    var out: std.ArrayList(Folder) = .empty;
+    try out.append(arena, .{ .path = try std.mem.concat(arena, u8, &.{ home, own }), .origin = .own });
+    var it = std.mem.tokenizeScalar(u8, extra, '\n');
+    while (it.next()) |path| try out.append(arena, .{ .path = path, .origin = .extra });
+    try out.append(arena, .{ .path = try std.mem.concat(arena, u8, &.{ home, adobe }), .origin = .user });
+    const shared = if (std.Io.Dir.cwd().access(io, adobe, .{})) true else |_| false;
+    const inside = if (std.Io.Dir.cwd().access(io, lightroom, .{})) true else |_| false;
+    try out.append(arena, .{ .path = if (!shared and inside) lightroom else adobe, .origin = .builtin });
+    return out.items;
+}
+
 pub const Library = struct {
     arena: std.heap.ArenaAllocator,
     items: []Item = &.{},
-    /// The custom folder was set but could not be opened.
-    custom_missing: bool = false,
+    /// The first of the extra folders that could not be opened.
+    missing: ?[]const u8 = null,
 
     /// Reads the start of every profile. Takes a moment; runs on a worker.
-    pub fn scan(gpa: std.mem.Allocator, io: std.Io, home: []const u8, custom: []const u8) !*Library {
+    pub fn scan(gpa: std.mem.Allocator, io: std.Io, home: []const u8, extra: []const u8) !*Library {
         const l = try gpa.create(Library);
         l.* = .{ .arena = .init(gpa) };
         errdefer l.destroy();
         const arena = l.arena.allocator();
         var items: std.ArrayList(Item) = .empty;
-        if (custom.len > 0) l.custom_missing = !try addFolder(arena, io, &items, custom, .custom);
-        _ = try addFolder(arena, io, &items, try std.mem.concat(arena, u8, &.{ home, adobe }), .user);
-        _ = try addFolder(arena, io, &items, try std.mem.concat(arena, u8, &.{ home, own }), .user);
-        if (!try addFolder(arena, io, &items, adobe, .builtin)) _ = try addFolder(arena, io, &items, lightroom, .builtin);
+        for (try folders(arena, io, home, try arena.dupe(u8, extra)), 0..) |folder, place| {
+            const there = try addFolder(arena, io, &items, folder, place);
+            if (!there and folder.origin == .extra and l.missing == null) l.missing = folder.path;
+        }
         std.mem.sort(Item, items.items, {}, before);
         l.items = items.items;
         return l;
@@ -72,9 +93,9 @@ pub const Library = struct {
         gpa.destroy(l);
     }
 
-    /// Own profiles first, then by make and name.
+    /// By folder, and then by name, with those Adobe's software installs by make first.
     fn before(_: void, a: Item, b: Item) bool {
-        if ((a.origin == .builtin) != (b.origin == .builtin)) return b.origin == .builtin;
+        if (a.place != b.place) return a.place < b.place;
         if (a.origin == .builtin) switch (std.ascii.orderIgnoreCase(a.header.make, b.header.make)) {
             .lt => return true,
             .gt => return false,
@@ -83,8 +104,8 @@ pub const Library = struct {
         return natural.less(a.title(), b.title());
     }
 
-    fn addFolder(arena: std.mem.Allocator, io: std.Io, items: *std.ArrayList(Item), folder: []const u8, origin: Origin) !bool {
-        var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return false;
+    fn addFolder(arena: std.mem.Allocator, io: std.Io, items: *std.ArrayList(Item), folder: Folder, place: usize) !bool {
+        var dir = std.Io.Dir.cwd().openDir(io, folder.path, .{ .iterate = true }) catch return false;
         defer dir.close(io);
         var walker = try dir.walk(arena);
         defer walker.deinit();
@@ -95,16 +116,18 @@ pub const Library = struct {
             const header = lcp.readHeader(arena, start) catch continue;
             if (!header.raw or header.fisheye) continue;
             try items.append(arena, .{
-                .path = try std.fs.path.join(arena, &.{ folder, entry.path }),
-                .origin = origin,
+                .path = try std.fs.path.join(arena, &.{ folder.path, entry.path }),
+                .origin = folder.origin,
+                .folder = folder.path,
+                .place = place,
                 .header = header,
             });
         }
         return true;
     }
 
-    /// The profile for the lens a RAW names, or null. The user's own profiles
-    /// win over Adobe's, and of several versions the last one wins.
+    /// The profile for the lens a RAW names, or null. The folder that
+    /// is looked in first wins, and of several versions in it the last one.
     pub fn match(l: *const Library, make: []const u8, lens: []const u8) ?*const Item {
         if (l.matchExactly(make, lens)) |item| return item;
         if (!sameMake(make, "Hasselblad")) return null;
@@ -119,7 +142,7 @@ pub const Library = struct {
         var best: ?*const Item = null;
         for (l.items) |*item| {
             if (!sameMake(item.header.make, make) or !names(item, make, want)) continue;
-            if (best) |b| if (@backingInt(item.origin) > @backingInt(b.origin)) continue;
+            if (best) |b| if (item.place > b.place) continue;
             best = item;
         }
         return best;
@@ -218,7 +241,7 @@ test "labels start with the lens" {
     try std.testing.expectEqualStrings(long, label(&buf, long));
 }
 
-test "own profiles win, then the newest version" {
+test "the first folder wins, then the newest version" {
     var items = [_]Item{
         .{ .path = "1", .origin = .builtin, .header = .{ .make = "Hasselblad", .lens = "XCD 45", .name = "a" } },
         .{ .path = "2", .origin = .builtin, .header = .{ .make = "Hasselblad", .lens = "XCD 45", .name = "a v2" } },
@@ -226,10 +249,21 @@ test "own profiles win, then the newest version" {
     };
     var l: Library = .{ .arena = .init(std.testing.allocator), .items = &items };
     try std.testing.expectEqualStrings("2", l.match("Hasselblad", "XCD 45").?.path);
-    items[0].origin = .user;
+    items[1].place = 1;
     try std.testing.expectEqualStrings("1", l.match("Hasselblad", "XCD 45").?.path);
     try std.testing.expectEqual(null, l.match("Hasselblad", "XCD 90"));
     try std.testing.expectEqual(null, l.match("Hasselblad", ""));
+}
+
+test "extra folders come after the app's own and before Adobe's" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const list = try folders(arena.allocator(), std.testing.io, "/home", "/b\n/a\n");
+    try std.testing.expectEqual(5, list.len);
+    for (list, [_]Origin{ .own, .extra, .extra, .user, .builtin }) |f, origin| try std.testing.expectEqual(origin, f.origin);
+    try std.testing.expectEqualStrings("/home" ++ own, list[0].path);
+    try std.testing.expectEqualStrings("/b", list[1].path);
+    try std.testing.expectEqualStrings("/a", list[2].path);
 }
 
 test "a zoom is found wherever it stood" {

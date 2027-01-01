@@ -5,6 +5,7 @@ const App = @import("app.zig").App;
 const settings = @import("settings.zig");
 const camera_profile = @import("camera_profile.zig");
 const models = @import("models.zig");
+const paths = @import("paths.zig");
 const preferences = @import("preferences.zig");
 const color_panel = @import("color_panel.zig");
 const exporter = @import("export/export.zig");
@@ -118,6 +119,15 @@ export fn fc_app_quit() void {
 export fn fc_app_preferences_changed() void {
     usePreferences();
 }
+export fn fc_app_paths(kind: c_int, out: [*]c.FcPath, most: usize) usize {
+    return paths.list(&app, @fromBackingInt(@intCast(kind)), out[0..most]);
+}
+export fn fc_app_add_path(kind: c_int, path: [*:0]const u8) bool {
+    return paths.add(&app, @fromBackingInt(@intCast(kind)), std.mem.span(path));
+}
+export fn fc_app_remove_path(kind: c_int, path: [*:0]const u8) void {
+    paths.remove(&app, @fromBackingInt(@intCast(kind)), std.mem.span(path));
+}
 export fn fc_app_model_path(model: c_int) [*:0]const u8 {
     return models.path(@intCast(model)).ptr;
 }
@@ -207,9 +217,8 @@ pub fn main(init: std.process.Init) !void {
     c.fc_get_setting("page", &page, page.len);
     if (page[0] == 'g') app.page = .grid;
     if (page[0] == 'p') app.page = .print;
-    var folder: [4096]u8 = @splat(0);
-    c.fc_get_lens_folder(&folder, folder.len);
-    app.setLensFolder(std.mem.sliceTo(&folder, 0));
+    for (std.enums.values(paths.Kind)) |kind| paths.load(&app, kind);
+    if (camera_profile.library()) |l| l.preload();
     var last_folder: [4096]u8 = @splat(0);
     c.fc_get_setting("folder", &last_folder, last_folder.len);
     var last_file: [1024]u8 = @splat(0);
@@ -280,7 +289,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         }
         if (app.message[0] != 0) std.debug.print("{s}\n", .{std.mem.sliceTo(&app.message, 0)});
     } else if (std.mem.eql(u8, verb, "lenses")) { // lenses:[extra folder]
-        app.setLensFolder(arg);
+        app.setLensFolders(arg);
         while (app.scanner != null) {
             try io.sleep(.fromMilliseconds(5), .awake);
             app.poll();
@@ -436,9 +445,11 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     } else if (std.mem.eql(u8, verb, "setting")) { // setting:film=long for this run only, as if chosen in the Settings window
         const eq = std.mem.findScalar(u8, arg, '=') orelse return error.BadStep;
         var key: [64]u8 = undefined;
-        var value: [256]u8 = undefined;
+        var value: [4096]u8 = undefined;
         c.fc_set_setting_for_run((try std.fmt.bufPrintSentinel(&key, "{s}", .{arg[0..eq]}, 0)).ptr, (try std.fmt.bufPrintSentinel(&value, "{s}", .{arg[eq + 1 ..]}, 0)).ptr);
         fc_app_preferences_changed();
+        for (std.enums.values(paths.Kind)) |kind| if (std.mem.eql(u8, arg[0..eq], kind.setting())) paths.load(&app, kind);
+        while (app.scanner != null) if (!try wait(io)) break;
     } else if (std.mem.eql(u8, verb, "settingsshot")) { // settingsshot:out.png[,tab] of the Settings window
         const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;
         var path: [1024]u8 = undefined;
@@ -604,6 +615,7 @@ test {
     _ = @import("color_scopes.zig");
     _ = @import("white.zig");
     _ = @import("camera_profile.zig");
+    _ = @import("paths.zig");
     _ = @import("dcp.zig");
     _ = @import("tools/chart.zig");
     _ = @import("tools/mottle.zig");

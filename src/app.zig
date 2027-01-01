@@ -663,7 +663,8 @@ pub const App = struct {
     /// The profile for the lens named in the open RAW.
     lens_match: ?*const library.Item = null,
     lens_profile: [2]?OpenProfile = @splat(null), // by Which
-    lens_folder: []u8 = &.{},
+    /// Folders to look for lens profiles in besides the usual ones, one per line.
+    lens_folders: []u8 = &.{},
     /// What pictures without saved edits start with.
     start: Start,
     scanner: ?std.Thread = null,
@@ -861,17 +862,15 @@ pub const App = struct {
 
     // ---- lens profiles -----------------------------------------------------------
 
-    /// Index the installed profiles plus those in `folder`, in the background.
-    pub fn setLensFolder(a: *App, folder: []const u8) void {
-        if (!std.mem.eql(u8, folder, a.lens_folder)) {
-            const copy = a.gpa.dupe(u8, folder) catch return;
+    /// Index the installed profiles plus those in `folders`, one per line, in the
+    /// background.
+    pub fn setLensFolders(a: *App, folders: []const u8) void {
+        if (!std.mem.eql(u8, folders, a.lens_folders)) {
+            const copy = a.gpa.dupe(u8, folders) catch return;
             // A running scan is still reading the old one.
             a.waitForScan();
-            a.gpa.free(a.lens_folder);
-            a.lens_folder = copy;
-            const z = a.gpa.dupeSentinel(u8, folder, 0) catch return;
-            defer a.gpa.free(z);
-            c.fc_set_lens_folder(z.ptr);
+            a.gpa.free(a.lens_folders);
+            a.lens_folders = copy;
         }
         if (a.scanner != null) return;
         a.scanned.store(false, .release);
@@ -881,7 +880,7 @@ pub const App = struct {
 
     fn scan(a: *App) void {
         const home = if (std.c.getenv("HOME")) |h| std.mem.span(h) else "";
-        a.scan_result = library.Library.scan(a.gpa, a.io, home, a.lens_folder) catch null;
+        a.scan_result = library.Library.scan(a.gpa, a.io, home, a.lens_folders) catch null;
         a.start.lenses.finish(a.scan_result);
         a.scanned.store(true, .release);
         c.fc_wake();
@@ -889,7 +888,7 @@ pub const App = struct {
 
     fn finishScan(a: *App) void {
         a.waitForScan();
-        if (a.library) |l| if (l.custom_missing) a.notify("The lens profile folder {s} can’t be opened", .{a.lens_folder});
+        if (a.library) |l| if (l.missing) |folder| a.notify("The lens profile folder {s} can’t be opened", .{folder});
     }
 
     fn waitForScan(a: *App) void {
@@ -1210,8 +1209,8 @@ pub const App = struct {
                 d.edit.original.format = std.meta.stringToEnum(Format, value) orelse return;
                 d.settleOriginal(a.io, &d.edit, false);
             },
+            c.FC_CMD_PATHS => return c.fc_show_settings_page("Paths"),
             // Once without a folder to ask for one, then with the answer.
-            c.FC_CMD_LENS_FOLDER => if (value.len > 0) a.setLensFolder(value) else a.chooseLensFolder(),
             c.FC_CMD_FOLDER => if (value.len > 0) a.browse(value) else a.chooseFolder(),
             c.FC_CMD_LIBRARY_ADD => return if (value.len > 0) a.addToLibrary(value) else a.askLibrary(),
             c.FC_CMD_LIBRARY_REMOVE => return a.removeFromLibrary(value),
@@ -1230,8 +1229,7 @@ pub const App = struct {
             c.FC_CMD_PROCESS_FILE => if (value.len > 0) a.importProcess(value) else c.fc_choose_process(c.FC_CMD_PROCESS_FILE, "Choose a camera profile (.dcp), a 3D LUT (.cube) or a Lightroom profile (.xmp). The app keeps a copy."),
             c.FC_CMD_PROCESS_FOLDER => return if (camera_profile.library()) |l| a.showFolder(l.folder),
             c.FC_CMD_LENS_OWN => return a.showLensProfiles(),
-            c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
-            c.FC_CMD_LENS_RELOAD => a.setLensFolder(a.lens_folder),
+            c.FC_CMD_LENS_RELOAD => a.setLensFolders(a.lens_folders),
             c.FC_CMD_PRESET_APPLY => a.applyPreset(value, false),
             c.FC_CMD_PRESET_VERSION => a.applyPreset(value, true),
             c.FC_CMD_PRESET_SAVE => a.showForm(.preset, value),
@@ -1361,6 +1359,7 @@ pub const App = struct {
         try m.separator();
         try m.add("Import…", c.FC_CMD_PROCESS_FILE, "", null, false);
         if (names.len > 0) try m.add("Show in Finder", c.FC_CMD_PROCESS_FOLDER, "", null, false);
+        try m.add("Profile Folders…", c.FC_CMD_PATHS, "", null, false);
         m.show(at);
     }
 
@@ -1444,14 +1443,13 @@ pub const App = struct {
             });
             try items.append(arena, separator);
         }
-        const folder_name = try std.fmt.allocPrint(arena, "From {s}", .{std.fs.path.basename(a.lens_folder)});
-        for ([_]library.Origin{ .custom, .user, .builtin }) |origin| for (l.items) |item| {
+        for (std.enums.values(library.Origin)) |origin| for (l.items) |item| {
             if (item.origin != origin) continue;
             try items.append(arena, .{
                 .title = try z(arena, library.label(&buf, item.title())),
                 .group = switch (origin) {
-                    .custom => try z(arena, folder_name),
-                    .user => "My Profiles",
+                    .extra => try z(arena, try std.fmt.allocPrint(arena, "From {s}", .{std.fs.path.basename(item.folder)})),
+                    .own, .user => "My Profiles",
                     .builtin => "Adobe Profiles",
                 },
                 .subgroup = if (origin == .builtin) try z(arena, if (item.header.make.len > 0) item.header.make else "Other") else null,
@@ -1461,13 +1459,9 @@ pub const App = struct {
             });
         };
         if (items.items.len > 0) try items.append(arena, separator);
-        try items.append(arena, .{ .title = if (a.lens_folder.len > 0) "Change Profile Folder…" else "Add Profile Folder…", .command = c.FC_CMD_LENS_FOLDER });
-        if (a.lens_folder.len > 0) try items.append(arena, .{
-            .title = try z(arena, try std.fmt.allocPrint(arena, "Stop Using {s}", .{a.lens_folder})),
-            .command = c.FC_CMD_LENS_NO_FOLDER,
-        });
         try items.append(arena, .{ .title = "Show My Profiles in Finder", .command = c.FC_CMD_LENS_OWN });
         try items.append(arena, .{ .title = "Reload Profiles", .command = c.FC_CMD_LENS_RELOAD });
+        try items.append(arena, .{ .title = "Profile Folders…", .command = c.FC_CMD_PATHS });
         c.fc_popup_menu(items.items.ptr, items.items.len, at.x0, at.y1 + 4);
     }
 
@@ -2815,7 +2809,7 @@ pub const App = struct {
         a.start.deinit();
         a.presets.deinit();
         if (a.library) |l| l.destroy();
-        a.gpa.free(a.lens_folder);
+        a.gpa.free(a.lens_folders);
         if (a.next_path) |p| a.gpa.free(p);
         a.raster.deinit();
         a.gpa.free(a.strip_tables);
@@ -3951,12 +3945,6 @@ pub const App = struct {
         if (u.textWidth(.body, text) <= rest.width()) u.label(rest, text, .body, theme.dim, .left);
     }
 
-    fn chooseLensFolder(a: *App) void {
-        const z = a.gpa.dupeSentinel(u8, a.lens_folder, 0) catch return;
-        defer a.gpa.free(z);
-        c.fc_choose_folder(c.FC_CMD_LENS_FOLDER, "Choose a folder with lens profiles (.lcp). Folders inside it are included.", z.ptr);
-    }
-
     fn toggleBrowser(a: *App) void {
         a.browser.shown = !a.browser.shown;
         c.fc_set_setting("browser", if (a.browser.shown) "1" else "0");
@@ -4105,7 +4093,7 @@ pub const App = struct {
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
         if (a.renaming != null or a.typing_search or a.form != null or a.waitsForInfo(cmd)) return false;
         switch (cmd) {
-            c.FC_CMD_LENS_FOLDER, c.FC_CMD_FOLDER, c.FC_CMD_KEYS, c.FC_CMD_SEARCH, c.FC_CMD_LIBRARY_ADD => return true,
+            c.FC_CMD_PATHS, c.FC_CMD_FOLDER, c.FC_CMD_KEYS, c.FC_CMD_SEARCH, c.FC_CMD_LIBRARY_ADD => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
             c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_PRINT_PAGE, c.FC_CMD_CONFIRMED => return true,
@@ -4152,7 +4140,7 @@ pub const App = struct {
         a.endPanelTurn();
         a.finishMend();
         switch (cmd) { // what needs no open document
-            c.FC_CMD_LENS_FOLDER => return a.chooseLensFolder(),
+            c.FC_CMD_PATHS => return c.fc_show_settings_page("Paths"),
             c.FC_CMD_FOLDER => return a.chooseFolder(),
             c.FC_CMD_SEARCH => return a.startSearch(),
             c.FC_CMD_LIBRARY_ADD => return a.askLibrary(),

@@ -573,16 +573,25 @@ fn nameIn(buf: []u8, xml: []const u8) ?[]const u8 {
 pub const Library = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
-    /// Empty to have none.
+    /// Where imported ones are kept. Empty to have none.
     folder: []const u8,
+    /// More to look in after that, one per line. What an earlier one has wins.
+    extra: []const u8 = "",
+    /// The files in all of them and in the folders inside, by name. Null until needed.
+    index: ?Index = null,
     mutex: std.Io.Mutex = .init,
     /// Once read a table stays, as somebody may be using it. Null if it can't be
     /// read.
     known: std.ArrayList(Known) = .empty,
     /// The cameras that files are for, null if for any. Only of those that could be read.
-    cameras: std.ArrayList(struct { name: []const u8, camera: ?[]const u8 }) = .empty,
+    cameras: std.ArrayList(struct { name: []const u8, path: []const u8, camera: ?[]const u8 }) = .empty,
 
-    const Known = struct { name: []const u8, is: ?Is };
+    /// Without a name it is no longer found, but may still be in use.
+    /// Reads the cameras ahead of time: see `preload`.
+    reader: ?std.Thread = null,
+    stop: std.atomic.Value(bool) = .init(false),
+
+    const Known = struct { name: []const u8, path: []const u8, is: ?Is };
     const Is = union(enum) { table: *const Tables, chart: *const std.json.Parsed(Chart), dcp: *dcp.Profile };
 
     /// One for each `Settings.Gamma`, of the same grid.
@@ -591,17 +600,114 @@ pub const Library = struct {
     const max_size = 128 << 20;
 
     pub fn deinit(l: *Library) void {
+        l.stopReading();
         for (l.known.items) |k| {
             if (k.is) |is| l.free(is);
             l.gpa.free(k.name);
+            l.gpa.free(k.path);
         }
         l.known.deinit(l.gpa);
         for (l.cameras.items) |k| {
             if (k.camera) |camera| l.gpa.free(camera);
             l.gpa.free(k.name);
+            l.gpa.free(k.path);
         }
         l.cameras.deinit(l.gpa);
         l.gpa.free(l.folder);
+        l.gpa.free(l.extra);
+        l.forgetIndex();
+    }
+
+    /// Look in these besides the app's folder, one per line. What pictures use by now
+    /// stays as it is, unless another folder comes first for a file of that name.
+    pub fn setExtra(l: *Library, text: []const u8) !void {
+        const copy = try l.gpa.dupe(u8, text);
+        {
+            l.mutex.lockUncancelable(l.io);
+            defer l.mutex.unlock(l.io);
+            l.gpa.free(l.extra);
+            l.extra = copy;
+            l.forgetIndex();
+            for (l.known.items) |*k| if (k.is != null) l.retire(k);
+            for (l.cameras.items) |*k| l.retire(k);
+        }
+        l.forgetMissing();
+    }
+    fn retire(l: *Library, k: anytype) void {
+        if (k.name.len == 0) return;
+        const now = l.locate(k.name) catch null;
+        defer if (now) |path| l.gpa.free(path);
+        if (now) |path| if (std.mem.eql(u8, path, k.path)) return;
+        l.gpa.free(k.name);
+        k.name = &.{};
+    }
+
+    /// All folders, the app's first.
+    const Folders = struct {
+        own: ?[]const u8,
+        extra: std.mem.TokenIterator(u8, .scalar),
+
+        fn next(f: *Folders) ?[]const u8 {
+            defer f.own = null;
+            return f.own orelse f.extra.next();
+        }
+    };
+    fn folders(l: *const Library) Folders {
+        return .{ .own = l.folder, .extra = std.mem.tokenizeScalar(u8, l.extra, '\n') };
+    }
+
+    const Index = struct {
+        arena: std.heap.ArenaAllocator,
+        paths: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
+
+        /// Of a name that is there more than once, what an earlier folder has counts,
+        /// and then what is the least deep inside it.
+        fn read(l: *const Library) !Index {
+            var x: Index = .{ .arena = .init(l.gpa) };
+            errdefer x.arena.deinit();
+            const arena = x.arena.allocator();
+            var all = l.folders();
+            while (all.next()) |folder| {
+                var dir = std.Io.Dir.cwd().openDir(l.io, folder, .{ .iterate = true }) catch continue;
+                defer dir.close(l.io);
+                var walker = try dir.walk(l.gpa);
+                defer walker.deinit();
+                var inside: std.ArrayList([]const u8) = .empty;
+                while (walker.next(l.io) catch null) |entry| {
+                    const name = entry.basename;
+                    if (entry.kind == .directory or name[0] == '.' or !isProfile(name) or Text(160).from(name) == null) continue;
+                    try inside.append(arena, try arena.dupe(u8, entry.path));
+                }
+                std.mem.sort([]const u8, inside.items, {}, struct {
+                    fn before(_: void, a: []const u8, b: []const u8) bool {
+                        const deep = [2]usize{ std.mem.countScalar(u8, a, '/'), std.mem.countScalar(u8, b, '/') };
+                        return if (deep[0] != deep[1]) deep[0] < deep[1] else std.mem.lessThan(u8, a, b);
+                    }
+                }.before);
+                for (inside.items) |path| {
+                    const slot = try x.paths.getOrPut(arena, std.fs.path.basename(path));
+                    if (!slot.found_existing) slot.value_ptr.* = try std.fs.path.join(arena, &.{ folder, path });
+                }
+            }
+            return x;
+        }
+    };
+    fn forgetIndex(l: *Library) void {
+        if (l.index) |*x| x.arena.deinit();
+        l.index = null;
+    }
+
+    /// The path of the first file of this name. Only while `mutex` is held.
+    fn locate(l: *Library, name: []const u8) ![]const u8 {
+        if (l.index == null) l.index = try .read(l);
+        if (l.index.?.paths.get(name)) |path| if (std.Io.Dir.cwd().access(l.io, path, .{})) return l.gpa.dupe(u8, path) else |_| {};
+        // Put there since, or written with other capitals.
+        var it = l.folders();
+        while (it.next()) |folder| {
+            const path = try std.fs.path.join(l.gpa, &.{ folder, name });
+            if (std.Io.Dir.cwd().access(l.io, path, .{})) return path else |_| l.gpa.free(path);
+        }
+        return error.FileNotFound;
     }
 
     fn free(l: *Library, is: Is) void {
@@ -632,20 +738,20 @@ pub const Library = struct {
         defer l.mutex.unlock(l.io);
         for (l.known.items) |k| if (std.mem.eql(u8, k.name, name)) return k.is;
         const key = l.gpa.dupe(u8, name) catch return null;
-        const is = l.load(name) catch null;
-        l.known.append(l.gpa, .{ .name = key, .is = is }) catch {
+        // Out of a file somebody else may have made.
+        const sound = std.mem.findAny(u8, name, "/\\") == null and isProfile(name);
+        const path: []const u8 = if (sound) l.locate(name) catch &.{} else &.{};
+        const is = if (path.len > 0) l.load(name, path) catch null else null;
+        l.known.append(l.gpa, .{ .name = key, .path = path, .is = is }) catch {
             l.gpa.free(key);
+            l.gpa.free(path);
             if (is) |x| l.free(x);
             return null;
         };
         return is;
     }
 
-    fn load(l: *Library, name: []const u8) !Is {
-        // Out of a file somebody else may have made.
-        if (std.mem.findAny(u8, name, "/\\") != null or !isProfile(name)) return error.Damaged;
-        const path = try std.fs.path.join(l.gpa, &.{ l.folder, name });
-        defer l.gpa.free(path);
+    fn load(l: *Library, name: []const u8, path: []const u8) !Is {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, l.gpa, .limited(max_size));
         defer l.gpa.free(bytes);
         if (isChart(name)) {
@@ -684,7 +790,9 @@ pub const Library = struct {
         defer l.mutex.unlock(l.io);
         var i: usize = 0;
         while (i < l.known.items.len) if (l.known.items[i].is == null) {
-            l.gpa.free(l.known.swapRemove(i).name);
+            const k = l.known.swapRemove(i);
+            l.gpa.free(k.name);
+            l.gpa.free(k.path);
         } else {
             i += 1;
         };
@@ -700,17 +808,47 @@ pub const Library = struct {
         return l.findCamera(name) catch null;
     }
     fn findCamera(l: *Library, name: []const u8) !?[]const u8 {
-        const path = try std.fs.path.join(l.gpa, &.{ l.folder, name });
-        defer l.gpa.free(path);
-        const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, l.gpa, .limited(max_size));
-        defer l.gpa.free(bytes);
-        const found = if (isDcp(name)) try dcp.modelIn(bytes) else property(bytes, "crs:CameraModelRestriction");
+        const path = try l.locate(name);
+        errdefer l.gpa.free(path);
+        // The start of a `.dcp` usually has it, and there can be thousands of them.
+        var start: [16 << 10]u8 = undefined;
+        var whole: []const u8 = &.{};
+        defer l.gpa.free(whole);
+        const found = blk: {
+            if (isDcp(name)) if (dcp.modelIn(try std.Io.Dir.cwd().readFile(l.io, path, &start))) |model| break :blk model else |_| {};
+            whole = try std.Io.Dir.cwd().readFileAlloc(l.io, path, l.gpa, .limited(max_size));
+            break :blk if (isDcp(name)) try dcp.modelIn(whole) else property(whole, "crs:CameraModelRestriction");
+        };
         try l.cameras.ensureUnusedCapacity(l.gpa, 1);
         const key = try l.gpa.dupe(u8, name);
         errdefer l.gpa.free(key);
         const camera = if (found) |x| (if (x.len > 0) try l.gpa.dupe(u8, x) else null) else null;
-        l.cameras.appendAssumeCapacity(.{ .name = key, .camera = camera });
+        l.cameras.appendAssumeCapacity(.{ .name = key, .path = path, .camera = camera });
         return camera;
+    }
+
+    /// Find out in the background which cameras the files are for, so that the first
+    /// menu doesn't have to. Again after the folders have changed. The library has to
+    /// stay where it is.
+    pub fn preload(l: *Library) void {
+        l.stopReading();
+        l.reader = std.Thread.spawn(.{}, readCameras, .{l}) catch null;
+    }
+    fn stopReading(l: *Library) void {
+        const thread = l.reader orelse return;
+        l.stop.store(true, .release);
+        thread.join();
+        l.stop.store(false, .release);
+        l.reader = null;
+    }
+    fn readCameras(l: *Library) void {
+        var arena: std.heap.ArenaAllocator = .init(l.gpa);
+        defer arena.deinit();
+        // The lock is only held for one file at a time, so nobody waits for long.
+        for (l.list(arena.allocator()) catch return) |name| {
+            if (l.stop.load(.acquire)) return;
+            _ = l.cameraOf(name);
+        }
     }
 
     /// Whether a file is of use for pictures of this camera: made for it, or for any.
@@ -722,18 +860,16 @@ pub const Library = struct {
         return isCalled(info, l.cameraOf(name) orelse return true);
     }
 
-    /// The names of all files, sorted.
+    /// The names of all files, sorted, also of those in folders inside.
     pub fn list(l: *Library, arena: std.mem.Allocator) ![]const []const u8 {
         l.forgetMissing();
         var out: std.ArrayList([]const u8) = .empty;
         if (l.folder.len == 0) return out.items;
-        var dir = std.Io.Dir.cwd().openDir(l.io, l.folder, .{ .iterate = true }) catch return out.items;
-        defer dir.close(l.io);
-        var it = dir.iterate();
-        while (it.next(l.io) catch null) |entry| {
-            if (entry.name[0] == '.' or !isProfile(entry.name) or Text(160).from(entry.name) == null) continue;
-            try out.append(arena, try arena.dupe(u8, entry.name));
-        }
+        l.mutex.lockUncancelable(l.io);
+        defer l.mutex.unlock(l.io);
+        l.forgetIndex();
+        l.index = try .read(l);
+        for (l.index.?.paths.keys()) |name| try out.append(arena, try arena.dupe(u8, name));
         std.mem.sort([]const u8, out.items, {}, struct {
             fn before(_: void, a: []const u8, b: []const u8) bool {
                 return natural.less(a, b);
@@ -779,13 +915,20 @@ pub const Library = struct {
 
     fn keep(l: *Library, arena: std.mem.Allocator, stem: []const u8, extension: []const u8, bytes: []const u8) ![]const u8 {
         try std.Io.Dir.cwd().createDirPath(l.io, l.folder);
+        defer l.forgetMissing();
+        l.mutex.lockUncancelable(l.io);
+        defer l.mutex.unlock(l.io);
+        l.forgetIndex();
         for (1..1000) |i| {
             const name = if (i == 1) try std.mem.concat(arena, u8, &.{ stem, extension }) else try std.fmt.allocPrint(arena, "{s} {d}{s}", .{ stem, i, extension });
-            const to = try std.fs.path.join(arena, &.{ l.folder, name });
+            // Pictures only know the name, so one in another folder counts as well.
+            const found = l.locate(name) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory else null;
+            defer if (found) |path| l.gpa.free(path);
+            const to = found orelse try std.fs.path.join(arena, &.{ l.folder, name });
             const there = std.Io.Dir.cwd().readFileAlloc(l.io, to, arena, .limited(max_size)) catch |err| switch (err) {
                 error.FileNotFound => {
                     try files.writeAtomic(l.io, to, bytes);
-                    l.forgetMissing();
+                    l.forgetIndex();
                     return name;
                 },
                 else => continue,
@@ -1133,6 +1276,52 @@ test "files are kept once, under a name of their own" {
     try testing.expectError(error.NoTable, l.import(arena, a));
 }
 
+test "files in extra folders are found by name, and the first folder wins" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var buf: [1024]u8 = undefined;
+    const root = buf[0..try tmp.dir.realPath(testing.io, &buf)];
+    const cube = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    const own = try std.fs.path.join(arena, &.{ root, "Processes" });
+    const a = try std.fs.path.join(arena, &.{ root, "a" });
+    const b = try std.fs.path.join(arena, &.{ root, "b" });
+    for ([_][]const u8{ own, a, b }) |folder| try std.Io.Dir.cwd().createDirPath(testing.io, folder);
+    try files.writeAtomic(testing.io, try std.fs.path.join(arena, &.{ a, "Look.cube" }), cube);
+    try files.writeAtomic(testing.io, try std.fs.path.join(arena, &.{ b, "Look.cube" }), cube ++ "# other\n");
+    try files.writeAtomic(testing.io, try std.fs.path.join(arena, &.{ b, "More.cube" }), cube);
+
+    var l: Library = .{ .gpa = testing.allocator, .io = testing.io, .folder = try testing.allocator.dupe(u8, own) };
+    defer l.deinit();
+    try testing.expect(l.find("Look.cube", .g2_4) == null);
+    try l.setExtra(a);
+    const first = l.find("Look.cube", .g2_4).?;
+    // One more after it changes nothing for what is in use.
+    try l.setExtra(try std.mem.join(arena, "\n", &.{ a, b }));
+    try testing.expectEqual(first, l.find("Look.cube", .g2_4).?);
+    try testing.expectEqual(2, (try l.list(arena)).len);
+    // Before it, the other file counts. The old one may still be in use.
+    try l.setExtra(try std.mem.join(arena, "\n", &.{ b, a }));
+    try testing.expect(l.find("Look.cube", .g2_4).? != first);
+    try testing.expectEqual(2, first.n);
+    // Importing doesn't take the place of a file that pictures may use.
+    const c_ = try std.fs.path.join(arena, &.{ root, "Look.cube" });
+    try files.writeAtomic(testing.io, c_, cube ++ "# third\n");
+    try testing.expectEqualStrings("Look 2.cube", try l.import(arena, c_));
+    // Folders inside count too, but what lies further out comes first.
+    const deep = try std.fs.path.join(arena, &.{ own, "Studio", "2026" });
+    try std.Io.Dir.cwd().createDirPath(testing.io, deep);
+    try files.writeAtomic(testing.io, try std.fs.path.join(arena, &.{ deep, "Deep.cube" }), cube);
+    try files.writeAtomic(testing.io, try std.fs.path.join(arena, &.{ deep, "Look 2.cube" }), "nothing");
+    try testing.expectEqual(4, (try l.list(arena)).len);
+    try testing.expect(l.find("Deep.cube", .g2_4) != null and l.find("Look 2.cube", .g2_4) != null);
+    try testing.expectEqualStrings("Deep.cube", try l.import(arena, try std.fs.path.join(arena, &.{ deep, "Deep.cube" })));
+    try l.setExtra("");
+    try testing.expect(l.find("Look.cube", .g2_4) == null and l.find("Look 2.cube", .g2_4) != null);
+}
+
 test "what a chart told is kept, and only counts for its camera" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1197,6 +1386,12 @@ test "a profile that is dropped into the folder is there without importing it" {
     var s: Settings = .{ .kind = .file, .file = Text(160).from("Maker One Standard.DCP").? };
     try testing.expect(isMissing(&s) and lookFor(&s, &info, .{ 2, 1.5 }) == null);
     try files.writeAtomic(testing.io, try std.fs.path.join(arena, &.{ root, "Maker One Standard.DCP" }), try dcp.sample(arena));
+    // Reading ahead finds its camera, and can be started again at any time.
+    library().?.preload();
+    library().?.preload();
+    library().?.reader.?.join();
+    library().?.reader = null;
+    try testing.expectEqual(1, library().?.cameras.items.len);
     // Opening the menu looks again.
     try testing.expectEqualStrings("Maker One Standard.DCP", (try library().?.list(arena))[0]);
     try testing.expect(!isMissing(&s) and tableFor(&s) == null);

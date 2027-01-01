@@ -1396,17 +1396,6 @@ void fc_choose_folder(int command, const char *message, const char *start) {
     });
 }
 
-void fc_get_lens_folder(char *out, size_t size) {
-    NSString *path = [NSUserDefaults.standardUserDefaults stringForKey:@"lensProfileFolder"] ?: @"";
-    if (![path getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
-}
-
-void fc_set_lens_folder(const char *path) {
-    if (!view) return; // headless runs leave the user's settings alone
-    [NSUserDefaults.standardUserDefaults setObject:[NSFileManager.defaultManager stringWithFileSystemRepresentation:path length:strlen(path)]
-                                            forKey:@"lensProfileFolder"];
-}
-
 void fc_get_setting(const char *key, char *out, size_t size) {
     NSString *value = [NSUserDefaults.standardUserDefaults stringForKey:@(key)] ?: @"";
     if (![value getCString:out maxLength:size encoding:NSUTF8StringEncoding]) out[0] = 0;

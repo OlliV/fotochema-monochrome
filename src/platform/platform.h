@@ -143,9 +143,6 @@ bool fc_set_fullscreen(bool on);
 void fc_choose_folder(int command, const char *message, const char *start);
 // The same for a RAW file.
 void fc_choose_raw(int command, const char *message, const char *start);
-// The folder remembered from the last fc_set_lens_folder, or "".
-void fc_get_lens_folder(char *out, size_t size);
-void fc_set_lens_folder(const char *path);
 // Small strings remembered between launches. "" if never set.
 void fc_get_setting(const char *key, char *out, size_t size);
 // Nothing is saved until this is called, so that scripts leave no trace.
@@ -498,7 +495,8 @@ enum {
     FC_CMD_UNDO, FC_CMD_REDO, FC_CMD_FIT, FC_CMD_ACTUAL, FC_CMD_ZOOM_IN, FC_CMD_ZOOM_OUT,
     FC_CMD_CROP, FC_CMD_INVERT, FC_CMD_FLIP_H, FC_CMD_FLIP_V, FC_CMD_ROTATE_CW, FC_CMD_ROTATE_CCW,
     FC_CMD_AUTO, FC_CMD_RESET_GRADE, FC_CMD_EXPORT,
-    FC_CMD_LENS_AUTO, FC_CMD_LENS_PROFILE, FC_CMD_LENS_FOLDER, FC_CMD_LENS_NO_FOLDER, FC_CMD_LENS_RELOAD,
+    FC_CMD_LENS_AUTO, FC_CMD_LENS_PROFILE, FC_CMD_LENS_RELOAD,
+    FC_CMD_PATHS,       // the page of the Settings window with the folders for profiles
     FC_CMD_RESET_PANELS, FC_CMD_BROWSER, FC_CMD_FOLDER, FC_CMD_NEXT, FC_CMD_PREVIOUS,
     FC_CMD_FULLSCREEN, FC_CMD_GRID, FC_CMD_LOUPE, FC_CMD_EDIT, FC_CMD_SELECT_ALL,
     FC_CMD_RATE_0, FC_CMD_RATE_1, FC_CMD_RATE_2, FC_CMD_RATE_3, FC_CMD_RATE_4, FC_CMD_RATE_5,
@@ -592,6 +590,18 @@ void fc_app_model_changed(void);         // it came or went
 void fc_app_preferences_changed(void);  // something in the Settings window
 void fc_app_colors_chosen(void);         // something the scopes may go by: in the export window, or for the video monitor
 bool fc_monitor_hdr(void);               // the video monitor gets HDR, or would if it were there
+
+// Where the app looks for files, in that order (src/paths.zig), for the Settings window.
+enum { FC_PATHS_LENS, FC_PATHS_CAMERA, FC_PATHS_KINDS };
+enum { FC_PATH_OWN, FC_PATH_EXTRA, FC_PATH_ADOBE };
+typedef struct {
+    char path[1024];
+    int whose;          // one of FC_PATH_; only extra ones can be removed
+    bool there;
+} FcPath;
+size_t fc_app_paths(int kind, FcPath *out, size_t most);  // returns how many
+bool fc_app_add_path(int kind, const char *path);         // false if it is there already
+void fc_app_remove_path(int kind, const char *path);
 
 // The DaVinci Resolve Micro Color Panel (src/color_panel.zig), for the Settings
 // window.

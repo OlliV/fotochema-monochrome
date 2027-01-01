@@ -14,10 +14,12 @@ void fc_export_defaults_keep(void);
 
 static const CGFloat kPageWidth = 520;
 
-@interface SettingsController : NSTabViewController <NSWindowDelegate>
+@interface SettingsController : NSTabViewController <NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @property(nonatomic) NSWindow *window;
-@property(nonatomic) NSTextField *lensFolder;
-@property(nonatomic) NSButton *lensStop;
+// Of each kind of path, FC_PATHS_.
+@property(nonatomic) NSMutableArray<NSTableView *> *pathTables;
+@property(nonatomic) NSMutableArray<NSButton *> *pathRemove;
+@property(nonatomic) NSMutableArray<NSArray<NSDictionary *> *> *paths;
 @property(nonatomic) NSPopUpButton *roll, *film, *screenColors, *measureColors, *stripSteps, *stripStop;
 @property(nonatomic) NSButton *assistant, *addClaude, *setupCopier;
 @property(nonatomic) NSTextField *assistantState;
@@ -107,13 +109,6 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     self.tabStyle = NSTabViewControllerTabStyleToolbar;
     self.canPropagateSelectedChildViewControllerTitle = YES;
 
-    _lensFolder = [NSTextField labelWithString:@""];
-    _lensFolder.lineBreakMode = NSLineBreakByTruncatingMiddle;
-    [_lensFolder.widthAnchor constraintEqualToConstant:320].active = YES;
-    NSButton *choose = [NSButton buttonWithTitle:@"Choose…" target:self action:@selector(chooseLensFolder:)];
-    _lensStop = [NSButton buttonWithTitle:@"Stop Using" target:self action:@selector(stopLensFolder:)];
-    NSStackView *lensButtons = [NSStackView stackViewWithViews:@[ choose, _lensStop ]];
-
     _roll = [NSPopUpButton new];
     [_roll addItemsWithTitles:@[ @"Ask each time", @"Film base and range", @"Film base only" ]];
     _roll.target = self;
@@ -149,10 +144,6 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     NSTextField *(^name)(NSString *) = ^(NSString *s) { return [NSTextField labelWithString:s]; };
     NSView *empty = NSGridCell.emptyContentView;
     NSViewController *general = page(@"General", grid(@[
-        @[ heading(@"Lens Profiles") ],
-        @[ name(@"Extra folder:"), _lensFolder ],
-        @[ empty, lensButtons ],
-        @[ empty, note(@"Profiles in this folder, and in the folders inside it, are offered besides those Adobe’s software installs.") ],
         @[ heading(@"Roll") ],
         @[ name(@"When measuring a roll:"), _roll ],
         @[ empty, note(@"Frames measured as one roll always share the film base, and in color the balance. They can share the range as well, that of a typical frame, so that they print alike.") ],
@@ -338,7 +329,9 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     NSViewController *models = _modelPage = page(@"AI Models", modelBox);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshModel) name:FCModelChanged object:nil];
 
-    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ monitoring, @"display" ], @[ panels, @"dial.medium" ], @[ models, @"brain" ], @[ assistant, @"sparkles" ] ]) {
+    NSViewController *paths = page(@"Paths", [self pathsView]);
+
+    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ paths, @"folder" ], @[ exporting, @"square.and.arrow.up" ], @[ monitoring, @"display" ], @[ panels, @"dial.medium" ], @[ models, @"brain" ], @[ assistant, @"sparkles" ] ]) {
         NSTabViewItem *item = [NSTabViewItem tabViewItemWithViewController:p[0]];
         item.image = [NSImage imageWithSystemSymbolName:p[1] accessibilityDescription:item.label];
         [self addTabViewItem:item];
@@ -354,6 +347,145 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:NSUserDefaultsDidChangeNotification object:nil];
     [self refresh];
     return self;
+}
+
+- (NSView *)pathsView {
+    _pathTables = [NSMutableArray new];
+    _pathRemove = [NSMutableArray new];
+    _paths = [NSMutableArray new];
+    NSArray<NSString *> *titles = @[ @"Lens Profiles", @"Camera Profiles" ];
+    NSArray<NSString *> *notes = @[
+        @"Profiles for lenses (.lcp).",
+        @"Camera profiles (.dcp), 3D LUTs (.cube) and Lightroom profiles (.xmp), for Process.",
+    ];
+    NSTextField *order = note(@"Folders are searched from the top. If two have a profile for the same lens, or a file of the same name, the upper one is used. Folders inside them are included.");
+    NSMutableArray<NSView *> *parts = [NSMutableArray arrayWithObject:order];
+    for (NSInteger kind = 0; kind < FC_PATHS_KINDS; kind++) {
+        NSTableView *table = [NSTableView new];
+        for (NSArray *column in @[ @[ @"path", @"Folder", @370 ], @[ @"whose", @"Added By", @64 ] ]) {
+            NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:column[0]];
+            c.title = column[1];
+            c.width = [column[2] doubleValue];
+            [table addTableColumn:c];
+        }
+        table.style = NSTableViewStyleFullWidth;
+        table.usesAlternatingRowBackgroundColors = YES;
+        table.allowsColumnReordering = NO;
+        table.accessibilityLabel = titles[(NSUInteger)kind];
+        table.tag = kind;
+        NSScrollView *scroll = [NSScrollView new];
+        scroll.documentView = table;
+        scroll.hasVerticalScroller = YES;
+        scroll.borderType = NSLineBorder;
+        [scroll.widthAnchor constraintEqualToConstant:470].active = YES;
+        [scroll.heightAnchor constraintEqualToConstant:150].active = YES;
+        NSButton *add = [NSButton buttonWithTitle:@"Add…" target:self action:@selector(addPath:)];
+        NSButton *remove = [NSButton buttonWithTitle:@"Remove" target:self action:@selector(removePath:)];
+        add.tag = remove.tag = kind;
+        [_pathTables addObject:table];
+        [_pathRemove addObject:remove];
+        [_paths addObject:@[]];
+        table.dataSource = self;
+        table.delegate = self;
+        [parts addObjectsFromArray:@[ heading(titles[(NSUInteger)kind]), scroll, [NSStackView stackViewWithViews:@[ add, remove ]], note(notes[(NSUInteger)kind]) ]];
+    }
+    [parts addObject:[NSButton buttonWithTitle:@"Show App’s Folder in Finder" target:self action:@selector(showSupportFolder:)]];
+    [parts addObject:note(@"Put profiles in Lens Profiles or Processes there to have them without adding a folder here.")];
+    for (NSView *v in parts) if ([v isKindOfClass:NSTextField.class]) ((NSTextField *)v).preferredMaxLayoutWidth = 470;
+    NSStackView *box = [NSStackView stackViewWithViews:parts];
+    box.orientation = NSUserInterfaceLayoutOrientationVertical;
+    box.alignment = NSLayoutAttributeLeading;
+    box.spacing = 8;
+    [box setCustomSpacing:16 afterView:order];
+    for (NSUInteger kind = 0; kind < FC_PATHS_KINDS; kind++) [box setCustomSpacing:18 afterView:parts[4 * kind + 4]];
+    return box;
+}
+
+- (void)refreshPaths {
+    for (NSUInteger kind = 0; kind < FC_PATHS_KINDS; kind++) {
+        FcPath found[64];
+        const size_t n = fc_app_paths((int)kind, found, 64);
+        NSMutableArray<NSDictionary *> *rows = [NSMutableArray new];
+        for (size_t i = 0; i < n; i++) {
+            [rows addObject:@{ @"path": [NSFileManager.defaultManager stringWithFileSystemRepresentation:found[i].path length:strlen(found[i].path)],
+                               @"whose": @(found[i].whose), @"there": @(found[i].there) }];
+        }
+        if (![rows isEqualToArray:_paths[kind]]) { // or it would lose what is selected
+            _paths[kind] = rows;
+            [_pathTables[kind] reloadData];
+        }
+        [self refreshPathButton:kind];
+    }
+}
+
+- (void)refreshPathButton:(NSUInteger)kind {
+    const NSInteger row = _pathTables[kind].selectedRow;
+    _pathRemove[kind].enabled = row >= 0 && [_paths[kind][(NSUInteger)row][@"whose"] intValue] == FC_PATH_EXTRA;
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return (NSInteger)_paths[(NSUInteger)table.tag].count; }
+
+- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSDictionary *p = _paths[(NSUInteger)table.tag][(NSUInteger)row];
+    const int whose = [p[@"whose"] intValue];
+    const bool extra = whose == FC_PATH_EXTRA, lost = extra && ![p[@"there"] boolValue];
+    NSString *path = [p[@"path"] stringByAbbreviatingWithTildeInPath];
+    NSTextField *label = [NSTextField labelWithString:[column.identifier isEqualToString:@"path"] ? path
+        : lost ? @"Not found" : extra ? @"You" : whose == FC_PATH_OWN ? @"This app" : @"Adobe"];
+    label.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    label.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    label.textColor = lost ? NSColor.systemOrangeColor : extra ? NSColor.labelColor : NSColor.secondaryLabelColor;
+    label.toolTip = p[@"path"];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    NSTableCellView *cell = [NSTableCellView new];
+    [cell addSubview:label];
+    cell.textField = label;
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+        [label.trailingAnchor constraintLessThanOrEqualToAnchor:cell.trailingAnchor],
+        [label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+    ]];
+    return cell;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)n { [self refreshPathButton:(NSUInteger)[n.object tag]]; }
+
+- (void)addPath:(NSButton *)sender {
+    const int kind = (int)sender.tag;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.message = kind == FC_PATHS_LENS ? @"Choose a folder with lens profiles (.lcp). Folders inside it are included."
+                                          : @"Choose a folder with camera profiles (.dcp), 3D LUTs (.cube) or Lightroom profiles (.xmp). Folders inside it are included.";
+    panel.prompt = @"Add Folder";
+    [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse r) {
+        if (r != NSModalResponseOK) return;
+        if (!fc_app_add_path(kind, panel.URL.fileSystemRepresentation)) return NSBeep();
+        fc_request_redraw();
+        [self refresh];
+    }];
+}
+
+- (void)removePath:(NSButton *)sender {
+    const NSUInteger kind = (NSUInteger)sender.tag;
+    const NSInteger row = _pathTables[kind].selectedRow;
+    if (row < 0) return;
+    fc_app_remove_path((int)kind, [_paths[kind][(NSUInteger)row][@"path"] fileSystemRepresentation]);
+    fc_request_redraw();
+    [self refresh];
+}
+
+- (void)showSupportFolder:(id)sender {
+    NSURL *folder;
+    for (NSString *name in @[ @"Lens Profiles", @"Processes" ]) {
+        char path[4096];
+        fc_support_folder(name.UTF8String, path, sizeof path);
+        if (!path[0]) return NSBeep();
+        NSURL *inside = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
+        [NSFileManager.defaultManager createDirectoryAtURL:inside withIntermediateDirectories:YES attributes:nil error:nil];
+        folder = inside.URLByDeletingLastPathComponent;
+    }
+    [NSWorkspace.sharedWorkspace openURL:folder];
 }
 
 // Only what the device can do is offered. Without one, everything is greyed out
@@ -555,13 +687,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     [self refreshModel];
     [self refreshMonitor];
     [self refreshColorPanel];
-    char path[4096];
-    fc_get_lens_folder(path, sizeof path);
-    NSString *folder = [NSFileManager.defaultManager stringWithFileSystemRepresentation:path length:strlen(path)];
-    _lensFolder.stringValue = folder.length ? folder.stringByAbbreviatingWithTildeInPath : @"None";
-    _lensFolder.textColor = folder.length ? NSColor.labelColor : NSColor.secondaryLabelColor;
-    _lensFolder.toolTip = folder.length ? folder : nil;
-    _lensStop.enabled = folder.length > 0;
+    [self refreshPaths];
     char roll[16];
     fc_get_setting("roll", roll, sizeof roll);
     const NSInteger at = [@[ @"ask", @"both", @"base" ] indexOfObject:@(roll)];
@@ -590,29 +716,6 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     const NSInteger stop = parts.count > 1 ? [@[ @"1/3", @"1/2", @"1" ] indexOfObject:parts[1]] : NSNotFound;
     [_stripSteps selectItemAtIndex:steps == NSNotFound ? 1 : steps];
     [_stripStop selectItemAtIndex:stop == NSNotFound ? 1 : stop];
-}
-
-- (void)chooseLensFolder:(id)sender {
-    char path[4096];
-    fc_get_lens_folder(path, sizeof path);
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.canChooseDirectories = YES;
-    panel.canChooseFiles = NO;
-    panel.message = @"Choose a folder with lens profiles (.lcp). Folders inside it are included.";
-    panel.prompt = @"Use Folder";
-    if (path[0]) panel.directoryURL = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
-    [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse r) {
-        if (r != NSModalResponseOK) return;
-        fc_app_menu(FC_CMD_LENS_FOLDER, panel.URL.fileSystemRepresentation);
-        fc_request_redraw();
-        [self refresh];
-    }];
-}
-
-- (void)stopLensFolder:(id)sender {
-    fc_app_menu(FC_CMD_LENS_NO_FOLDER, NULL);
-    fc_request_redraw();
-    [self refresh];
 }
 
 - (void)chooseRoll:(NSPopUpButton *)sender {
