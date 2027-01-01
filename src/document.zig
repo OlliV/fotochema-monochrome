@@ -1155,7 +1155,7 @@ pub const Document = struct {
             while (true) {
                 const n = heal.pieceLength(rest);
                 var spot: heal.Spot = .{ .radius = w.radius, .points = .{ .xy = rest[0..n] } };
-                spot.from = try heal.findSource(d.gpa, d.pixels, d.source.info.width, spot, &.{}) orelse continue :next;
+                spot.from = try d.sourceFor(spot, list.items, &.{}) orelse continue :next;
                 spot.points.xy = try arena.dupe([2]i32, spot.points.xy);
                 try list.append(d.gpa, spot);
                 d.repair(list.items); // the next one may copy from it
@@ -1188,13 +1188,24 @@ pub const Document = struct {
         d.edit.heal = list;
     }
 
+    /// Where to copy from for a repair made after those in `before`, which `pixels` have
+    /// already. In color it goes by the colors.
+    fn sourceFor(d: *Document, spot: heal.Spot, before: heal.List, tried: []const [2]i32) !?[2]i32 {
+        const w = d.source.info.width;
+        if (modes.of(d.edit.medium).channels == .one) return heal.findSource(d.gpa, &.{d.pixels}, w, spot, tried);
+        var e = d.edit;
+        e.heal = before;
+        const planes = (try d.scanColors(&e, true)).planes;
+        return heal.findSource(d.gpa, &.{ planes[0], planes[1], planes[2] }, w, spot, tried);
+    }
+
     /// Film for a repair that is not in `tried`.
     pub fn otherSource(d: *Document, index: usize, tried: []const [2]i32) !?[2]i32 {
         // As the picture was when it was made.
         var want = d.edit.rendered();
         want.heal = want.heal[0..index];
         d.renderAs(want);
-        return heal.findSource(d.gpa, d.pixels, d.source.info.width, d.edit.heal[index], tried);
+        return d.sourceFor(d.edit.heal[index], want.heal, tried);
     }
 
     pub fn autoLevels(d: *Document) !void {

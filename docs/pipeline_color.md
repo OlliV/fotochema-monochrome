@@ -169,7 +169,7 @@ flowchart TB
     class cpu1,cpu2,cpu3,small,gpu group
 ```
 
-**The monochrome copy.** `Document.pixels` are made in color too, as in monochrome and with the same repairs. What looks for the film, for dust, or for lines only knows that one, and masks for some tones read it. It isn't what is drawn.
+**The monochrome copy.** `Document.pixels` are made in color too, as in monochrome and with the same repairs. What looks for the film, for dust, or for lines only knows that one, and masks for some tones read it. Where a repair copies from is chosen by the three planes instead (`Document.sourceFor`), as another color may be just as light. It isn't what is drawn.
 
 **White balance** is in the scan, so a change would mean making it again. While it is dragged, the GPU scales the scan it has instead (`FcColorFinish.scale`), and the scan is made anew on release.
 

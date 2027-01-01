@@ -479,9 +479,12 @@ pub fn fill(gpa: std.mem.Allocator, data: []f32, weight: []f32, w: usize, h: usi
 /// Find film to make a repair with: its surroundings look like those of the
 /// repair, and it has no dust of its own. Nothing close to what is in `tried`
 /// is taken. Null if there is no room for it.
-pub fn findSource(gpa: std.mem.Allocator, pixels: []const f16, w: usize, s: Spot, tried: []const [2]i32) !?[2]i32 {
-    const h = pixels.len / w;
-    const scan: Scan = .{ .pixels = pixels, .w = w, .h = h };
+///
+/// `planes` is the scan, or in color its red, green and blue: what is as light may
+/// still be something else.
+pub fn findSource(gpa: std.mem.Allocator, planes: []const []const f16, w: usize, s: Spot, tried: []const [2]i32) !?[2]i32 {
+    std.debug.assert(planes.len >= 1 and planes.len <= 3);
+    const h = planes[0].len / w;
     const radius = s.size();
     const reach = radius + ringWidth(radius);
     const area: Area = .around(s, radius, w, h);
@@ -509,15 +512,22 @@ pub fn findSource(gpa: std.mem.Allocator, pixels: []const f16, w: usize, s: Spot
         }
     }
     if (ring.items.len == 0) return null;
-    const here = try gpa.alloc(f32, ring.items.len);
-    defer gpa.free(here);
     const work = try gpa.alloc(f32, ring.items.len);
     defer gpa.free(work);
-    for (ring.items, here) |p, *v| v.* = scan.mean(p.x, p.y, step);
-    @memcpy(work, here);
-    const usual = median(work);
-    for (work) |*v| v.* = @abs(v.* - usual);
-    const spread = @max(0.02, median(work));
+    const around = try gpa.alloc(f32, ring.items.len * planes.len);
+    defer gpa.free(around);
+    const Color = struct { scan: Scan, here: []f32, usual: f32, spread: f32 };
+    var room: [3]Color = undefined;
+    const colors = room[0..planes.len];
+    for (colors, planes, 0..) |*k, pixels, i| {
+        k.* = .{ .scan = .{ .pixels = pixels, .w = w, .h = h }, .here = around[i * work.len ..][0..work.len], .usual = 0, .spread = 0 };
+        for (ring.items, k.here) |p, *v| v.* = k.scan.mean(p.x, p.y, step);
+        @memcpy(work, k.here);
+        k.usual = median(work);
+        for (work) |*v| v.* = @abs(v.* - k.usual);
+        k.spread = @max(0.02, median(work));
+    }
+    const count: f32 = @floatFromInt(colors.len);
 
     var best: ?[2]i32 = null;
     var best_score = std.math.inf(f32);
@@ -531,23 +541,35 @@ pub fn findSource(gpa: std.mem.Allocator, pixels: []const f16, w: usize, s: Spot
         for (tried) |t| if (masks.length(masks.sub(masks.vec(from), masks.vec(t))) < radius) continue :next;
         if (!fits(area.x0, area.x1, from[0], w) or !fits(area.y0, area.y1, from[1], h)) continue;
 
-        for (ring.items, here, work) |p, v, *o| o.* = v - scan.mean(p.x + from[0], p.y + from[1], step);
-        const shift = median(work);
-        var unlike: f32 = 0;
-        for (work) |v| unlike += @abs(v - shift);
-        unlike /= @floatFromInt(work.len);
-        var odd: f32 = 0;
+        // It must not copy the dust itself.
         for (inside.items) |p| {
             const x = p.x + from[0];
             const py = p.y + from[1];
-            // It must not copy the dust itself.
             if (x >= outer.x0 and x < outer.x1 and py >= outer.y0 and py < outer.y1) {
                 const i = (@as(usize, @intCast(py)) - outer.y0) * outer.width() + @as(usize, @intCast(x)) - outer.x0;
                 if (dist[i] < radius * radius) continue :next;
             }
-            odd = @max(odd, @abs(scan.mean(x, py, step) + shift - usual) - 4 * spread);
         }
-        const score = (unlike + 0.3 * @abs(shift) + 0.5 * odd) * (1 + 0.03 * far);
+        var shifts: [3]f32 = undefined;
+        var unlike: f32 = 0;
+        var odd: f32 = 0;
+        for (colors, shifts[0..colors.len]) |*k, *shift| {
+            for (ring.items, k.here, work) |p, v, *o| o.* = v - k.scan.mean(p.x + from[0], p.y + from[1], step);
+            shift.* = median(work);
+            var sum: f32 = 0;
+            for (work) |v| sum += @abs(v - shift.*);
+            unlike += sum / @as(f32, @floatFromInt(work.len)) / count;
+            for (inside.items) |p| {
+                odd = @max(odd, @abs(k.scan.mean(p.x + from[0], p.y + from[1], step) + shift.* - k.usual) - 4 * k.spread);
+            }
+        }
+        // Film of another density will do, as it is shifted to fit. Another color is more
+        // likely to be another thing.
+        var denser: f32 = 0;
+        for (shifts[0..colors.len]) |v| denser += v / count;
+        var tinted: f32 = 0;
+        for (shifts[0..colors.len]) |v| tinted += @abs(v - denser) / count;
+        const score = (unlike + 0.3 * @abs(denser) + tinted + 0.5 * odd / count) * (1 + 0.03 * far);
         if (score < best_score) {
             best_score = score;
             best = from;
@@ -639,7 +661,7 @@ test "specks and hairs are replaced by film with the same density and grain" {
         const dusty = try gpa.dupe(f16, pixels);
         defer gpa.free(dusty);
         var s = spot;
-        s.from = (try findSource(gpa, pixels, TestFilm.w, s, &.{})).?;
+        s.from = (try findSource(gpa, &.{pixels}, TestFilm.w, s, &.{})).?;
         const patch = try apply(gpa, pixels, TestFilm.w, s);
         defer patch.deinit(gpa);
         try TestFilm.check(pixels, s);
@@ -665,7 +687,7 @@ test "the source is free of other dust, and another can be asked for" {
     for (others) |o| TestFilm.dust(pixels, o, 6);
     var tried: [4][2]i32 = undefined;
     for (0..tried.len) |i| {
-        s.from = (try findSource(gpa, pixels, TestFilm.w, s, tried[0..i])).?;
+        s.from = (try findSource(gpa, &.{pixels}, TestFilm.w, s, tried[0..i])).?;
         for (tried[0..i]) |t| try std.testing.expect(!std.meta.eql(t, s.from));
         tried[i] = s.from;
         for (others) |o| try std.testing.expect(s.distance(masks.vec(o.points.xy[0]), true) > 10);
@@ -684,7 +706,7 @@ test "damaged values do no harm" {
         .{ .radius = 1e9, .from = .{ -big, 3 }, .points = .{ .xy = &.{ .{ 10, 10 }, .{ -big, big } } } },
     }) |s| (try apply(gpa, pixels, TestFilm.w, s)).deinit(gpa);
     for (pixels) |p| try std.testing.expect(std.math.isFinite(p));
-    try std.testing.expectEqual(null, try findSource(gpa, pixels, TestFilm.w, .{ .radius = 1000, .points = .{ .xy = &.{.{ 10, 10 }} } }, &.{}));
+    try std.testing.expectEqual(null, try findSource(gpa, &.{pixels}, TestFilm.w, .{ .radius = 1000, .points = .{ .xy = &.{.{ 10, 10 }} } }, &.{}));
 }
 
 /// The film of `TestFilm` in three densities, as behind an orange mask.
@@ -720,6 +742,29 @@ test "repairs keep the color of what is around them" {
         count += 1;
     }
     for (sums) |sum| try std.testing.expectApproxEqAbs(0, sum / count, 0.015);
+}
+
+test "the source has the color of what it replaces, not only its density" {
+    const gpa = std.testing.allocator;
+    const n = TestFilm.w * TestFilm.h;
+    const all = try gpa.alloc(f16, 3 * n);
+    defer gpa.free(all);
+    const planes: [3][]f16 = .{ all[0..n], all[n..][0..n], all[2 * n ..][0..n] };
+    // Foliage, and a red wall that is just as light. The speck is closer to the wall than
+    // any film to copy can be.
+    const edge = 180;
+    var random: std.Random.DefaultPrng = .init(2);
+    for (0..n) |i| {
+        const light = @exp2(-2 + 0.05 * random.random().floatNorm(f32));
+        const rgb: [3]f32 = if (i % TestFilm.w < edge) .{ 1.5, 0.7, 0.8 } else .{ 0.5, 1.7, 0.8 };
+        for (planes, rgb) |plane, v| plane[i] = @floatCast(v * light);
+    }
+    for ([_][2]i32{ .{ 200, 150 }, .{ 200, 60 }, .{ 200, 240 } }) |middle| {
+        const s: Spot = .{ .radius = 10, .points = .{ .xy = &.{middle} } };
+        for (planes) |plane| TestFilm.dust(plane, s, 7);
+        const from = (try findSource(gpa, &.{ planes[0], planes[1], planes[2] }, TestFilm.w, s, &.{})).?;
+        try std.testing.expect(middle[0] + from[0] - 10 >= edge);
+    }
 }
 
 test "repairs in color are taken back and made again exactly" {
