@@ -2,7 +2,7 @@
 
 How a RAW file becomes a picture in color, what runs where, and which color space the picture is in at each step. It is for both modes in color: film, negative or positive, and digital. [Monochrome](pipeline_monochrome.md) has a pipeline of its own.
 
-The CPU makes the *scan*: three planes with the red, green, and blue of the camera. That is slow, and only done again when the light, the flat field, a lens, or a repair changes. Everything from there to the finished picture is the *finish*. It is a few matrices and tables, which the CPU makes from the edit and the GPU applies to every pixel each time it draws. So moving a slider of the grade only makes new tables. Exports do the same on the CPU alone, with the same tables.
+The CPU makes the *scan*: three planes with the red, green, and blue of the camera. That is slow, and only done again when the light, the flat field, a lens, noise reduction, or a repair changes. Everything from there to the finished picture is the *finish*. It is a few matrices and tables, which the CPU makes from the edit and the GPU applies to every pixel each time it draws. So moving a slider of the grade only makes new tables. Exports do the same on the CPU alone, with the same tables.
 
 ## From the camera to the screen
 
@@ -10,7 +10,7 @@ These are the steps of the finish, `Finish` in `src/color.zig`, in order. "Light
 
 | Step | What it does | The picture is then in |
 |---|---|---|
-| The scan | Demosaiced, unless it comes from a film scanner or an ordinary TIFF, with white balance, flat field, and lenses corrected, and with repairs | Light, in the camera's own colors, or in Rec. 2020 for a TIFF |
+| The scan | Demosaiced, unless it comes from a film scanner or an ordinary TIFF, with noise reduced in digital pictures, and with white balance, flat field, and lenses corrected, and with repairs | Light, in the camera's own colors, or in Rec. 2020 for a TIFF |
 | Presence and detail | Texture, clarity, dehaze, sharpening, and blur, with masks | The same |
 | Cut at full | No channel counts as more than where the first of them is full, or blown highlights would get a color | The same |
 | Matrix | From the camera to the wide space. It has the *White point* in it too, or for film the gain that was measured | Light in FWG |
@@ -39,6 +39,19 @@ Two steps leave FWG and come back. *Saturation*, *Color boost*, *Hue shift*, and
 *Temp* and *Tint* are turned into strengths of red and blue by the colors the camera sees (`src/white.zig`), and those are what the scan is multiplied by. The matrix to FWG goes by them as well, as cameras often have one matrix for warm light and one for cool, which are blended. Which matrices those are is up to the [process](guide.md#process): those in the file or of LibRaw, those measured for the camera, those of a `.dcp`, or one found with a color chart. Greys stay grey with all of them.
 
 The *White point* only scales, and 1 is where the first channel is full if it is at 0. *Exposure* scales again after the process. What ends above 1 is not lost yet: the tables reach four stops above white, and *Roll-off* eases it back.
+
+### Noise
+
+Noise is taken from the RAW before anything else is done to it (`src/tools/noise.zig`), because only there does each photosite have noise of its own, whose strength depends on nothing but the light and the camera. The demosaic would spread it into blotches, and the grade make it uneven.
+
+- **Measuring.** The variance of noise is a line: so much per light, and a little that is always there. `Model.measure` fits that line for each color in the file itself, from the calmest blocks of 8 by 8 at each brightness. They are chosen by their coarse contrast and measured by their fine one, which for noise have nothing to do with each other. So no table of cameras or ISO is needed.
+- **Evening out.** `Curve` bends the values so that noise is 1 everywhere (Anscombe's transform for that line). Its way back allows for what the bending does to averages, or shadows would get darker.
+- **Finding.** Each two by two photosites become one cell, with how light it is and three differences in color. The four see places half a cell apart, which would look like color at edges, so that is taken out first and put back afterwards. Blocks that look alike are put together and only what they share is kept (BM3D), once roughly and once more by the result. The same is done before in copies of 1/2, 1/4, and 1/8 size, as blotches are larger than a block. Hot photosites are evened out first.
+- **Taking it away.** What is kept is the noise (`Found`), apart for light and color, in 16-bit floats: 8 bytes for each cell, so 100 MB for 51 megapixels. *Luminance* and *Color* only say how much of each to subtract, which takes milliseconds before the scan is made again. Only *Detail* needs the noise found anew.
+
+Finding takes about 5 seconds for 51 megapixels on an M2 Pro. In the app it goes on in the background, and the picture is shown with its noise until then (`Document.removable`). Exports find it themselves. Masks that go by tones read the monochrome copy, which keeps its noise, on the screen as in exports.
+
+*Auto* (`Document.measureNoise`) works out how strong the noise is in finished tones, by the measured line and by how steeply the finish turns light into tones, on the small copy. `Settings.suited` has what follows from that.
 
 ### Film
 
@@ -84,12 +97,13 @@ flowchart TB
 
     subgraph cpu1["CPU, whole scan, all cores"]
         decode["Decode<br/>LibRaw"]
+        noise["Noise reduction<br/>digital only"]
         flat["Flat field"]
         ca["Lateral color error"]
         demosaic["Demosaic and<br/>white balance"]
         falloff["Vignetting of<br/>both lenses"]
         heal["Repairs<br/>in each plane"]
-        decode --> flat --> ca --> demosaic --> falloff --> heal
+        decode --> noise --> flat --> ca --> demosaic --> falloff --> heal
     end
 
     mono[("Monochrome copy<br/>only to look for<br/>film, dust, and lines,<br/>and for masks")]
@@ -130,7 +144,7 @@ flowchart TB
     screen(["Screen"])
 
     raw --> cpu1
-    flat --> mono
+    decode -- "with flat field" --> mono
     heal --> scan
     scan --> layers & raster & done
     mono --> raster
@@ -148,7 +162,7 @@ flowchart TB
     classDef cpu fill:#cfe2f7,stroke:#2f6da8,color:#0b2c4a
     classDef gpu fill:#fbdcb8,stroke:#b8671a,color:#4a2706
     classDef data fill:#e4e4e4,stroke:#777777,color:#222222
-    class decode,flat,ca,demosaic,falloff,heal,layers,raster,matrix,look,curves,proof,done,scopes cpu
+    class decode,noise,flat,ca,demosaic,falloff,heal,layers,raster,matrix,look,curves,proof,done,scopes cpu
     class sample,detail,wide,process,tone,chroma,fit,edges,paper,ui gpu
     class raw,edit,mono,scan,screen data
     classDef group fill:none,stroke:#888888,stroke-dasharray:4 3
@@ -165,7 +179,7 @@ flowchart TB
 
 ***Test strip*** has a set of tables for each band, those of masks too, with the exposure of the band.
 
-***Before and after*** draws each side on its own. The left has its own numbers, tables, and process, but the same scan, whose white balance is scaled back. Only if there are repairs does it need a scan of its own, which is the picture's with the repairs taken back.
+***Before and after*** draws each side on its own. The left has its own numbers, tables, and process, but the same scan, whose white balance is scaled back. Only if there are repairs or less noise does it need a scan of its own: the picture's with the repairs taken back, or one made again with the noise in it.
 
 ***Proof*** is a table with three sides, 33 colors along each, from finished colors to those in print. There is one for sRGB and one for Display P3. Exports know nothing of it.
 
@@ -220,6 +234,8 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | White balance, while dragging | The monochrome copy, the finish | The same |
 | White balance, on release | The scan with all repairs, and all that is made from it | Everything |
 | Flat field, vignetting of either lens, lateral color error | Everything except decoding | Everything |
+| *Luminance* and *Color* of *Noise reduction*, on release | The scan with all repairs, and all that is made from it, but not the monochrome copy | Everything |
+| *Noise reduction* turned on, or its *Detail* | The noise, in the background, and then the same | Everything |
 | Repair | The film around it in each plane and in the monochrome copy, layers in use, the finish | That part of the scan, and the layers |
 | Mask: its grade | The finish | Tables and a few numbers |
 | Mask: its shape, strokes, tones, or colors | That mask, the finish | That mask, and the tables |
@@ -234,6 +250,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Step | Code |
 |---|---|
 | The scan | `Source.flatten` and `Source.renderColors` in `src/mono.zig`, called by `scan` in `src/color.zig`; kept in `Document.colors`, by `Document.scanColors` |
+| Noise | `src/tools/noise.zig`: `find`, and `Found.without`, called by `Document.scanWithout`; in the background by `App.seekNoise` |
 | Repairs | `applyColors` in `src/tools/heal/heal.zig` |
 | Presence and detail | `applyDetail` in `src/color.zig`, `InColors` in `src/tools/detail.zig`, `color_detail` in the shader |
 | White balance as kelvin and tint | `src/white.zig` |

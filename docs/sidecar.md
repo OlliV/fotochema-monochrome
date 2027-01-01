@@ -70,6 +70,7 @@ An `edit` is the `Edit` struct of `src/document.zig` written out field by field,
 | `presence`, `detail` | Texture, clarity, dehaze; sharpening and blur | `src/tools/detail.zig` |
 | `masks` | Up to 16 masks, each with a shape, brush strokes, the tones it keeps to (`tones`), the colors it keeps to (`colors`: `hue`, `width` and `hue_soft` in degrees, a `width` of 360 being all hues, and `from`, `to` and `soft` from 0 to 1 by saturation), and a grade, which may have a paper grade of its own. In color, `lift`, `gamma` and `gain` go from -2 to 2, `wheels`, `chroma` and `slices` are as those of the picture and come on top of them, and `printing` and `fog` have no effect. In monochrome, `wheels`, `chroma` and `slices` have none, and a mask whose `colors` are `on` covers nothing | `src/tools/masks/masks.zig` |
 | `mottle` | How much of the mottle is taken away, 0 to 1; what is taken away is worked out anew | `src/tools/mottle.zig` |
+| `noise` | Noise reduction: `enabled`, how much of the noise in light and dark (`luminance`) and in color (`color`) goes away, and `detail`, all 0 to 1. Off if missing. The noise itself is found anew. Only used with `color_digital`. Older apps ignore it, and lose it when they save | `src/tools/noise.zig` |
 | `heal` | Repairs, in the order they are made | `src/tools/heal/heal.zig` |
 | `info` | Metadata | `src/metadata.zig` |
 

@@ -585,6 +585,7 @@ test {
     _ = @import("dcp.zig");
     _ = @import("tools/chart.zig");
     _ = @import("tools/mottle.zig");
+    _ = @import("tools/noise.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");
     _ = @import("tools/frame/geometry.zig");

@@ -6,7 +6,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
 - [Finding your way](#finding-your-way): the side panel, the file browser, searching all rolls, culling, before and after, clipping and zones, and measuring an area.
 - [From scan to positive](#from-scan-to-positive): film or digital, monochrome or color, camera profiles, inverting, flat fields, and lens profiles.
 - [Framing](#framing): turning, straightening, cropping, and perspective.
-- [Grading](#grading): test strips, paper grades, curves, color slices, masks, vignette, toning, and HDR.
+- [Grading](#grading): test strips, paper grades, curves, color slices, noise reduction, masks, vignette, toning, and HDR.
 - [Dust and scratches](#dust-and-scratches): healing, drying marks, spills, patches, and mottle.
 - [Working on many pictures](#working-on-many-pictures): saved edits, copy and paste, rolls, presets, and versions.
 - [Proofing for paper](#proofing-for-paper): how a picture will look in print.
@@ -143,7 +143,7 @@ Pictures you have already edited stay as they are.
 
 ### Monochrome or color
 
-*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. It starts in *Color* if the file has any. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, [*Color slices*](#color-slices), which are only there in color, and [HDR](#hdr). *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
+*Monochrome* and *Color*, beside them, say whether the picture keeps its colors. It starts in *Color* if the file has any. In color there are the color of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*, [*Color slices*](#color-slices), which are only there in color, and [HDR](#hdr). Digital pictures also have [*Noise reduction*](#noise-reduction). *Toning* and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
 
 ![The editor with a digital picture in color: a vectorscope and a parade above the color wheels on the right, and colored balls in the picture](images/color.jpg)
 
@@ -353,6 +353,23 @@ Only in [color](#monochrome-or-color). Changes some colors on their own, much as
 The red line under the strip of hues shows which ones the slice changes. Each fades into its neighbours, so there are no edges, and setting all seven alike changes all colors alike. The slices go by the colors after everything in *Grade* but *Saturation*, *Color boost* and *Hue shift*, and after the curves and masks.
 
 [Masks](#masks) have slices of their own, which change colors inside the mask only. They come on top of those of the picture and go by the colors that those have left: if the picture has turned its greens yellow, they are in the yellow slice of the mask. Where masks overlap, each goes by what the ones above it in the list have made. To treat just one color, a mask [limited to colors](#masks-for-some-colors) can be simpler.
+
+### Noise reduction
+
+Pictures taken with little light, or brightened a lot, are grainy and have colored specks. *Noise reduction* takes that away from [digital pictures in color](#monochrome-or-color). It isn't there for film, whose grain belongs to the picture.
+
+Press *Enable*. The app measures how much noise the camera has made in this picture and how much of it can be seen, and chooses the settings by that. A clean picture is left nearly as it is. Finding the noise takes a few seconds, more for large pictures; you can go on working meanwhile, and the status bar shows how far it is. At first the picture is shown as it was. *Enable* again turns it off, and the next time your settings are still there.
+
+- *Luminance* is how much of the noise in light and dark goes away. *Auto* leaves a little of it, as surfaces without any look like plastic.
+- *Color* is how much of the colored specks and blotches goes away. Usually all of them can.
+- *Detail* keeps more of the finest texture when it is higher, along with some noise, and makes everything smoother when it is lower. The noise has to be found again for it, which takes a few seconds each time.
+- *Auto* chooses *Luminance* and *Color* again. Use it after making the picture much lighter or darker, as that changes how much noise can be seen.
+
+While you drag *Luminance* or *Color*, the picture changes when you let go. Look at it at 1:1 (<kbd>Z</kbd>), as most noise can't be seen when the whole picture is in the window, and use [before and after](#before-and-after) to compare. Broken photosites, which are bright colored dots in the same place in every picture, go away as well.
+
+It works best on RAW files. A TIFF has been through another program, which has changed the noise, so there less of it is found.
+
+*Blur* with *Keep edges*, in [*Detail*](#presence-and-detail), is for film grain.
 
 ### Presence and detail
 
@@ -576,6 +593,7 @@ A picture can have several numbered versions, each a complete edit of its own wi
 | *Frame*: orientation, straightening, and crop | ✓ |
 | *Perspective* | ✓ |
 | *Grade*, *Point curve*, *Color slices*, *Toning*, *Presence*, *Detail*, *Vignette* | |
+| *Noise reduction* | ✓ |
 | *Film defects*: mottle | ✓ |
 | *Heal*: repairs of dust, drying marks, spills, and patches | ✓ |
 | *Masks*, also those found for fog and bands | |

@@ -25,6 +25,7 @@ pub const Section = enum {
     curve,
     slices,
     toning,
+    noise,
     presence,
     detail,
     vignette,
@@ -54,6 +55,7 @@ pub const Section = enum {
             .curve => "Point curve",
             .slices => "Color slices",
             .toning => "Toning",
+            .noise => "Noise reduction",
             .presence => "Presence",
             .detail => "Detail",
             .vignette => "Vignette",
@@ -126,6 +128,7 @@ pub const Part = enum {
     curve,
     channel_curves,
     toning,
+    noise,
     texture_clarity,
     dehaze,
     sharpening,
@@ -192,6 +195,7 @@ pub const Part = enum {
             .curve => .{ .section = .curve, .title = "Point curve", .fields = &.{"tone.curve"} },
             .channel_curves => .{ .section = .curve, .title = "Curves of red, green and blue", .fields = &.{"channel_curves"} },
             .toning => .{ .section = .toning, .title = "Toning", .fields = &.{"toning"} },
+            .noise => .{ .section = .noise, .title = "Noise reduction", .fields = &.{"noise"} },
             .texture_clarity => .{ .section = .presence, .title = "Texture and clarity", .fields = &.{ "presence.texture", "presence.clarity" } },
             .dehaze => .{ .section = .presence, .title = "Dehaze", .fields = &.{"presence.dehaze"} },
             .sharpening => .{ .section = .detail, .title = "Sharpening", .fields = &.{ "detail.sharpen", "detail.radius", "detail.masking" } },
@@ -263,13 +267,13 @@ pub fn unfit(from: *const Edit, to: *const Edit, parts: Set) Set {
 }
 
 /// What a preset is made of unless the user says otherwise. The lens profile
-/// is found by itself, the light has to do with how it was scanned, and mottle
-/// with the film.
-pub const look = usual.differenceWith(.initMany(&.{ .medium, .lens_profile, .lens_edges, .flat, .mottle }));
+/// is found by itself, the light has to do with how it was scanned, mottle with
+/// the film, and noise with how little light there was.
+pub const look = usual.differenceWith(.initMany(&.{ .medium, .lens_profile, .lens_edges, .flat, .mottle, .noise }));
 
 /// What belongs to the piece of film rather than to how it is graded. A fresh
 /// start on the same picture keeps it.
-pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .medium, .flat, .levels, .lens_center, .orientation, .straighten, .crop, .perspective, .mottle, .heal }));
+pub const film: Set = Section.parts(.info).unionWith(Section.parts(.original)).unionWith(.initMany(&.{ .medium, .flat, .levels, .lens_center, .orientation, .straighten, .crop, .perspective, .mottle, .noise, .heal }));
 
 /// What "before" has in common with "after", so that they show the same thing
 /// and only the work on it differs.
@@ -383,6 +387,7 @@ pub fn leaveOut(e: *Edit, initial: *const Edit, s: Section) void {
         },
         .original => e.original.enabled = false,
         .hdr => e.hdr.enabled = false,
+        .noise => e.noise.enabled = false,
         .film => {
             e.tone.invert = false;
             e.tone.base = initial.tone.base;
@@ -562,7 +567,7 @@ test "each part is copied on its own" {
     // of its own. The filters are only for color film, the process only for
     // digital pictures in color, the wheels, the curves of the channels and saturation only for color, and the centre of a
     // shifted lens is nothing that film has.
-    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off });
+    const apart: Set = .initMany(&.{ .medium, .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off, .noise });
     try std.testing.expectEqual(Set.full.differenceWith(apart), differences(&initial, &from));
     for (std.enums.values(Part)) |p| {
         if (apart.contains(p)) continue;
@@ -600,6 +605,24 @@ test "curves of the channels are copied and reset in color only" {
     try std.testing.expectEqual(@as(usize, 0), mono.channel_curves.green.len);
 }
 
+test "noise reduction goes from one digital picture in color to another, and nowhere else" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const from: Edit = .{ .medium = .color_digital, .geometry = .init(300, 200, 0), .noise = .{ .enabled = true, .luminance = 0.3 } };
+    for (std.enums.values(Medium)) |m| {
+        const initial: Edit = .{ .medium = m, .geometry = .init(300, 200, 0) };
+        var e = initial;
+        try transfer(arena.allocator(), &e, &from, .initOne(.noise));
+        try std.testing.expectEqual(if (m == .color_digital) from else initial, e);
+        try std.testing.expectEqual(m == .color_digital, !e.grain().isNone());
+    }
+    try std.testing.expect(usual.contains(.noise) and !look.contains(.noise));
+    // Hidden, it still knows how much.
+    var hidden = from;
+    leaveOut(&hidden, &.{}, .noise);
+    try std.testing.expect(hidden.grain().isNone() and hidden.noise.luminance == 0.3);
+}
+
 test "what has no effect in a picture does not count" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
@@ -621,8 +644,8 @@ test "what is made for a color sensor stays away from a monochrome one" {
     const color = changed(.{ .geometry = .init(300, 200, 0) });
     var mono: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .mono } };
     const untouched = mono;
-    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters, .wheels, .channel_curves, .chroma, .slices, .roll_off })), unfit(&color, &mono, .full));
-    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off }), unfit(&color, &color, .full));
+    try std.testing.expectEqual(sensor_bound.unionWith(.initMany(&.{ .lens_center, .filters, .wheels, .channel_curves, .chroma, .slices, .roll_off, .noise })), unfit(&color, &mono, .full));
+    try std.testing.expectEqual(Set.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off, .noise }), unfit(&color, &color, .full));
     try transfer(arena.allocator(), &mono, &color, .full);
     try std.testing.expectEqual(untouched.source, mono.source);
     try std.testing.expectEqual(untouched.flat, mono.flat);
@@ -642,7 +665,7 @@ test "the light and the lens of a camera stay away from a scan, but not those of
     mono.source.sensor = .mono;
     var scan: Edit = .{ .geometry = .init(300, 200, 0), .source = .{ .sensor = .scan } };
     const untouched = scan;
-    const unfitting = scan_bound.unionWith(.initMany(&.{ .wheels, .channel_curves, .chroma, .slices, .roll_off }));
+    const unfitting = scan_bound.unionWith(.initMany(&.{ .wheels, .channel_curves, .chroma, .slices, .roll_off, .noise }));
     try std.testing.expectEqual(unfitting, unfit(&mono, &scan, .full));
     try std.testing.expectEqual(unfitting, unfit(&scan, &mono, .full));
     try std.testing.expect(scan_bound.contains(.lens_profile) and !scan_bound.contains(.original_profile));

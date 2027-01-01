@@ -20,6 +20,7 @@ const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const patching = @import("tools/heal/patch.zig");
 const mottle = @import("tools/mottle.zig");
+const noise = @import("tools/noise.zig");
 const modes = @import("modes.zig");
 const flat = @import("tools/flat/flat.zig");
 const perspective = @import("tools/frame/perspective.zig");
@@ -132,6 +133,8 @@ pub const Edit = struct {
     masks: masks.List = .{},
     /// Evened out before the repairs, which may copy from anywhere.
     mottle: mottle.Settings = .{},
+    /// That of the sensor. Only in digital pictures in color.
+    noise: noise.Settings = .{},
     /// In the order they are made.
     heal: heal.List = heal.none,
     info: Metadata = .{},
@@ -159,6 +162,11 @@ pub const Edit = struct {
     /// The mottle to take away.
     pub fn flecks(e: *const Edit) mottle.Use {
         return if (modes.of(e.medium).has(.defects)) .of(e.mottle, e.tone.invert) else .{};
+    }
+
+    /// The noise to take away.
+    pub fn grain(e: *const Edit) noise.Use {
+        return if (modes.of(e.medium).has(.noise)) e.noise.use() else .{};
     }
 
     /// Which layers it takes to show this.
@@ -273,6 +281,13 @@ const Colors = struct {
         return light;
     }
 
+    /// What finished colors depend on, with the noise as it was taken away.
+    fn keyOf(s: *const Colors, e: *const Edit) color.Key {
+        var out: color.Key = .of(e);
+        out.scan.noise = s.held.?.noise;
+        return out;
+    }
+
     fn deinit(s: *Colors, gpa: std.mem.Allocator) void {
         std.heap.page_allocator.free(s.planes[0].ptr[0 .. s.planes[0].len * 3]);
         for (&s.small, &s.done) |*p, *q| {
@@ -316,6 +331,10 @@ pub const Document = struct {
     proxy: mono.Proxy,
     /// Only once it was looked at in color.
     colors: ?Colors = null,
+    /// The noise of the sensor, once it was found, and whether that can't be done. Until
+    /// then the picture is shown with it.
+    noise: ?noise.Found = null,
+    noiseless: bool = false,
     edit: Edit,
     /// The factory settings, with the measured film values, and those for a
     /// picture that isn't of film. Use `origin`.
@@ -575,6 +594,7 @@ pub const Document = struct {
         d.forgetUndone();
         d.undone.deinit(gpa);
         d.forgetMottle();
+        if (d.noise) |f| f.deinit();
         if (d.colors) |*s| s.deinit(gpa);
         d.arena.deinit();
         d.proxy.deinit(gpa);
@@ -626,7 +646,7 @@ pub const Document = struct {
     /// Thumbnails need sRGB, and the scopes what exports are in.
     pub fn drawColors(d: *Document, e: *const Edit, quick: bool, gamut: fwg.Gamut) !void {
         const s = try d.scanColors(e, quick);
-        const key: color.Key = .of(e);
+        const key = s.keyOf(e);
         if (s.drawn) |now| if (s.drawn_in == gamut and std.meta.eql(now, key)) return;
         var in: [3][]const f32 = undefined;
         var out: [3][]f32 = undefined;
@@ -696,10 +716,11 @@ pub const Document = struct {
         const h = d.source.info.height;
         if (d.colors == null) d.colors = try .init(d.gpa, w, h);
         const s = &d.colors.?;
-        const want: color.Scan = .of(e);
+        var want: color.Scan = .of(e);
+        want.noise = d.removable(want.noise);
         const there = if (s.held) |*now| std.meta.eql(now.*, want) or quick and now.isNear(&want) else false;
         if (!there) {
-            color.scan(d.gpa, d.evened(e.flat.use()), e, s.planes);
+            d.scanWithout(e, &want.noise, s.planes);
             s.held = want;
             s.repairs.restart(d.gpa, w, h);
         }
@@ -781,7 +802,64 @@ pub const Document = struct {
 
     /// Whether the picture in color is drawn as this edit has it.
     pub fn showsColors(d: *const Document, e: *const Edit) bool {
-        return if (d.colors) |*s| std.meta.eql(s.drawn, @as(?color.Key, .of(e))) and std.meta.eql(s.held, @as(?color.Scan, .of(e))) else false;
+        const s = if (d.colors) |*s| s else return false;
+        const held = s.held orelse return false;
+        // Noise can't be seen from afar, and may still have to be found.
+        var want: color.Scan = .of(e);
+        want.noise = held.noise;
+        return std.meta.eql(s.drawn, @as(?color.Key, s.keyOf(e))) and std.meta.eql(held, want);
+    }
+
+    /// What of the noise can be taken away as yet.
+    fn removable(d: *const Document, wanted: noise.Use) noise.Use {
+        if (wanted.isNone()) return .{};
+        const found = if (d.noise) |*f| f else return .{};
+        var out = wanted;
+        out.detail = found.detail; // another has to be found first
+        return out;
+    }
+
+    /// The scan in color, without repairs.
+    pub fn scanWithout(d: *Document, e: *const Edit, use_: *const noise.Use, out: color.Planes) void {
+        const even = e.flat.use();
+        if (!use_.isNone()) quiet: {
+            const clean = d.noise.?.without(&d.source, use_.*) catch break :quiet;
+            defer clean.deinit();
+            const flattened = clean.source.flatten(d.gpa, even) catch break :quiet;
+            defer if (flattened) |f| f.deinit();
+            return color.scan(d.gpa, if (flattened) |*f| &f.source else &clean.source, e, out);
+        }
+        color.scan(d.gpa, d.evened(even), e, out);
+    }
+
+    /// Whether the noise has to be found first, to show this as it is.
+    pub fn lacksNoise(d: *const Document, e: *const Edit) bool {
+        const want = e.grain();
+        if (want.isNone() or d.noiseless) return false;
+        return if (d.noise) |*f| f.detail != want.detail else true;
+    }
+
+    /// Takes what `noise.find` found. Null if there is nothing it could go by.
+    pub fn setNoise(d: *Document, found: ?noise.Found) void {
+        d.noiseless = found == null;
+        if (found == null) return;
+        if (d.noise) |f| f.deinit();
+        d.noise = found;
+        if (d.colors) |*s| if (s.held) |*held| {
+            // What it was made with is gone.
+            if (!held.noise.isNone()) held.noise.detail = -1;
+        };
+    }
+
+    /// Settings for as much noise as there is to be seen in the picture as it is graded.
+    /// Null if it can't be measured.
+    pub fn measureNoise(d: *Document, e: *const Edit) !?noise.Settings {
+        const model = if (d.noise) |*f| f.model else try noise.Model.measure(d.gpa, &d.source) orelse return null;
+        const s = try d.scanColors(e, false);
+        const finish: color.Finish = .from(&d.source, e, s.held.?.wb);
+        var out: noise.Settings = .suited(color.visibleNoise(&finish, &model, &d.source, &s.small));
+        out.detail = e.noise.detail;
+        return out;
     }
 
     /// The finished picture in small, one copy for each color. Null in

@@ -11,6 +11,8 @@ const detail = @import("../tools/detail.zig");
 const calming = @import("../tools/calm.zig");
 const heal = @import("../tools/heal/heal.zig");
 const mottle = @import("../tools/mottle.zig");
+const noise = @import("../tools/noise.zig");
+const Progress = @import("../progress.zig").Progress;
 const geo = @import("../tools/frame/geometry.zig");
 const parallel = @import("../parallel.zig");
 const files = @import("../files.zig");
@@ -277,7 +279,12 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
             for (edit.rendered().heal) |spot| (try heal.apply(gpa, planes[0], w, spot)).deinit(gpa);
             raster.reading = .{ .guide = try .of(gpa, planes[0], w), .tone = edit.tone };
         }
-        colors.scan(gpa, lit, &edit, planes);
+        if (try withoutNoise(gpa, source, &edit)) |clean| {
+            defer clean.deinit();
+            const clean_even = try clean.source.flatten(gpa, edit.flat.use());
+            defer if (clean_even) |f| f.deinit();
+            colors.scan(gpa, if (clean_even) |*f| &f.source else &clean.source, &edit, planes);
+        } else colors.scan(gpa, lit, &edit, planes);
         for (edit.rendered().heal) |spot| for (try heal.applyColors(gpa, planes, w, spot)) |p| p.deinit(gpa);
         var last: colors.Finish = .of(source, &edit);
         last.gamut = gamut;
@@ -315,6 +322,16 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
         }
     }
     return out;
+}
+
+/// The source with its noise taken away, as on the screen. Null if none is to be.
+fn withoutNoise(gpa: std.mem.Allocator, source: *const mono.Source, edit: *const Edit) !?mono.Flattened {
+    const use = edit.grain();
+    if (use.isNone()) return null;
+    var progress: Progress = .{};
+    const found = try noise.find(gpa, source, use.detail, &progress) orelse return null;
+    defer found.deinit();
+    return try found.without(source, use);
 }
 
 fn reframeAll(gpa: std.mem.Allocator, toned: [3][]const f32, w: usize, h: usize, area: Area, edit: Edit) ![3]Image {

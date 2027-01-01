@@ -31,6 +31,7 @@ const calming = @import("tools/calm.zig");
 const hdr = @import("hdr.zig");
 const heal = @import("tools/heal/heal.zig");
 const masks = @import("tools/masks/masks.zig");
+const noise = @import("tools/noise.zig");
 const slices = @import("tools/slices.zig");
 const simd = @import("simd.zig");
 const geo = @import("tools/frame/geometry.zig");
@@ -341,13 +342,14 @@ pub const Scan = struct {
     wb: [2]f32,
     flat: flat.Use,
     optics: lens.Optics,
+    noise: noise.Use = .{},
 
     pub fn of(e: *const Edit) Scan {
-        return .{ .wb = .{ e.source.wb_r, e.source.wb_b }, .flat = e.flat.use(), .optics = e.optics() };
+        return .{ .wb = .{ e.source.wb_r, e.source.wb_b }, .flat = e.flat.use(), .optics = e.optics(), .noise = e.grain() };
     }
 
     /// Whether another white balance is all that differs, which only scales
-    /// the channels, or nearly.
+    /// the channels, or nearly, or how much noise there is.
     pub fn isNear(s: *const Scan, other: *const Scan) bool {
         return std.meta.eql(s.flat, other.flat) and std.meta.eql(s.optics, other.optics);
     }
@@ -540,6 +542,32 @@ pub fn scan(gpa: std.mem.Allocator, source: *const mono.Source, e: *const Edit, 
         optics.ca = false;
         source.renderColors(gpa, e.source, optics, out) catch unreachable;
     };
+}
+
+/// How strong the noise is in the finished picture: the root of the mean square, in tones.
+/// Goes by the small copy of the scan. Black and white have none to be seen.
+pub fn visibleNoise(f: *const Finish, model: *const noise.Model, source: *const mono.Source, small: *const [3]mono.Proxy) f32 {
+    const info = &source.info;
+    const range = @max(1, info.white - if (info.mono) info.colors_black[1] else info.black[1]);
+    const n = small[0].data.len;
+    const step = @max(1, n / 20_000);
+    var sum: f64 = 0;
+    var count: f64 = 0;
+    var i: usize = 0;
+    while (i < n) : (i += step) {
+        // Green makes most of what is light and dark.
+        const camera: [3]f32 = .{ small[0].data[i], small[1].data[i], small[2].data[i] };
+        const green = @max(1e-5, camera[1]);
+        const change = @min(1, model.lines[1].at(green * range) / range / green);
+        const tone = greyOf(f.pixel(camera, &.{}));
+        if (tone < 0.02 or tone > 0.98) continue;
+        var more = camera;
+        for (&more) |*v| v.* *= 1 + change / 4;
+        const by = 4 * (greyOf(f.pixel(more, &.{})) - tone);
+        sum += by * by;
+        count += 1;
+    }
+    return if (count > 0) @floatCast(@sqrt(sum / count)) else 0;
 }
 
 /// Where the shader draws. To the window go tones in sRGB, beyond 0 and 1 for what only

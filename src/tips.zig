@@ -35,6 +35,7 @@ pub fn about(s: Section, medium: Medium) []const u8 {
         .curve => "A tone curve of your own on top of everything in Grade.",
         .slices => "Changes the hue, saturation and density of some colors on their own, such as only the blue of a sky.",
         .toning => "Tints the finished picture as chemical toners do, without changing how light it is. Exported files are in color only if this is used.",
+        .noise => "Takes the noise of the sensor away, as pictures have it that were taken with little light. It goes by the RAW, and measures there how much noise there is.",
         .presence => "Contrast between neighbouring parts of the picture, from fine texture to haze.",
         .detail => "Sharpening and blur at the scale of the grain.",
         .vignette => "Darkens or lightens the edges of the finished picture, to lead the eye. It follows the crop.",
@@ -427,6 +428,13 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Highlight color", .text = "At 100% each color gets brighter by its own density, for the most color in skies. At 0%, where slides start, all do alike and keep the colors of the normal picture." },
             .{ .name = "Smooth grain", .text = "Goes by shapes rather than single grains, so that grain in the highlights stands out less. Too much makes skies look smooth and sparkles dull." },
             .{ .name = "Dim shadows", .text = "How many stops darker the deepest shadows get. Less in lighter ones, and nothing from the middle tones on." },
+        },
+        .noise => &.{
+            .{ .name = "Enable", .text = "Reduces noise. The first time it chooses how much by itself, by how much of it can be seen. Finding it takes a few seconds." },
+            .{ .name = "Auto", .text = "Chooses Luminance and Color again. Worth it after the picture was made much lighter or darker." },
+            .{ .name = "Luminance", .text = "How much of the noise in light and dark goes away. A little that is left looks more natural than none." },
+            .{ .name = "Color", .text = "How much of the colored specks and blotches goes away. Usually all of it can." },
+            .{ .name = "Detail", .text = "Higher keeps more of the finest texture, but also takes some noise for it. Lower is smoother. The noise is found again, which takes a few seconds." },
         },
         .defects => &.{
             .{ .name = "Mottle", .text = "Evens out small dark flecks all over the picture, as backing paper leaves on old roll film. Only their density is taken away; the picture and its grain stay." },

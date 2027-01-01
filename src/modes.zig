@@ -116,6 +116,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .tools = blk: {
             var all: std.EnumArray(Section, Tool) = .initFill(.usual);
             all.set(.slices, .none);
+            all.set(.noise, .none);
             break :blk all;
         },
         .repairs = all_repairs,
@@ -143,6 +144,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
             .curve = .usual,
             .slices = .none,
             .toning = .usual,
+            .noise = .none,
             .presence = .usual,
             .detail = .usual,
             .vignette = .usual,
@@ -166,7 +168,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
     .color_film = .{
         .channels = .three,
         .pictures = "pictures of color film",
-        .tools = colorTools("Color head", .usual, .{ .named = "Scanning lens" }, .usual, .usual),
+        .tools = colorTools("Color head", .usual, .{ .named = "Scanning lens" }, .usual, .usual, .none),
         .repairs = color_repairs,
         .polarity = true,
         .monochrome = false,
@@ -180,7 +182,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
     .color_digital = .{
         .channels = .three,
         .pictures = "digital pictures in color",
-        .tools = colorTools("White balance", .{ .named = "White point" }, .{ .named = "Taking lens" }, .none, .usual),
+        .tools = colorTools("White balance", .{ .named = "White point" }, .{ .named = "Taking lens" }, .none, .usual, .usual),
         .repairs = color_repairs,
         .polarity = false,
         .monochrome = false,
@@ -194,7 +196,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
 });
 
 /// Until they exist for color, most tools are left out.
-fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool, hdr: Tool) std.EnumArray(Section, Tool) {
+fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool, hdr: Tool, noise: Tool) std.EnumArray(Section, Tool) {
     return .init(.{
         .source = .{ .named = source },
         .flat = .usual,
@@ -207,6 +209,7 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool, hdr: T
         .curve = .usual,
         .slices = .usual,
         .toning = .none,
+        .noise = noise,
         .presence = .usual,
         .detail = .usual,
         .vignette = .usual,
@@ -280,7 +283,7 @@ test "pictures start as what the file was made to be, unless the default says ot
 
 test "a mode without a tool has none of its settings, and its repairs go around" {
     const t = std.testing;
-    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off })), parts(.film));
+    try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off, .noise })), parts(.film));
     try t.expect(parts(.color_digital).contains(.process) and !parts(.color_film).contains(.process) and !parts(.digital).contains(.process));
     try t.expect(parts(.digital).contains(.lens_center));
     try t.expect(parts(.color_digital).contains(.hdr) and parts(.color_film).contains(.hdr));

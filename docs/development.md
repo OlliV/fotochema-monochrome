@@ -64,6 +64,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/tools/heal/patch.zig` | Finding the edge of a round or rectangular patch, and evening out the density inside |
 | `src/tools/chart.zig` | Finding the white balance and the matrix of a camera with a picture of a color chart |
 | `src/tools/mottle.zig` | Evening out mottle, for *Film defects* |
+| `src/tools/noise.zig` | Finding the noise of the sensor and taking it away, for digital pictures in color; see [the pipeline](pipeline_color.md#noise) |
 | `src/tools/heal/dust.zig` | Finding dust, hairs, and scratches |
 | `src/tools/heal/residue.zig` | Finding drying marks |
 | `src/tools/heal/stains.zig` | Finding spills and their edges |
@@ -291,6 +292,7 @@ The compiler and the tests catch a forgotten part in `src/settings.zig`, a key i
 - `FcInstance` and `Instance` (checked), and the `FC_KIND_` numbers and `Kind` in the shader (checked).
 - `[[buffer(n)]]` and `[[texture(n)]]` in the shader and the indices in `src/platform/macos.m`. Only the textures of the layers, `FC_LAYER_`, are checked.
 - How mottle is taken away: `apply` in `src/tools/mottle.zig` and the lines with `v.mottle` in `image_fragment`, which only stand in for it during a drag.
+- Noise is taken away in two places, before the flat field: `Document.scanWithout` for the screen and `withoutNoise` in `src/export/export.zig`. What is left of it depends on `Found.without`, which both use.
 - The most bands of a test strip: `max` in `src/strip.zig`, `FC_BANDS` in `src/platform/platform.h`, and `max_bands` in the shader (checked).
 - The number of masks: `max` in `src/tools/masks/masks.zig`, `FC_MASKS` in `src/platform/platform.h`, and `max_masks` in the shader (checked).
 - The `FC_` choices of the export dialog, the lists there, and the enums in `src/export/`, including `Place` and `Existing` in `src/export/naming.zig`. Its *Insert* menu is made from `tokens` there.

@@ -2,6 +2,7 @@
 const std = @import("std");
 const c = @import("c");
 const mono = @import("mono.zig");
+const noise = @import("tools/noise.zig");
 const tone = @import("tone.zig");
 const detail = @import("tools/detail.zig");
 const calming = @import("tools/calm.zig");
@@ -191,6 +192,24 @@ const Mend = struct {
 /// How many milliseconds of repairs to make before drawing the progress. More
 /// would look stuck, and drawing takes time from the repairs.
 const repair_slice = 100;
+
+/// Finding the noise of the open picture, in the background. It reads the RAW, so the
+/// document has to stay until it is over.
+const Denoising = struct {
+    /// Null if it was waited for.
+    thread: ?std.Thread = null,
+    source: *const mono.Source,
+    detail: f32,
+    progress: Progress = .{},
+    found: anyerror!?noise.Found = null,
+    done: std.atomic.Value(bool) = .init(false),
+
+    fn run(j: *Denoising, gpa: std.mem.Allocator) void {
+        j.found = noise.find(gpa, j.source, j.detail, &j.progress);
+        j.done.store(true, .release);
+        c.fc_wake();
+    }
+};
 
 /// A search for them that goes on in the background, in a copy of the scan.
 const Finding = struct {
@@ -406,6 +425,7 @@ pub const App = struct {
     heal_tries: usize = 0,
     finding: ?*Finding = null,
     fogging: ?*FogSearch = null,
+    denoising: ?*Denoising = null,
     /// What was found and is not repaired yet.
     dust: ?Dust = null,
     mend: ?Mend = null,
@@ -735,6 +755,7 @@ pub const App = struct {
         if (a.measuring) |j| if (j.done.load(.acquire)) a.finishFlat(j);
         if (a.finding) |f| if (f.done.load(.acquire)) a.finishFinding(f);
         a.pollFog();
+        a.pollNoise();
         a.pollPrint();
         // An export reads from the open document, so let it finish first.
         if (a.exporting != null or a.asked != null) return;
@@ -749,6 +770,7 @@ pub const App = struct {
             a.finishMend();
             a.save();
             a.storeThumb();
+            a.stopNoise();
             if (a.doc) |old| old.close();
             a.doc = doc;
             a.switching = null;
@@ -1906,6 +1928,7 @@ pub const App = struct {
     fn dropDocument(a: *App) void {
         a.finishMend();
         const d = a.doc orelse return;
+        a.stopNoise();
         a.doc = null;
         a.showAll();
         a.forgetMasks();
@@ -2758,6 +2781,7 @@ pub const App = struct {
         a.export_presets.deinit();
         a.stroke.deinit(a.gpa);
         a.stroke_levels.deinit(a.gpa);
+        a.stopNoise();
         if (a.doc) |d| d.close();
         camera_profile.close();
         a.ui.deinit();
@@ -4628,7 +4652,7 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
     }
 
     /// Bring everything derived from the edit up to date.
@@ -4814,8 +4838,9 @@ pub const App = struct {
     /// Returns whether the picture in color is another one now.
     fn refreshColors(a: *App, d: *Document) bool {
         if (a.proofing) a.refreshColorProof();
-        const look = a.finishedLook(d);
         const dragging = a.gradual and (a.ui.down or a.panel_turn != null);
+        a.seekNoise(d, dragging);
+        const look = a.finishedLook(d);
         d.drawColors(&look, dragging, a.measured_colors) catch {
             a.notify("Not enough memory for color", .{});
             return false;
@@ -5176,18 +5201,27 @@ pub const App = struct {
         if (a.compare or a.printed() != null) return;
         const s = if (d.colors) |*s| s else return;
         const held = s.held orelse return;
-        if (s.repairs.made.items.len == 0) {
+        var bare_scan = held;
+        bare_scan.noise = .{};
+        if (s.repairs.made.items.len == 0 and held.noise.isNone()) {
             if (a.shown_before_scan != null) _ = c.fc_upload_before_colors(null, null, null, 0, 0);
             a.shown_before_scan = null;
-        } else if (!std.meta.eql(a.shown_before_scan, @as(?color.Scan, held))) {
+        } else if (!std.meta.eql(a.shown_before_scan, @as(?color.Scan, bare_scan))) {
             a.shown_before_scan = null;
             const gpa = std.heap.page_allocator;
             const n = s.planes[0].len;
             const all = gpa.alloc(f16, 3 * n) catch return a.notify("Not enough memory to show all of before", .{});
             defer gpa.free(all);
             const bare: color.Planes = .{ all[0..n], all[n..][0..n], all[2 * n ..] };
-            s.repairs.without(.{ s.planes[0], s.planes[1], s.planes[2] }, d.source.info.width, bare);
-            if (c.fc_upload_before_colors(bare[0].ptr, bare[1].ptr, bare[2].ptr, d.source.info.width, d.source.info.height)) a.shown_before_scan = held;
+            if (held.noise.isNone()) {
+                s.repairs.without(.{ s.planes[0], s.planes[1], s.planes[2] }, d.source.info.width, bare);
+            } else {
+                var then = d.edit;
+                then.source.wb_r = held.wb[0];
+                then.source.wb_b = held.wb[1];
+                d.scanWithout(&then, &.{}, bare);
+            }
+            if (c.fc_upload_before_colors(bare[0].ptr, bare[1].ptr, bare[2].ptr, d.source.info.width, d.source.info.height)) a.shown_before_scan = bare_scan;
         }
         const now = a.unhidden(d);
         const b = settings.before(&now, d.origin());
@@ -5707,7 +5741,7 @@ pub const App = struct {
         u.box(rect(left, bar.y0, bar.width(), 1), theme.line, 0);
         var progress: [1200]u8 = undefined;
         const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
-        const searched: ?f32 = if (a.finding) |f| f.progress.share() else if (a.fogging) |f| f.progress.share() else null;
+        const searched: ?f32 = if (a.finding) |f| f.progress.share() else if (a.fogging) |f| f.progress.share() else if (a.denoising) |j| j.progress.share() else null;
         if (searched != null) c.fc_request_redraw_in(0.1);
         const repaired: ?f32 = if (a.mend) |m| m.job.share() else a.remade;
         const switched: ?f32 = if (a.switching) |t| if (t.prepared orelse false) 0.6 else 0.15 else null;
@@ -6932,6 +6966,29 @@ pub const App = struct {
         arc(u, end, r, a1 - std.math.pi / 2.0, a1 + std.math.pi / 2.0, source, strength, ink);
     }
 
+    fn noiseSection(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const s = &d.edit.noise;
+        const b = Column.cells(col.row(24), 2);
+        if (u.button(b[0], "Enable", .{ .on = s.enabled })) a.toggleNoise(d);
+        if (u.button(b[1], "Auto", .{ .enabled = s.enabled })) a.autoNoise(d);
+        if (!s.enabled) return;
+        col.y += 4;
+        const usual: noise.Settings = .{};
+        const part: Ui.Slider = .{ .min = 0, .max = 1, .default = usual.luminance, .scale = 100, .decimals = 0 };
+        _ = u.slider(col.row(24), "Luminance", &s.luminance, part);
+        var of_color = part;
+        of_color.default = usual.color;
+        _ = u.slider(col.row(24), "Color", &s.color, of_color);
+        var of_detail = part;
+        of_detail.default = usual.detail;
+        _ = u.slider(col.row(24), "Detail", &s.detail, of_detail);
+        if (a.denoising) |j| {
+            var buf: [64]u8 = undefined;
+            u.label(col.row(20), std.fmt.bufPrint(&buf, "Finding the noise… {d:.0}%", .{100 * j.progress.share()}) catch "", .body, theme.dim, .left);
+        } else if (d.noiseless) u.label(col.row(20), "The noise can’t be measured", .body, theme.dim, .left);
+    }
+
     fn defectsSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         _ = u.slider(col.row(24), "Mottle", &d.edit.mottle.amount, .{ .min = 0, .max = 1, .default = 0, .scale = 100, .decimals = 0 });
@@ -7191,6 +7248,62 @@ pub const App = struct {
         if (a.gradual) f.thread = try std.Thread.spawn(.{}, FogSearch.run, .{ f, a.gpa }) else f.run(a.gpa);
         a.fogging = f;
         a.pollFog();
+    }
+
+    /// Has the noise found if the edit needs it, and stops if it no longer does.
+    fn seekNoise(a: *App, d: *Document, dragging: bool) void {
+        const needed = d.lacksNoise(&d.edit);
+        const wanted = d.edit.noise.detail;
+        if (a.denoising) |j| if (!needed or j.detail != wanted and !dragging) a.stopNoise();
+        if (!needed or dragging or a.denoising != null) return;
+        const j = a.gpa.create(Denoising) catch return;
+        j.* = .{ .source = &d.source, .detail = wanted };
+        if (a.gradual) j.thread = std.Thread.spawn(.{}, Denoising.run, .{ j, a.gpa }) catch null;
+        if (j.thread == null) j.run(a.gpa);
+        a.denoising = j;
+        if (j.thread == null) a.pollNoise();
+    }
+
+    /// Waits for it to end, which it soon does once stopped.
+    fn stopNoise(a: *App) void {
+        const j = a.denoising orelse return;
+        j.progress.stop();
+        if (j.thread) |t| t.join();
+        if (j.found) |found| {
+            if (found) |f| f.deinit();
+        } else |_| {}
+        a.gpa.destroy(j);
+        a.denoising = null;
+    }
+
+    fn pollNoise(a: *App) void {
+        const j = a.denoising orelse return;
+        if (!j.done.load(.acquire)) return;
+        defer a.stopNoise();
+        const d = a.doc orelse return;
+        const found = j.found catch {
+            d.setNoise(null); // or it would try again at once
+            return a.notify("Not enough memory to reduce noise", .{});
+        };
+        j.found = null; // the document has it now
+        d.setNoise(found);
+        if (found == null) a.notify("The noise of this picture can’t be measured", .{});
+    }
+
+    /// Turns it on or off. The first time it chooses how much by itself.
+    fn toggleNoise(a: *App, d: *Document) void {
+        const s = &d.edit.noise;
+        if (s.enabled) {
+            s.enabled = false;
+        } else if (std.meta.eql(s.*, noise.Settings{})) {
+            a.autoNoise(d);
+        } else s.enabled = true;
+    }
+
+    fn autoNoise(a: *App, d: *Document) void {
+        const s = &d.edit.noise;
+        s.enabled = true;
+        s.* = (d.measureNoise(&d.edit) catch return a.notify("Not enough memory to measure noise", .{})) orelse return a.notify("The noise of this picture can’t be measured", .{});
     }
 
     fn stopFog(a: *App) void {
@@ -8356,6 +8469,7 @@ pub const App = struct {
                     .detail => a.detailSection(&col, d),
                     .vignette => a.vignetteSection(&col, d),
                     .hdr => a.hdrSection(&col, d),
+                    .noise => a.noiseSection(&col, d),
                     .defects => a.defectsSection(&col, d),
                     .heal => a.healSection(&col, d),
                     .masks => a.masksSection(&col, d),
