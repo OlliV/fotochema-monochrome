@@ -12,7 +12,11 @@ static const FcModel models[FC_MODELS] = {
     {
         .id = "okeinla-1.2",
         .name = "Okeinla 1.2",
-        .maker = "AyedaOk",
+        .kind = "Okeinla",
+        .version = "1.2",
+        .maker = "Ayéda Okambawa",
+        .license = "GNU General Public License, version 3 only",
+        .about = "For RAW files from cameras with a Bayer sensor. Built on RawNIND by Benoit Brummer and Christophe De Vleeschouwer, and on the network NAFNet.",
         .file = "okeinla-1.2-bayer.onnx",
         .url = "https://huggingface.co/AyedaOk/okeinla/resolve/58c5c5c732d259ac55250bfb05df68e972e4bf1c/onnx/model_bayer.onnx",
         .page = "https://huggingface.co/AyedaOk/okeinla",

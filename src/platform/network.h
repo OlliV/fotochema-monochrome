@@ -13,7 +13,10 @@ typedef struct FcNetwork FcNetwork;
 #define FC_MODELS 1
 typedef struct {
     const char *id;   // in saved edits, so it never changes
-    const char *name, *maker;
+    const char *name;            // with the version
+    const char *kind, *version;  // the same, apart
+    const char *maker, *license;
+    const char *about; // a sentence or two for Settings
     const char *file; // what it is called on this Mac
     const char *url, *page;
     const char *sha256;

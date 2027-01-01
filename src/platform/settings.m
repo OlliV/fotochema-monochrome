@@ -27,7 +27,9 @@ static const CGFloat kPageWidth = 520;
 // Of each model, by its place in network.m.
 @property(nonatomic) NSMutableArray<NSTextField *> *modelState;
 @property(nonatomic) NSMutableArray<NSProgressIndicator *> *modelProgress;
-@property(nonatomic) NSMutableArray<NSButton *> *modelGet, *modelRemove;
+@property(nonatomic) NSMutableArray<NSButton *> *modelButton;
+@property(nonatomic) NSTextField *modelProblem;
+@property(nonatomic) NSViewController *modelPage;
 @property(nonatomic) NSButton *colorPanel, *colorPanelReverse;
 @property(nonatomic) NSSlider *colorPanelLight;
 @property(nonatomic) NSTextField *colorPanelState, *colorPanelPercent, *colorPanelBattery;
@@ -86,6 +88,14 @@ static NSViewController *page(NSString *title, NSView *inside) {
     controller.title = title;
     controller.preferredContentSize = box.fittingSize;
     return controller;
+}
+
+static NSButton *icon(NSString *symbol, id target, SEL action) {
+    NSButton *b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] target:target action:action];
+    b.bordered = NO;
+    [b.widthAnchor constraintEqualToConstant:22].active = YES;
+    [b.heightAnchor constraintEqualToConstant:20].active = YES;
+    return b;
 }
 
 static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2000, @4000 ]; }
@@ -255,37 +265,59 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
 
     _modelState = [NSMutableArray new];
     _modelProgress = [NSMutableArray new];
-    _modelGet = [NSMutableArray new];
-    _modelRemove = [NSMutableArray new];
-    NSMutableArray<NSArray<NSView *> *> *modelRows = [NSMutableArray arrayWithObject:@[ heading(@"Noise Reduction") ]];
+    _modelButton = [NSMutableArray new];
+    NSGridView *modelList = [NSGridView gridViewWithNumberOfColumns:6 rows:0];
+    modelList.rowSpacing = 10;
+    modelList.columnSpacing = 14;
     for (int i = 0; i < FC_MODELS; i++) {
         const FcModel *m = fc_model(i);
+        NSString *called = @(m->name);
+        NSTextField *title = [NSTextField labelWithString:@(m->kind)];
+        NSTextField *version = [NSTextField labelWithString:[@(m->version) stringByAppendingString:FC_MODELS > 1 && i == FC_MODELS - 1 ? @" (newest)" : @""]];
+        NSTextField *size = [NSTextField labelWithString:[NSByteCountFormatter stringFromByteCount:m->size countStyle:NSByteCountFormatterCountStyleFile]];
         NSProgressIndicator *progress = [NSProgressIndicator new];
         progress.indeterminate = NO;
         progress.minValue = 0;
         progress.maxValue = 1;
-        progress.accessibilityLabel = @"Download";
-        [progress.widthAnchor constraintEqualToConstant:320].active = YES;
-        NSButton *get = [NSButton buttonWithTitle:@"Download" target:self action:@selector(getModel:)];
-        NSButton *remove = [NSButton buttonWithTitle:@"Remove" target:self action:@selector(removeModel:)];
-        NSButton *about = [NSButton buttonWithTitle:@"About the Model…" target:self action:@selector(aboutModel:)];
-        get.tag = remove.tag = about.tag = i;
-        [_modelState addObject:note(@"")];
+        progress.controlSize = NSControlSizeSmall;
+        progress.accessibilityLabel = [@"Download of " stringByAppendingString:called];
+        [progress.widthAnchor constraintEqualToConstant:80].active = YES;
+        NSTextField *state = [NSTextField labelWithString:@""];
+        size.textColor = state.textColor = NSColor.secondaryLabelColor;
+        NSStackView *how = [NSStackView stackViewWithViews:@[ state, progress ]];
+        NSButton *button = icon(@"arrow.down.to.line", self, @selector(pressModel:));
+        NSButton *details = icon(@"info.circle", self, @selector(showModel:));
+        details.toolTip = details.accessibilityLabel = [@"Details of " stringByAppendingString:called];
+        button.tag = details.tag = i;
+        [_modelState addObject:state];
         [_modelProgress addObject:progress];
-        [_modelGet addObject:get];
-        [_modelRemove addObject:remove];
+        [_modelButton addObject:button];
         // The newest first.
-        NSArray *rows = @[
-            @[ name([@(m->name) stringByAppendingString:@":"]), _modelState[(NSUInteger)i] ],
-            @[ empty, progress ],
-            @[ empty, [NSStackView stackViewWithViews:@[ get, remove, about ]] ],
-            @[ empty, note([NSString stringWithFormat:@"Made by %s. Free under the GNU General Public License, version 3.", m->maker]) ],
-        ];
-        [modelRows insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, rows.count)]];
+        [modelList insertRowAtIndex:0 withViews:@[ title, version, size, how, button, details ]];
     }
-    [modelRows addObject:@[ empty, note(@"For AI under Noise reduction, in digital color from RAW files. Each edit keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest.") ]];
-    [modelRows addObject:@[ empty, note(@"Models run on this Mac, and pictures never leave it. They are downloaded from Hugging Face, which sees your network address, as any website does.") ]];
-    NSViewController *models = page(@"AI Models", grid(modelRows));
+    NSMutableArray<NSView *> *heads = [NSMutableArray new];
+    for (NSString *text in @[ @"Model", @"Version", @"Size", @"Status" ]) [heads addObject:note(text)];
+    [modelList insertRowAtIndex:0 withViews:heads];
+    for (NSInteger i = 0; i < modelList.numberOfRows; i++) [modelList rowAtIndex:i].yPlacement = NSGridCellPlacementCenter;
+    // The same whatever they say, so that nothing moves during a download.
+    [modelList columnAtIndex:0].width = 75;
+    [modelList columnAtIndex:1].width = 90;
+    [modelList columnAtIndex:2].width = 70;
+    [modelList columnAtIndex:3].width = 130;
+    NSBox *modelFrame = [NSBox new];
+    modelFrame.titlePosition = NSNoTitle;
+    modelFrame.contentViewMargins = NSMakeSize(10, 8);
+    modelFrame.contentView = modelList;
+    _modelProblem = note(@"");
+    NSTextField *modelUse = note(@"For AI under Noise reduction, in digital color from RAW files. Each edit keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest.");
+    NSTextField *modelSource = note(@"Models run on this Mac, and pictures never leave it. They are downloaded from Hugging Face, which sees your network address, as any website does.");
+    for (NSTextField *n in @[ _modelProblem, modelUse, modelSource ]) n.preferredMaxLayoutWidth = 440;
+    NSStackView *modelBox = [NSStackView stackViewWithViews:@[ heading(@"Noise Reduction"), modelFrame, _modelProblem, modelUse, modelSource ]];
+    modelBox.orientation = NSUserInterfaceLayoutOrientationVertical;
+    modelBox.alignment = NSLayoutAttributeLeading;
+    modelBox.spacing = 8;
+    [modelBox setCustomSpacing:14 afterView:modelFrame];
+    NSViewController *models = _modelPage = page(@"AI Models", modelBox);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshModel) name:FCModelChanged object:nil];
 
     for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ monitoring, @"display" ], @[ panels, @"dial.medium" ], @[ models, @"brain" ], @[ assistant, @"sparkles" ] ]) {
@@ -417,30 +449,89 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
 
 // The folder can also be changed from the lens tool.
 - (void)refreshModel {
+    NSMutableArray<NSString *> *problems = [NSMutableArray new];
     for (NSUInteger i = 0; i < FC_MODELS; i++) {
         const FcModelState m = fc_model_state((int)i);
-        NSString *size = [NSByteCountFormatter stringFromByteCount:fc_model((int)i)->size countStyle:NSByteCountFormatterCountStyleFile];
-        _modelState[i].stringValue = m.loading ? [NSString stringWithFormat:@"Downloading %@: %.0f%%", size, 100 * (double)m.share] :
-            m.problem[0] ? [@"The download failed. " stringByAppendingString:@(m.problem)] :
-            m.there ? [NSString stringWithFormat:@"Downloaded. Takes up %@.", size] : [NSString stringWithFormat:@"Not downloaded. It takes %@.", size];
+        NSString *called = @(fc_model((int)i)->name);
+        const bool failed = m.problem[0] && !m.loading;
+        _modelState[i].stringValue = m.loading ? [NSString stringWithFormat:@"%.0f%%", 100 * (double)m.share] :
+            failed ? @"Download failed" : m.there ? @"Downloaded" : @"";
         _modelProgress[i].doubleValue = (double)m.share;
         _modelProgress[i].hidden = !m.loading;
-        _modelGet[i].title = m.loading ? @"Stop" : m.problem[0] ? @"Try Again" : @"Download";
-        _modelGet[i].enabled = m.loading || !m.there;
-        _modelRemove[i].enabled = m.there && !m.loading;
+        NSString *does = m.loading ? @"Stop" : failed ? @"Try Again" : m.there ? @"Remove" : @"Download";
+        NSString *symbol = m.loading ? @"xmark" : failed ? @"arrow.clockwise" : m.there ? @"trash" : @"arrow.down.to.line";
+        NSButton *button = _modelButton[i];
+        if (![button.identifier isEqualToString:does]) {
+            button.identifier = does;
+            button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+            button.toolTip = button.accessibilityLabel = [NSString stringWithFormat:@"%@ %@", does, called];
+        }
+        if (failed) [problems addObject:[NSString stringWithFormat:@"%@: %@", called, @(m.problem)]];
     }
+    _modelProblem.stringValue = [problems componentsJoinedByString:@"\n"];
+    _modelProblem.hidden = problems.count == 0;
+
+    // What went wrong takes room only while there is something to say.
+    NSView *box = _modelPage.view;
+    const NSSize fits = box.fittingSize;
+    if (NSEqualSizes(fits, _modelPage.preferredContentSize)) return;
+    _modelPage.preferredContentSize = fits;
+    NSWindow *window = box.window;
+    if (!window) return;
+    NSRect frame = window.frame;
+    const CGFloat more = fits.height - NSHeight(box.frame);
+    frame.origin.y -= more;
+    frame.size.height += more;
+    [window setFrame:frame display:YES];
 }
 
-- (void)getModel:(NSButton *)sender {
+// Does what the button shows, even if the download ended just before.
+- (void)pressModel:(NSButton *)sender {
     const int i = (int)sender.tag;
-    if (fc_model_state(i).loading) fc_model_stop(i);
+    if ([sender.identifier isEqualToString:@"Remove"]) fc_model_remove(i);
+    else if ([sender.identifier isEqualToString:@"Stop"]) fc_model_stop(i);
     else fc_model_download(i);
     [self refreshModel];
 }
 
-- (void)removeModel:(NSButton *)sender { fc_model_remove((int)sender.tag); }
+- (NSViewController *)modelDetails:(int)i {
+    const FcModel *m = fc_model(i);
+    NSTextField *about = note(@(m->about));
+    NSTextField *place = note([@(fc_app_model_path(i)) stringByAbbreviatingWithTildeInPath]);
+    for (NSTextField *n in @[ about, place ]) n.preferredMaxLayoutWidth = 280;
+    NSMutableArray<NSArray<NSView *> *> *rows = [NSMutableArray arrayWithArray:@[
+        @[ heading(@(m->name)) ],
+        @[ [NSTextField labelWithString:@"About:"], about ],
+        @[ [NSTextField labelWithString:@"Made by:"], note(@(m->maker)) ],
+        @[ [NSTextField labelWithString:@"License:"], note(@(m->license)) ],
+    ]];
+    if (fc_model_state(i).there) [rows addObject:@[ [NSTextField labelWithString:@"File:"], place ]];
+    NSButton *open = [NSButton buttonWithTitle:@"Open Its Page…" target:self action:@selector(openModelPage:)];
+    open.tag = i;
+    open.toolTip = @(m->page);
+    [rows addObject:@[ [NSGridCell emptyContentView], open ]];
+    NSView *inside = grid(rows), *box = [NSView new];
+    inside.translatesAutoresizingMaskIntoConstraints = NO;
+    [box addSubview:inside];
+    [NSLayoutConstraint activateConstraints:@[
+        [inside.topAnchor constraintEqualToAnchor:box.topAnchor constant:14],
+        [inside.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-14],
+        [inside.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:14],
+        [inside.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-14],
+    ]];
+    NSViewController *c = [NSViewController new];
+    c.view = box;
+    return c;
+}
 
-- (void)aboutModel:(NSButton *)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@(fc_model((int)sender.tag)->page)]]; }
+- (void)showModel:(NSButton *)sender {
+    NSPopover *popover = [NSPopover new];
+    popover.behavior = NSPopoverBehaviorTransient;
+    popover.contentViewController = [self modelDetails:(int)sender.tag];
+    [popover showRelativeToRect:sender.bounds ofView:sender preferredEdge:NSRectEdgeMaxY];
+}
+
+- (void)openModelPage:(NSButton *)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@(fc_model((int)sender.tag)->page)]]; }
 
 - (void)refresh {
     [self refreshModel];
@@ -600,6 +691,11 @@ bool fc_headless_settings(const char *path, const char *tab) {
         }
         if ([s.tabViewItems[at].label isEqualToString:@"Panels"]) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
         NSView *content = s.tabViewItems[at].viewController.view;
+        NSViewController *details; // of a model, by its id
+        for (int i = 0; i < FC_MODELS; i++) {
+            if (strcmp(tab, fc_model(i)->id) == 0) details = [s modelDetails:i];
+        }
+        if (details) content = details.view;
         [content setFrameSize:content.fittingSize];
         [content layoutSubtreeIfNeeded];
         NSBitmapImageRep *image = [content bitmapImageRepForCachingDisplayInRect:content.bounds];
