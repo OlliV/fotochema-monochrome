@@ -9,6 +9,8 @@
 //! before the tone curve. There a given step looks the same in the shadows and
 //! the highlights, and halos can't clip.
 const std = @import("std");
+/// What is shared with the GPU.
+const gpu = @import("c");
 const parallel = @import("../parallel.zig");
 const Vec = @import("frame/geometry.zig").Vec;
 const simd = @import("../simd.zig");
@@ -378,9 +380,6 @@ pub const InColors = struct {
     /// What the veil was made for, if it was. It is a tone here, not light.
     tones: ?Tones = null,
 
-    /// How much each colour counts for how light something is.
-    const weights = [3]f32{ 0.25, 0.5, 0.25 };
-
     /// From black to white in the picture, for each channel of the scan on its own,
     /// so that the mask of a negative is no colour. As in `Shape`.
     pub const Tones = struct {
@@ -395,6 +394,9 @@ pub const InColors = struct {
             return if (t.invert) simd.splat(t.base[k]) - x * simd.splat(t.range[k]) else simd.splat(t.base[k]) + simd.splat(2.2) * simd.log2(@max(x, simd.splat(1e-3)));
         }
     };
+
+    /// How much each channel counts for how light something is.
+    const light = [3]f32{ 0.25, 0.5, 0.25 };
 
     pub const Changed = struct { base: Layers.Changed = .{}, soft: bool = false };
 
@@ -440,7 +442,7 @@ pub const InColors = struct {
         defer pages.free(plane);
         const h = plane.len / w;
         if (other) {
-            parallel.rows(h, Capped{ .in = planes, .weights = weights, .full = full, .w = w, .out = plane }, Capped.run);
+            parallel.rows(h, Capped{ .in = planes, .weights = light, .full = full, .w = w, .out = plane }, Capped.run);
             did.base = try l.base.update(plane, w, plain, again);
         }
         if (softer) {
@@ -505,7 +507,7 @@ pub const InColors = struct {
     /// How light three planes of logarithms are together.
     fn together(planes: [3][]const f32, out: []f32) void {
         for (out, planes[0], planes[1], planes[2]) |*o, r, g, b| {
-            o.* = @log2(weights[0] * @exp2(r) + weights[1] * @exp2(g) + weights[2] * @exp2(b));
+            o.* = @log2(light[0] * @exp2(r) + light[1] * @exp2(g) + light[2] * @exp2(b));
         }
     }
 
@@ -529,6 +531,25 @@ pub const InColors = struct {
         smooth(all, t.other, t, t.out, b.w, b.h, 3 * around, 0.08);
         for (b.bands, t.out) |*o, v| o[2] = @floatCast(v);
         l.tones = tones;
+    }
+
+    /// How the GPU makes `fine`, or `soft` of one channel, for the screen: the same as
+    /// `update`, but much sooner, and where it is needed.
+    pub fn recipe(channel: ?usize, radius: f32, full: f32) gpu.FcColorLayer {
+        var out: gpu.FcColorLayer = .{ .weights = light ++ .{1}, .full = full, .reach = 0, .box = 0, .pad = 0, .bell = @splat(0) };
+        if (channel) |k| {
+            out.weights = .{ 0, 0, 0, -1 };
+            out.weights[k] = 1;
+        }
+        // Sharpening never has a wide one.
+        if (channel != null and radius > widest) {
+            out.box = @floatFromInt(boxOf(radius));
+        } else {
+            const bell: Bell = .of(radius);
+            out.reach = @floatFromInt(bell.reach);
+            @memcpy(out.bell[0..bell.kernel.len], &bell.kernel);
+        }
+        return out;
     }
 
     /// Changes eight pixels of a row, from `x` on, of a picture with `factor` source pixels
@@ -568,7 +589,7 @@ pub const InColors = struct {
         var tone = zero;
         for (&logs, v, 0..) |*o, one, k| {
             o.* = simd.log2(@max(one, sp(darkest)));
-            tone += sp(weights[k]) * t.of(k, o.*);
+            tone += sp(light[k]) * t.of(k, o.*);
         }
         // Less at the ends, as in monochrome.
         const off = sp(2) * tone - sp(1);
@@ -608,7 +629,7 @@ fn soften(gpa: std.mem.Allocator, plane: Plane, pixels: []const f16, w: usize, r
     const t = try gpa.alloc(f32, 2 * plane.data.len);
     defer gpa.free(t);
     // Three times even is nearly a bell curve.
-    const r: usize = @intFromFloat(@max(1, @round(radius / Layers.scale)));
+    const r = boxOf(radius);
     for (0..3) |_| box(plane.data, plane.data, t[0..plane.data.len], plane.w, plane.h, r);
     parallel.rows(pixels.len / w, Enlarge{ .plane = plane, .pixels = pixels, .w = w, .out = out }, Enlarge.run);
 }
@@ -962,19 +983,38 @@ inline fn log2(v: Lanes) Lanes {
     return e + @as(Lanes, @splat(0.5)) + series * @as(Lanes, @splat(2.0 / @log(2.0)));
 }
 
+/// How far the averages of a wide blur reach, in the reduced picture.
+fn boxOf(radius: f32) usize {
+    return @intFromFloat(@max(1, @round(radius / Layers.scale)));
+}
+
+/// The weights of a narrow blur, from `reach` before the pixel to as far after it.
+pub const Bell = struct {
+    reach: usize,
+    kernel: [2 * most + 1]f32 = @splat(0),
+
+    pub const most = 19;
+
+    fn of(sigma: f32) Bell {
+        const s = std.math.clamp(sigma, 0.3, widest);
+        var b: Bell = .{ .reach = @intFromFloat(@ceil(s * 2.7)) };
+        const kernel = b.kernel[0 .. 2 * b.reach + 1];
+        var sum: f32 = 0;
+        for (kernel, 0..) |*k, i| {
+            const d = @as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(b.reach));
+            k.* = @exp(-d * d / (2 * s * s));
+            sum += k.*;
+        }
+        for (kernel) |*k| k.* /= sum;
+        return b;
+    }
+};
+
 /// `sign` times the logarithm of each pixel less that of its surroundings.
 fn compare(pixels: []const f16, w: usize, sigma: f32, sign: f32, out: []f16) void {
-    var c: Compare = .{ .pixels = pixels, .w = w, .h = pixels.len / w, .sign = sign, .out = out };
-    c.reach = @intFromFloat(@ceil(std.math.clamp(sigma, 0.3, widest) * 2.7));
-    var sum: f32 = 0;
-    const s = std.math.clamp(sigma, 0.3, widest);
-    for (c.kernel[0 .. 2 * c.reach + 1], 0..) |*k, i| {
-        const d = @as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(c.reach));
-        k.* = @exp(-d * d / (2 * s * s));
-        sum += k.*;
-    }
-    for (c.kernel[0 .. 2 * c.reach + 1]) |*k| k.* /= sum;
-    parallel.rows(c.h, c, Compare.run);
+    const bell: Bell = .of(sigma);
+    const job: Compare = .{ .pixels = pixels, .w = w, .h = pixels.len / w, .sign = sign, .out = out, .reach = bell.reach, .kernel = bell.kernel };
+    parallel.rows(job.h, job, Compare.run);
 }
 
 const Compare = struct {
@@ -983,8 +1023,8 @@ const Compare = struct {
     h: usize,
     sign: f32,
     out: []f16,
-    reach: usize = 0,
-    kernel: [2 * 19 + 1]f32 = undefined,
+    reach: usize,
+    kernel: [2 * Bell.most + 1]f32,
 
     fn run(c: Compare, y0: usize, y1: usize) void {
         c.blocks(y0, y1) catch @memset(c.out[y0 * c.w .. y1 * c.w], 0); // no memory: no effect
@@ -1199,6 +1239,42 @@ test "blurring where the sensor was full leaves no coloured glow" {
             for (0..simd.n) |k| for (1..3) |other| {
                 try testing.expectApproxEqAbs(@as([simd.n]f32, v[0])[k], @as([simd.n]f32, v[other])[k], 1e-3);
             };
+        }
+    }
+}
+
+test "the GPU makes the same layers for the screen" {
+    const gpa = testing.allocator;
+    // No multiple of the scale, so that the ends count.
+    const w = 151;
+    const h = 97;
+    const shaders = @import("../platform/shaders.zig").source;
+    var random: std.Random.DefaultPrng = .init(5);
+    var planes: [3][]f16 = undefined;
+    for (&planes, 0..) |*p, k| {
+        p.* = try gpa.alloc(f16, w * h);
+        // Stripes that are elsewhere in each colour, with noise, some of it black.
+        for (p.*, 0..) |*o, i| o.* = @floatCast(@max(0, (if ((i % w + i / w + 9 * k) % 40 < 20) @as(f32, 0.02) else 1.3) * (random.random().float(f32) * 1.1 - 0.05)));
+    }
+    defer for (planes) |p| gpa.free(p);
+    const out = try gpa.alloc(f16, w * h);
+    defer gpa.free(out);
+    const pointers: [3]?*const anyopaque = .{ planes[0].ptr, planes[1].ptr, planes[2].ptr };
+    const full = 0.9;
+    for ([_][2]f32{ .{ 0.5, 0.5 }, .{ 1.5, 4 }, .{ 5, 7 }, .{ 2, 7.5 }, .{ 2, 60 } }) |radii| {
+        var l: InColors = .init(gpa);
+        defer l.deinit();
+        _ = try l.update(planes, full, w, .{ .any = true, .sharpen = radii[0], .blur = radii[1] }, null, true);
+        for ([_]?usize{ null, 0, 1, 2 }) |channel| {
+            const how = InColors.recipe(channel, if (channel == null) radii[0] else radii[1], full);
+            switch (gpu.fc_test_color_layer(shaders, &how, &pointers, w, h, out.ptr)) {
+                0 => {},
+                1 => return error.SkipZigTest, // where tests run without a GPU
+                else => return error.Shader,
+            }
+            // A hundredth of a stop can't be seen. The CPU rounds to half floats on the way,
+            // which are coarser for the large differences that only black makes.
+            for (if (channel) |k| l.soft[k] else l.base.fine, out) |want, got| try testing.expectApproxEqAbs(@as(f32, want), @as(f32, got), @max(0.01, @abs(@as(f32, want)) / 500));
         }
     }
 }

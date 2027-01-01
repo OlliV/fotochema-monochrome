@@ -288,6 +288,8 @@ pub const App = struct {
     /// The same for a picture in colour, and the scan they were made from.
     color_layers: detail.InColors,
     color_layers_of: ?u32 = null,
+    /// The radii that the GPU has made its layers of single pixels for.
+    color_radii: [c.FC_LAYERS]f32 = @splat(0),
     /// Whether what masks limited to some tones go by is out of date.
     guide_stale: bool = true,
     /// What the colours that masks go by were read from.
@@ -4915,19 +4917,34 @@ pub const App = struct {
         const tones = color.tonesFor(&.of(&d.source, &look), &look);
         const again = a.color_layers_of != s.stamp;
         // As with the others, the last ones are good enough during a drag.
-        if (again and a.color_layers_of != null and a.ui.down and l.base.bands.len > 0 and l.blur == need.blur and l.base.have.sharpen == need.sharpen and (l.tones == null) == (tones == null)) return;
+        if (again and a.color_layers_of != null and a.ui.down and l.base.bands.len > 0 and a.color_radii[c.FC_LAYER_FINE] == need.sharpen and a.color_radii[c.FC_LAYER_SOFT] == need.blur and (l.tones == null) == (tones == null)) return;
         const planes: [3][]const f16 = .{ s.planes[0], s.planes[1], s.planes[2] };
-        const did = l.update(planes, color.fullAt(&d.edit, s.held.?.wb), d.source.info.width, need, tones, again) catch blk: {
+        const full = color.fullAt(&d.edit, s.held.?.wb);
+        // Those of single pixels are made on the GPU, from the scan it has.
+        const did = l.update(planes, full, d.source.info.width, .{ .any = need.any }, tones, again) catch blk: {
             a.notify("Not enough memory for detail and presence", .{});
             break :blk detail.InColors.Changed{};
         };
         a.color_layers_of = s.stamp;
-        const w = d.source.info.width;
-        const h = d.source.info.height;
         const b = &l.base;
         a.sendLayer(c.FC_LAYER_BANDS, b.bands.ptr, b.bands.len > 0, did.base.bands, b.w, b.h);
-        a.sendLayer(c.FC_LAYER_FINE, b.fine.ptr, b.fine.len > 0, did.base.fine, w, h);
-        for ([_]usize{ c.FC_LAYER_SOFT, c.FC_LAYER_SOFT_GREEN, c.FC_LAYER_SOFT_BLUE }, l.soft) |which, soft| a.sendLayer(which, soft.ptr, soft.len > 0, did.soft, w, h);
+        const there = b.bands.len > 0;
+        a.makeLayer(c.FC_LAYER_FINE, null, if (there) need.sharpen else 0, full, again);
+        for ([_]usize{ c.FC_LAYER_SOFT, c.FC_LAYER_SOFT_GREEN, c.FC_LAYER_SOFT_BLUE }, 0..) |which, k| a.makeLayer(which, k, if (there) need.blur else 0, full, again);
+    }
+
+    /// Has the GPU make a layer of a picture in colour, or drop it if the radius is 0.
+    fn makeLayer(a: *App, which: usize, channel: ?usize, radius: f32, full: f32, again: bool) void {
+        const there = a.shown_layers[which];
+        if (radius > 0 and there and !again and a.color_radii[which] == radius) return;
+        a.color_radii[which] = radius;
+        if (radius > 0) {
+            a.shown_layers[which] = c.fc_make_color_layer(@intCast(which), &detail.InColors.recipe(channel, radius, full));
+            if (a.shown_layers[which]) return;
+            a.notify("Not enough memory for sharpening and blur", .{});
+        } else if (!there) return;
+        c.fc_upload_layer(@intCast(which), null, 0, 0);
+        a.shown_layers[which] = false;
     }
     fn sendLayer(a: *App, which: usize, data: *const anyopaque, there: bool, changed: bool, w: usize, h: usize) void {
         if (there and (changed or !a.shown_layers[which])) {

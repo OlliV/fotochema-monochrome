@@ -386,6 +386,23 @@ void fc_upload_proof(const float *values, size_t count);
 // SOFT is for red, and the last two.
 enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYER_SOFT_GREEN, FC_LAYER_SOFT_BLUE, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
+// How to make FINE or one of the SOFT layers of a picture in colour: what
+// detail.InColors.recipe in src/tools/detail.zig says.
+typedef struct {
+    float weights[4]; // how much each channel counts, and 1 for a pixel less its surroundings, or -1 for the other way round
+    float full;       // the most light that counts in a channel
+    float reach;      // of the kernel, to each side, or 0 for a wide blur
+    float box;        // of a wide blur: how far the average reaches to each side, in the picture at a quarter of the size
+    float pad;
+    float bell[40];   // the kernel
+} FcColorLayer;
+// How many threads share the pixels that a narrow blur reads: along it, and to its side.
+enum { FC_GROUP_ALONG = 64, FC_GROUP_ASIDE = 8 };
+// Make it on the GPU, from what `fc_upload_colors` sent. What is drawn from now on has
+// it. False if there is no memory for it.
+bool fc_make_color_layer(int layer, const FcColorLayer *recipe);
+// For tests: the same of three planes, into `out`. 0 if it worked, 1 without a GPU, 2 if it failed.
+int fc_test_color_layer(const char *shaders, const FcColorLayer *recipe, const void *const planes[3], uint32_t width, uint32_t height, void *out);
 // How much mask `index` covers, all of one size. After a change of size, all
 // have to be uploaded again.
 void fc_upload_mask(uint32_t index, const uint16_t *values, uint32_t width, uint32_t height);

@@ -22,6 +22,10 @@ static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, colorPipeline, uiPipeline;
 static id<MTLComputePipelineState> videoRgb, videoYuv;
+// What makes the layers of a picture in colour.
+typedef struct { __strong id<MTLComputePipelineState> across, down, reduce, box, enlarge; } LayerPipelines;
+static LayerPipelines layerPipelines;
+static id<MTLTexture> betweenTexture; // for a narrow blur, kept for the next while there are such layers
 static NSUInteger uploads; // counts what changes the picture, for the video monitor
 static NSPasteboard *pasteboard; // nil for the usual one
 static id<MTLTexture> imageTexture, maskTexture, glyphTexture, waveTexture, thumbTexture, tintTexture, paletteTexture, beforeTexture;
@@ -46,6 +50,18 @@ static id<MTLTexture> newTexture(MTLPixelFormat format, NSUInteger w, NSUInteger
     d.storageMode = MTLStorageModeShared;
     d.usage = usage;
     return [device newTextureWithDescriptor:d];
+}
+
+static id<MTLComputePipelineState> newCompute(id<MTLLibrary> lib, NSString *name) {
+    NSError *error = nil;
+    id<MTLFunction> function = [lib newFunctionWithName:name];
+    id<MTLComputePipelineState> p = function ? [lib.device newComputePipelineStateWithFunction:function error:&error] : nil;
+    if (!p) NSLog(@"Pipeline %@: %@", name, error);
+    return p;
+}
+
+static LayerPipelines newLayerPipelines(id<MTLLibrary> lib) {
+    return (LayerPipelines){newCompute(lib, @"layer_across"), newCompute(lib, @"layer_down"), newCompute(lib, @"layer_reduce"), newCompute(lib, @"layer_box"), newCompute(lib, @"layer_enlarge")};
 }
 
 static id<MTLRenderPipelineState> newPipeline(id<MTLLibrary> lib, NSString *vertex, NSString *name, bool blend) {
@@ -81,6 +97,8 @@ static bool gpuInit(const char *shaders) {
     videoRgb = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"video_rgb"] error:&error];
     videoYuv = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"video_yuv"] error:&error];
     if (!videoRgb || !videoYuv) NSLog(@"Video: %@", error);
+    layerPipelines = newLayerPipelines(lib);
+    if (!layerPipelines.across || !layerPipelines.down || !layerPipelines.reduce || !layerPipelines.box || !layerPipelines.enlarge) return false;
     const uint8_t zero = 0;
     fc_upload_waveform(&zero, 1, 1);
     fc_upload_mask(0, (const uint16_t[]){0}, 1, 1);
@@ -436,7 +454,11 @@ bool fc_upload_before(const void *pixels, uint32_t w, uint32_t h) {
 void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
     uploads++;
     const uint16_t none[4] = {0};
-    if (!pixels) { pixels = none; w = h = 1; }
+    if (!pixels) {
+        pixels = none;
+        w = h = 1;
+        betweenTexture = nil;
+    }
     layerTextures[layer] = nil; // before making the next, as they are large
     if (layer != FC_LAYER_BANDS) {
         layerTextures[layer] = newImage(pixels, w, h);
@@ -444,6 +466,108 @@ void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
     }
     layerTextures[layer] = newTexture(MTLPixelFormatRGBA16Float, w, h, false, MTLTextureUsageShaderRead);
     [layerTextures[layer] replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w * 8];
+}
+
+static void runLayer(id<MTLCommandBuffer> commands, id<MTLComputePipelineState> pipeline, const FcColorLayer *recipe, const int32_t step[2], MTLSize group, NSArray<id<MTLTexture>> *textures, id<MTLTexture> to) {
+    id<MTLComputeCommandEncoder> compute = [commands computeCommandEncoder];
+    [compute setComputePipelineState:pipeline];
+    [compute setBytes:recipe length:sizeof *recipe atIndex:0];
+    [compute setBytes:step length:2 * sizeof *step atIndex:1];
+    [compute setTexture:to atIndex:0];
+    for (NSUInteger i = 0; i < textures.count; i++) [compute setTexture:textures[i] atIndex:1 + i];
+    [compute dispatchThreads:MTLSizeMake(to.width, to.height, 1) threadsPerThreadgroup:group];
+    [compute endEncoding];
+}
+
+static id<MTLTexture> passingTexture(id<MTLDevice> gpu, NSUInteger w, NSUInteger h) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:w height:h mipmapped:NO];
+    d.storageMode = MTLStorageModePrivate;
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    return [gpu newTextureWithDescriptor:d];
+}
+
+// Must do what InColors.update in src/tools/detail.zig does for exports.
+static bool makeLayer(id<MTLCommandBuffer> commands, const LayerPipelines *with, const FcColorLayer *recipe, NSArray<id<MTLTexture>> *planes, id<MTLTexture> __strong *kept, id<MTLTexture> to) {
+    id<MTLDevice> gpu = commands.device;
+    const NSUInteger w = to.width, h = to.height;
+    const int32_t across[2] = {1, 0}, down[2] = {0, 1};
+    const MTLSize usual = MTLSizeMake(32, 8, 1), line = MTLSizeMake(FC_GROUP_ALONG, FC_GROUP_ASIDE, 1), column = MTLSizeMake(FC_GROUP_ASIDE, FC_GROUP_ALONG, 1);
+    if (recipe->reach > 0) {
+        id<MTLTexture> between = *kept;
+        if (between.width != w || between.height != h) {
+            *kept = nil;
+            *kept = between = passingTexture(gpu, w, h);
+        }
+        if (!between) return false;
+        runLayer(commands, with->across, recipe, across, line, planes, between);
+        runLayer(commands, with->down, recipe, down, column, [planes arrayByAddingObject:between], to);
+        return true;
+    }
+    id<MTLTexture> a = passingTexture(gpu, MAX(1, w / 4), MAX(1, h / 4)), b = passingTexture(gpu, MAX(1, w / 4), MAX(1, h / 4));
+    if (!a || !b) return false;
+    runLayer(commands, with->reduce, recipe, across, usual, planes, a);
+    // Three times even is nearly a bell curve.
+    for (int i = 0; i < 3; i++) {
+        runLayer(commands, with->box, recipe, across, usual, @[a], b);
+        runLayer(commands, with->box, recipe, down, usual, @[b], a);
+    }
+    runLayer(commands, with->enlarge, recipe, across, usual, [planes arrayByAddingObject:a], to);
+    return true;
+}
+
+bool fc_make_color_layer(int layer, const FcColorLayer *recipe) {
+    uploads++;
+    if (!imageTexture || !greenTexture || !blueTexture) return false;
+    // The last one again if it fits. Metal lets frames that still read it finish first.
+    id<MTLTexture> t = layerTextures[layer];
+    if (!(t.usage & MTLTextureUsageShaderWrite) || t.width != imageTexture.width || t.height != imageTexture.height) {
+        layerTextures[layer] = t = nil; // before making the next, as they are large
+        t = newTexture(MTLPixelFormatR16Float, imageTexture.width, imageTexture.height, true, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite);
+    }
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    if (!t || !makeLayer(commands, &layerPipelines, recipe, @[imageTexture, greenTexture, blueTexture], &betweenTexture, t)) return false;
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    [blit generateMipmapsForTexture:t];
+    [blit endEncoding];
+    // Nothing waits for it here: what is drawn comes after it in the queue.
+    [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+        if (done.error) NSLog(@"Layer: %@", done.error);
+    }];
+    [commands commit];
+    layerTextures[layer] = t;
+    return true;
+}
+
+int fc_test_color_layer(const char *shaders, const FcColorLayer *recipe, const void *const planes[3], uint32_t w, uint32_t h, void *out) {
+    @autoreleasepool {
+        id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
+        if (!gpu) return 1;
+        NSError *error = nil;
+        id<MTLLibrary> lib = [gpu newLibraryWithSource:@(shaders) options:nil error:&error];
+        if (!lib) {
+            NSLog(@"Shaders: %@", error);
+            return 2;
+        }
+        const LayerPipelines with = newLayerPipelines(lib);
+        if (!with.across || !with.down || !with.reduce || !with.box || !with.enlarge) return 2;
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:w height:h mipmapped:NO];
+        d.storageMode = MTLStorageModeShared;
+        d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        NSMutableArray<id<MTLTexture>> *in = [NSMutableArray array];
+        for (int i = 0; i < 3; i++) {
+            [in addObject:[gpu newTextureWithDescriptor:d]];
+            [in[i] replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:planes[i] bytesPerRow:w * 2];
+        }
+        id<MTLTexture> to = [gpu newTextureWithDescriptor:d];
+        id<MTLCommandBuffer> commands = [[gpu newCommandQueue] commandBuffer];
+        id<MTLTexture> between = nil;
+        if (!makeLayer(commands, &with, recipe, in, &between, to)) return 2;
+        [commands commit];
+        [commands waitUntilCompleted];
+        if (commands.error) return 2;
+        [to getBytes:out bytesPerRow:w * 2 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+        return 0;
+    }
 }
 
 static void updateImage(id<MTLTexture> t, const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {

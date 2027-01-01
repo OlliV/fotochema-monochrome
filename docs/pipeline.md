@@ -146,7 +146,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | White balance, filters, or process, with masks limited to some colours | Also those masks, on release | Also those masks |
 | Film base and range, with masks limited to some tones | Also those masks | Also those masks |
 | Texture, clarity, dehaze, sharpening, and blur amounts | Tone tables, scopes; layers the first time | A few numbers; layers the first time |
-| Sharpening or blur radius | That layer, tone tables, scopes | That layer |
+| Sharpening or blur radius | That layer, tone tables, scopes; nothing in colour | That layer, which the GPU makes itself in colour |
 | Mottle, while dragging its slider | Finding it, the first time | A few numbers; the mottle, as a small texture, the first time |
 | Mottle, on release | All repairs, small copy, layers in use, scopes; tones without grain and the masks that go by them | Everything |
 | Repair | The film around it, small copy, layers in use, scopes; tones without grain and the masks that go by them | That part of the scan, the layers, and those masks |
@@ -166,7 +166,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 | Finding dust, drying marks, or spills | `find` in `src/tools/heal/dust.zig`, `src/tools/heal/residue.zig`, or `src/tools/heal/stains.zig`, `Document.addHeals` to repair it |
 | Finding fog and bands, taking fog away | `find` and `clear` in `src/tools/masks/fog.zig` |
 | Small copy | `Proxy` in `src/mono.zig` |
-| Detail layers | `Layers` in `src/tools/detail.zig`, `InColors` there for pictures in colour |
+| Detail layers | `Layers` in `src/tools/detail.zig`, `InColors` there for pictures in colour, whose full-size ones `fc_make_color_layer` in `src/platform/macos.m` makes for the screen |
 | Tones without grain | `Guide` in `src/tools/detail.zig`, read by `Reading` in `src/tools/masks/masks.zig` |
 | Tone tables, masks | `Curves` and `Raster` in `src/tools/masks/masks.zig`, `Lut` in `src/tone.zig` |
 | Vignette | `Field` in `src/tools/vignette.zig` |

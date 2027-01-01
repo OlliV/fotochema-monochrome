@@ -107,6 +107,7 @@ test "the structs passed to the shaders have the same layout on both sides" {
     try expectSameLayout(c.FcInstance, "Instance");
     try expectSameLayout(c.FcVideo, "Video");
     try expectSameLayout(c.FcColorFinish, "ColorFinish");
+    try expectSameLayout(c.FcColorLayer, "ColorLayer");
 }
 
 test "the shaders agree on the numbers they share" {
@@ -160,6 +161,12 @@ test "the layers are the textures the shader reads them from" {
         try std.testing.expect(std.mem.indexOf(u8, source, text) != null);
     }
     try std.testing.expectEqual(7, c.FC_LAYERS);
+}
+
+test "threads that share pixels are as many as the shader expects" {
+    try std.testing.expectEqual(c.FC_GROUP_ALONG, try constant("group_along"));
+    try std.testing.expectEqual(c.FC_GROUP_ASIDE, try constant("group_aside"));
+    try std.testing.expectEqual(@import("../tools/detail.zig").Bell.most, try constant("most_reach"));
 }
 
 test "a broken layout is noticed" {
