@@ -335,6 +335,16 @@ pub const InColors = struct {
         }
     }
 
+    /// Into `out`, what `planes` were before any repair.
+    pub fn without(r: *const InColors, planes: [3][]const f16, w: usize, out: [3][]f16) void {
+        for (planes, out) |from, to| @memcpy(to, from);
+        var i = r.made.items.len;
+        while (i > 0) {
+            i -= 1;
+            for (r.made.items[i], out) |p, plane| p.undo(plane, w);
+        }
+    }
+
     fn swapped(r: *InColors, planes: [3][]f16, w: usize, patches: [3]Patch) [3]Patch {
         for (patches, planes) |p, plane| p.swap(plane, w);
         r.changed(patches[0].area);
@@ -743,6 +753,10 @@ test "repairs in colour are taken back and made again exactly" {
         if (x < 120) continue; // where the other two are
         try std.testing.expectApproxEqAbs(@as(f32, planes[1][at]) / @as(f32, green), @as(f32, planes[0][at]) / @as(f32, red), 0.003);
     }
+    const bare = try gpa.alloc(f16, 3 * n);
+    defer gpa.free(bare);
+    r.without(.{ planes[0], planes[1], planes[2] }, TestFilm.w, .{ bare[0..n], bare[n..][0..n], bare[2 * n ..] });
+    try std.testing.expectEqualSlices(f16, scan, bare);
     const repaired = try gpa.dupe(f16, all);
     defer gpa.free(repaired);
     const kept = r.made.items[2][0].before.ptr;

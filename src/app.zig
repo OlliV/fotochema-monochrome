@@ -318,6 +318,9 @@ pub const App = struct {
     shown_before: ?Rendered = null,
     before_curve: masks.Curves = .{},
     before_tone: ?tone.Params = null,
+    /// The same in colour: how it is finished, and the scan without repairs.
+    shown_before_finish: ?BeforeFinish = null,
+    shown_before_scan: ?color.Scan = null,
     shown_toning: ?toning.Toning = null,
     shown_view: ?geo.View = null,
     /// What `proof_table` was made from. There is no table if that failed.
@@ -730,6 +733,7 @@ pub const App = struct {
             a.shown_flecks = null;
             a.shown_tone = null;
             a.shown_before = null;
+            a.forgetBeforeColors();
             a.shown_view = null;
             a.tool = .view;
             a.fitBoth();
@@ -1846,6 +1850,7 @@ pub const App = struct {
         a.shown_flecks = null;
         a.shown_tone = null;
         a.shown_before = null;
+        a.forgetBeforeColors();
         a.shown_view = null;
         a.tool = .view;
         a.lens_match = null;
@@ -3983,7 +3988,7 @@ pub const App = struct {
             c.FC_CMD_HDR => suits(d, .hdr),
             c.FC_CMD_RESET_GRADE => suits(d, .grade),
             c.FC_CMD_MASK_LINEAR, c.FC_CMD_MASK_RADIAL, c.FC_CMD_MASK_BRUSH, c.FC_CMD_MASK_OVERLAY => suits(d, .masks),
-            c.FC_CMD_SPLIT, c.FC_CMD_CLIPPING, c.FC_CMD_ZONES => !inColor(d),
+            c.FC_CMD_CLIPPING, c.FC_CMD_ZONES => !inColor(d),
             c.FC_CMD_EXPORT => a.exporting == null and a.batch == null,
             else => true,
         };
@@ -4367,7 +4372,7 @@ pub const App = struct {
             const v = a.viewer();
             const m = v.center();
             frame.image = a.picture(&look, v, k, a.center.x - m.x * k, a.center.y - m.y * k);
-            frame.own_before = a.shown_before != null and a.ownBefore(&look);
+            frame.own_before = a.beforeIsOwn(&look);
         };
         c.fc_submit(&frame);
     }
@@ -4419,7 +4424,7 @@ pub const App = struct {
         if (a.ahead != 0) if (a.doc.?.flecks) |f| {
             const cell: f32 = @floatFromInt(f.cell);
             // Before editing is the same light unless it has pixels of its own.
-            const own = a.shown_before != null and a.ownBefore(look);
+            const own = a.beforeIsOwn(look);
             image.mottle = .{ a.ahead, if (own) 0 else a.ahead, g.src_w / (cell * @as(f32, @floatFromInt(f.w))), g.src_h / (cell * @as(f32, @floatFromInt(f.h))) };
         };
         // Marks are about the tones themselves, and paper is never brighter
@@ -4490,7 +4495,7 @@ pub const App = struct {
         image.nearest = 0;
         image.marks[1] = -1; // where the pointer happens to be
         a.moveSplit(&image, k, crop.x0);
-        return .{ .image = image, .w = w, .h = h, .own_before = a.shown_before != null and a.ownBefore(&look) };
+        return .{ .image = image, .w = w, .h = h, .own_before = a.beforeIsOwn(&look) };
     }
 
     /// Puts the split where it is in the window, in a picture drawn as by `picture`.
@@ -4518,7 +4523,7 @@ pub const App = struct {
         image.nearest = 0;
         image.marks[1] = -1; // where the pointer happens to be
         a.moveSplit(&image, k, tx);
-        return .{ .image = image, .w = w, .h = h, .own_before = a.shown_before != null and a.ownBefore(&look) };
+        return .{ .image = image, .w = w, .h = h, .own_before = a.beforeIsOwn(&look) };
     }
 
     fn copyPicture(a: *App, d: *const Document) void {
@@ -4979,13 +4984,65 @@ pub const App = struct {
     }
 
     /// Whether "before" differs in more than tone.
+    /// `finishedLook` before editing, for the left of the split.
+    fn refreshBeforeColors(a: *App, d: *Document) void {
+        // Beside a print it is the edited picture.
+        if (a.compare or a.printed() != null) return;
+        const s = if (d.colors) |*s| s else return;
+        const held = s.held orelse return;
+        if (s.repairs.made.items.len == 0) {
+            if (a.shown_before_scan != null) _ = c.fc_upload_before_colors(null, null, null, 0, 0);
+            a.shown_before_scan = null;
+        } else if (!std.meta.eql(a.shown_before_scan, @as(?color.Scan, held))) {
+            a.shown_before_scan = null;
+            const gpa = std.heap.page_allocator;
+            const n = s.planes[0].len;
+            const all = gpa.alloc(f16, 3 * n) catch return a.notify("Not enough memory to show all of before", .{});
+            defer gpa.free(all);
+            const bare: color.Planes = .{ all[0..n], all[n..][0..n], all[2 * n ..] };
+            s.repairs.without(.{ s.planes[0], s.planes[1], s.planes[2] }, d.source.info.width, bare);
+            if (c.fc_upload_before_colors(bare[0].ptr, bare[1].ptr, bare[2].ptr, d.source.info.width, d.source.info.height)) a.shown_before_scan = held;
+        }
+        const now = a.unhidden(d);
+        const b = settings.before(&now, d.origin());
+        const want: BeforeFinish = .{ .key = .of(&b), .held = held.wb, .gamut = a.screen_colors };
+        if (std.meta.eql(a.shown_before_finish, @as(?BeforeFinish, want))) return;
+        a.shown_before_finish = null;
+        var finish = color.Finish.from(&d.source, &b, held.wb);
+        finish.gamut = a.screen_colors;
+        const failed = "Not enough memory to show before";
+        const curves = a.gpa.create(color.Curves) catch return a.notify(failed, .{});
+        defer a.gpa.destroy(curves);
+        curves.bakeOne(&finish, 0);
+        const table: ?[]f32 = if (finish.look) |t| t.forShader(a.gpa) catch return a.notify(failed, .{}) else null;
+        defer if (table) |t| a.gpa.free(t);
+        const values: []const f32 = table orelse &camera_profile.Table.none;
+        c.fc_upload_before_finish(&finish.forShader(1, .window), &finish.forShader(1, .video), &finish.forShader(1, .hdr_video), @ptrCast(curves), color.Curves.floats, values.ptr, values.len);
+        a.shown_before_finish = want;
+    }
+    const BeforeFinish = struct { key: color.Key, held: [2]f32, gamut: fwg.Gamut };
+
+    fn forgetBeforeColors(a: *App) void {
+        if (a.shown_before_finish != null) c.fc_upload_before_finish(null, null, null, null, 0, null, 0);
+        if (a.shown_before_scan != null) _ = c.fc_upload_before_colors(null, null, null, 0, 0);
+        a.shown_before_finish = null;
+        a.shown_before_scan = null;
+    }
+
+    /// Whether what is left of the split has pixels of its own on the GPU.
+    fn beforeIsOwn(a: *const App, look: *const Edit) bool {
+        if (inColor(a.doc.?)) return a.shown_before_scan != null;
+        return a.shown_before != null and a.ownBefore(look);
+    }
+
     fn ownBefore(a: *const App, look: *const Edit) bool {
         return !std.meta.eql(settings.before(look, a.doc.?.origin()).rendered(), look.rendered());
     }
 
     /// Have the GPU hold the picture before editing as well, while it is wanted.
     fn refreshBefore(a: *App, d: *Document, look: *const Edit) void {
-        if (!a.split) {
+        if (inColor(d) and a.split) a.refreshBeforeColors(d) else a.forgetBeforeColors();
+        if (!a.split or inColor(d)) {
             if (a.shown_before != null) _ = c.fc_upload_before(null, 0, 0);
             a.shown_before = null;
             return;
@@ -5008,8 +5065,7 @@ pub const App = struct {
 
     /// The part of the picture that can be seen, if it is split.
     fn splitArea(a: *const App) ?Rect {
-        if (!a.split or if (a.doc) |d| inColor(d) else false) return null;
-        if (a.compare or a.tool == .crop or a.inGrid()) return null;
+        if (!a.split or a.compare or a.tool == .crop or a.inGrid()) return null;
         const r = a.rectToScreen(a.shown(a.doc orelse return null).geometry.crop);
         const v = a.viewer();
         const out: Rect = .{ .x0 = @max(r.x0, v.x0), .y0 = @max(r.y0, v.y0), .x1 = @min(r.x1, v.x1), .y1 = @min(r.y1, v.y1) };
@@ -5360,7 +5416,7 @@ pub const App = struct {
         if (u.button(rect(end - 232, 8, 40, 24), "Fit", .{})) a.command(c.FC_CMD_FIT);
         if (u.button(rect(end - 188, 8, 40, 24), "1:1", .{})) a.command(c.FC_CMD_ACTUAL);
         a.exportButton("Export…", true);
-        if (u.button(rect(end - 144, 8, 70, 24), "Compare", .{ .on = a.split and !inColor(d), .enabled = !inColor(d) })) a.command(c.FC_CMD_SPLIT);
+        if (u.button(rect(end - 144, 8, 70, 24), "Compare", .{ .on = a.split })) a.command(c.FC_CMD_SPLIT);
         if (u.button(rect(end - 70, 8, 58, 24), "Proof", .{ .on = a.proofing })) a.command(c.FC_CMD_PROOF);
     }
 
@@ -5481,6 +5537,8 @@ pub const App = struct {
 
         // Densitometer under the pointer.
         if (!a.viewer().contains(u.mouse)) return;
+        // It measures the edited picture.
+        if (a.printed() == null) if (a.splitArea()) |r| if (u.mouse.x < std.math.lerp(a.viewer().x0, a.viewer().x1, a.splitIn(r))) return;
         const t = a.sampleAt(u.mouse) orelse return;
         if (inColor(d)) {
             const p = a.sourceAt(u.mouse);
@@ -5501,8 +5559,6 @@ pub const App = struct {
             }
             return u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, std.fmt.bufPrint(&line, "Tone {d:.0}%", .{tone_ * 100}) catch return, .body, theme.text, .right);
         }
-        // It measures the edited picture.
-        if (a.printed() == null) if (a.splitArea()) |r| if (u.mouse.x < std.math.lerp(a.viewer().x0, a.viewer().x1, a.splitIn(r))) return;
         var buf: [128]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
         const coarse = a.layers.coarse();
@@ -5551,9 +5607,7 @@ pub const App = struct {
             else if (a.marks == .zones)
                 "Each zone in its own grey, the one under the pointer in red · exports are not affected · " ++ cap(.zones) ++ " back to normal"
             else if (a.printed() != null)
-                (if (inColor(d)) "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal" else "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side")
-            else if (inColor(d))
-                cap(.overview) ++ " all keys · double-click for 1:1 · scroll to pan · pinch to zoom"
+                "As in print · exports are not affected · " ++ cap(.proof) ++ " back to normal · " ++ cap(.split) ++ " side by side"
             else
                 cap(.overview) ++ " all keys · " ++ cap(.split) ++ " before and after · double-click for 1:1 · scroll to pan · pinch to zoom",
             .crop => if (a.leveling or a.level_from != null)

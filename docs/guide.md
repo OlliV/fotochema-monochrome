@@ -80,7 +80,7 @@ Right-click a picture in the panel or the grid to show it in the Finder, copy it
 
 ### Before and after
 
-*Compare* (<kbd>Y</kbd>) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field, and lens profile. Before has none of the rest: grade, toning, vignette, repairs, and masks are off, and the film base and range are as first measured. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
+*Compare* (<kbd>Y</kbd>) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field, and lens profile. Before has none of the rest: grade, toning, vignette, repairs, and masks are off, and the film base and range are as first measured. In color it also has the white balance or color head, and the process, that the picture started with. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
 
 ![A statue in an arched niche, divided down the middle: the scan before editing on the left, the edited picture on the right](images/compare.jpg)
 
@@ -130,7 +130,7 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 - Pictures in color are shown in sRGB, or in Display P3 if you choose it under *Settings › General*. Display P3 has stronger reds, oranges, and greens, if your screen can show them. [Exports](#export) have a choice of their own, so choose the same for both to see what the file will look like.
 - The histogram shows only how light the colours are. Exported files and pages from *Print* are in colour, unless the export options say greyscale.
 - [*Proof*](#proofing-for-paper) works in color too, and can also warn of colours the paper can’t show.
-- *Compare*, and showing clipping or zones, are only there in monochrome.
+- Showing clipping or zones is only there in monochrome.
 
 What was set in the missing tools is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
 
@@ -468,7 +468,7 @@ While it is on, the paper is chosen above the *Version* menu in the side panel. 
 
 *Paper white* shows how dark and tinted the paper is. The picture looks dull at first, until your eyes get used to it. *Warnings* marks shadows in red that differ in the picture but will look the same as black in print. What is pure black already isn't marked. In color, and with a profile, it also marks colours that the printer has no ink for and that will look clearly different, such as strong blues and greens. The approximate papers only know how light and dark a print gets, so they mark shadows alone. With the pointer on the picture, the status bar also shows how light that spot will be in print.
 
-In monochrome, with *Compare* on as well, the line divides the edited picture on the left from the print on the right.
+With *Compare* on as well, the line divides the edited picture on the left from the print on the right.
 
 *New version for this paper* starts a version named after the paper to make changes in, so that the other versions stay as they are. Whenever you go back to it, it is proofed on that paper. Choosing another paper there is only for looking, and is forgotten when you leave.
 

@@ -88,7 +88,7 @@ typedef struct {
     size_t count;
     FcImageView image;
     bool has_image;
-    bool own_before;  // what is left of the split has pixels of its own
+    bool own_before;  // what is left of the split has pixels of its own, before editing
 } FcFrame;
 
 typedef struct {
@@ -376,6 +376,11 @@ void fc_upload_curve(const float *values, size_t count);
 // The same for the picture before editing. Null pixels free the memory.
 bool fc_upload_before(const void *half_floats, uint32_t width, uint32_t height);
 void fc_upload_before_curve(const float *values, size_t count);
+// The same in colour: how to finish it, as for `fc_upload_color_finish`, with the
+// table of its process, and the scan without repairs, if the picture has any. Null
+// frees the memory. Without the first there is no split, except beside a print.
+void fc_upload_before_finish(const FcColorFinish *finish, const FcColorFinish *video, const FcColorFinish *hdr, const float *tables, size_t count, const float *look, size_t look_count);
+bool fc_upload_before_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
 // What toning adds to each tone: red, green, blue and nothing. `count` floats.
 void fc_upload_toning(const float *values, size_t count);
 // The same to show the picture as in print, toning included.

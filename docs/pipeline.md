@@ -86,9 +86,9 @@ The histogram and waveform go through the same tone, with masks, detail, and vig
 
 Opening a file happens on a worker thread. While editing, the CPU steps run on the main thread, with the large ones split over all cores.
 
-*Before and after* has a second set: a tone table of its own, and a texture of its own if the light differs. It gets no detail, masks, vignette, or toning.
+*Before and after* has a second set: a tone table of its own, and a texture of its own if the light differs. It gets no detail, masks, vignette, or toning. In colour each side is drawn on its own, up to the line: the left has its own `FcColorFinish`, tables, and process table, and the same scan, whose white balance is scaled back. Only if there are repairs does it need a scan of its own, which is the picture's with the repairs taken back.
 
-*Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, with a table each. Exports know nothing of it. In colour it is a step of its own on the finished colours, after the vignette, with a table that has three sides.
+*Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, the left without the paper. Exports know nothing of it. In colour it is a step of its own on the finished colours, after the vignette, with a table that has three sides.
 
 *HDR* comes last and brightens what is denser than the light tones, by the density without grain. It is left out while proofing. Scopes know nothing of it. For JPEG exports, `Shine` in `src/export/export.zig` works out the brightening by density for each place of the scan, and `Brighten` makes a second picture in HDR from the finished one after cropping. Both are resized, and their difference becomes the gain map. JPEG XL files have none of this unless asked for: either the gain map, or the finished picture with it applied (`Map.apply` in `src/export/gain.zig`), so that the file is in HDR itself.
 

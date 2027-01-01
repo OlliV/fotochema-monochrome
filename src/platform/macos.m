@@ -35,6 +35,10 @@ static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer, colorP
 static id<MTLBuffer> colorCurves; // for pictures in colour, with
 static FcColorFinish colorFinish, videoFinish, hdrVideoFinish;
 static id<MTLBuffer> colorLook; // and the table of the process
+// The same before editing. The scan is only another one if repairs were made.
+static FcColorFinish beforeFinish, beforeVideoFinish, beforeHdrFinish;
+static id<MTLBuffer> beforeColors, beforeLook;
+static id<MTLTexture> beforeScan[3];
 
 // State of the frame being drawn; set only while fc_app_render runs.
 static id<MTLRenderCommandEncoder> encoder;
@@ -132,7 +136,12 @@ void fc_submit(const FcFrame *f) {
         [encoder setRenderPipelineState:colorPipeline];
         [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
-        [encoder setFragmentBytes:&f->image length:sizeof f->image atIndex:0];
+        // With a split, each side is a picture of its own, up to the line.
+        FcImageView left = f->image, right = f->image;
+        const bool split = f->image.split > f->image.view[0] && (f->image.proof[0] > 0.5f || beforeColors);
+        if (split) left.view[2] = right.view[0] = MIN(f->image.split, f->image.view[2]);
+        [encoder setVertexBytes:&right length:sizeof right atIndex:0];
+        [encoder setFragmentBytes:&right length:sizeof right atIndex:0];
         [encoder setFragmentTexture:imageTexture atIndex:0];
         [encoder setFragmentTexture:greenTexture atIndex:1];
         [encoder setFragmentTexture:blueTexture atIndex:2];
@@ -143,6 +152,19 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentBuffer:colorLook offset:0 atIndex:3];
         [encoder setFragmentBuffer:colorProof offset:0 atIndex:4];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        if (split) {
+            if (left.proof[0] > 0.5f) left.proof[0] = 0; // the edited picture, beside the print
+            else {
+                left.detail[3] = left.vignette[2] = left.overlay = left.strip[0] = 0;
+                [encoder setFragmentBytes:&beforeFinish length:sizeof beforeFinish atIndex:1];
+                [encoder setFragmentBuffer:beforeColors offset:0 atIndex:2];
+                [encoder setFragmentBuffer:beforeLook offset:0 atIndex:3];
+                if (f->own_before && beforeScan[2]) for (int i = 0; i < 3; i++) [encoder setFragmentTexture:beforeScan[i] atIndex:i];
+            }
+            [encoder setVertexBytes:&left length:sizeof left atIndex:0];
+            [encoder setFragmentBytes:&left length:sizeof left atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        }
     } else if (f->has_image && imageTexture && !greenTexture && curveBuffer) {
         [encoder setRenderPipelineState:imagePipeline];
         [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
@@ -273,14 +295,16 @@ static bool videoPicture(const FcVideo *v, FcImageView *image, bool *own_before)
 
 /// Draws a frame and packs it into `out`. `image` is null for a black one.
 static void encodeVideo(const FcVideo *v, const FcImageView *image, bool own_before, id<MTLTexture> target, id<MTLBuffer> out, id<MTLCommandBuffer> commands) {
-    const FcColorFinish shown = colorFinish;
+    const FcColorFinish shown = colorFinish, before = beforeFinish;
     colorFinish = v->peak > 0 ? hdrVideoFinish : videoFinish;
+    beforeFinish = v->peak > 0 ? beforeHdrFinish : beforeVideoFinish;
     FcVideo how = *v;
     // With the curve of sRGB, the tones are what is sent.
     how.light = greenTexture && (v->peak > 0 || v->gamma > 0);
-    if (!how.light) colorFinish.bend[3] = 0;
+    if (!how.light) colorFinish.bend[3] = beforeFinish.bend[3] = 0;
     drawPicture(target, commands, image, own_before);
     colorFinish = shown;
+    beforeFinish = before;
     id<MTLComputePipelineState> pack = v->rgb ? videoRgb : videoYuv;
     id<MTLComputeCommandEncoder> compute = [commands computeCommandEncoder];
     [compute setComputePipelineState:pack];
@@ -445,6 +469,29 @@ int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFi
         memcpy(out, results.contents, n * 16);
         return 0;
     }
+}
+
+void fc_upload_before_finish(const FcColorFinish *finish, const FcColorFinish *video, const FcColorFinish *hdr, const float *tables, size_t count, const float *look, size_t look_count) {
+    uploads++;
+    beforeColors = beforeLook = nil;
+    if (!finish) return;
+    beforeFinish = *finish;
+    beforeVideoFinish = *video;
+    beforeHdrFinish = *hdr;
+    beforeLook = [device newBufferWithBytes:look length:look_count * sizeof(float) options:MTLResourceStorageModeShared];
+    if (beforeLook) beforeColors = [device newBufferWithBytes:tables length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+bool fc_upload_before_colors(const void *red, const void *green, const void *blue, uint32_t w, uint32_t h) {
+    uploads++;
+    for (int i = 0; i < 3; i++) beforeScan[i] = nil; // before making the next, as they are large
+    if (!red) return false;
+    const void *planes[3] = {red, green, blue};
+    for (int i = 0; i < 3; i++) if (!(beforeScan[i] = newImage(planes[i], w, h))) {
+        for (int k = 0; k < i; k++) beforeScan[k] = nil;
+        return false;
+    }
+    return true;
 }
 
 bool fc_upload_before(const void *pixels, uint32_t w, uint32_t h) {
