@@ -238,6 +238,8 @@ static bool scanned(LibRaw &lib) {
         if (strstr(p.software, s)) return true;
     for (const char *s : {"Plustek", "Reflecta", "Pacific Image", "Imacon"})
         if (strcasestr(p.make, s)) return true;
+    // DiMAGE Scan Elite, Dual and Multi. Cameras were called DiMAGE as well.
+    if (strcasestr(p.make, "Minolta") && strcasestr(p.model, "Scan ")) return true;
     return lib.is_coolscan_nef() || strcasestr(p.model, "COOLSCAN") || strcasestr(p.model, "Flextight") ||
            (strcasestr(p.make, "Nikon") && strncmp(p.model, "LS-", 3) == 0);
 }
@@ -353,6 +355,34 @@ static void own_colors(const libraw_colordata_t &c, FcRawInfo *info) {
     }
 }
 
+// From the first three colors of a scan, white balanced, to linear sRGB. LibRaw's own
+// matrix makes use of the infrared too.
+static void without_infrared(const libraw_colordata_t &c, float to_srgb[9]) {
+    FcRawInfo found = {};
+    own_colors(c, &found);
+    float m[3][3];
+    bool usable = true;
+    for (int i = 0; i < 3; i++) {
+        float sum = 0;
+        for (int j = 0; j < 3; j++) {
+            m[i][j] = 0;
+            for (int x = 0; x < 3; x++) m[i][j] += found.from_xyz[1][i * 3 + x] * float(LibRaw_constants::xyz_rgb[x][j]);
+            sum += m[i][j];
+        }
+        usable &= sum > 1e-4f;
+        for (float &v : m[i]) v /= usable ? sum : 1; // white is white in both
+    }
+    float minors[3][3], whole = 0;
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
+        const int a = (i + 1) % 3, b = (i + 2) % 3, p = (j + 1) % 3, q = (j + 2) % 3;
+        minors[i][j] = m[a][p] * m[b][q] - m[a][q] * m[b][p];
+    }
+    for (int j = 0; j < 3; j++) whole += m[0][j] * minors[0][j];
+    usable &= fabsf(whole) > 1e-4f;
+    // Without a matrix it counts as sRGB.
+    for (int i = 0; i < 9; i++) to_srgb[i] = usable ? minors[i % 3][i / 3] / whole : float(i % 4 == 0);
+}
+
 // The matrix that Leaf's backs write into MOS files, white balanced colors to
 // ProPhoto. LibRaw reads it but goes by a table of its own; it has it for sRGB.
 static void leaf_colors(const libraw_colordata_t &c, FcRawInfo *info) {
@@ -395,8 +425,10 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     if (raw->damaged) return fail(raw, err, n, "The file is damaged or incomplete");
 
     const libraw_data_t &d = lib.imgdata;
-    const bool rgb = d.idata.filters == 0 && d.idata.colors == 3 && !lib.is_sraw() &&
-                     (d.rawdata.color4_image || d.rawdata.color3_image);
+    // Scanners that look for dust may save what they saw in infrared as a fourth.
+    const bool infrared = d.idata.filters == 0 && d.idata.colors == 4 && d.rawdata.color4_image && scanned(lib);
+    const bool rgb = infrared || (d.idata.filters == 0 && d.idata.colors == 3 && !lib.is_sraw() &&
+                                  (d.rawdata.color4_image || d.rawdata.color3_image));
     const bool mono = rgb || (d.idata.filters == 0 && d.idata.colors == 1 && d.rawdata.raw_image);
     const bool bayer = d.idata.filters >= 1000 && d.idata.colors == 3 && d.rawdata.raw_image;
     if (!(mono || bayer))
@@ -439,6 +471,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     for (int i = 0; i < 3; i++) info->as_shot[i] = colored && c.cam_mul[i] > 0 ? c.cam_mul[i] / g : 1.0f;
 
     for (int i = 0; i < 9; i++) info->to_srgb[i] = colored ? c.rgb_cam[i / 3][i % 3] : float(i % 4 == 0);
+    if (infrared) without_infrared(d.color, info->to_srgb);
 
     for (int k = 0; k < 2; k++) {
         info->light[k] = 5500;
