@@ -554,6 +554,14 @@ pub const Finish = struct {
         return out;
     }
 
+    /// How many stops the fullest channel of the scan is above white, or below if negative.
+    /// For digital pictures, where white is the white point.
+    pub fn stops(f: *const Finish, camera: [3]f32) f32 {
+        var most: f32 = 1e-6;
+        for (camera, f.scale) |v, by| most = @max(most, @min(v * by, f.full));
+        return @log2(most / f.white);
+    }
+
     /// Linear light in FWG, relative to white, with the table of the process.
     fn light(f: *const Finish, camera: [3]f32) [3]f32 {
         var out: [3]f32 = @splat(0);
@@ -1546,6 +1554,19 @@ test "finished tones pass through the tone of a plain edit" {
         try testing.expectApproxEqAbs(v, grading.apply(e.tone, asLight(v)), 0.002);
         try testing.expectApproxEqAbs(v, greyOf(@splat(v)), 1e-4);
     }
+}
+
+test "stops are counted from the white point, by the fullest channel" {
+    const source = testSource();
+    var e: Edit = .{ .medium = .color_digital, .tone = .{ .invert = false, .base = 0 } };
+    const full = Finish.of(&source, &e).full;
+    try testing.expectApproxEqAbs(0, Finish.of(&source, &e).stops(@splat(full)), 1e-4);
+    try testing.expectApproxEqAbs(-2, Finish.of(&source, &e).stops(.{ full / 16, full / 4, full / 8 }), 1e-4);
+    // More than full is no more than full.
+    try testing.expectApproxEqAbs(0, Finish.of(&source, &e).stops(.{ full * 2, full, full }), 1e-4);
+    // White two stops lower.
+    e.tone.base = -2 * @log10(2.0);
+    try testing.expectApproxEqAbs(2, Finish.of(&source, &e).stops(@splat(full)), 1e-4);
 }
 
 test "a mask grades where it is, brings back what was clipped, and does nothing by itself" {

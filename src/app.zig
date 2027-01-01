@@ -313,6 +313,8 @@ pub const App = struct {
     screen_colors: fwg.Gamut = .srgb,
     /// What the scopes measure in, and clipping is marked in: `preferences.measuredColors`.
     measured_colors: fwg.Gamut = .srgb,
+    /// What the color under the pointer is given in: `preferences.exportColors`.
+    export_colors: fwg.Gamut = .srgb,
     /// The table of the process that the GPU has, which may be none.
     shown_look: ?usize = null,
     /// The light set last with Temp and Tint, and what became of it.
@@ -4733,6 +4735,12 @@ pub const App = struct {
         c.fc_request_redraw_in(0);
     }
 
+    pub fn exportIn(a: *App, gamut: fwg.Gamut) void {
+        if (a.export_colors == gamut) return;
+        a.export_colors = gamut;
+        c.fc_request_redraw_in(0);
+    }
+
     fn chooseScopes(a: *App, choice: color_scopes.Shown) void {
         var buf: [32]u8 = undefined;
         c.fc_set_setting("scopes", choice.format(&buf).ptr);
@@ -5606,7 +5614,8 @@ pub const App = struct {
             // Leaves the densitometer its place, so that nothing changes when
             // the pointer gets to the picture.
             const all = a.toolHint(d);
-            var part = u.richFit(all, room - @as(f32, if (a.printed() != null) 330 else 250));
+            const colors: f32 = if (!inColor(d)) 0 else if (modes.of(d.edit.medium).film) 30 else 170;
+            var part = u.richFit(all, room - colors - @as(f32, if (a.printed() != null) 330 else 250));
             if (part.len == 0 and !a.viewer().contains(u.mouse)) part = u.richFit(all, room);
             u.rich(left + 12, (bar.y0 + bar.y1) / 2, part, theme.dim);
         }
@@ -5620,20 +5629,25 @@ pub const App = struct {
             const p = a.sourceAt(u.mouse);
             var look = a.finishedLook(d);
             if (a.tool == .strip and !a.compare) look = a.bandLook(&look, a.strip.band(a.rectToScreen(look.geometry.crop), u.mouse));
-            const rgb = d.finishedColor(&look, p.x, p.y) orelse return;
+            const rgb = d.finishedColor(&look, .srgb, p.x, p.y) orelse return;
+            const exported = d.finishedColor(&look, a.export_colors, p.x, p.y) orelse return;
             const edges = (if (a.compare) Vignette{} else look.vignette).over(look.geometry.crop);
             const shade = struct {
-                fn of(app: *const App, v: f32, place: Vec, around: anytype) f32 {
-                    return app.curves.finished(null, null, color.asLight(v), place, .{}, around, app.toFrame(app.ui.mouse));
+                fn each(app: *const App, tones: [3]f32, place: Vec, around: anytype) [3]f32 {
+                    var out: [3]f32 = undefined;
+                    for (&out, tones) |*o, v| o.* = app.curves.finished(null, null, color.asLight(v), place, .{}, around, app.toFrame(app.ui.mouse));
+                    return out;
                 }
-            }.of;
-            const tone_ = shade(a, color.greyOf(rgb), p, &edges);
-            var line: [64]u8 = undefined;
-            if (a.printed() != null) {
-                const seen: [3]f32 = .{ shade(a, rgb[0], p, &edges), shade(a, rgb[1], p, &edges), shade(a, rgb[2], p, &edges) };
-                return u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, std.fmt.bufPrint(&line, "Tone {d:.0}%   Printed {d:.0}%", .{ tone_ * 100, a.color_proof.?.lightOf(seen) * 100 }) catch return, .body, theme.text, .right);
-            }
-            return u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, std.fmt.bufPrint(&line, "Tone {d:.0}%", .{tone_ * 100}) catch return, .body, theme.text, .right);
+            }.each;
+            var in_light: [48]u8 = undefined;
+            const light = if (modes.of(d.edit.medium).film) "" else stopsFromWhite(&in_light, d.stopsOfColors(&look, p.x, p.y) orelse return);
+            const tone_ = shade(a, @splat(color.greyOf(rgb)), p, &edges)[0];
+            const out = shade(a, exported, p, &edges);
+            var in_print: [32]u8 = undefined;
+            const print = if (a.printed() != null) std.fmt.bufPrint(&in_print, "   Printed {d:.0}%", .{a.color_proof.?.lightOf(shade(a, rgb, p, &edges)) * 100}) catch "" else "";
+            var line: [160]u8 = undefined;
+            const s = std.fmt.bufPrint(&line, "{s}{s}Tone {d:.0}%   R{d:.0}  G{d:.0}  B{d:.0} ({s}){s}", .{ light, if (light.len > 0) "   " else "", tone_ * 100, out[0] * 100, out[1] * 100, out[2] * 100, nameOf(a.export_colors), print }) catch return;
+            return u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
         }
         var buf: [128]u8 = undefined;
         const density = d.edit.tone.base - @log10(@max(t, 1e-6));
@@ -5661,9 +5675,21 @@ pub const App = struct {
         const light = if (modes.of(d.edit.medium).film)
             std.fmt.bufPrint(&in_light, "Density {d:.2} above base", .{density}) catch ""
         else
-            std.fmt.bufPrint(&in_light, "{d:.1} stops {s} white", .{ @abs(density) / @log10(2.0), if (density < 0) "above" else "below" }) catch "";
+            stopsFromWhite(&in_light, -density / @log10(2.0));
         const s = std.fmt.bufPrint(&buf, "{s}   Tone {d:.0}%   Zone {s}{s}", .{ light, value * 100, curve.zoneName(value), print }) catch return;
         u.label(.{ .x0 = 0, .y0 = bar.y0, .x1 = stars_x - 16, .y1 = bar.y1 }, s, .body, theme.text, .right);
+    }
+
+    /// Light in words, from how many stops it is above white.
+    fn stopsFromWhite(buf: []u8, stops: f32) []const u8 {
+        return std.fmt.bufPrint(buf, "{d:.1} stops {s} white", .{ @abs(stops), if (stops > 0) "above" else "below" }) catch "";
+    }
+
+    fn nameOf(gamut: fwg.Gamut) []const u8 {
+        return switch (gamut) {
+            .srgb => "sRGB",
+            .display_p3 => "Display P3",
+        };
     }
 
     /// What can be done now, the most useful first, as the rest is left out when
@@ -9286,10 +9312,7 @@ pub const App = struct {
 
     /// The name of the color space that the scopes measure in.
     fn measuredIn(a: *App, at: Vec) void {
-        a.ui.label(.{ .x0 = at.x, .x1 = at.x + 80, .y0 = at.y - 6, .y1 = at.y + 6 }, switch (a.measured_colors) {
-            .srgb => "sRGB",
-            .display_p3 => "Display P3",
-        }, .body, .{ 0.66, 0.62, 0.46, 1 }, .left);
+        a.ui.label(.{ .x0 = at.x, .x1 = at.x + 80, .y0 = at.y - 6, .y1 = at.y + 6 }, nameOf(a.measured_colors), .body, .{ 0.66, 0.62, 0.46, 1 }, .left);
     }
 
     fn drawVectorscope(a: *App, r: Rect) void {

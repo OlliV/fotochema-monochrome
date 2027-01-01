@@ -706,14 +706,24 @@ pub const Document = struct {
     /// The finished tone, as light as the colors are, at a place in the source,
     /// for an edit that may be another than the one drawn. Null in monochrome.
     pub fn toneOfColors(d: *const Document, e: *const Edit, x: f32, y: f32) ?f32 {
-        return color.greyOf(d.finishedColor(e, x, y) orelse return null);
+        return color.greyOf(d.finishedColor(e, .srgb, x, y) orelse return null);
     }
 
-    /// The finished color there, in sRGB.
-    pub fn finishedColor(d: *const Document, e: *const Edit, x: f32, y: f32) ?[3]f32 {
+    /// How far the scan there is above the white point, in stops, or below if negative.
+    /// Null in monochrome.
+    pub fn stopsOfColors(d: *const Document, e: *const Edit, x: f32, y: f32) ?f32 {
         const s = if (d.colors) |*s| s else return null;
         const i = s.small[0].index(x, y) orelse return null;
         const f: color.Finish = .from(&d.source, e, (s.held orelse return null).wb);
+        return f.stops(.{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] });
+    }
+
+    /// The finished color there, in sRGB or Display P3.
+    pub fn finishedColor(d: *const Document, e: *const Edit, gamut: fwg.Gamut, x: f32, y: f32) ?[3]f32 {
+        const s = if (d.colors) |*s| s else return null;
+        const i = s.small[0].index(x, y) orelse return null;
+        var f: color.Finish = .from(&d.source, e, (s.held orelse return null).wb);
+        f.gamut = gamut;
         var room: [masks.max]f32 = undefined;
         const cover = s.coverAt(e, &room, x, y);
         return f.pixel(s.lightAt(e, &f, cover, i, x, y), cover);

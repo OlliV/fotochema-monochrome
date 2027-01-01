@@ -108,7 +108,7 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 - *RAW to monochrome* always mixes the picture from red, green, and blue, with the white balance of the camera. More red darkens a blue sky, as a red filter does.
 - There is only one lens, so *Scanning lens* becomes *Taking lens*. Its profile is found by the lens named in the RAW, and starts at the farthest focus distance it was measured at. It replaces the one chosen for *Scanning lens*, unless there is none for the lens in the RAW. It can also be [shifted](#lens-profiles).
 - What is only for film isn't there: *Film defects*, *Drying marks* and *Spills* in *Heal*, *Find fog and bands* in *Masks*, *Crop to film*, and *Emulsion side faces the camera*.
-- Below the picture, the light under the pointer is given in stops below white rather than as density.
+- Below the picture, the light under the pointer is given in stops below white rather than as density. White is the *White point*.
 
 Switching keeps the rest of the edit, but sets the conversion, polarity, and white point or film base to where the other kind starts. What was set for the lens that exposed the film, and for mottle, is kept without effect until you switch back. Repairs of drying marks and spills stay as they are, and can be removed in either. The choice is saved with each version. To switch many pictures, copy *Mode* from one and paste it to the others, or make it part of your default. Files from film scanners are always *Film*.
 
@@ -185,6 +185,8 @@ With *Color*, the buttons under the scopes choose what they show, as in DaVinci 
 *Intensity* makes what they draw brighter or darker, but not the picture. More shows what there is little of, and less shows where most of it is. *Waveform* and the histogram don't change with it.
 
 They measure the cropped picture in the *Color space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. *Settings › General › Scopes and clipping for* can make them go by something else: *Generic* is how the app shows colors on your own screen, and *Monitoring (UltraStudio)* what a [video monitor](#a-video-monitor) gets, which is sRGB, or Display P3 with HDR. [*Show Clipping*](#clipping-and-zones) goes by the same. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
+
+The status bar shows the color under the pointer as well, such as *R64 G61 B55 (sRGB)*: red, green, and blue from 0 to 100, in the *Color space* of exports, whatever the scopes go by. They are equal where the picture is grey. *Tone* is how light the color is. With digital pictures, there is also how many stops the light is below the *White point*, before grading, going by the fullest of the three colors.
 
 ### Process
 
