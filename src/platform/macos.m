@@ -22,7 +22,7 @@ static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> imagePipeline, colorPipeline, uiPipeline;
 static id<MTLComputePipelineState> videoRgb, videoYuv;
-// What makes the layers of a picture in colour.
+// What makes the layers of single pixels.
 typedef struct { __strong id<MTLComputePipelineState> across, down, reduce, box, enlarge; } LayerPipelines;
 static LayerPipelines layerPipelines;
 static id<MTLTexture> betweenTexture; // for a narrow blur, kept for the next while there are such layers
@@ -468,7 +468,7 @@ void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
     [layerTextures[layer] replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w * 8];
 }
 
-static void runLayer(id<MTLCommandBuffer> commands, id<MTLComputePipelineState> pipeline, const FcColorLayer *recipe, const int32_t step[2], MTLSize group, NSArray<id<MTLTexture>> *textures, id<MTLTexture> to) {
+static void runLayer(id<MTLCommandBuffer> commands, id<MTLComputePipelineState> pipeline, const FcLayerRecipe *recipe, const int32_t step[2], MTLSize group, NSArray<id<MTLTexture>> *textures, id<MTLTexture> to) {
     id<MTLComputeCommandEncoder> compute = [commands computeCommandEncoder];
     [compute setComputePipelineState:pipeline];
     [compute setBytes:recipe length:sizeof *recipe atIndex:0];
@@ -486,8 +486,8 @@ static id<MTLTexture> passingTexture(id<MTLDevice> gpu, NSUInteger w, NSUInteger
     return [gpu newTextureWithDescriptor:d];
 }
 
-// Must do what InColors.update in src/tools/detail.zig does for exports.
-static bool makeLayer(id<MTLCommandBuffer> commands, const LayerPipelines *with, const FcColorLayer *recipe, NSArray<id<MTLTexture>> *planes, id<MTLTexture> __strong *kept, id<MTLTexture> to) {
+// Must do what Layers and InColors in src/tools/detail.zig do for exports.
+static bool makeLayer(id<MTLCommandBuffer> commands, const LayerPipelines *with, const FcLayerRecipe *recipe, NSArray<id<MTLTexture>> *planes, id<MTLTexture> __strong *kept, id<MTLTexture> to) {
     id<MTLDevice> gpu = commands.device;
     const NSUInteger w = to.width, h = to.height;
     const int32_t across[2] = {1, 0}, down[2] = {0, 1};
@@ -515,9 +515,11 @@ static bool makeLayer(id<MTLCommandBuffer> commands, const LayerPipelines *with,
     return true;
 }
 
-bool fc_make_color_layer(int layer, const FcColorLayer *recipe) {
+bool fc_make_layer(int layer, const FcLayerRecipe *recipe) {
     uploads++;
-    if (!imageTexture || !greenTexture || !blueTexture) return false;
+    if (!imageTexture) return false;
+    // In monochrome the recipe has nothing of the last two.
+    NSArray<id<MTLTexture>> *planes = @[imageTexture, greenTexture ?: imageTexture, blueTexture ?: imageTexture];
     // The last one again if it fits. Metal lets frames that still read it finish first.
     id<MTLTexture> t = layerTextures[layer];
     if (!(t.usage & MTLTextureUsageShaderWrite) || t.width != imageTexture.width || t.height != imageTexture.height) {
@@ -525,7 +527,7 @@ bool fc_make_color_layer(int layer, const FcColorLayer *recipe) {
         t = newTexture(MTLPixelFormatR16Float, imageTexture.width, imageTexture.height, true, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite);
     }
     id<MTLCommandBuffer> commands = [queue commandBuffer];
-    if (!t || !makeLayer(commands, &layerPipelines, recipe, @[imageTexture, greenTexture, blueTexture], &betweenTexture, t)) return false;
+    if (!t || !makeLayer(commands, &layerPipelines, recipe, planes, &betweenTexture, t)) return false;
     id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
     [blit generateMipmapsForTexture:t];
     [blit endEncoding];
@@ -538,7 +540,7 @@ bool fc_make_color_layer(int layer, const FcColorLayer *recipe) {
     return true;
 }
 
-int fc_test_color_layer(const char *shaders, const FcColorLayer *recipe, const void *const planes[3], uint32_t w, uint32_t h, void *out) {
+int fc_test_layer(const char *shaders, const FcLayerRecipe *recipe, const void *const planes[3], uint32_t w, uint32_t h, void *out) {
     @autoreleasepool {
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
         if (!gpu) return 1;

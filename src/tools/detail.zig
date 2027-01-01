@@ -396,7 +396,7 @@ pub const InColors = struct {
     };
 
     /// How much each channel counts for how light something is.
-    const light = [3]f32{ 0.25, 0.5, 0.25 };
+    pub const light = [3]f32{ 0.25, 0.5, 0.25 };
 
     pub const Changed = struct { base: Layers.Changed = .{}, soft: bool = false };
 
@@ -453,9 +453,7 @@ pub const InColors = struct {
                     out.* = &.{};
                     out.* = try l.gpa.alloc(f16, plane.len);
                 }
-                var only: [3]f32 = @splat(0);
-                only[k] = 1;
-                parallel.rows(h, Capped{ .in = planes, .weights = only, .full = full, .w = w, .out = plane }, Capped.run);
+                parallel.rows(h, Capped{ .in = planes, .weights = only(k), .full = full, .w = w, .out = plane }, Capped.run);
                 if (need.blur > widest) {
                     const small = try reduce(l.gpa, plane, w);
                     defer l.gpa.free(small.data);
@@ -531,25 +529,6 @@ pub const InColors = struct {
         smooth(all, t.other, t, t.out, b.w, b.h, 3 * around, 0.08);
         for (b.bands, t.out) |*o, v| o[2] = @floatCast(v);
         l.tones = tones;
-    }
-
-    /// How the GPU makes `fine`, or `soft` of one channel, for the screen: the same as
-    /// `update`, but much sooner, and where it is needed.
-    pub fn recipe(channel: ?usize, radius: f32, full: f32) gpu.FcColorLayer {
-        var out: gpu.FcColorLayer = .{ .weights = light ++ .{1}, .full = full, .reach = 0, .box = 0, .pad = 0, .bell = @splat(0) };
-        if (channel) |k| {
-            out.weights = .{ 0, 0, 0, -1 };
-            out.weights[k] = 1;
-        }
-        // Sharpening never has a wide one.
-        if (channel != null and radius > widest) {
-            out.box = @floatFromInt(boxOf(radius));
-        } else {
-            const bell: Bell = .of(radius);
-            out.reach = @floatFromInt(bell.reach);
-            @memcpy(out.bell[0..bell.kernel.len], &bell.kernel);
-        }
-        return out;
     }
 
     /// Changes eight pixels of a row, from `x` on, of a picture with `factor` source pixels
@@ -983,6 +962,32 @@ inline fn log2(v: Lanes) Lanes {
     return e + @as(Lanes, @splat(0.5)) + series * @as(Lanes, @splat(2.0 / @log(2.0)));
 }
 
+/// How the GPU makes `fine`, or `soft`, for the screen: the same as `update` does, but much
+/// sooner, and where it is needed. `weights` are how much each channel counts, and the
+/// light of a pixel counts up to `full` in each.
+pub fn recipe(which: enum { fine, soft }, weights: [3]f32, radius: f32, full: f32) gpu.FcLayerRecipe {
+    var out: gpu.FcLayerRecipe = .{ .weights = weights ++ .{if (which == .fine) @as(f32, 1) else -1}, .full = full, .reach = 0, .box = 0, .pad = 0, .bell = @splat(0) };
+    // Sharpening never has a wide one.
+    if (which == .soft and radius > widest) {
+        out.box = @floatFromInt(boxOf(radius));
+    } else {
+        const bell: Bell = .of(radius);
+        out.reach = @floatFromInt(bell.reach);
+        @memcpy(out.bell[0..bell.kernel.len], &bell.kernel);
+    }
+    return out;
+}
+
+/// More than half floats can hold, for `full` where everything counts.
+pub const all_light = 1e6;
+
+/// The weights of one channel, or of a picture in monochrome, which has only the first.
+pub fn only(channel: usize) [3]f32 {
+    var out: [3]f32 = @splat(0);
+    out[channel] = 1;
+    return out;
+}
+
 /// How far the averages of a wide blur reach, in the reduced picture.
 fn boxOf(radius: f32) usize {
     return @intFromFloat(@max(1, @round(radius / Layers.scale)));
@@ -1262,12 +1267,24 @@ test "the GPU makes the same layers for the screen" {
     const pointers: [3]?*const anyopaque = .{ planes[0].ptr, planes[1].ptr, planes[2].ptr };
     const full = 0.9;
     for ([_][2]f32{ .{ 0.5, 0.5 }, .{ 1.5, 4 }, .{ 5, 7 }, .{ 2, 7.5 }, .{ 2, 60 } }) |radii| {
+        // In monochrome, where all light counts.
+        var mono: Layers = .{ .gpa = gpa };
+        defer mono.deinit();
+        _ = try mono.update(planes[0], w, .{ .any = true, .sharpen = radii[0], .blur = radii[1] }, true);
+        for ([_]gpu.FcLayerRecipe{ recipe(.fine, only(0), radii[0], all_light), recipe(.soft, only(0), radii[1], all_light) }, [_][]f16{ mono.fine, mono.soft }) |how, wanted| {
+            switch (gpu.fc_test_layer(shaders, &how, &pointers, w, h, out.ptr)) {
+                0 => {},
+                1 => return error.SkipZigTest,
+                else => return error.Shader,
+            }
+            for (wanted, out) |want, got| try testing.expectApproxEqAbs(@as(f32, want), @as(f32, got), @max(0.01, @abs(@as(f32, want)) / 500));
+        }
         var l: InColors = .init(gpa);
         defer l.deinit();
         _ = try l.update(planes, full, w, .{ .any = true, .sharpen = radii[0], .blur = radii[1] }, null, true);
         for ([_]?usize{ null, 0, 1, 2 }) |channel| {
-            const how = InColors.recipe(channel, if (channel == null) radii[0] else radii[1], full);
-            switch (gpu.fc_test_color_layer(shaders, &how, &pointers, w, h, out.ptr)) {
+            const how = if (channel) |k| recipe(.soft, only(k), radii[1], full) else recipe(.fine, InColors.light, radii[0], full);
+            switch (gpu.fc_test_layer(shaders, &how, &pointers, w, h, out.ptr)) {
                 0 => {},
                 1 => return error.SkipZigTest, // where tests run without a GPU
                 else => return error.Shader,

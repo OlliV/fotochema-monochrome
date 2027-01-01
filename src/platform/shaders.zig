@@ -107,7 +107,7 @@ test "the structs passed to the shaders have the same layout on both sides" {
     try expectSameLayout(c.FcInstance, "Instance");
     try expectSameLayout(c.FcVideo, "Video");
     try expectSameLayout(c.FcColorFinish, "ColorFinish");
-    try expectSameLayout(c.FcColorLayer, "ColorLayer");
+    try expectSameLayout(c.FcLayerRecipe, "LayerRecipe");
 }
 
 test "the shaders agree on the numbers they share" {

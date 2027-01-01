@@ -586,15 +586,15 @@ fragment float4 ui_fragment(UiOut in [[stage_in]], constant Instance *list [[buf
     return float4(i.color.rgb * alpha, alpha);
 }
 
-// The layers of single pixels for a picture in colour: a pixel less its surroundings, or
-// the other way round, by the logarithm of the light. Must match what InColors.update in
-// detail.zig does for exports. `layer_across` and `layer_down` are `Compare` there, and the
+// The layers of single pixels: a pixel less its surroundings, or
+// the other way round, by the logarithm of the light. Must match what Layers and InColors in
+// detail.zig do for exports. `layer_across` and `layer_down` are `Compare` there, and the
 // rest is `reduce`, `box` and `Enlarge`.
-struct ColorLayer { float4 weights; float full, reach, box, pad, bell[40]; };
+struct LayerRecipe { float4 weights; float full, reach, box, pad, bell[40]; };
 
-static float layer_light(constant ColorLayer &l, texture2d<float> red, texture2d<float> green, texture2d<float> blue, int2 at) {
+static float layer_light(constant LayerRecipe &l, texture2d<float> red, texture2d<float> green, texture2d<float> blue, int2 at) {
     float3 v = 0;
-    // Blur is of one colour, and needn't read the others.
+    // Blur is of one colour, as all is in monochrome, and needn't read the others.
     if (l.weights.x > 0) v.r = red.read(uint2(at)).r;
     if (l.weights.y > 0) v.g = green.read(uint2(at)).r;
     if (l.weights.z > 0) v.b = blue.read(uint2(at)).r;
@@ -607,7 +607,7 @@ static float layer_log(float v) { return log2(max(v, 1e-7)); }
 constant int group_along = 64, group_aside = 8, most_reach = 19;
 constant int group_line = group_along + 2 * most_reach;
 
-static float layer_sum(constant ColorLayer &l, threadgroup const float *lines, int along, int aside) {
+static float layer_sum(constant LayerRecipe &l, threadgroup const float *lines, int along, int aside) {
     threadgroup const float *from = lines + aside * group_line + along;
     float sum = 0;
     for (int i = 0; i <= 2 * int(l.reach); i++) sum += l.bell[i] * from[i];
@@ -615,7 +615,7 @@ static float layer_sum(constant ColorLayer &l, threadgroup const float *lines, i
 }
 
 [[max_total_threads_per_threadgroup(512)]]
-kernel void layer_across(constant ColorLayer &l [[buffer(0)]], texture2d<float, access::write> to [[texture(0)]],
+kernel void layer_across(constant LayerRecipe &l [[buffer(0)]], texture2d<float, access::write> to [[texture(0)]],
                          texture2d<float> red [[texture(1)]], texture2d<float> green [[texture(2)]], texture2d<float> blue [[texture(3)]],
                          uint2 at [[thread_position_in_grid]], uint2 here [[thread_position_in_threadgroup]], uint2 threads [[threads_per_threadgroup]],
                          uint index [[thread_index_in_threadgroup]]) {
@@ -631,7 +631,7 @@ kernel void layer_across(constant ColorLayer &l [[buffer(0)]], texture2d<float, 
     to.write(layer_sum(l, lines, here.x, here.y), at);
 }
 [[max_total_threads_per_threadgroup(512)]]
-kernel void layer_down(constant ColorLayer &l [[buffer(0)]], texture2d<float, access::write> to [[texture(0)]],
+kernel void layer_down(constant LayerRecipe &l [[buffer(0)]], texture2d<float, access::write> to [[texture(0)]],
                        texture2d<float> red [[texture(1)]], texture2d<float> green [[texture(2)]], texture2d<float> blue [[texture(3)]],
                        texture2d<float> across [[texture(4)]], uint2 at [[thread_position_in_grid]], uint2 here [[thread_position_in_threadgroup]],
                        uint2 threads [[threads_per_threadgroup]], uint index [[thread_index_in_threadgroup]]) {
@@ -645,7 +645,7 @@ kernel void layer_down(constant ColorLayer &l [[buffer(0)]], texture2d<float, ac
     threadgroup_barrier(mem_flags::mem_threadgroup);
     to.write(l.weights.w * (layer_log(layer_light(l, red, green, blue, int2(at))) - layer_sum(l, lines, here.y, here.x)), at);
 }
-kernel void layer_reduce(constant ColorLayer &l [[buffer(0)]], texture2d<float, access::write> to [[texture(0)]],
+kernel void layer_reduce(constant LayerRecipe &l [[buffer(0)]], texture2d<float, access::write> to [[texture(0)]],
                          texture2d<float> red [[texture(1)]], texture2d<float> green [[texture(2)]], texture2d<float> blue [[texture(3)]],
                          uint2 at [[thread_position_in_grid]]) {
     int2 last = int2(red.get_width(), red.get_height()) - 1;
@@ -653,7 +653,7 @@ kernel void layer_reduce(constant ColorLayer &l [[buffer(0)]], texture2d<float, 
     for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) sum += layer_light(l, red, green, blue, min(int2(at) * 4 + int2(x, y), last));
     to.write(layer_log(sum / 16), at);
 }
-kernel void layer_box(constant ColorLayer &l [[buffer(0)]], constant int2 &way [[buffer(1)]],
+kernel void layer_box(constant LayerRecipe &l [[buffer(0)]], constant int2 &way [[buffer(1)]],
                       texture2d<float, access::write> to [[texture(0)]], texture2d<float> from [[texture(1)]], uint2 at [[thread_position_in_grid]]) {
     int2 whole = int2(to.get_width(), to.get_height());
     int r = int(l.box), here = way.x > 0 ? at.x : at.y, size = way.x > 0 ? whole.x : whole.y;
@@ -662,7 +662,7 @@ kernel void layer_box(constant ColorLayer &l [[buffer(0)]], constant int2 &way [
     for (int i = first; i <= last; i++) sum += from.read(uint2(int2(at) + (i - here) * way)).r;
     to.write(sum / (last - first + 1), at);
 }
-kernel void layer_enlarge(constant ColorLayer &l [[buffer(0)]], texture2d<float, access::write> to [[texture(0)]],
+kernel void layer_enlarge(constant LayerRecipe &l [[buffer(0)]], texture2d<float, access::write> to [[texture(0)]],
                           texture2d<float> red [[texture(1)]], texture2d<float> green [[texture(2)]], texture2d<float> blue [[texture(3)]],
                           texture2d<float> small [[texture(4)]], uint2 at [[thread_position_in_grid]]) {
     float2 last = float2(small.get_width(), small.get_height()) - 1;
