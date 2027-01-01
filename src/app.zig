@@ -314,7 +314,7 @@ pub const App = struct {
     /// Chosen in the export window. The scopes measure in it as well.
     export_colors: fwg.Gamut = .srgb,
     /// The table of the process that the GPU has, which may be none.
-    shown_look: ??*const camera_profile.Table = null,
+    shown_look: ?usize = null,
     /// The light set last with Temp and Tint, and what became of it.
     dialled: ?struct { gains: [2]f32, camera: kelvins.Camera, light: kelvins.Light } = null,
     /// The mode the picture is being switched to, which takes several redraws,
@@ -1137,7 +1137,7 @@ pub const App = struct {
             c.FC_CMD_ROLL_SHARE => return a.measureRoll(std.mem.eql(u8, value, "both")),
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
             c.FC_CMD_PROCESS => a.useProcess(value),
-            c.FC_CMD_PROCESS_FILE => if (value.len > 0) a.importProcess(value) else c.fc_choose_process(c.FC_CMD_PROCESS_FILE, "Choose a 3D LUT (.cube) or a Lightroom profile (.xmp). The app keeps a copy."),
+            c.FC_CMD_PROCESS_FILE => if (value.len > 0) a.importProcess(value) else c.fc_choose_process(c.FC_CMD_PROCESS_FILE, "Choose a camera profile (.dcp), a 3D LUT (.cube) or a Lightroom profile (.xmp). The app keeps a copy."),
             c.FC_CMD_PROCESS_FOLDER => return if (camera_profile.library()) |l| a.showFolder(l.folder),
             c.FC_CMD_LENS_OWN => return a.showLensProfiles(),
             c.FC_CMD_LENS_NO_FOLDER => a.setLensFolder(""),
@@ -1176,7 +1176,7 @@ pub const App = struct {
         const d = a.doc orelse return;
         const Settings = camera_profile.Settings;
         d.edit.camera_profile = if (camera_profile.isProfile(value))
-            .{ .kind = .file, .file = correction.Text(160).from(value) orelse return, .gamma = d.edit.camera_profile.gamma }
+            .{ .kind = .file, .file = correction.Text(160).from(value) orelse return, .gamma = d.edit.camera_profile.gamma, .tone_curve = d.edit.camera_profile.tone_curve }
         else
             .{ .kind = std.meta.stringToEnum(Settings.Kind, value) orelse return };
         // It was found in one light, and is for pictures in the same.
@@ -1223,9 +1223,11 @@ pub const App = struct {
         const kept = l.import(arena.allocator(), path) catch |e| return switch (e) {
             error.NoTable => a.notify("{s} has no table of colours, so there is nothing to import", .{name}),
             error.Damaged => a.notify("{s} is damaged or incomplete", .{name}),
-            error.Unsupported => a.notify("{s} has a kind of table that isn’t supported", .{name}),
+            error.Unsupported => a.notify("{s} has a kind of table or matrix that isn’t supported", .{name}),
             else => a.notify("{s} could not be imported ({s})", .{ name, @errorName(e) }),
         };
+        const d = a.doc orelse return;
+        if (!l.suitsCamera(kept, &d.source.info)) return a.notify("Imported {s}, but it is for another camera ({s})", .{ std.fs.path.stem(kept), l.cameraOf(kept) orelse "see its chart" });
         a.useProcess(kept);
         a.notify("Imported {s}", .{std.fs.path.stem(kept)});
     }
@@ -1258,8 +1260,14 @@ pub const App = struct {
         if (camera_profile.hasFilm(&d.source.info)) try m.add("Film", c.FC_CMD_PROCESS, "film", null, now.kind == .film);
         const l = camera_profile.library();
         const names: []const []const u8 = if (l) |x| try x.list(arena) else &.{};
-        if (names.len > 0) try m.separator();
-        for (names) |name| try m.add(std.fs.path.stem(name), c.FC_CMD_PROCESS, name, null, now.kind == .file and std.mem.eql(u8, name, now.file.slice()));
+        var any = false;
+        for (names) |name| {
+            // Those for other cameras would only be in the way.
+            if (!l.?.suitsCamera(name, &d.source.info)) continue;
+            if (!any) try m.separator();
+            any = true;
+            try m.add(std.fs.path.stem(name), c.FC_CMD_PROCESS, name, null, now.kind == .file and std.mem.eql(u8, name, now.file.slice()));
+        }
         try m.separator();
         try m.add("Import…", c.FC_CMD_PROCESS_FILE, "", null, false);
         if (names.len > 0) try m.add("Show in Finder", c.FC_CMD_PROCESS_FOLDER, "", null, false);
@@ -1277,17 +1285,29 @@ pub const App = struct {
         const name = std.fmt.bufPrint(&buf, "{s} ▾", .{u.shortened(&short, .body, now.title(), at.width() - 34)}) catch "Process ▾";
         u.explain(at, "Process");
         if (u.button(at, name, .{})) a.showProcessMenu(d, at);
+        var note: [200]u8 = undefined;
         const problem: []const u8 = if (camera_profile.isMissing(now)) "Its file is gone or can’t be read" //
             else if (now.kind == .film and !camera_profile.hasFilm(&d.source.info)) "Not made for this camera" //
-            else if (camera_profile.chartFor(now)) |of| (if (of.suits(&d.source.info)) "" else "The chart was taken with another camera") //
+            else if (camera_profile.suits(now, &d.source.info)) "" //
+            else if (camera_profile.chartFor(now) != null) "The chart was taken with another camera" //
+            else if (camera_profile.library().?.cameraOf(now.file.slice())) |camera| std.fmt.bufPrint(&note, "Only for {s}", .{camera}) catch "Only for another camera" //
             else "";
-        if (problem.len > 0) u.label(col.row(20), problem, .body, theme.accent, .left);
+        if (problem.len > 0) {
+            const line = col.row(20);
+            u.label(line, u.shortened(&short, .body, problem, line.width()), .body, theme.accent, .left);
+        }
         if (now.hasGamma() and problem.len == 0) {
             col.y += 4;
             const line = col.row(24);
             u.label(line, "Made for", .body, theme.dim, .left);
             if (u.segmented(rect(line.x0 + 60, line.y0, line.width() - 60, 24), &.{ "Gamma 2.4", "Rec. 709" }, @backingInt(now.gamma))) |i| now.gamma = @fromBackingInt(@intCast(i));
         }
+        if (camera_profile.dcpFor(now)) |p| if (problem.len == 0) {
+            if (p.curve != null) {
+                const line = col.row(22);
+                if (u.checkbox(line, "Tone curve", now.tone_curve)) now.tone_curve = !now.tone_curve;
+            }
+        };
         col.y += 4;
         if (a.tool == .chart) {
             const b = Column.cells(col.row(24), 2);
@@ -4760,8 +4780,9 @@ pub const App = struct {
         if (strip != null) parallel.rows(curves.len, ColorBands{ .curves = curves, .bands = bands, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
         var finished = color.Finish.from(&d.source, &look, s.held.?.wb);
         // A table is large, and stays while the sliders move.
-        if (a.shown_look == null or a.shown_look.? != finished.look) {
-            if (finished.look) |t| {
+        const look_at = if (finished.look) |*l| l.address() else 0;
+        if (a.shown_look == null or a.shown_look.? != look_at) {
+            if (finished.look) |*t| {
                 const values = t.forShader(a.gpa) catch {
                     a.notify("Not enough memory for colour", .{});
                     return changed;
@@ -4769,7 +4790,7 @@ pub const App = struct {
                 defer a.gpa.free(values);
                 c.fc_upload_color_look(values.ptr, values.len);
             } else c.fc_upload_color_look(&camera_profile.Table.none, camera_profile.Table.none.len);
-            a.shown_look = finished.look;
+            a.shown_look = look_at;
         }
         finished.gamut = a.screen_colors;
         const finish = finished.forShader(bands, .window);

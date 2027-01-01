@@ -39,6 +39,7 @@ typedef struct {
     char camera[128];
     char lens[128];
     char model[64];       // without the make
+    char known_as[2][128]; // what else it may be called in profiles: by LibRaw, which has Hasselblad's own names, and by the DNG; or empty
     char lens_make[64];
     char artist[64];
     char date[20];        // 2026-10-15 12:30:00, or empty

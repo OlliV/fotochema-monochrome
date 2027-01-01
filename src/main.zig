@@ -580,6 +580,7 @@ test {
     _ = @import("color_scopes.zig");
     _ = @import("white.zig");
     _ = @import("camera_profile.zig");
+    _ = @import("dcp.zig");
     _ = @import("tools/chart.zig");
     _ = @import("tools/mottle.zig");
     _ = @import("tools/heal/dust.zig");

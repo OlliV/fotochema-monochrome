@@ -72,6 +72,7 @@ typedef struct {
     float mask_chroma[FC_MASKS][4]; // what each mask adds to the first two
     float tone_base[4]; // InColors.Tones in src/tools/detail.zig; the fourth is 1 for a negative
     float tone_range[4]; // the fourth is the gamut that `screen` goes to, an fwg.Gamut
+    float profile[4];   // of a profile of Lightroom: how much of the cooler light there is, and 1 to use its tone curve
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.

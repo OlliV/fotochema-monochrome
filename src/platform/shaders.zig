@@ -123,6 +123,7 @@ test "the shaders agree on the numbers they share" {
     try std.testing.expectEqual(@as(f64, @import("../camera_profile.zig").Table.steps), try constant("look_steps"));
     try std.testing.expectEqual(@as(f64, proof.InColors.size), try constant("paper_size"));
     try std.testing.expectApproxEqAbs(@as(f64, proof.InColors.black), try constant("paper_black"), 1e-6);
+    try std.testing.expectEqual(@as(f64, @import("../dcp.zig").Profile.steps), try constant("look_steps"));
     try std.testing.expectEqual(@as(f64, c.FC_WHITE_NITS), try constant("white_nits"));
     const kinds = .{
         .{ "kind_box", c.FC_KIND_BOX },

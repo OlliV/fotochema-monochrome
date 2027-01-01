@@ -449,6 +449,8 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     snprintf(info->camera, sizeof info->camera, "%s %s", d.idata.make, d.idata.model);
     snprintf(info->lens, sizeof info->lens, "%s", d.lens.Lens);
     snprintf(info->model, sizeof info->model, "%s", d.idata.model);
+    snprintf(info->known_as[0], sizeof info->known_as[0], "%s %s", d.idata.normalized_make, d.idata.normalized_model);
+    snprintf(info->known_as[1], sizeof info->known_as[1], "%.*s", (int)sizeof d.color.UniqueCameraModel, d.color.UniqueCameraModel);
     snprintf(info->lens_make, sizeof info->lens_make, "%s", d.lens.LensMake);
     snprintf(info->artist, sizeof info->artist, "%s", d.other.artist);
     info->date[0] = 0;

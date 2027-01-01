@@ -155,12 +155,14 @@ Every camera sees colours in its own way, and *Process* is how they are turned i
 - *Embedded* goes by the colour data that comes with the RAW file. It is there for every camera, and what pictures start with.
 - *Film* is only offered for select cameras.
 - *Match color chart* makes one for your camera and your light, with a picture of a chart.
-- *Import…* adds a 3D LUT (`.cube`) or a Lightroom profile (`.xmp`) and uses it. It works on top of *Embedded*, after *White point*. Highlights brighter than white pass through a table as they are.
+- *Import…* adds a camera profile (`.dcp`), a 3D LUT (`.cube`), or a Lightroom profile (`.xmp`) and uses it. A camera profile takes the place of *Embedded*. The other two work on top of it, after *White point*, and highlights brighter than white pass through them as they are.
 
-The app keeps a copy of what you import in `~/Library/Application Support/Fotochema Monochrome/Processes`, so the original can go. *Show in Finder* opens the folder: delete a file there to remove it, or put more in. A picture only remembers the name of the file. If it is gone, the picture is shown with *Embedded* and says so.
+The app keeps a copy of what you import in `~/Library/Application Support/Fotochema Monochrome/Processes`, so the original can go. *Show in Finder* opens the folder: delete a file there to remove it, or put more in, also without *Import…*. They are in the menu the next time you open it, but not those in folders inside. What is made for another camera than the one that took the picture isn't in the menu: camera profiles, color charts, and Lightroom profiles that are limited to a camera. If a picture has one all the same, for example pasted from another, the app says so and uses *Embedded*. A picture only remembers the name of the file. If it is gone, the picture is shown with *Embedded* and says so.
 
+- A camera profile, as Lightroom and Camera Raw use them, is made for one camera. Lightroom keeps its own in `/Library/Application Support/Adobe/CameraRaw/CameraProfiles`. Those in *Camera* imitate the picture styles of the camera.
+- *Tone curve* is offered if the camera profile has one, and adds the contrast it was made to have. It is off to begin with, so that you only get the colours. It comes before the whole grade, so set the brightness with *White point* first: the profile changes dark and light colours differently. *Adobe Standard* has no curve in its file, as Lightroom adds its own.
 - A `.cube` file doesn't say what it is made for, so choose it under *Process*: *Gamma 2.4*, as video is graded for, or *Rec. 709*, the curve of video cameras. Both take the colours to be those of Rec. 709, in and out. The choice is saved with the picture. Tables that expect log footage come out wrong.
-- Of a Lightroom profile only the table of colours is used. Sliders and curves in it are left out, and a profile without a table can't be imported.
+- Of a Lightroom profile (`.xmp`) only the table of colours is used. Sliders and curves in it are left out, and a profile without a table can't be imported.
 
 #### Matching a color chart
 

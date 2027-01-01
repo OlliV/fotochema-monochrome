@@ -4,7 +4,8 @@
 //! A matrix does most of it: the one that comes with the RAW, or several that
 //! were measured for a camera, blended by the colour of the light. A table
 //! from a file can follow, for a look. Or the matrix is one that was found with a
-//! picture of a colour chart, from a file as well. All of them leave greys grey.
+//! picture of a colour chart, from a file as well. A profile of Lightroom (`dcp.zig`)
+//! has matrices and tables of its own. All of them leave greys grey.
 //!
 //! `docs/fwg/spec.html` has the rules for camera matrices.
 const std = @import("std");
@@ -14,6 +15,7 @@ const srgb = @import("srgb.zig");
 const white = @import("white.zig");
 const files = @import("files.zig");
 const natural = @import("natural.zig");
+const dcp = @import("dcp.zig");
 const Text = @import("tools/lens/correction.zig").Text;
 
 /// Row by row, for camera colours with white balance.
@@ -25,6 +27,8 @@ pub const Settings = struct {
     file: Text(160) = .{},
     /// What a `.cube` file is made for, as it doesn't say so itself.
     gamma: Gamma = .g2_4,
+    /// Whether the tone curve in a `.dcp` file is used.
+    tone_curve: bool = false,
 
     pub const Kind = enum { embedded, film, file };
     pub const Gamma = enum {
@@ -61,6 +65,7 @@ fn measuredFor(info: *const c.FcRawInfo) ?*const Measured {
     const model = std.mem.sliceTo(&info.model, 0);
     for ([_]struct { []const u8, []const u8, *const Measured }{
         .{ "Hasselblad", "X1D II 50C", &x1d2 },
+        .{ "Hasselblad", "CFV II 50C", &x1d2 }, // the same sensor
         .{ "Leaf", "Aptus-II 5", &aptus_ii_5 },
     }) |known| if (std.ascii.startsWithIgnoreCase(make, known[0]) and std.mem.eql(u8, model, known[1])) return known[2];
     return null;
@@ -69,6 +74,7 @@ fn measuredFor(info: *const c.FcRawInfo) ?*const Measured {
 /// `gains` are the strengths of red and blue that the colours have by now.
 pub fn matrixFor(info: *const c.FcRawInfo, gains: [2]f32, s: *const Settings) Matrix {
     if (chartFor(s)) |chart| if (chart.suits(info)) return chart.matrix;
+    if (dcpFor(s)) |p| if (suits(s, info)) return embedded(&p.camera, gains);
     const camera: white.Camera = .of(info);
     if (s.kind == .film) if (measuredFor(info)) |m| return m.at(white.lightOf(&camera, gains).kelvin);
     return embedded(&camera, gains);
@@ -133,7 +139,7 @@ const Measured = struct {
     }
 };
 
-/// Hasselblad X1D II 50C
+/// Hasselblad X1D II 50C, used for the CFV II 50C as well
 const x1d2: Measured = .{
     .kelvins = &.{ 2100, 2950, 5650, 9200 },
     .matrices = &.{
@@ -373,10 +379,13 @@ const most_steps = 129;
 
 /// Whether the app can use a file of this name.
 pub fn isProfile(name: []const u8) bool {
-    return isCube(name) or isChart(name) or std.ascii.endsWithIgnoreCase(name, ".xmp");
+    return isCube(name) or isChart(name) or isDcp(name) or std.ascii.endsWithIgnoreCase(name, ".xmp");
 }
 fn isChart(name: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(name, Chart.extension);
+}
+fn isDcp(name: []const u8) bool {
+    return std.ascii.endsWithIgnoreCase(name, ".dcp");
 }
 fn isCube(name: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(name, ".cube");
@@ -570,9 +579,11 @@ pub const Library = struct {
     /// Once read a table stays, as somebody may be using it. Null if it can't be
     /// read.
     known: std.ArrayList(Known) = .empty,
+    /// The cameras that files are for, null if for any. Only of those that could be read.
+    cameras: std.ArrayList(struct { name: []const u8, camera: ?[]const u8 }) = .empty,
 
     const Known = struct { name: []const u8, is: ?Is };
-    const Is = union(enum) { table: *const Tables, chart: *const std.json.Parsed(Chart) };
+    const Is = union(enum) { table: *const Tables, chart: *const std.json.Parsed(Chart), dcp: *dcp.Profile };
 
     /// One for each `Settings.Gamma`, of the same grid.
     const Tables = std.EnumArray(Settings.Gamma, Table);
@@ -585,6 +596,11 @@ pub const Library = struct {
             l.gpa.free(k.name);
         }
         l.known.deinit(l.gpa);
+        for (l.cameras.items) |k| {
+            if (k.camera) |camera| l.gpa.free(camera);
+            l.gpa.free(k.name);
+        }
+        l.cameras.deinit(l.gpa);
         l.gpa.free(l.folder);
     }
 
@@ -597,6 +613,10 @@ pub const Library = struct {
             .chart => |chart| {
                 chart.deinit();
                 l.gpa.destroy(chart);
+            },
+            .dcp => |p| {
+                p.deinit();
+                l.gpa.destroy(p);
             },
         }
     }
@@ -638,6 +658,12 @@ pub const Library = struct {
             chart.value = try readChart(arena.allocator(), bytes);
             return .{ .chart = chart };
         }
+        if (isDcp(name)) {
+            const p = try l.gpa.create(dcp.Profile);
+            errdefer l.gpa.destroy(p);
+            p.* = try dcp.read(l.gpa, bytes);
+            return .{ .dcp = p };
+        }
         const t = try l.gpa.create(Tables);
         errdefer l.gpa.destroy(t);
         const table = try read(l.gpa, name, bytes);
@@ -662,6 +688,38 @@ pub const Library = struct {
         } else {
             i += 1;
         };
+    }
+
+    /// The camera that a file is for, if it says so. Only its name is read, as there
+    /// may be many files. It stays for as long as the library.
+    pub fn cameraOf(l: *Library, name: []const u8) ?[]const u8 {
+        if (l.folder.len == 0 or name.len == 0 or std.mem.findAny(u8, name, "/\\") != null or isCube(name) or isChart(name) or !isProfile(name)) return null;
+        l.mutex.lockUncancelable(l.io);
+        defer l.mutex.unlock(l.io);
+        for (l.cameras.items) |k| if (std.mem.eql(u8, k.name, name)) return k.camera;
+        return l.findCamera(name) catch null;
+    }
+    fn findCamera(l: *Library, name: []const u8) !?[]const u8 {
+        const path = try std.fs.path.join(l.gpa, &.{ l.folder, name });
+        defer l.gpa.free(path);
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, l.gpa, .limited(max_size));
+        defer l.gpa.free(bytes);
+        const found = if (isDcp(name)) try dcp.modelIn(bytes) else property(bytes, "crs:CameraModelRestriction");
+        try l.cameras.ensureUnusedCapacity(l.gpa, 1);
+        const key = try l.gpa.dupe(u8, name);
+        errdefer l.gpa.free(key);
+        const camera = if (found) |x| (if (x.len > 0) try l.gpa.dupe(u8, x) else null) else null;
+        l.cameras.appendAssumeCapacity(.{ .name = key, .camera = camera });
+        return camera;
+    }
+
+    /// Whether a file is of use for pictures of this camera: made for it, or for any.
+    pub fn suitsCamera(l: *Library, name: []const u8, info: *const c.FcRawInfo) bool {
+        if (isChart(name)) {
+            const is = l.open(name) orelse return true;
+            return is != .chart or is.chart.value.suits(info);
+        }
+        return isCalled(info, l.cameraOf(name) orelse return true);
     }
 
     /// The names of all files, sorted.
@@ -692,13 +750,16 @@ pub const Library = struct {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, arena, .limited(max_size));
         if (isChart(path)) {
             _ = try readChart(arena, bytes);
+        } else if (isDcp(path)) {
+            var p = try dcp.read(l.gpa, bytes);
+            p.deinit();
         } else {
             const table = try read(l.gpa, path, bytes);
             l.gpa.free(table.grid);
         }
         var buf: [120]u8 = undefined;
         var stem: []const u8 = std.fs.path.stem(path);
-        if (!isCube(path) and !isChart(path)) if (nameIn(&buf, bytes)) |own| {
+        if (std.ascii.endsWithIgnoreCase(path, ".xmp")) if (nameIn(&buf, bytes)) |own| {
             for (buf[0..own.len]) |*ch| if (ch.* == '/' or ch.* == ':' or ch.* == '\\' or ch.* < ' ') {
                 ch.* = '-';
             };
@@ -706,7 +767,7 @@ pub const Library = struct {
         };
         if (stem.len > 120) stem = path[0..0];
         if (stem.len == 0) stem = "Profile";
-        return l.keep(arena, stem, if (isCube(path)) ".cube" else if (isChart(path)) Chart.extension else ".xmp", bytes);
+        return l.keep(arena, stem, if (isCube(path)) ".cube" else if (isChart(path)) Chart.extension else if (isDcp(path)) ".dcp" else ".xmp", bytes);
     }
 
     /// Save what was found with a chart. Returns what it is called in the folder.
@@ -763,9 +824,111 @@ pub fn chartFor(s: *const Settings) ?*const Chart {
     return if (is == .chart) &is.chart.value else null;
 }
 
+/// Whether the process can be used with pictures of this camera, as far as its file says.
+pub fn suits(s: *const Settings, info: *const c.FcRawInfo) bool {
+    if (s.kind != .file) return true;
+    return (library() orelse return true).suitsCamera(s.file.slice(), info);
+}
+
+/// Whether a profile means this camera by `name`. Makers, LibRaw and Adobe write the
+/// same name with other spaces, capitals, or the maker twice.
+fn isCalled(info: *const c.FcRawInfo, name: []const u8) bool {
+    const make = std.mem.sliceTo(&info.make, 0);
+    const model = std.mem.sliceTo(&info.model, 0);
+    // Hasselblad's are named by sensor and coating. LibRaw adds what came after it, like
+    // "-II", but has the same colours for these. Adobe has one profile for all.
+    var sensor: []const u8 = std.mem.sliceTo(&info.known_as[0], 0);
+    if (std.mem.find(u8, sensor, "-Coated")) |i| {
+        if (std.mem.findScalarPos(u8, sensor, i + 1, '-')) |end| sensor = sensor[0..end];
+    }
+    if (name.len == 0) return false;
+    for ([_][2][]const u8{
+        .{ make, model },
+        .{ "", model },
+        .{ "", std.mem.sliceTo(&info.camera, 0) },
+        .{ "", sensor },
+        .{ "", std.mem.sliceTo(&info.known_as[1], 0) },
+    }) |own| {
+        var a: Letters = .{ .text = name };
+        var first: Letters = .{ .text = own[0] };
+        var second: Letters = .{ .text = own[1] };
+        while (true) {
+            const x = a.next();
+            if (x != (first.next() orelse second.next())) break;
+            if (x == null) return true;
+        }
+    }
+    return false;
+}
+const Letters = struct {
+    text: []const u8,
+    i: usize = 0,
+    fn next(l: *Letters) ?u8 {
+        while (l.i < l.text.len) {
+            defer l.i += 1;
+            if (l.text[l.i] > ' ') return std.ascii.toLower(l.text[l.i]);
+        }
+        return null;
+    }
+};
+
+/// The profile of Lightroom that `s` asks for, also if it is for another camera: see `suits`.
+pub fn dcpFor(s: *const Settings) ?*const dcp.Profile {
+    if (s.kind != .file or !isDcp(s.file.slice())) return null;
+    const is = (library() orelse return null).open(s.file.slice()) orelse return null;
+    return if (is == .dcp) is.dcp else null;
+}
+
+/// What comes after the matrix, on linear light in FWG.
+pub const Look = union(enum) {
+    table: *const Table,
+    dcp: struct {
+        profile: *const dcp.Profile,
+        /// How much of the cooler one of its two lights there is.
+        cool: f32,
+        tone_curve: bool,
+    },
+
+    pub fn apply(l: *const Look, wide: [3]f32) [3]f32 {
+        return switch (l.*) {
+            .table => |t| t.apply(wide),
+            .dcp => |*d| d.profile.apply(d.cool, d.tone_curve, wide),
+        };
+    }
+    /// The part that is large, and stays for as long as `address` does.
+    pub fn forShader(l: *const Look, gpa: std.mem.Allocator) ![]f32 {
+        return switch (l.*) {
+            .table => |t| t.forShader(gpa),
+            .dcp => |*d| d.profile.forShader(gpa),
+        };
+    }
+    pub fn address(l: *const Look) usize {
+        return switch (l.*) {
+            .table => |t| @intFromPtr(t),
+            .dcp => |*d| @intFromPtr(d.profile),
+        };
+    }
+    /// The rest: how much of the cooler light, and 1 for the tone curve.
+    pub fn numbers(l: *const Look) [4]f32 {
+        return switch (l.*) {
+            .table => @splat(0),
+            .dcp => |*d| .{ d.cool, if (d.tone_curve and d.profile.curve != null) 1 else 0, 0, 0 },
+        };
+    }
+};
+
+/// For the white balance `gains`. Null as well if it is for another camera.
+pub fn lookFor(s: *const Settings, info: *const c.FcRawInfo, gains: [2]f32) ?Look {
+    if (!suits(s, info)) return null;
+    if (tableFor(s)) |t| return .{ .table = t };
+    const p = dcpFor(s) orelse return null;
+    if (!p.hasMore(s.tone_curve)) return null;
+    return .{ .dcp = .{ .profile = p, .cool = @floatCast(p.camera.coolness(white.lightOf(&p.camera, gains).kelvin)), .tone_curve = s.tone_curve } };
+}
+
 /// Whether the file is gone or can't be read.
 pub fn isMissing(s: *const Settings) bool {
-    return s.kind == .file and tableFor(s) == null and chartFor(s) == null;
+    return s.kind == .file and tableFor(s) == null and chartFor(s) == null and dcpFor(s) == null;
 }
 
 // ---------------------------------------------------------------- tests
@@ -838,6 +1001,9 @@ test "only the camera it was measured for has Film" {
     @memcpy(info.make[0..10], "Hasselblad");
     @memcpy(info.model[0..10], "X1D II 50C");
     try testing.expect(hasFilm(&info));
+    var back = info;
+    @memcpy(back.model[0..10], "CFV II 50C");
+    try testing.expect(hasFilm(&back));
     try testing.expect(!std.meta.eql(matrixFor(&info, .{ 2, 1.5 }, &.{}), matrixFor(&info, .{ 2, 1.5 }, &.{ .kind = .film })));
 }
 
@@ -1003,4 +1169,51 @@ test "what a chart told is kept, and only counts for its camera" {
     try files.writeAtomic(testing.io, broken, "{\"version\": 1");
     try testing.expectError(error.Damaged, l.import(arena, broken));
     try testing.expect(isMissing(&.{ .kind = .file, .file = Text(160).from("Broken.fcchart").? }));
+}
+
+test "cameras are known by all of their names" {
+    var info = std.mem.zeroes(c.FcRawInfo);
+    @memcpy(info.make[0..10], "Hasselblad");
+    @memcpy(info.model[0..10], "X1D II 50C");
+    @memcpy(info.known_as[0][0..27], "Hasselblad 50-15-Coated5-II");
+    try testing.expect(isCalled(&info, "Hasselblad X1D II 50C") and isCalled(&info, "hasselblad 50-15-coated5"));
+    for ([_][]const u8{ "", "Hasselblad", "Hasselblad X1D", "Hasselblad 50-Coated5", "Hasselblad 50-15-Coated", "Canon EOS R" }) |other| try testing.expect(!isCalled(&info, other));
+}
+
+test "a profile that is dropped into the folder is there without importing it" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var buf: [1024]u8 = undefined;
+    const root = buf[0..try tmp.dir.realPath(testing.io, &buf)];
+    setFolder(testing.allocator, testing.io, root);
+    defer close();
+    var info = std.mem.zeroes(c.FcRawInfo);
+    @memcpy(info.make[0..5], "MAKER");
+    @memcpy(info.model[0..3], "One");
+    const other = std.mem.zeroes(c.FcRawInfo);
+    var s: Settings = .{ .kind = .file, .file = Text(160).from("Maker One Standard.DCP").? };
+    try testing.expect(isMissing(&s) and lookFor(&s, &info, .{ 2, 1.5 }) == null);
+    try files.writeAtomic(testing.io, try std.fs.path.join(arena, &.{ root, "Maker One Standard.DCP" }), try dcp.sample(arena));
+    // Opening the menu looks again.
+    try testing.expectEqualStrings("Maker One Standard.DCP", (try library().?.list(arena))[0]);
+    try testing.expect(!isMissing(&s) and tableFor(&s) == null);
+    const plain = lookFor(&s, &info, .{ 2, 1.5 }).?;
+    s.tone_curve = true;
+    const toned = lookFor(&s, &info, .{ 2, 1.5 }).?;
+    try testing.expectEqual(plain.address(), toned.address());
+    try testing.expect(plain.numbers()[1] == 0 and toned.numbers()[1] == 1 and plain.numbers()[0] == toned.numbers()[0]);
+    // Its matrix, for whatever light, leaves greys grey.
+    for ([_][2]f32{ .{ 2, 1.5 }, .{ 1.3, 2.4 } }) |gains| for (matrixFor(&info, gains, &s)) |row| try testing.expectApproxEqAbs(1, row[0] + row[1] + row[2], 1e-3);
+    // With another camera it does nothing.
+    try testing.expect(suits(&s, &info) and !suits(&s, &other) and lookFor(&s, &other, .{ 2, 1.5 }) == null);
+    try testing.expectEqual(matrixFor(&other, .{ 2, 1.5 }, &.{}), matrixFor(&other, .{ 2, 1.5 }, &s));
+    // Looks may be for one as well, or for any.
+    for ([_][]const u8{ "", "Maker One", "Maker Two" }, [_]bool{ true, true, false }) |camera, fits| {
+        const name = try std.fmt.allocPrint(arena, "For {s}.xmp", .{camera});
+        try files.writeAtomic(testing.io, try std.fs.path.join(arena, &.{ root, name }), try std.fmt.allocPrint(arena, "<a crs:CameraModelRestriction=\"{s}\"/>", .{camera}));
+        try testing.expectEqual(fits, library().?.suitsCamera(name, &info));
+    }
 }

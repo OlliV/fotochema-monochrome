@@ -52,11 +52,17 @@ pub const Camera = struct {
         return out;
     }
 
+    /// Where a light is between the two, by 1/T: 0 for the warmer one, 1 for the cooler.
+    pub fn coolness(camera: *const Camera, kelvin: f64) f64 {
+        const t = camera.kelvins;
+        if (!(t[1] > t[0])) return 0;
+        return std.math.clamp((1 / t[0] - 1 / kelvin) / (1 / t[0] - 1 / t[1]), 0, 1);
+    }
+
     /// Blended by 1/T, and the nearest one outside.
     pub fn blend(camera: *const Camera, pair: *const [2]fwg.Matrix, kelvin: f64) fwg.Matrix {
-        const t = camera.kelvins;
-        if (!(t[1] > t[0])) return pair[0];
-        const w = std.math.clamp((1 / t[0] - 1 / kelvin) / (1 / t[0] - 1 / t[1]), 0, 1);
+        if (!(camera.kelvins[1] > camera.kelvins[0])) return pair[0];
+        const w = camera.coolness(kelvin);
         var out: fwg.Matrix = undefined;
         for (&out, pair[0], pair[1]) |*row, a, b| for (row, a, b) |*v, x, y| {
             v.* = (1 - w) * x + w * y;

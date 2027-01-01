@@ -223,7 +223,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in colour -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range; };
+struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range, profile; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -237,9 +237,72 @@ static float look_at(device const float *curve, float v) {
     return mix(curve[i], curve[i + 1], x - i);
 }
 
-// Must match Table.apply in camera_profile.zig.
-static float3 color_look(device const float *data, float3 wide) {
+static float3 srgb_tone(float3 light) { return select(1.055 * pow(light, 1 / 2.4) - 0.055, light * 12.92, light <= 0.0031308); }
+static float3 srgb_light(float3 tone) { return select(pow((tone + 0.055) / 1.055, 2.4), tone / 12.92, tone <= 0.04045); }
+// A profile of Lightroom, which Profile.forShader in dcp.zig writes: a ColorLook with
+// high.w = 1, the sizes of two maps, a curve, the first map twice, for a warmer and a
+// cooler light, and the second. These must match Map.at, mapped and Profile.apply there.
+static float3 hue_change(device const float *map, float4 size, float3 hsv) {
+    int3 n = int3(size.xyz);
+    float3 x = float3(hsv.x * size.x / 6, hsv.yz * (size.yz - 1));
+    int3 i = int3(min(int(x.x), n.x - 1), min(int(x.y), n.y - 2), clamp(int(x.z), 0, max(n.z - 2, 0)));
+    float3 part = float3(min(1.0f, x.x - i.x), x.yz - float2(i.yz));
+    int3 next = int3(i.x + 1 < n.x ? i.x + 1 : 0, i.y + 1, min(i.z + 1, n.z - 1));
+    float3 out = 0;
+    for (int k = 0; k < 8; k++) {
+        bool3 far = bool3(k & 1, k & 2, k & 4);
+        int3 at = select(i, next, far);
+        float3 share = select(1 - part, part, far);
+        device const float *e = map + ((at.z * n.x + at.x) * n.y + at.y) * 3;
+        out += share.x * share.y * share.z * float3(e[0], e[1], e[2]);
+    }
+    return out;
+}
+static float3 hue_mapped(device const float *warm, device const float *cool, float share, float4 size, float3 rgb) {
+    float v = max3(rgb.r, rgb.g, rgb.b), gap = v - min3(rgb.r, rgb.g, rgb.b);
+    float3 hsv = float3(0, 0, v);
+    if (gap > 0) {
+        float h = rgb.r == v ? (rgb.g - rgb.b) / gap : rgb.g == v ? 2 + (rgb.b - rgb.r) / gap : 4 + (rgb.r - rgb.g) / gap;
+        hsv.xy = float2(h < 0 ? h + 6 : h, gap / v);
+    }
+    bool encoded = size.w > 0.5;
+    if (encoded) hsv.z = srgb_tone(float3(hsv.z)).x;
+    float3 change = hue_change(warm, size, hsv);
+    if (share > 0) change = mix(change, hue_change(cool, size, hsv), share);
+    hsv.x += change.x / 60;
+    hsv.yz = saturate(hsv.yz * change.yz);
+    if (encoded) hsv.z = srgb_light(float3(hsv.z)).x;
+    float3 x = hsv.x - 6 * floor(hsv.x / 6) + float3(0, 4, 2);
+    x = saturate(abs(select(x, x - 6, x >= 6) - 3) - 1);
+    return hsv.z * (1 - hsv.y * (1 - x));
+}
+static float3 color_profile(constant ColorFinish &f, device const float *data, float3 wide) {
     device const ColorLook &t = *(device const ColorLook *)data;
+    device const float4 *sizes = (device const float4 *)(data + sizeof(ColorLook) / 4);
+    device const float *curve = data + sizeof(ColorLook) / 4 + 8;
+    device const float *map = curve + look_steps + 1;
+    float3 light = float3(dot(t.in[0].xyz, wide), dot(t.in[1].xyz, wide), dot(t.in[2].xyz, wide));
+    float over = max(1.0f, max3(light.r, light.g, light.b));
+    light /= over;
+    float3 done = saturate(light), rest = light - done;
+    if (sizes[0].x > 0) {
+        int count = int(sizes[0].x) * int(sizes[0].y) * int(sizes[0].z) * 3;
+        done = hue_mapped(map, map + count, f.profile.x, sizes[0], done);
+        map += 2 * count;
+    }
+    if (sizes[1].x > 0) done = hue_mapped(map, map, 0, sizes[1], done);
+    if (f.profile.y > 0.5) {
+        float low = min3(done.r, done.g, done.b), high = max3(done.r, done.g, done.b);
+        float to_low = look_at(curve, sqrt(low)), to_high = look_at(curve, sqrt(high));
+        done = high > low ? to_low + (to_high - to_low) * (done - low) / (high - low) : float3(to_low);
+    }
+    done = (done + rest) * over;
+    return float3(dot(t.out[0].xyz, done), dot(t.out[1].xyz, done), dot(t.out[2].xyz, done));
+}
+// Must match Table.apply in camera_profile.zig.
+static float3 color_look(constant ColorFinish &f, device const float *data, float3 wide) {
+    device const ColorLook &t = *(device const ColorLook *)data;
+    if (t.high.w > 0.5) return color_profile(f, data, wide);
     int n = int(t.low.w);
     if (n < 2) return wide;
     device const float *encode = data + sizeof(ColorLook) / 4;
@@ -286,8 +349,6 @@ static float3 color_chroma(constant ColorFinish &f, float2 chroma, float3 wide) 
     return by_rows(f.of_cones, roots * roots * roots);
 }
 
-static float3 srgb_tone(float3 light) { return select(1.055 * pow(light, 1 / 2.4) - 0.055, light * 12.92, light <= 0.0031308); }
-static float3 srgb_light(float3 tone) { return select(pow((tone + 0.055) / 1.055, 2.4), tone / 12.92, tone <= 0.04045); }
 
 // One table for each channel, at `at` steps, `i` of them whole.
 static float3 color_curves(constant float *curves, float3 at, int3 i) {
@@ -306,7 +367,7 @@ static float3 color_curves(constant float *curves, float3 at, int3 i) {
 static float3 color_finished(constant ColorFinish &f, constant float *curves, device const float *look, float3 scan, thread const float *cover) {
     scan = min(scan * f.scale.xyz, f.scale.w);
     float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));
-    wide = color_look(look, wide);
+    wide = color_look(f, look, wide);
     float3 at = saturate(sqrt(max(wide, 0)) / f.bend.z) * color_size;
     int3 i = min(int3(at), color_size - 1);
     wide = color_curves(curves, at, i);

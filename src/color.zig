@@ -22,6 +22,7 @@ const grading = @import("tone.zig");
 const film = @import("color_film.zig");
 const white = @import("white.zig");
 const camera_profile = @import("camera_profile.zig");
+const dcp = @import("dcp.zig");
 const flat = @import("tools/flat/flat.zig");
 const lens = @import("tools/lens/correction.zig");
 const curve = @import("tools/curve.zig");
@@ -242,6 +243,8 @@ pub const Key = struct {
     /// By where it is, as it stays there. Null as well if its file is missing.
     table: ?*const camera_profile.Table,
     chart: ?*const camera_profile.Chart,
+    dcp: ?*const dcp.Profile,
+    tone_curve: bool,
     film: bool,
     measured: Measured,
     filters: film.Filters,
@@ -258,7 +261,7 @@ pub const Key = struct {
         var local = e.masks;
         for (local.items[0..local.len]) |*m| m.name = .{};
         const process: camera_profile.Settings = if (modes.of(e.medium).film) .{} else e.camera_profile;
-        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .channel_curves = e.channel_curves, .chroma = e.chroma, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
+        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .dcp = camera_profile.dcpFor(&process), .tone_curve = process.tone_curve, .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .channel_curves = e.channel_curves, .chroma = e.chroma, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
     }
 };
 
@@ -270,6 +273,8 @@ pub const Origin = struct {
     process: camera_profile.Settings.Kind,
     table: ?*const camera_profile.Table,
     chart: ?*const camera_profile.Chart,
+    dcp: ?*const dcp.Profile,
+    tone_curve: bool,
     film: bool,
     measured: Measured,
     filters: film.Filters,
@@ -279,7 +284,7 @@ pub const Origin = struct {
 
     pub fn of(e: *const Edit, held: Scan) Origin {
         const k: Key = .of(e);
-        return .{ .held = held, .scan = k.scan, .process = k.process, .table = k.table, .chart = k.chart, .film = k.film, .measured = k.measured, .filters = k.filters, .base = e.tone.base, .invert = e.tone.invert, .heal = k.heal };
+        return .{ .held = held, .scan = k.scan, .process = k.process, .table = k.table, .chart = k.chart, .dcp = k.dcp, .tone_curve = k.tone_curve, .film = k.film, .measured = k.measured, .filters = k.filters, .base = e.tone.base, .invert = e.tone.invert, .heal = k.heal };
     }
 };
 
@@ -435,7 +440,7 @@ pub const Finish = struct {
     matrix: [3][3]f32,
     film: ?film.Development,
     /// For digital pictures only.
-    look: ?*const camera_profile.Table,
+    look: ?camera_profile.Look,
     grade: grading.Params,
     wheels: Wheels,
     channel_curves: curve.Channels,
@@ -459,7 +464,7 @@ pub const Finish = struct {
             .full = fullAt(e, .{ e.source.wb_r, e.source.wb_b }),
             .matrix = if (is_film) toWide(source.info.to_srgb) else camera_profile.matrixFor(&source.info, .{ e.source.wb_r, e.source.wb_b }, &e.camera_profile),
             .film = null,
-            .look = if (is_film) null else camera_profile.tableFor(&e.camera_profile),
+            .look = if (is_film) null else camera_profile.lookFor(&e.camera_profile, &source.info, .{ e.source.wb_r, e.source.wb_b }),
             .grade = gradeOf(e),
             .wheels = e.wheels,
             .channel_curves = e.channel_curves,
@@ -553,7 +558,7 @@ pub const Finish = struct {
         for (&out, f.matrix) |*o, row| for (row, camera, f.scale) |k, v, by| {
             o.* += k * @min(v * by, f.full);
         };
-        return if (f.look) |look| look.apply(out) else out;
+        return if (f.look) |*look| look.apply(out) else out;
     }
 
     /// The colours of the picture before grading, with film developed: what masks
@@ -589,7 +594,7 @@ pub const Finish = struct {
         for (&out, f.matrix) |*o, row| for (row, camera, f.scale) |k, v, by| {
             o.* += simd.splat(k) * @min(v * simd.splat(by), simd.splat(f.full));
         };
-        if (f.look) |look| inline for (0..simd.n) |i| {
+        if (f.look) |*look| inline for (0..simd.n) |i| {
             for (&out, look.apply(.{ out[0][i], out[1][i], out[2][i] })) |*o, v| o[i] = v;
         };
         return out;
@@ -734,6 +739,7 @@ pub const Finish = struct {
             .mask_chroma = @splat(@splat(0)),
             .tone_base = undefined,
             .tone_range = undefined,
+            .profile = if (f.look) |*look| look.numbers() else @splat(0),
         };
         const ends = f.tones();
         out.tone_base = ends.base ++ .{@as(f32, if (ends.invert) 1 else 0)};
@@ -1279,10 +1285,17 @@ test "the shader gives the colours of the exact maths" {
     table.high = .{ 0.9, 1, 1 };
     const packed_table = try table.forShader(gpa);
     defer gpa.free(packed_table);
+    // And profiles of Lightroom, in some light, without their tone curve and with it.
+    var made: std.heap.ArenaAllocator = .init(gpa);
+    defer made.deinit();
+    var profile = try dcp.read(gpa, try dcp.sample(made.allocator()));
+    defer profile.deinit();
+    const packed_profile = try profile.forShader(gpa);
+    defer gpa.free(packed_profile);
     const mixes = [_]detail.Mix{ .{}, .{ .sharpen = 0.7, .blur = 0.5, .texture = -0.4, .clarity = 0.8, .dehaze = 0.6 }, .{ .texture = 0.5, .clarity = -0.6 }, .{ .dehaze = -0.5 } };
     const shape = detail.InColors.shapeOf(.{ .masking = 0.3, .keep_edges = 0.4 });
     var beyond: usize = 0;
-    for (0..mixes.len * samples.len + 2) |s| for (std.enums.values(fwg.Gamut)) |gamut| {
+    for (0..mixes.len * samples.len + 6) |s| for (std.enums.values(fwg.Gamut)) |gamut| {
         const with_table = s >= mixes.len * samples.len;
         const e = samples[s % samples.len];
         const mix = mixes[if (with_table) 0 else s / samples.len];
@@ -1293,9 +1306,12 @@ test "the shader gives the colours of the exact maths" {
         view.mix_b[0][0] = mix.dehaze;
         // As while the white balance is dragged.
         var f: Finish = .from(&source, &e, .{ e.source.wb_r * 1.1, e.source.wb_b * 0.8 });
-        if (with_table) f.look = &table;
+        const with_profile = s >= mixes.len * samples.len + 2;
+        if (with_profile) {
+            f.look = .{ .dcp = .{ .profile = &profile, .cool = 0.3, .tone_curve = s % 2 == 0 } };
+        } else if (with_table) f.look = .{ .table = &table };
         f.gamut = gamut;
-        const look: []const f32 = if (with_table) packed_table else &camera_profile.Table.none;
+        const look: []const f32 = if (with_profile) packed_profile else if (with_table) packed_table else &camera_profile.Table.none;
         const all = curves[0 .. 1 + f.masks.len];
         for (all, 0..) |*o, i| o.bakeOne(&f, i);
         const tables: Tables = .of(&f, all);

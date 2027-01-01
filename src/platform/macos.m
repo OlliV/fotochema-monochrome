@@ -1317,7 +1317,7 @@ static void choose_file(int command, const char *message, NSArray<NSString *> *e
 }
 
 void fc_choose_paper(int command, const char *message) { choose_file(command, message, @[ @"icc", @"icm" ]); }
-void fc_choose_process(int command, const char *message) { choose_file(command, message, @[ @"cube", @"xmp", @"fcchart" ]); }
+void fc_choose_process(int command, const char *message) { choose_file(command, message, @[ @"dcp", @"cube", @"xmp", @"fcchart" ]); }
 
 static NSDictionary *step(ColorSyncProfileRef profile, CFStringRef intent, CFStringRef way) {
     return @{
