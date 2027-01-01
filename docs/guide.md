@@ -236,10 +236,18 @@ Each picture is either film or digital, and either monochrome or color. The two 
 
 ### Which tools there are
 
-All four kinds have the [tools for every picture](#tools-for-every-picture). These are the others:
-
 | Tool | Film, monochrome | Film, color | Digital, monochrome | Digital, color |
 |---|:---:|:---:|:---:|:---:|
+| [*Flat field*](#flat-field) | ✓ | ✓ | ✓ | ✓ |
+| [Lens profiles](#lens-profiles) | ✓ | ✓ | ✓ | ✓ |
+| [*Frame*](#frame-and-crop), [*Perspective*](#perspective) | ✓ | ✓ | ✓ | ✓ |
+| [*Grade*](#grade), [*Test strip*](#test-strip), [*Point curve*](#point-curve) | ✓ | ✓ | ✓ | ✓ |
+| [*Presence*, *Detail*](#presence-and-detail) | ✓ | ✓ | ✓ | ✓ |
+| [*Smart looks*](#smart-looks) | ✓ | ✓ | ✓ | ✓ |
+| [*Masks*](#masks), also [limited to tones](#limiting-a-mask-to-tones) | ✓ | ✓ | ✓ | ✓ |
+| [*Vignette*](#vignette) | ✓ | ✓ | ✓ | ✓ |
+| [*HDR*](#hdr) | ✓ | ✓ | ✓ | ✓ |
+| [*Dust*](#healing-dust-and-scratches) and [*Patches*](#lighter-and-darker-patches) in *Heal* | ✓ | ✓ | ✓ | ✓ |
 | [Negative and positive](#negatives-and-positives), [*Crop to film*](#cropping-to-the-film) | ✓ | ✓ | | |
 | [Two lenses](#correcting-two-lenses) | ✓ | ✓ | | |
 | [Measuring a roll](#measuring-a-roll) | ✓ | ✓ | | |
