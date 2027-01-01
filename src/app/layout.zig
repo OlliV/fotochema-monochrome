@@ -4,6 +4,7 @@ const c = @import("c");
 const ui_mod = @import("ui.zig");
 const browser = @import("../browser/browser.zig");
 const clipboard = @import("../edits/clipboard.zig");
+const process_form = @import("process_form.zig");
 const preferences = @import("../preferences.zig");
 const App = @import("app.zig").App;
 const app_mod = @import("app.zig");
@@ -23,8 +24,8 @@ pub fn layout(a: *App, in: ui_mod.Input) void {
     const mouse = u.mouse;
     const choosing: ?*clipboard.Form = if (a.form) |*f| f else null;
     if (a.scope_menu and !a.hasScopeMenu()) a.scope_menu = false;
-    const over_menu = a.scope_menu and choosing == null and !a.show_keys and a.scopeMenuAt().contains(mouse);
-    const covered = choosing != null or a.show_keys or over_menu;
+    const over_menu = a.scope_menu and !a.asking() and !a.show_keys and a.scopeMenuAt().contains(mouse);
+    const covered = a.asking() or a.show_keys or over_menu;
     if (covered) u.mouse = .{ .x = -1, .y = -1 };
     defer u.mouse = mouse;
     u.begin(if (covered) .{} else in);
@@ -82,6 +83,23 @@ pub fn layout(a: *App, in: ui_mod.Input) void {
             a.answerForm(yes);
         }
     }
+    if (a.making) |*form| if (a.doc) |d| {
+        u.mouse = mouse;
+        u.in = in;
+        u.cursor = c.FC_CURSOR_ARROW;
+        const answer = process_form.dialog(u, a.size, form, &d.source.info);
+        a.renaming_shown = form.typing;
+        if (answer) |is| {
+            a.renaming_shown = false;
+            switch (is) {
+                .yes => a.answerProcess(true),
+                .cancel => a.answerProcess(false),
+                .matrix => a.showMatrixMenu(d, form),
+            }
+        }
+    } else {
+        a.making = null;
+    };
     showTip(a);
     keysPane(a, in);
     u.end();
@@ -102,7 +120,7 @@ pub fn layout(a: *App, in: ui_mod.Input) void {
 fn bareLayout(a: *App, in: ui_mod.Input) void {
     const u = &a.ui;
     const mouse = u.mouse;
-    const covered = a.form != null or a.show_keys;
+    const covered = a.asking() or a.show_keys;
     if (covered) u.mouse = .{ .x = -1, .y = -1 };
     defer u.mouse = mouse;
     // Scripts ask for the controls of the program's window.
@@ -137,7 +155,7 @@ fn keysPane(a: *App, in: ui_mod.Input) void {
 }
 
 pub fn toggleKeys(a: *App) void {
-    if (a.form != null or a.info != null) return;
+    if (a.asking() or a.info != null) return;
     a.show_keys = !a.show_keys;
     a.keys.scroll = 0;
     a.keys.panel = preferences.colorPanel().on;

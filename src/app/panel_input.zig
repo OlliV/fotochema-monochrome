@@ -48,7 +48,7 @@ pub const PanelTurn = struct {
 /// `listens` is whether the window is in front, with nothing else in it that
 /// waits for an answer. Otherwise nothing is done, now or later.
 pub fn panelEvent(a: *App, e: color_panel.Event, listens: bool) void {
-    const ready = listens and a.doc != null and a.form == null and a.info == null and !a.show_keys;
+    const ready = listens and a.doc != null and !a.asking() and a.info == null and !a.show_keys;
     const free = ready and !a.ui.down;
     switch (e.what) {
         .buttons => |now| {

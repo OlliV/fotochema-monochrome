@@ -21,6 +21,7 @@ const grading = @import("../tone/tone.zig");
 const film = @import("film.zig");
 const white = @import("../color_science/white_balance.zig");
 const camera_profile = @import("../camera_profile/camera_profile.zig");
+const Process = @import("../camera_profile/process.zig").Process;
 const dcp = @import("../camera_profile/dcp.zig");
 const flat = @import("../flat_field/flat.zig");
 const lens = @import("../lens/correction.zig");
@@ -74,7 +75,7 @@ pub const Scan = struct {
     demosaic: Demosaic = .linear,
 
     pub fn of(e: *const Edit) Scan {
-        return .{ .wb = .{ e.source.wb_r, e.source.wb_b }, .flat = e.flat.use(), .optics = e.optics(), .noise = e.grain(), .demosaic = e.source.demosaic };
+        return .{ .wb = .{ e.source.wb_r, e.source.wb_b }, .flat = e.flat.use(), .optics = e.optics(), .noise = e.grain(), .demosaic = e.demosaic() };
     }
 
     /// Whether another white balance is all that differs, which only scales
@@ -88,6 +89,8 @@ pub const Scan = struct {
 pub const Key = struct {
     scan: Scan,
     process: camera_profile.Settings.Kind,
+    /// Which matrix a process of the user's own asks for.
+    from: Process.Colors,
     /// By where it is, as it stays there. Null as well if its file is missing.
     table: ?*const color_table.Table,
     chart: ?*const Chart,
@@ -110,7 +113,7 @@ pub const Key = struct {
         var local = e.masks;
         for (local.items[0..local.len]) |*m| m.name = .{};
         const process: camera_profile.Settings = if (modes.of(e.medium).film) .{} else e.camera_profile;
-        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .dcp = camera_profile.dcpFor(&process), .tone_curve = process.tone_curve, .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .channel_curves = e.channel_curves, .chroma = e.chroma, .slices = e.slices, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
+        return .{ .scan = .of(e), .process = process.kind, .from = if (camera_profile.processFor(&process)) |p| p.colors else .embedded, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .dcp = camera_profile.dcpFor(&process), .tone_curve = process.tone_curve, .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .channel_curves = e.channel_curves, .chroma = e.chroma, .slices = e.slices, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
     }
 };
 
@@ -120,6 +123,7 @@ pub const Origin = struct {
     held: Scan,
     scan: Scan,
     process: camera_profile.Settings.Kind,
+    from: Process.Colors,
     table: ?*const color_table.Table,
     chart: ?*const Chart,
     dcp: ?*const dcp.Profile,
@@ -133,7 +137,7 @@ pub const Origin = struct {
 
     pub fn of(e: *const Edit, held: Scan) Origin {
         const k: Key = .of(e);
-        return .{ .held = held, .scan = k.scan, .process = k.process, .table = k.table, .chart = k.chart, .dcp = k.dcp, .tone_curve = k.tone_curve, .film = k.film, .measured = k.measured, .filters = k.filters, .base = e.tone.base, .invert = e.tone.invert, .heal = k.heal };
+        return .{ .held = held, .scan = k.scan, .process = k.process, .from = k.from, .table = k.table, .chart = k.chart, .dcp = k.dcp, .tone_curve = k.tone_curve, .film = k.film, .measured = k.measured, .filters = k.filters, .base = e.tone.base, .invert = e.tone.invert, .heal = k.heal };
     }
 };
 
@@ -172,10 +176,12 @@ pub fn greyOf(rgb: [3]f32) f32 {
 /// its light evened out already.
 pub fn scan(gpa: std.mem.Allocator, source: *const sensor.Source, e: *const Edit, out: Planes) void {
     var optics = e.optics();
-    source.renderColors(gpa, e.source, optics, out) catch {
+    var settings = e.source;
+    settings.demosaic = e.demosaic();
+    source.renderColors(gpa, settings, optics, out) catch {
         // Only this needs memory of its own; go on without it.
         optics.ca = false;
-        source.renderColors(gpa, e.source, optics, out) catch unreachable;
+        source.renderColors(gpa, settings, optics, out) catch unreachable;
     };
 }
 

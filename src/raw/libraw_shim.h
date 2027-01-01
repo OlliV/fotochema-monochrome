@@ -37,6 +37,10 @@ typedef struct {
     float light[2];          // kelvin
     float from_xyz[2][9];    // from XYZ to its colors as they are; all 0 if unknown
     float to_xyz[2][9];      // from its colors, white balanced, to XYZ in D50; all 0 if not in the file
+    // The same, but only what the file itself says; all 0 if it says nothing. Files that
+    // aren't DNGs only have `file_to_xyz`.
+    float file_light[2], file_from_xyz[2][9], file_to_xyz[2][9];
+    float libraw_from_xyz[9]; // what LibRaw has for the camera; all 0 if it doesn't know it
     int32_t orientation;     // clockwise quarter turns needed to display upright
     float iso, shutter, aperture, focal;
     float sensor_diagonal;   // mm, 0 if unknown

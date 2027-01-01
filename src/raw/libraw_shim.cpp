@@ -675,9 +675,10 @@ static void without_infrared(const libraw_colordata_t &c, float to_srgb[9]) {
     for (int i = 0; i < 9; i++) to_srgb[i] = usable ? minors[i % 3][i / 3] / whole : float(i % 4 == 0);
 }
 
-// The matrix that Leaf's backs write into MOS files, white balanced colors to
-// ProPhoto. LibRaw reads it but goes by a table of its own; it has it for sRGB.
-static void leaf_colors(const libraw_colordata_t &c, FcRawInfo *info) {
+// The matrix that some cameras write into files of their own kind, from white balanced
+// colors, as Leaf's backs do into MOS files. LibRaw reads it but goes by a table of its
+// own; it has it for sRGB. Leaves `info` as it is if there is none.
+static void maker_colors(const libraw_colordata_t &c, FcRawInfo *info) {
     static const float to_d50[3][3] = {{0.4360747f, 0.3850649f, 0.1430804f}, {0.2225045f, 0.7168786f, 0.0606169f}, {0.0139322f, 0.0971045f, 0.7141733f}};
     bool any = false;
     for (int i = 0; i < 9; i++) any |= c.cmatrix[i / 3][i % 3] != 0;
@@ -814,7 +815,16 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
         for (int i = 0; i < 9; i++) info->from_xyz[k][i] = !scene ? 0 : c.cam_xyz[i / 3][i % 3];
     }
     if (scene && d.idata.dng_version) own_colors(d.color, info);
-    else if (scene && !strcasecmp(d.idata.make, "Leaf")) leaf_colors(d.color, info);
+    else if (scene && !strcasecmp(d.idata.make, "Leaf")) maker_colors(d.color, info);
+    if (scene) {
+        FcRawInfo found = {};
+        own_colors(d.color, &found);
+        if (found.light[0] == 0 && d.color.cmatrix[0][0] > 0.125f) maker_colors(d.color, &found);
+        memcpy(info->file_light, found.light, sizeof found.light);
+        memcpy(info->file_from_xyz, found.from_xyz, sizeof found.from_xyz);
+        memcpy(info->file_to_xyz, found.to_xyz, sizeof found.to_xyz);
+        for (int i = 0; i < 9; i++) info->libraw_from_xyz[i] = c.cam_xyz[i / 3][i % 3];
+    }
 
     switch (d.sizes.flip) {
     case 3: info->orientation = 2; break;

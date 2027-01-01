@@ -21,6 +21,7 @@ const App = @import("../app/app.zig").App;
 const draw = @import("../app/drawing.zig");
 const Column = @import("../app/column.zig").Column;
 const Menu = @import("../app/menu.zig").Menu;
+const process_form = @import("../app/process_form.zig");
 const Document = document.Document;
 const theme = ui_mod.theme;
 const rect = ui_mod.rect;
@@ -49,6 +50,7 @@ fn buildProcessMenu(arena: std.mem.Allocator, d: *const Document, at: Rect) !voi
         try m.add(std.fs.path.stem(name), c.FC_CMD_PROCESS, name, null, now.kind == .file and std.mem.eql(u8, name, now.file.slice()));
     }
     try m.separator();
+    try m.add("New Process…", c.FC_CMD_PROCESS_NEW, "", null, false);
     try m.add("Import…", c.FC_CMD_PROCESS_FILE, "", null, false);
     if (names.len > 0) try m.add("Show in Finder", c.FC_CMD_PROCESS_FOLDER, "", null, false);
     try m.add("Profile Folders…", c.FC_CMD_PATHS, "", null, false);
@@ -58,6 +60,8 @@ fn buildProcessMenu(arena: std.mem.Allocator, d: *const Document, at: Rect) !voi
 fn processRow(a: *App, col: *Column, d: *Document) void {
     const u = &a.ui;
     const now = &d.edit.camera_profile;
+    const base = now.base();
+    const own = camera_profile.processFor(now);
     const row = col.row(24);
     u.label(row, "Process", .body, theme.dim, .left);
     const at = rect(row.x0 + 60, row.y0, row.width() - 60, 24);
@@ -68,14 +72,20 @@ fn processRow(a: *App, col: *Column, d: *Document) void {
     if (u.button(at, name, .{})) showProcessMenu(a, d, at);
     var note: [200]u8 = undefined;
     const problem: []const u8 = if (camera_profile.isMissing(now)) "Its file is gone or can’t be read" //
-        else if (now.kind == .film and !camera_profile.hasFilm(&d.source.info)) "Not made for this camera" //
+        else if (base.kind == .film and !camera_profile.hasFilm(&d.source.info)) "Not made for this camera" //
         else if (camera_profile.suits(now, &d.source.info)) "" //
         else if (camera_profile.chartFor(now) != null) "The chart was taken with another camera" //
-        else if (profiles.library().?.cameraOf(now.file.slice())) |camera| std.fmt.bufPrint(&note, "Only for {s}", .{camera}) catch "Only for another camera" //
+        else if (profiles.library().?.cameraOf(base.file.slice())) |camera| std.fmt.bufPrint(&note, "Only for {s}", .{camera}) catch "Only for another camera" //
+        else if (own) |p| (if (p.colors == .raw) "This RAW file has no matrix of its own" else if (p.colors == .libraw) "LibRaw doesn’t know this camera" else "") //
         else "";
     if (problem.len > 0) {
         const line = col.row(20);
         u.label(line, u.shortened(&short, .body, problem, line.width()), .body, theme.accent, .left);
+    }
+    if (own) |p| {
+        const line = col.row(20);
+        const what = std.fmt.bufPrint(&buf, "{s} · {s}", .{ process_form.demosaicTitle(p.demosaic), process_form.colorsTitle(p.colors, p.file) }) catch "";
+        u.label(line, u.shortened(&short, .body, what, line.width()), .body, theme.dim, .left);
     }
     if (now.hasGamma() and problem.len == 0) {
         col.y += 4;
@@ -200,7 +210,10 @@ pub fn sourceSection(a: *App, col: *Column, d: *Document) void {
 fn demosaicRow(a: *App, col: *Column, d: *Document) void {
     const s = &d.edit.source;
     if (d.source.info.mono or s.demosaic == Demosaic.newest) return;
-    if (modes.of(d.edit.medium).channels == .one and s.mode == .neutral) return;
+    const mode = modes.of(d.edit.medium);
+    if (mode.channels == .one and s.mode == .neutral) return;
+    // One that the user has made says how.
+    if (mode.light == .kelvin and camera_profile.processFor(&d.edit.camera_profile) != null) return;
     col.y += 6;
     const at = col.row(24);
     a.ui.explain(at, "Update demosaic");

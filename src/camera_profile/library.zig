@@ -12,6 +12,8 @@ const Chart = @import("chart_file.zig").Chart;
 const camera_profile = @import("camera_profile.zig");
 const Settings = @import("camera_profile.zig").Settings;
 const camera_colors = @import("camera.zig");
+const process_file = @import("process.zig");
+const Process = process_file.Process;
 const testing = std.testing;
 
 /// The files in the app's folder. Pictures are made on several threads, which all
@@ -38,7 +40,7 @@ pub const Library = struct {
     stop: std.atomic.Value(bool) = .init(false),
 
     const Known = struct { name: []const u8, path: []const u8, is: ?Is };
-    const Is = union(enum) { table: *const Tables, chart: *const std.json.Parsed(Chart), dcp: *dcp.Profile };
+    const Is = union(enum) { table: *const Tables, chart: *const std.json.Parsed(Chart), process: *const std.json.Parsed(Process), dcp: *dcp.Profile };
 
     /// One for each `Settings.Gamma`, of the same grid.
     const Tables = std.EnumArray(Settings.Gamma, Table);
@@ -166,6 +168,10 @@ pub const Library = struct {
                 chart.deinit();
                 l.gpa.destroy(chart);
             },
+            .process => |p| {
+                p.deinit();
+                l.gpa.destroy(p);
+            },
             .dcp => |p| {
                 p.deinit();
                 l.gpa.destroy(p);
@@ -210,6 +216,16 @@ pub const Library = struct {
             chart.value = try chart_file.readChart(arena.allocator(), bytes);
             return .{ .chart = chart };
         }
+        if (camera_profile.isProcess(name)) {
+            const p = try l.gpa.create(std.json.Parsed(Process));
+            errdefer l.gpa.destroy(p);
+            const arena = try l.gpa.create(std.heap.ArenaAllocator);
+            arena.* = .init(l.gpa);
+            p.arena = arena;
+            errdefer p.deinit();
+            p.value = try process_file.readProcess(arena.allocator(), bytes);
+            return .{ .process = p };
+        }
         if (camera_profile.isDcp(name)) {
             const p = try l.gpa.create(dcp.Profile);
             errdefer l.gpa.destroy(p);
@@ -247,7 +263,7 @@ pub const Library = struct {
     /// The camera that a file is for, if it says so. Only its name is read, as there
     /// may be many files. It stays for as long as the library.
     pub fn cameraOf(l: *Library, name: []const u8) ?[]const u8 {
-        if (l.folder.len == 0 or name.len == 0 or std.mem.findAny(u8, name, "/\\") != null or camera_profile.isCube(name) or camera_profile.isChart(name) or !camera_profile.isProfile(name)) return null;
+        if (l.folder.len == 0 or name.len == 0 or std.mem.findAny(u8, name, "/\\") != null or camera_profile.isCube(name) or camera_profile.isChart(name) or camera_profile.isProcess(name) or !camera_profile.isProfile(name)) return null;
         l.mutex.lockUncancelable(l.io);
         defer l.mutex.unlock(l.io);
         for (l.cameras.items) |k| if (std.mem.eql(u8, k.name, name)) return k.camera;
@@ -303,6 +319,12 @@ pub const Library = struct {
             const is = l.open(name) orelse return true;
             return is != .chart or is.chart.value.suits(info);
         }
+        if (camera_profile.isProcess(name)) {
+            const is = l.open(name) orelse return true;
+            if (is != .process) return true;
+            const p = &is.process.value;
+            return if (p.colors == .file) l.suitsCamera(p.file, info) else p.colors.isIn(info);
+        }
         return camera_colors.isCalled(info, l.cameraOf(name) orelse return true);
     }
 
@@ -332,6 +354,8 @@ pub const Library = struct {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(l.io, path, arena, .limited(max_size));
         if (camera_profile.isChart(path)) {
             _ = try chart_file.readChart(arena, bytes);
+        } else if (camera_profile.isProcess(path)) {
+            _ = try process_file.readProcess(arena, bytes);
         } else if (camera_profile.isDcp(path)) {
             var p = try dcp.read(l.gpa, bytes);
             p.deinit();
@@ -349,7 +373,7 @@ pub const Library = struct {
         };
         if (stem.len > 120) stem = path[0..0];
         if (stem.len == 0) stem = "Profile";
-        return l.keep(arena, stem, if (camera_profile.isCube(path)) ".cube" else if (camera_profile.isChart(path)) Chart.extension else if (camera_profile.isDcp(path)) ".dcp" else ".xmp", bytes);
+        return l.keep(arena, stem, if (camera_profile.isCube(path)) ".cube" else if (camera_profile.isChart(path)) Chart.extension else if (camera_profile.isProcess(path)) Process.extension else if (camera_profile.isDcp(path)) ".dcp" else ".xmp", bytes);
     }
 
     /// Save what was found with a chart. Returns what it is called in the folder.
@@ -357,6 +381,18 @@ pub const Library = struct {
         if (l.folder.len == 0) return error.NoFolder;
         if (!chart.isSound()) return error.Damaged;
         return l.keep(arena, stem[0..@min(stem.len, 120)], Chart.extension, try std.json.Stringify.valueAlloc(arena, chart.*, .{ .whitespace = .indent_2 }));
+    }
+
+    /// Save one that the user has made. Returns what it is called in the folder, which has
+    /// a number if there is another of that name.
+    pub fn keepProcess(l: *Library, arena: std.mem.Allocator, name: []const u8, process: *const Process) ![]const u8 {
+        if (l.folder.len == 0) return error.NoFolder;
+        if (!process.isSound()) return error.Damaged;
+        const stem = try arena.dupe(u8, name[0..@min(name.len, 120)]);
+        for (stem, 0..) |*ch, i| if (ch.* == '/' or ch.* == ':' or ch.* == '\\' or ch.* < ' ' or i == 0 and ch.* == '.') {
+            ch.* = '-';
+        };
+        return l.keep(arena, if (stem.len == 0) "Process" else stem, Process.extension, try std.json.Stringify.valueAlloc(arena, process.*, .{ .whitespace = .indent_2 }));
     }
 
     fn keep(l: *Library, arena: std.mem.Allocator, stem: []const u8, extension: []const u8, bytes: []const u8) ![]const u8 {

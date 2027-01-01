@@ -5,7 +5,8 @@
 //! were measured for a camera, blended by the color of the light. A table
 //! from a file can follow, for a look. Or the matrix is one that was found with a
 //! picture of a color chart, from a file as well. A profile of Lightroom (`dcp.zig`)
-//! has matrices and tables of its own. All of them leave greys grey.
+//! has matrices and tables of its own. All of them leave greys grey. A process that
+//! the user has made (`process.zig`) says which of these it is, and how to demosaic.
 //!
 //! `docs/fwg/spec.html` has the rules for camera matrices.
 const std = @import("std");
@@ -23,6 +24,7 @@ const Table = @import("table.zig").Table;
 const cube = @import("cube.zig");
 const xmp = @import("xmp.zig");
 const Chart = @import("chart_file.zig").Chart;
+const Process = @import("process.zig").Process;
 const profiles = @import("library.zig");
 const Camera = @import("camera.zig").Camera;
 const leaf = @import("leaf.zig");
@@ -49,7 +51,8 @@ pub const Settings = struct {
 
     /// Whether `gamma` matters.
     pub fn hasGamma(s: *const Settings) bool {
-        return s.kind == .file and isCube(s.file.slice());
+        const r = s.base();
+        return r.kind == .file and isCube(r.file.slice());
     }
 
     /// What it is called in the app.
@@ -59,6 +62,21 @@ pub const Settings = struct {
             .film => "Film",
             .file => std.fs.path.stem(s.file.slice()),
         };
+    }
+
+    /// What a process the user has made takes its colors from; anything else is itself.
+    pub fn base(s: *const Settings) Settings {
+        const p = processFor(s) orelse return s.*;
+        var out: Settings = .{ .gamma = s.gamma, .tone_curve = s.tone_curve };
+        switch (p.colors) {
+            .embedded, .raw, .libraw => {},
+            .film => out.kind = .film,
+            .file => {
+                out.kind = .file;
+                out.file = Text(160).from(p.file) orelse .{};
+            },
+        }
+        return out;
     }
 };
 
@@ -85,7 +103,12 @@ pub fn matrixFor(info: *const c.FcRawInfo, gains: [2]f32, s: *const Settings) Ma
     if (chartFor(s)) |chart| if (chart.suits(info)) return chart.matrix;
     if (dcpFor(s)) |p| if (suits(s, info)) return embedded(&p.camera, gains);
     const camera: Camera = .of(info);
-    if (s.kind == .film) if (measuredFor(info)) |m| return m.at(white.lightOf(&camera, gains).kelvin);
+    if (processFor(s)) |p| if (switch (p.colors) {
+        .raw => Camera.ofFile(info),
+        .libraw => Camera.ofLibRaw(info),
+        else => null,
+    }) |only| return embedded(&only, gains);
+    if (s.base().kind == .film) if (measuredFor(info)) |m| return m.at(white.lightOf(&camera, gains).kelvin);
     return embedded(&camera, gains);
 }
 
@@ -130,7 +153,10 @@ fn embedded(camera: *const Camera, gains: [2]f32) Matrix {
 
 /// Whether the app can use a file of this name.
 pub fn isProfile(name: []const u8) bool {
-    return isCube(name) or isChart(name) or isDcp(name) or std.ascii.endsWithIgnoreCase(name, ".xmp");
+    return isCube(name) or isChart(name) or isProcess(name) or isDcp(name) or std.ascii.endsWithIgnoreCase(name, ".xmp");
+}
+pub fn isProcess(name: []const u8) bool {
+    return std.ascii.endsWithIgnoreCase(name, Process.extension);
 }
 pub fn isChart(name: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(name, Chart.extension);
@@ -148,16 +174,26 @@ pub fn read(gpa: std.mem.Allocator, name: []const u8, bytes: []const u8) Error!T
 
 // ---- the user's own
 
+/// The process of the user's own that `s` asks for, or null if it is something else or
+/// its file is missing.
+pub fn processFor(s: *const Settings) ?*const Process {
+    if (s.kind != .file or !isProcess(s.file.slice())) return null;
+    const is = (profiles.library() orelse return null).open(s.file.slice()) orelse return null;
+    return if (is == .process) &is.process.value else null;
+}
+
 /// The table that `s` needs, or null if it needs none or there is none.
 pub fn tableFor(s: *const Settings) ?*const Table {
-    if (s.kind != .file) return null;
-    return (profiles.library() orelse return null).find(s.file.slice(), s.gamma);
+    const r = s.base();
+    if (r.kind != .file) return null;
+    return (profiles.library() orelse return null).find(r.file.slice(), r.gamma);
 }
 
 /// The same for what was found with a chart, which may be for another camera.
 pub fn chartFor(s: *const Settings) ?*const Chart {
-    if (s.kind != .file or !isChart(s.file.slice())) return null;
-    const is = (profiles.library() orelse return null).open(s.file.slice()) orelse return null;
+    const r = s.base();
+    if (r.kind != .file or !isChart(r.file.slice())) return null;
+    const is = (profiles.library() orelse return null).open(r.file.slice()) orelse return null;
     return if (is == .chart) &is.chart.value else null;
 }
 
@@ -169,8 +205,9 @@ pub fn suits(s: *const Settings, info: *const c.FcRawInfo) bool {
 
 /// The profile of Lightroom that `s` asks for, also if it is for another camera: see `suits`.
 pub fn dcpFor(s: *const Settings) ?*const dcp.Profile {
-    if (s.kind != .file or !isDcp(s.file.slice())) return null;
-    const is = (profiles.library() orelse return null).open(s.file.slice()) orelse return null;
+    const r = s.base();
+    if (r.kind != .file or !isDcp(r.file.slice())) return null;
+    const is = (profiles.library() orelse return null).open(r.file.slice()) orelse return null;
     return if (is == .dcp) is.dcp else null;
 }
 
@@ -223,7 +260,7 @@ pub fn lookFor(s: *const Settings, info: *const c.FcRawInfo, gains: [2]f32) ?Loo
 
 /// Whether the file is gone or can't be read.
 pub fn isMissing(s: *const Settings) bool {
-    return s.kind == .file and tableFor(s) == null and chartFor(s) == null and dcpFor(s) == null;
+    return s.base().kind == .file and tableFor(s) == null and chartFor(s) == null and dcpFor(s) == null;
 }
 
 // ---------------------------------------------------------------- tests

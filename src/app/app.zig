@@ -46,6 +46,7 @@ const batch = @import("../export/batch.zig");
 const naming = @import("../export/naming.zig");
 const Batch = batch.Batch;
 const clipboard = @import("../edits/clipboard.zig");
+const process_form = @import("process_form.zig");
 const modes = @import("../modes.zig");
 const chart = @import("../camera_profile/chart.zig");
 const color = @import("../color_pipeline/color.zig");
@@ -526,6 +527,8 @@ pub const App = struct {
     batch: ?*Batch = null,
     /// The dialog for choosing settings, while that is open.
     form: ?clipboard.Form = null,
+    /// The dialog for a new process.
+    making: ?process_form.Form = null,
     presets: Presets,
     export_presets: ExportPresets,
     copied: ?*clipboard.Clip = null,
@@ -641,6 +644,11 @@ pub const App = struct {
     pub const useProcess = processes.useProcess;
     pub const matchChart = processes.matchChart;
     pub const importProcess = processes.importProcess;
+    pub const showProcessForm = processes.showProcessForm;
+    pub const answerProcess = processes.answerProcess;
+    pub const chooseMatrix = processes.chooseMatrix;
+    pub const importMatrix = processes.importMatrix;
+    pub const showMatrixMenu = processes.showMatrixMenu;
 
     // in saving.zig
     pub const showFolder = saving.showFolder;
@@ -1166,9 +1174,19 @@ pub const App = struct {
 
     // ---- menus and the end
 
+    /// Whether a dialog waits for an answer.
+    pub fn asking(a: *const App) bool {
+        return a.form != null or a.making != null;
+    }
+
     /// A choice from a popup menu.
     pub fn menu(a: *App, cmd: c_int, value: []const u8) void {
-        if (a.form != null or a.info != null) return;
+        switch (cmd) {
+            c.FC_CMD_PROCESS_MATRIX => return a.chooseMatrix(value),
+            c.FC_CMD_PROCESS_MATRIX_FILE => return if (value.len > 0) a.importMatrix(value) else c.fc_choose_process(cmd, "Choose a camera profile (.dcp), a 3D LUT (.cube) or a Lightroom profile (.xmp). The app keeps a copy."),
+            else => {},
+        }
+        if (a.asking() or a.info != null) return;
         a.endPanelTurn();
         a.notice[0] = 0;
         switch (cmd) {
@@ -1197,6 +1215,7 @@ pub const App = struct {
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
             c.FC_CMD_PROCESS => a.useProcess(value),
             c.FC_CMD_MODEL => return if (value.len > 0) if (models.named(value)) |i| c.fc_model_download(@intCast(i)),
+            c.FC_CMD_PROCESS_NEW => return a.showProcessForm(),
             c.FC_CMD_PROCESS_FILE => if (value.len > 0) a.importProcess(value) else c.fc_choose_process(c.FC_CMD_PROCESS_FILE, "Choose a camera profile (.dcp), a 3D LUT (.cube) or a Lightroom profile (.xmp). The app keeps a copy."),
             c.FC_CMD_PROCESS_FOLDER => return if (profiles.library()) |l| a.showFolder(l.folder),
             c.FC_CMD_LENS_OWN => return a.showLensProfiles(),
@@ -1376,6 +1395,11 @@ pub const App = struct {
     }
 
     fn key(a: *App, k: u32, shift: bool) void {
+        if (a.making != null) return switch (k) {
+            c.FC_KEY_ENTER => a.answerProcess(true),
+            c.FC_KEY_ESCAPE => a.answerProcess(false),
+            else => {},
+        };
         if (a.form != null) return switch (k) {
             c.FC_KEY_ENTER => a.answerForm(.yes),
             c.FC_KEY_ESCAPE => a.answerForm(.cancel),
@@ -1527,7 +1551,7 @@ pub const App = struct {
     // ---- commands and tools
 
     pub fn commandEnabled(a: *const App, cmd: c_int) bool {
-        if (a.renaming != null or a.typing_search or a.form != null or a.waitsForInfo(cmd)) return false;
+        if (a.renaming != null or a.typing_search or a.asking() or a.waitsForInfo(cmd)) return false;
         switch (cmd) {
             c.FC_CMD_PATHS, c.FC_CMD_FOLDER, c.FC_CMD_KEYS, c.FC_CMD_SEARCH, c.FC_CMD_LIBRARY_ADD => return true,
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
@@ -1570,7 +1594,7 @@ pub const App = struct {
     }
 
     pub fn command(a: *App, cmd: c_int) void {
-        if (a.form != null) return;
+        if (a.asking()) return;
         if (a.waitsForInfo(cmd)) return c.fc_attend_fields();
         if (cmd == c.FC_CMD_KEYS) return a.toggleKeys();
         if (cmd == c.FC_CMD_INSPECT) return a.openInspector();

@@ -558,6 +558,9 @@ enum {
     FC_CMD_SMART_LOOK,     // add one; the value is its name in src/smart_looks/looks.zig
     FC_CMD_LENS_OWN,       // show the app's folder for lens profiles in the Finder
     FC_CMD_INSPECT,        // show what is written in the original file
+    FC_CMD_PROCESS_NEW,    // make one, in a dialog
+    FC_CMD_PROCESS_MATRIX, // in that dialog: the value is one of Process.Colors in src/camera_profile/process.zig, or the name of a file
+    FC_CMD_PROCESS_MATRIX_FILE, // the same, but import the file first; empty to ask for one
 };
 
 // A text field over the interface, for as long as it is asked for: the first

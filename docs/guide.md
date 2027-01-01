@@ -88,6 +88,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
   - [White balance](#white-balance)
   - [Process and camera profiles](#process-and-camera-profiles)
     - [Matching a color chart](#matching-a-color-chart)
+    - [Make your own process](#make-your-own-process)
   - [Noise reduction](#noise-reduction)
   - [HDR for digital color](#hdr-for-digital-color)
   - [Healing with AI](#healing-with-ai)
@@ -327,6 +328,8 @@ Corrects converging lines, from a camera that was tilted when the film was expos
 Each photosite of a camera sees only red, green, or blue, and the other two have to be worked out from those around it. The app follows edges when it does that (the method is called LMMSE), so fine bright lines don't break up into dots, and there is little false color. It is used in color, and in monochrome wherever colors are mixed.
 
 Older versions of the app had a simpler way, and pictures you edited with them stay as they were. To change one, press *Update demosaic* under *Color head*, *White balance*, or *RAW to monochrome*. New versions, and pictures without edits, have it from the start. While you drag the white balance or the mix, you may see the simpler way until you let go.
+
+For digital pictures in color you can also choose the way yourself, with [a process of your own](#make-your-own-process).
 
 ### Grade
 
@@ -809,6 +812,7 @@ Every camera sees colors in its own way, and *Process* is how they are turned in
 - *Embedded* goes by the color data that comes with the RAW file. It is there for every camera, and what pictures start with.
 - *Film* is only offered for select cameras.
 - *Match color chart* makes one for your camera and your light, with a picture of a chart.
+- *New Process…* makes one of your own, where you choose [the demosaic and the matrix](#make-your-own-process).
 - *Import…* adds a camera profile (`.dcp`), a 3D LUT (`.cube`), or a Lightroom profile (`.xmp`) and uses it. A camera profile takes the place of *Embedded*. The other two work on top of it, after *White point*, and highlights brighter than white pass through them as they are.
 
 The app keeps a copy of what you import in `~/Library/Application Support/Fotochema Monochrome/Processes`, so the original can go. *Show in Finder* opens the folder: delete a file there to remove it, or put more in, also without *Import…*. They are in the menu the next time you open it, also from folders inside. To use profiles where they are, without a copy, add their folder under [*Settings › Paths*](#folders-for-profiles), which *Profile Folders…* in the menu opens. What is made for another camera than the one that took the picture isn't in the menu: camera profiles, color charts, and Lightroom profiles that are limited to a camera. If a picture has one all the same, for example pasted from another, the app says so and uses *Embedded*. A picture only remembers the name of the file. If it is gone, the picture is shown with *Embedded* and says so.
@@ -832,6 +836,23 @@ The app sets the white balance by the grey patches, finds the colors by the othe
 In the other pictures from the studio, choose it under *Process*. That sets the white balance too, and you can still change it. For many pictures at once, copy the process and the white balance from one and paste them to the others. Exposure isn't matched.
 
 It only works for pictures from the same camera. With another one the picture is shown with *Embedded*, and the app says so. Take a new picture of the chart when the light changes.
+
+#### Make your own process
+
+*New Process…* in the menu asks for a name and two choices, and starts with what the picture has now:
+
+- *Demosaic* is how the colors that each photosite didn't see are [worked out](#demosaicing-and-cleaner-edges): *LMMSE*, or *Malvar-He-Cutler*, the simpler one of older versions. It makes no difference for pictures that are demosaiced already.
+- *Matrix* is where the colors come from. A line below it says what that means for the open picture.
+
+For *Matrix* there are these:
+
+- *Embedded* takes the matrix in the RAW file, or LibRaw's if there is none, as without a process. LibRaw is what the app reads RAW files with, and it knows many cameras.
+- *RAW file* only takes the one in the file. Most DNGs have one, but many cameras don't write any.
+- *LibRaw* takes the one LibRaw has for the camera, even if the file has another.
+- *Film* is there for the same cameras as in the menu of *Process*.
+- Camera profiles, color charts, and tables that you have are listed too, and *Import…* adds another.
+
+*Create* saves the process and uses it. From then on it is in the menu for other pictures as well, unless they don't have the matrix it asks for. *Temp* and *Tint* show the same numbers whatever the matrix. A process can't be changed later, so that pictures that use it stay as they are. Make a new one instead: if you give it the same name, it gets a number. Processes are only for digital pictures in color.
 
 ### Noise reduction
 

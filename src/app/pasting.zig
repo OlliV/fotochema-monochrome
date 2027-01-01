@@ -15,7 +15,7 @@ const App = @import("app.zig").App;
 /// Choose which settings of the open picture, or the current one in the grid,
 /// to copy or to save. `preset` is the one to replace, if any.
 pub fn showForm(a: *App, purpose: @FieldType(clipboard.Form, "purpose"), preset: []const u8) void {
-    if (a.form != null) return;
+    if (a.asking()) return;
     if (a.solo) a.setSolo(false);
     const old: ?*clipboard.Clip = switch (purpose) {
         .copy => null,

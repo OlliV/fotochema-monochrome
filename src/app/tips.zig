@@ -160,7 +160,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
         else => {},
     }
     if (mode.light == .kelvin and s == .source) return &.{
-        .{ .name = "Process", .text = "How what the camera saw becomes colors. Embedded goes by the data in the RAW file. You can import camera profiles (.dcp) and tables of colors, or match a color chart." },
+        .{ .name = "Process", .text = "How what the camera saw becomes colors. Embedded goes by the data in the RAW file. You can import camera profiles and tables, match a color chart, or make your own." },
         .{ .name = "Tone curve", .text = "The contrast that the camera profile was made to have. Without it you only get its colors, and the contrast is up to you." },
         .{ .name = "Gamma 2.4", .text = "The imported .cube table is made for video graded on a display with a gamma of 2.4, in and out. Try the other one if the picture is too dark or its colors look off." },
         .{ .name = "Rec. 709", .text = "The imported .cube table is made for the camera curve of Rec. 709, in and out. Try the other one if the picture looks wrong." },

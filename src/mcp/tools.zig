@@ -521,7 +521,7 @@ pub const Call = struct {
         if (!done) try out.appendSlice(a, "Still working. Call run without steps to wait on.\n");
         try out.print(a, "Page: {s}", .{@tagName(app.page)});
         if (app.tool != .view) try out.print(a, ", tool: {s}", .{@tagName(app.tool)});
-        if (app.form != null) try out.appendSlice(a, ", with a dialog open that has to be answered first");
+        if (app.asking()) try out.appendSlice(a, ", with a dialog open that has to be answered first");
         if (app.info != null) try out.appendSlice(a, ", with the metadata window open: info:FIELD=…, then infodone:ok");
         if (app.doc) |d| {
             const g = d.edit.geometry;
@@ -609,7 +609,7 @@ pub const Call = struct {
         const s = call.s;
         const d = s.app.doc orelse return call.told("No picture is open", .{});
         if (s.app.loader != null) return call.told("A picture is still being opened. Try again", .{});
-        if (s.app.form != null or s.app.info != null) return call.told("A dialog is open. Answer it first", .{});
+        if (s.app.asking() or s.app.info != null) return call.told("A dialog is open. Answer it first", .{});
         const set = member(call.args, "set") orelse return error.BadArguments;
         var problem: []const u8 = "";
         var e = d.edit;

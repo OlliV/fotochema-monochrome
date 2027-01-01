@@ -31,6 +31,29 @@ pub const Camera = struct {
         };
     }
 
+    /// Only by what the file says, or null if it says nothing. With a matrix to XYZ alone,
+    /// the light is found as `of` does.
+    pub fn ofFile(info: *const c.FcRawInfo) ?Camera {
+        const to_xyz: ?[2]Matrix = if (std.mem.allEqual(f32, &info.file_to_xyz[0], 0)) null else .{ rows(info.file_to_xyz[0]), rows(info.file_to_xyz[1]) };
+        if (std.mem.allEqual(f32, &info.file_from_xyz[0], 0)) {
+            var out: Camera = .of(info);
+            out.kelvins = @splat(out.kelvins[1]);
+            out.from_xyz = @splat(out.from_xyz[1]);
+            out.to_xyz = to_xyz orelse return null;
+            return out;
+        }
+        return .{
+            .kelvins = .{ info.file_light[0], info.file_light[1] },
+            .from_xyz = .{ rows(info.file_from_xyz[0]), rows(info.file_from_xyz[1]) },
+            .to_xyz = to_xyz,
+        };
+    }
+
+    /// Only by the matrix LibRaw has for the camera, or null if it doesn't know it.
+    pub fn ofLibRaw(info: *const c.FcRawInfo) ?Camera {
+        return if (std.mem.allEqual(f32, &info.libraw_from_xyz, 0)) null else .one(rows(info.libraw_from_xyz));
+    }
+
     /// Of which nothing but this is known.
     pub fn one(from_xyz: Matrix) Camera {
         return .{ .kelvins = @splat(5500), .from_xyz = @splat(from_xyz), .to_xyz = null };

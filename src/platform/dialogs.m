@@ -52,7 +52,7 @@ static void choose_file(int command, const char *message, NSArray<NSString *> *e
 }
 
 void fc_choose_paper(int command, const char *message) { choose_file(command, message, @[ @"icc", @"icm" ]); }
-void fc_choose_process(int command, const char *message) { choose_file(command, message, @[ @"dcp", @"cube", @"xmp", @"fcchart" ]); }
+void fc_choose_process(int command, const char *message) { choose_file(command, message, @[ @"dcp", @"cube", @"xmp", @"fcchart", @"fcprocess" ]); }
 
 void fc_choose_raw(int command, const char *message, const char *start) {
     if (!view) return;

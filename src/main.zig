@@ -243,6 +243,7 @@ test {
     _ = @import("analysis/scopes.zig");
     _ = @import("app/keys.zig");
     _ = @import("app/panels.zig");
+    _ = @import("app/process_form.zig");
     _ = @import("app/tips.zig");
     _ = @import("app/ui.zig");
     _ = @import("browser/browser.zig");
@@ -259,6 +260,7 @@ test {
     _ = @import("camera_profile/hasselblad.zig");
     _ = @import("camera_profile/leaf.zig");
     _ = @import("camera_profile/library.zig");
+    _ = @import("camera_profile/process.zig");
     _ = @import("camera_profile/xmp.zig");
     _ = @import("color_panel/color_panel.zig");
     _ = @import("color_panel/dials.zig");

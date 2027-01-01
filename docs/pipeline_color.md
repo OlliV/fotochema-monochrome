@@ -44,7 +44,7 @@ The *White point* only scales, and 1 is where the first channel is full if it is
 
 `src/sensor/lmmse.zig` finds the colors a photosite didn't measure by LMMSE (Zhang and Wu, 2005), after the version in RawTherapee. Green minus red or blue is estimated along the row and along the column, and the two are joined by how sure each is; a median then takes out single false colors. It works in white balance, in tiles of 256 by 160 with 14 pixels around them, which is as far as anything reaches, so tiles leave no trace. What a photosite measured is kept as it is.
 
-`source.demosaic` says which way an edit uses. Edits without it have `linear`, the one of Malvar, He, and Cutler, which doesn't follow edges. New ones start with `lmmse`, and *Update demosaic* changes old ones. Since the colors depend on the white balance, another one needs it again: while a slider is dragged in color the planes are only scaled, and in monochrome `App.quickest` takes `linear` until it is let go. The monochrome copy in color, for masks that go by tones, is always `linear` (`Edit.rendered`).
+`source.demosaic` says which way an edit uses. Edits without it have `linear`, the one of Malvar, He, and Cutler, which doesn't follow edges. New ones start with `lmmse`, and *Update demosaic* changes old ones. In digital pictures a process that the user has made says it instead (`Edit.demosaic`). Since the colors depend on the white balance, another one needs it again: while a slider is dragged in color the planes are only scaled, and in monochrome `App.quickest` takes `linear` until it is let go. The monochrome copy in color, for masks that go by tones, is always `linear` (`Edit.rendered`).
 
 ### Noise
 

@@ -219,6 +219,12 @@ pub fn finishText(a: *App, text: ?[]const u8, entered: bool) void {
         if (entered) a.answerForm(.yes);
         return;
     }
+    if (a.making) |*f| {
+        f.typing = false;
+        f.name = .of(text orelse return);
+        if (entered) a.answerProcess(true);
+        return;
+    }
     if (a.typing_search) {
         a.typing_search = false;
         if (entered) a.browser.search(text orelse return);

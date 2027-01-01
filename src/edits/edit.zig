@@ -4,6 +4,8 @@ const c = @import("c");
 const sensor = @import("../sensor/source.zig");
 const color = @import("../color_pipeline/color.zig");
 const camera_profile = @import("../camera_profile/camera_profile.zig");
+const profiles = @import("../camera_profile/library.zig");
+const Demosaic = @import("../sensor/demosaic.zig").Demosaic;
 const tone = @import("../tone/tone.zig");
 const geo = @import("../geometry/geometry.zig");
 const lens = @import("../lens/correction.zig");
@@ -119,6 +121,14 @@ pub const Edit = struct {
         return .{ .source = source, .flat = e.flat.use(), .optics = e.optics(), .mottle = e.flecks(), .heal = if (modes.of(e.medium).has(.heal)) e.heal else heal.none };
     }
 
+    /// How the colors of the picture are demosaiced: as the process says, if the user has
+    /// made one, or else as the edit does.
+    pub fn demosaic(e: *const Edit) Demosaic {
+        const mode = modes.of(e.medium);
+        if (!mode.film and mode.channels == .three) if (camera_profile.processFor(&e.camera_profile)) |p| return p.demosaic;
+        return e.source.demosaic;
+    }
+
     /// The mottle to take away.
     pub fn flecks(e: *const Edit) mottle.Use {
         return if (modes.of(e.medium).has(.defects)) .of(e.mottle, e.tone.invert) else .{};
@@ -166,6 +176,29 @@ pub fn filmFromFile(e: *Edit, polarity: c_int) void {
 }
 
 // ---------------------------------------------------------------- tests
+
+test "a process of the user's own says how digital color is demosaiced, and nothing else" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var buf: [1024]u8 = undefined;
+    profiles.setFolder(std.testing.allocator, std.testing.io, buf[0..try tmp.dir.realPath(std.testing.io, &buf)]);
+    defer profiles.close();
+    const name = try profiles.library().?.keepProcess(arena.allocator(), "Old", &.{ .demosaic = .linear });
+    var e: Edit = .{ .medium = .color_digital, .source = .{ .mode = .color, .demosaic = .lmmse } };
+    try std.testing.expectEqual(.lmmse, color.Scan.of(&e).demosaic);
+    e.camera_profile = .{ .kind = .file, .file = @import("../text.zig").Text(160).from(name).? };
+    try std.testing.expectEqual(.linear, color.Scan.of(&e).demosaic);
+    for ([_]Medium{ .color_film, .digital }) |m| {
+        e.medium = m;
+        try std.testing.expectEqual(.lmmse, e.demosaic());
+    }
+    // Without its file the picture is as it was.
+    e.medium = .color_digital;
+    e.camera_profile.file = @import("../text.zig").Text(160).from("Gone.fcprocess").?;
+    try std.testing.expectEqual(.lmmse, e.demosaic());
+}
 
 test "only new pictures start with the newer demosaic, and only where it is seen" {
     try std.testing.expectEqual(.linear, (Edit{}).source.demosaic);
