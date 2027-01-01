@@ -30,6 +30,10 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSMutableArray<NSTextField *> *modelState;
 @property(nonatomic) NSMutableArray<NSProgressIndicator *> *modelProgress;
 @property(nonatomic) NSMutableArray<NSButton *> *modelButton;
+@property(nonatomic) NSMutableArray<NSDictionary<NSString *, NSView *> *> *modelCells; // by column
+// Which model is in each row.
+@property(nonatomic) NSMutableArray<NSNumber *> *modelRows;
+@property(nonatomic) NSTableView *modelTable;
 @property(nonatomic) NSTextField *modelProblem;
 @property(nonatomic) NSViewController *modelPage;
 @property(nonatomic) NSButton *colorPanel, *colorPanelReverse;
@@ -99,6 +103,35 @@ static NSButton *icon(NSString *symbol, id target, SEL action) {
     [b.heightAnchor constraintEqualToConstant:20].active = YES;
     return b;
 }
+
+// What each use of a model is called, and how the app goes about it, for its details.
+static const struct {
+    const char *title, *how;
+} modelUses[FC_MODEL_USES] = {
+    [FC_MODEL_NOISE] = {"Noise Reduction", "For AI under Noise reduction, in digital color from RAW files. It looks at the RAW data, before colors are worked out, and tells the noise from the picture. Luminance and Color then say how much of that noise is taken away.\n\nEach edit keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest."},
+    [FC_MODEL_HEAL] = {"Heal", "For AI under Heal, in digital color. It sees what is around the place you paint over and makes up what could be there. The app then matches the light, the color, and the grain to the surroundings.\n\nEach repair keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest."},
+    [FC_MODEL_SKY] = {"Smart Looks", "For Smart looks, in any picture. It only finds where the sky is; the looks themselves are made without AI.\n\nAn edit keeps what was found, and doesn’t need the model after that."},
+};
+
+// The details of a model, as a sheet. Return and Esc close it.
+@interface ModelDetails : NSViewController
+@end
+
+@implementation ModelDetails
+- (BOOL)acceptsFirstResponder { return YES; }
+
+// Nothing in it takes keys, so they would go nowhere.
+- (void)viewDidAppear {
+    [super viewDidAppear];
+    [self.view.window makeFirstResponder:self];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    NSString *key = event.charactersIgnoringModifiers;
+    if ([key isEqualToString:@"\r"] || [key isEqualToString:@"\x1b"]) [self dismissController:nil];
+    else [super keyDown:event];
+}
+@end
 
 static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2000, @4000 ]; }
 
@@ -257,23 +290,17 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _modelState = [NSMutableArray new];
     _modelProgress = [NSMutableArray new];
     _modelButton = [NSMutableArray new];
-    // A table for each use.
-    NSMutableArray<NSGridView *> *modelLists = [NSMutableArray new];
     int newest[FC_MODEL_USES] = {0}, versions[FC_MODEL_USES] = {0};
     for (int i = 0; i < FC_MODELS; i++) {
         newest[fc_model(i)->use] = i;
         versions[fc_model(i)->use]++;
     }
-    for (int use = 0; use < FC_MODEL_USES; use++) {
-        NSGridView *list = [NSGridView gridViewWithNumberOfColumns:6 rows:0];
-        list.rowSpacing = 10;
-        list.columnSpacing = 14;
-        [modelLists addObject:list];
-    }
+    _modelCells = [NSMutableArray new];
     for (int i = 0; i < FC_MODELS; i++) {
         const FcModel *m = fc_model(i);
         NSString *called = @(m->name);
         NSTextField *title = [NSTextField labelWithString:@(m->kind)];
+        NSTextField *use = [NSTextField labelWithString:@(modelUses[m->use].title)];
         NSTextField *version = [NSTextField labelWithString:[@(m->version) stringByAppendingString:versions[m->use] > 1 && i == newest[m->use] ? @" (newest)" : @""]];
         NSTextField *size = [NSTextField labelWithString:[NSByteCountFormatter stringFromByteCount:m->size countStyle:NSByteCountFormatterCountStyleFile]];
         NSProgressIndicator *progress = [NSProgressIndicator new];
@@ -282,10 +309,12 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         progress.maxValue = 1;
         progress.controlSize = NSControlSizeSmall;
         progress.accessibilityLabel = [@"Download of " stringByAppendingString:called];
-        [progress.widthAnchor constraintEqualToConstant:80].active = YES;
+        [progress.widthAnchor constraintEqualToConstant:34].active = YES;
         NSTextField *state = [NSTextField labelWithString:@""];
+        for (NSTextField *t in @[ title, version, use, size, state ]) t.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
         size.textColor = state.textColor = NSColor.secondaryLabelColor;
         NSStackView *how = [NSStackView stackViewWithViews:@[ state, progress ]];
+        how.spacing = 4;
         NSButton *button = icon(@"arrow.down.to.line", self, @selector(pressModel:));
         NSButton *details = icon(@"info.circle", self, @selector(showModel:));
         details.toolTip = details.accessibilityLabel = [@"Details of " stringByAppendingString:called];
@@ -293,39 +322,46 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         [_modelState addObject:state];
         [_modelProgress addObject:progress];
         [_modelButton addObject:button];
-        // The newest first.
-        [modelLists[(NSUInteger)m->use] insertRowAtIndex:0 withViews:@[ title, version, size, how, button, details ]];
+        [_modelCells addObject:@{ @"model": title, @"version": version, @"use": use, @"size": size, @"status": how, @"do": button, @"details": details }];
     }
-    NSMutableArray<NSView *> *modelParts = [NSMutableArray new];
-    NSArray<NSString *> *titles = @[ @"Noise Reduction", @"Heal", @"Smart Looks" ];
-    NSArray<NSString *> *notes = @[ @"For AI under Noise reduction, in digital color from RAW files.", @"For AI under Heal, in digital color.", @"Finds the sky, in any picture. An edit keeps what was found, and doesn’t need the model after that." ];
-    for (NSUInteger use = 0; use < FC_MODEL_USES; use++) {
-        NSGridView *list = modelLists[use];
-        NSMutableArray<NSView *> *heads = [NSMutableArray new];
-        for (NSString *text in @[ @"Model", @"Version", @"Size", @"Status" ]) [heads addObject:note(text)];
-        [list insertRowAtIndex:0 withViews:heads];
-        for (NSInteger i = 0; i < list.numberOfRows; i++) [list rowAtIndex:i].yPlacement = NSGridCellPlacementCenter;
-        // The same whatever they say, so that nothing moves during a download.
-        [list columnAtIndex:0].width = 75;
-        [list columnAtIndex:1].width = 90;
-        [list columnAtIndex:2].width = 70;
-        [list columnAtIndex:3].width = 130;
-        NSBox *frame = [NSBox new];
-        frame.titlePosition = NSNoTitle;
-        frame.contentViewMargins = NSMakeSize(10, 8);
-        frame.contentView = list;
-        [modelParts addObjectsFromArray:@[ heading(titles[use]), frame, note(notes[use]) ]];
+    // By what they are for, the newest first. All else there is to say is in the details.
+    _modelRows = [NSMutableArray new];
+    for (int use = 0; use < FC_MODEL_USES; use++)
+        for (int i = FC_MODELS - 1; i >= 0; i--)
+            if (fc_model(i)->use == use) [_modelRows addObject:@(i)];
+    _modelTable = [NSTableView new];
+    for (NSArray *column in @[ @[ @"model", @"Model", @58 ], @[ @"version", @"Version", @76 ], @[ @"use", @"Used For", @98 ], @[ @"size", @"Size", @56 ], @[ @"status", @"Status", @68 ], @[ @"do", @"", @22 ], @[ @"details", @"", @22 ] ]) {
+        NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:column[0]];
+        c.title = column[1];
+        c.width = [column[2] doubleValue];
+        c.resizingMask = NSTableColumnNoResizing;
+        [_modelTable addTableColumn:c];
     }
+    _modelTable.style = NSTableViewStyleFullWidth;
+    _modelTable.usesAlternatingRowBackgroundColors = YES;
+    _modelTable.gridStyleMask = NSTableViewSolidVerticalGridLineMask | NSTableViewSolidHorizontalGridLineMask;
+    _modelTable.intercellSpacing = NSMakeSize(10, 2);
+    _modelTable.rowHeight = 24;
+    _modelTable.allowsColumnReordering = NO;
+    _modelTable.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
+    _modelTable.accessibilityLabel = @"AI Models";
+    _modelTable.dataSource = self;
+    _modelTable.delegate = self;
+    NSScrollView *modelFrame = [NSScrollView new];
+    modelFrame.documentView = _modelTable;
+    modelFrame.hasVerticalScroller = YES;
+    modelFrame.autohidesScrollers = YES;
+    modelFrame.borderType = NSLineBorder;
+    [modelFrame.widthAnchor constraintEqualToConstant:474].active = YES;
+    // All of them, until there are too many.
+    const CGFloat rowsShown = MIN(_modelRows.count, 14u);
+    [modelFrame.heightAnchor constraintEqualToConstant:NSHeight(_modelTable.headerView.frame) + rowsShown * 26 + 2].active = YES;
     _modelProblem = note(@"");
-    [modelParts addObject:_modelProblem];
-    [modelParts addObject:note(@"Each edit keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest.")];
-    [modelParts addObject:note(@"Models run on this Mac, and pictures never leave it. They are downloaded from Hugging Face, which sees your network address, as any website does.")];
-    for (NSView *v in modelParts) if ([v isKindOfClass:NSTextField.class]) ((NSTextField *)v).preferredMaxLayoutWidth = 440;
-    NSStackView *modelBox = [NSStackView stackViewWithViews:modelParts];
+    _modelProblem.preferredMaxLayoutWidth = 470;
+    NSStackView *modelBox = [NSStackView stackViewWithViews:@[ modelFrame, _modelProblem ]];
     modelBox.orientation = NSUserInterfaceLayoutOrientationVertical;
     modelBox.alignment = NSLayoutAttributeLeading;
     modelBox.spacing = 8;
-    for (NSUInteger use = 0; use < FC_MODEL_USES; use++) [modelBox setCustomSpacing:18 afterView:modelParts[3 * use + 2]];
     NSViewController *models = _modelPage = page(@"AI Models", modelBox);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshModel) name:FCModelChanged object:nil];
 
@@ -423,9 +459,28 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _pathRemove[kind].enabled = row >= 0 && [_paths[kind][(NSUInteger)row][@"whose"] intValue] == FC_PATH_EXTRA;
 }
 
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return (NSInteger)_paths[(NSUInteger)table.tag].count; }
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
+    return (NSInteger)(table == _modelTable ? _modelRows.count : _paths[(NSUInteger)table.tag].count);
+}
+
+- (BOOL)tableView:(NSTableView *)table shouldSelectRow:(NSInteger)row { return table != _modelTable; }
+
+// The views are made once, as a download changes them.
+- (NSView *)modelCell:(NSString *)column row:(NSInteger)row {
+    NSView *inside = _modelCells[_modelRows[(NSUInteger)row].unsignedIntegerValue][column];
+    NSTableCellView *cell = [NSTableCellView new];
+    inside.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell addSubview:inside];
+    const bool middle = [inside isKindOfClass:NSButton.class];
+    [NSLayoutConstraint activateConstraints:@[
+        middle ? [inside.centerXAnchor constraintEqualToAnchor:cell.centerXAnchor] : [inside.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+        [inside.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+    ]];
+    return cell;
+}
 
 - (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    if (table == _modelTable) return [self modelCell:column.identifier row:row];
     NSDictionary *p = _paths[(NSUInteger)table.tag][(NSUInteger)row];
     const int whose = [p[@"whose"] intValue];
     const bool extra = whose == FC_PATH_EXTRA, lost = extra && ![p[@"there"] boolValue];
@@ -605,7 +660,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         NSString *called = @(fc_model((int)i)->name);
         const bool failed = m.problem[0] && !m.loading;
         _modelState[i].stringValue = m.loading ? [NSString stringWithFormat:@"%.0f%%", 100 * (double)m.share] :
-            failed ? @"Download failed" : m.there ? @"Downloaded" : @"";
+            failed ? @"Failed" : m.there ? @"Downloaded" : @"";
         _modelProgress[i].doubleValue = (double)m.share;
         _modelProgress[i].hidden = !m.loading;
         NSString *does = m.loading ? @"Stop" : failed ? @"Try Again" : m.there ? @"Remove" : @"Download";
@@ -644,42 +699,68 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     [self refreshModel];
 }
 
+// How the app uses a model, and below a line what the model itself is.
 - (NSViewController *)modelDetails:(int)i {
+    const CGFloat width = 400;
     const FcModel *m = fc_model(i);
+    ModelDetails *c = [ModelDetails new];
+    NSTextField *title = [NSTextField labelWithString:@(m->name)];
+    title.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize + 4];
+    NSTextField *use = [NSTextField wrappingLabelWithString:@(modelUses[m->use].how)];
+    NSTextField *private = [NSTextField wrappingLabelWithString:@"It runs on this Mac, and pictures never leave it. Only the model is downloaded, from Hugging Face, which sees your network address, as any website does."];
+    use.preferredMaxLayoutWidth = private.preferredMaxLayoutWidth = width;
+    NSBox *line = [NSBox new];
+    line.boxType = NSBoxSeparator;
     NSTextField *about = note(@(m->about));
     NSTextField *place = note([@(fc_app_model_path(i)) stringByAbbreviatingWithTildeInPath]);
-    for (NSTextField *n in @[ about, place ]) n.preferredMaxLayoutWidth = 280;
-    NSMutableArray<NSArray<NSView *> *> *rows = [NSMutableArray arrayWithArray:@[
-        @[ heading(@(m->name)) ],
-        @[ [NSTextField labelWithString:@"About:"], about ],
-        @[ [NSTextField labelWithString:@"Made by:"], note(@(m->maker)) ],
-        @[ [NSTextField labelWithString:@"License:"], note(@(m->license)) ],
-    ]];
-    if (fc_model_state(i).there) [rows addObject:@[ [NSTextField labelWithString:@"File:"], place ]];
+    for (NSTextField *n in @[ about, place ]) n.preferredMaxLayoutWidth = width - 70;
+    NSMutableArray<NSArray<NSView *> *> *rows = [NSMutableArray new];
+    void (^add)(NSString *, NSTextField *) = ^(NSString *name, NSTextField *what) {
+        NSTextField *label = note(name);
+        label.textColor = NSColor.labelColor;
+        [rows addObject:@[ label, what ]];
+    };
+    add(@"About:", about);
+    add(@"Made by:", note(@(m->maker)));
+    add(@"License:", note(@(m->license)));
+    if (fc_model_state(i).there) add(@"File:", place);
     NSButton *open = [NSButton buttonWithTitle:@"Open Its Page…" target:self action:@selector(openModelPage:)];
     open.tag = i;
     open.toolTip = @(m->page);
-    [rows addObject:@[ [NSGridCell emptyContentView], open ]];
-    NSView *inside = grid(rows), *box = [NSView new];
+    NSButton *done = [NSButton buttonWithTitle:@"Done" target:c action:@selector(dismissController:)];
+    done.keyEquivalent = @"\r";
+    NSStackView *buttons = [NSStackView new];
+    [buttons addView:open inGravity:NSStackViewGravityLeading];
+    [buttons addView:done inGravity:NSStackViewGravityTrailing];
+    NSGridView *facts = grid(rows);
+    [facts columnAtIndex:0].width = 55; // or it takes what the other leaves
+    NSTextField *model = heading(@"The Model");
+    NSStackView *inside = [NSStackView stackViewWithViews:@[ title, heading(@"How It Is Used"), use, private, line, model, facts, buttons ]];
+    inside.orientation = NSUserInterfaceLayoutOrientationVertical;
+    inside.alignment = NSLayoutAttributeLeading;
+    inside.spacing = 8;
+    [inside setCustomSpacing:14 afterView:title];
+    [inside setCustomSpacing:14 afterView:use];
+    [inside setCustomSpacing:18 afterView:private];
+    [inside setCustomSpacing:18 afterView:line];
+    [inside setCustomSpacing:20 afterView:facts];
+    for (NSView *v in @[ line, buttons ]) [v.widthAnchor constraintEqualToConstant:width].active = YES;
+    NSView *box = [NSView new];
     inside.translatesAutoresizingMaskIntoConstraints = NO;
     [box addSubview:inside];
     [NSLayoutConstraint activateConstraints:@[
-        [inside.topAnchor constraintEqualToAnchor:box.topAnchor constant:14],
-        [inside.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-14],
-        [inside.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:14],
-        [inside.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-14],
+        [inside.topAnchor constraintEqualToAnchor:box.topAnchor constant:20],
+        [inside.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-20],
+        [inside.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:20],
+        [inside.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-20],
+        [inside.widthAnchor constraintEqualToConstant:width],
     ]];
-    NSViewController *c = [NSViewController new];
     c.view = box;
+    c.preferredContentSize = box.fittingSize;
     return c;
 }
 
-- (void)showModel:(NSButton *)sender {
-    NSPopover *popover = [NSPopover new];
-    popover.behavior = NSPopoverBehaviorTransient;
-    popover.contentViewController = [self modelDetails:(int)sender.tag];
-    [popover showRelativeToRect:sender.bounds ofView:sender preferredEdge:NSRectEdgeMaxY];
-}
+- (void)showModel:(NSButton *)sender { [self presentViewControllerAsSheet:[self modelDetails:(int)sender.tag]]; }
 
 - (void)openModelPage:(NSButton *)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@(fc_model((int)sender.tag)->page)]]; }
 
