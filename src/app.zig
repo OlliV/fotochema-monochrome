@@ -554,6 +554,8 @@ pub const App = struct {
     held_mask: ?struct { i: usize, from: f32, open: bool, moving: bool = false } = null,
     /// The eye being pressed.
     held_eye: ?struct { of: Eye, was_hidden: bool, since: i64 } = null,
+    /// When the last event happened. It may have waited for a picture to be drawn.
+    event_at: i64 = 0,
     /// The tooltip: where the pointer is, since when, and whether a click there
     /// or the like has sent it away.
     tip: struct { at: ?Rect = null, since: i64 = 0, shown: bool = false, gone: bool = false, hidden_at: i64 = 0 } = .{},
@@ -2840,6 +2842,7 @@ pub const App = struct {
             .alt = e.mods & c.FC_MOD_ALT != 0,
         };
         a.cmd_held = in.cmd;
+        a.event_at = if (e.at > 0) @intFromFloat(e.at * 1000) else a.milliseconds();
         // Full effect short of the hardest press, which nobody keeps up.
         a.pen = if (e.pen) .{ .level = @intFromFloat(@round(std.math.clamp(e.pressure / 0.8, 0, 1) * 255)), .eraser = e.eraser } else null;
         // What is done next may depend on the repairs.
@@ -5498,7 +5501,7 @@ pub const App = struct {
         const e = a.held_eye orelse return;
         if (a.ui.down and !a.ui.in.released) return;
         a.held_eye = null;
-        if (!a.ui.in.released or a.milliseconds() - e.since > long_press) a.setHidden(e.of, e.was_hidden);
+        if (!a.ui.in.released or a.event_at - e.since > long_press) a.setHidden(e.of, e.was_hidden);
     }
 
     fn layout(a: *App, in: ui_mod.Input) void {
@@ -9273,7 +9276,7 @@ pub const App = struct {
         if (u.grab(r, who)) {
             const was = a.isHidden(eye);
             a.setHidden(eye, !was);
-            a.held_eye = .{ .of = eye, .was_hidden = was, .since = a.milliseconds() };
+            a.held_eye = .{ .of = eye, .was_hidden = was, .since = a.event_at };
         }
         const off = a.isHidden(eye);
         const ink = if (u.hot(r, who)) theme.text else if (off) theme.faint else theme.dim;

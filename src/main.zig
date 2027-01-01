@@ -550,9 +550,10 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
             send(.{ .type = if (i == 0) c.FC_EVENT_DOWN else c.FC_EVENT_MOVE, .clicks = 1, .x = std.math.lerp(n[0], n[2], t), .y = std.math.lerp(n[1], n[3], t), .pen = true, .eraser = n[6] != 0, .pressure = std.math.lerp(n[4], n[5], t) });
         }
         send(.{ .type = c.FC_EVENT_UP, .x = n[2], .y = n[3], .pen = true, .eraser = n[6] != 0 });
-    } else if (std.mem.eql(u8, verb, "release")) { // release:ms lets go of a held button after that long
-        try io.sleep(.fromMilliseconds(@intFromFloat(n[0])), .awake);
-        send(.{ .type = c.FC_EVENT_UP, .x = app.ui.mouse.x, .y = app.ui.mouse.y });
+    } else if (std.mem.eql(u8, verb, "release")) { // release:ms[,late] lets go of a held button after that long, which the app only gets to know `late` ms after that, as if it was busy
+        try io.sleep(.fromMilliseconds(@intFromFloat(n[0] + n[1])), .awake);
+        const now: f64 = @floatFromInt(std.Io.Timestamp.now(io, .awake).toMilliseconds());
+        send(.{ .type = c.FC_EVENT_UP, .x = app.ui.mouse.x, .y = app.ui.mouse.y, .at = (now - n[1]) / 1000 });
     } else return error.BadStep;
 }
 

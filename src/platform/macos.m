@@ -945,7 +945,7 @@ static void addPen(NSEvent *e, FcEvent *out) {
 
 - (void)send:(int)type event:(NSEvent *)e fill:(void (^)(FcEvent *))fill {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
-    FcEvent out = {.type = type, .x = p.x, .y = p.y, .mods = modifiers(e), .second = self == pictureView && !pictureCovers};
+    FcEvent out = {.type = type, .x = p.x, .y = p.y, .mods = modifiers(e), .second = self == pictureView && !pictureCovers, .at = e.timestamp};
     addPen(e, &out);
     if (fill) fill(&out);
     eventView = self;

@@ -489,6 +489,7 @@ typedef struct {
     bool pen;         // of a tablet, which tells the pressure
     bool eraser;      // its other end, or a button set to that
     float pressure;   // 0 to 1
+    double at;        // when it happened, in seconds since some moment, or 0 for now
 } FcEvent;
 
 enum {
