@@ -143,7 +143,7 @@ What each does:
 - *Process* above them says how what the camera saw becomes colors, for digital pictures. See [below](#process).
 - *Lift*, *Gamma*, and *Gain* in *Grade* are color wheels, as in DaVinci Resolve. Drag on a wheel towards a color to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colors up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome. All of them go to 200, twice as far as in monochrome.
 - *Saturation* makes all colors stronger or weaker, down to greys at −100. *Color boost* does it mostly to weak colors, so it can liven up a dull picture without making strong ones garish. Both leave how light a color is. *Hue shift* turns all hues around the circle, to the right from red towards yellow and to the left from red towards magenta. To change only some colors, use [*Color slices*](#color-slices).
-- [Masks](#masks) have the same wheels, *Saturation*, *Color boost* and *Hue shift* on top of the main ones, with *Exposure*, *Contrast*, *Shadows*, *Highlights*, and all of *Presence* and *Detail*, so a sky can be cooler than the rest, or everything but a face grey. *Limit to tones* works as well, by how light things are, and [*Limit to colors*](#masks-for-some-colors) by hue and saturation. What masks have besides in monochrome is kept, but does nothing in color.
+- [Masks](#masks) have the same wheels, *Saturation*, *Color boost*, *Hue shift* and [*Color slices*](#color-slices) on top of the main ones, with *Exposure*, *Contrast*, *Shadows*, *Highlights*, and all of *Presence* and *Detail*, so a sky can be cooler than the rest, or everything but a face grey. *Limit to tones* works as well, by how light things are, and [*Limit to colors*](#masks-for-some-colors) by hue and saturation. What masks have besides in monochrome is kept, but does nothing in color.
 - [Heal](#heal) has *Dust* and *Patches*. What it copies is matched to its surroundings in red, green, and blue each. *Drying marks* and *Spills* can't be repaired in color yet; those you repaired in monochrome stay repaired.
 - *Roll-off* is there instead of *Shoulder*. When the *White point*, *Exposure*, *Contrast*, or the wheels put something above white, it eases that back, as the shoulder of film does, so bright parts keep their detail and bright colors run gently into white. Higher values begin at darker tones, and 0 cuts everything above white off. It also slows *Lift* down above 100, so that some of the picture is left even at 200. Otherwise it changes nothing as long as nothing is above white.
 - The rest of *Grade*, and *Point curve* with the white circle, work on red, green, and blue alike, so greys stay grey. More contrast also makes colors stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as color paper has none.
@@ -329,7 +329,9 @@ Only in [color](#monochrome-or-color). Changes some colors on their own, much as
 - *Density* makes them darker, as more dye in film does, by up to two stops for the strongest. To the left it makes them lighter, by up to one. The weaker a color is, the less it changes, and greys stay as they are.
 - *Center* moves the slice towards one of its neighbours, for something that lies between two. Most leaves and grass, for example, lie between yellow and green.
 
-The red line under the strip of hues shows which ones the slice changes. Each fades into its neighbours, so there are no edges, and setting all seven alike changes all colors alike. The slices go by the colors after everything in *Grade* but *Saturation*, *Color boost* and *Hue shift*, and after the curves and masks. They are for the whole picture; to change a color in one place only, use a mask [limited to colors](#masks-for-some-colors), with its *Hue shift*, *Saturation*, and *Exposure*.
+The red line under the strip of hues shows which ones the slice changes. Each fades into its neighbours, so there are no edges, and setting all seven alike changes all colors alike. The slices go by the colors after everything in *Grade* but *Saturation*, *Color boost* and *Hue shift*, and after the curves and masks.
+
+[Masks](#masks) have slices of their own, which change colors inside the mask only. They come on top of those of the picture and go by the colors that those have left: if the picture has turned its greens yellow, they are in the yellow slice of the mask. Where masks overlap, each goes by what the ones above it in the list have made. To treat just one color, a mask [limited to colors](#masks-for-some-colors) can be simpler.
 
 ### Presence and detail
 
@@ -344,6 +346,8 @@ Up to sixteen, each with its own exposure, paper grade, fog, contrast, lift, gam
 ![A statue in a niche with a red band down the left edge, and the side panel showing the mask's brush, its grade and Show in red](images/masks.jpg)
 
 *A* Thin edges *mask that* Find fog and bands *found, selected and shown in red with* <kbd>O</kbd>.
+
+What a mask does is in the frame below its shape, in sections like those of the side panel: *Grade*, *Color slices* in color, *Presence*, and *Detail*. They come in the order you have given the same sections outside, and work the same way: click a heading to collapse it, which all masks then share, the arrow to set that tool back in this mask, or the eye to see the picture without it. *Reset grade* sets all of them back.
 
 ### Masks for some tones
 

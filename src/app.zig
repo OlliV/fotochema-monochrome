@@ -140,7 +140,7 @@ fn hasHandles(s: masks.Shape) bool {
 const MaskMode = enum { shape, paint, erase };
 
 /// What an eye button hides.
-const Eye = union(enum) { section: Section, mask: usize };
+const Eye = union(enum) { section: Section, mask: usize, mask_tool: struct { mask: usize, tool: masks.Tool } };
 
 const MaskHandle = enum { none, whole, from, to, axis, second, turn };
 
@@ -417,6 +417,8 @@ pub const App = struct {
     curve_channel: usize = 0,
     /// The color slice being shown.
     slice: slices.Name = .red,
+    /// That of a mask.
+    mask_slice: slices.Name = .red,
     /// Lines that should be upright or level.
     guides: [perspective.most_guides]perspective.Guide = undefined,
     guide_count: usize = 0,
@@ -481,6 +483,7 @@ pub const App = struct {
     bypassed: bool = false,
     /// The same for single masks.
     hidden_masks: bypass.MaskSet = .empty,
+    hidden_mask_tools: bypass.ToolSets = .initFill(.empty),
     /// The mask pressed in the list, and whether it is being moved there.
     held_mask: ?struct { i: usize, from: f32, open: bool, moving: bool = false } = null,
     /// The eye being pressed.
@@ -2956,6 +2959,7 @@ pub const App = struct {
                 const name = switch (eye) {
                     .mask => |m| maskName(&a.doc.?.edit.masks, m, &buf),
                     .section => |s| s.titleFor(a.doc.?.edit.medium),
+                    .mask_tool => unreachable, // it has no key
                 };
                 a.notify("{s} {s}", .{ name, if (off) "hidden · exports still use it" else "shown" });
             },
@@ -4634,6 +4638,7 @@ pub const App = struct {
             // It belongs to no tool.
             if (seen.medium != d.edit.medium) a.thumb_stale = true;
             a.hidden_masks = bypass.follow(a.hidden_masks, &seen.masks, &d.edit.masks);
+            a.hidden_mask_tools = bypass.followTools(&a.hidden_mask_tools, &seen.masks, &d.edit.masks);
         }
         a.seen_edit = d.edit;
         if (a.finding) |f| if (!sameScan(d.edit.rendered(), f.scan)) {
@@ -5296,6 +5301,7 @@ pub const App = struct {
         if (a.bypassed) return settings.before(&d.edit, d.origin());
         var e = bypass.without(d.edit, d.origin(), a.hidden);
         bypass.withoutMasks(&e.masks, a.hidden_masks);
+        bypass.withoutTools(&e.masks, &a.hidden_mask_tools);
         return e;
     }
 
@@ -5303,6 +5309,7 @@ pub const App = struct {
         a.bypassed = false;
         a.hidden = .empty;
         a.hidden_masks = .empty;
+        a.hidden_mask_tools = .initFill(.empty);
         a.held_eye = null;
         a.seen_edit = null;
     }
@@ -5318,10 +5325,17 @@ pub const App = struct {
         if (s == .frame or s == .perspective) a.center = a.shown(d).geometry.toFrame(at);
     }
 
+    fn hiddenInMasks(a: *const App) usize {
+        var n: usize = 0;
+        for (a.hidden_mask_tools.values) |set| n += set.count();
+        return n;
+    }
+
     fn isHidden(a: *const App, eye: Eye) bool {
         return switch (eye) {
             .section => |s| a.hidden.contains(s),
             .mask => |i| a.hidden_masks.isSet(i),
+            .mask_tool => |k| a.hidden_mask_tools.get(k.tool).isSet(k.mask),
         };
     }
 
@@ -5329,6 +5343,7 @@ pub const App = struct {
         switch (eye) {
             .section => |s| a.hide(s, on),
             .mask => |i| a.hidden_masks.setValue(i, on),
+            .mask_tool => |k| a.hidden_mask_tools.getPtr(k.tool).setValue(k.mask, on),
         }
     }
 
@@ -5773,7 +5788,7 @@ pub const App = struct {
                 "`0` – `5` rate · `←` `→` next picture · " ++ cap(.back) ++ " grid · " ++ cap(.edit) ++ " edit · " ++ cap(.overview) ++ " all keys"
             else if (a.bypassed)
                 "The picture before editing · it comes back when you change something or press " ++ cap(.scan) ++ " · exports are not affected"
-            else if (a.hidden.count() + a.hidden_masks.count() > 0 and a.page == .edit)
+            else if (a.hidden.count() + a.hidden_masks.count() + a.hiddenInMasks() > 0 and a.page == .edit)
                 "Hidden tools are only hidden here · exports still use them"
             else if (a.marked() == .clipping)
                 (if (inColor(d)) "Pure black in blue, full red, green or blue in red · exports are not affected · " ++ cap(.clipping) ++ " back to normal" else "Pure black in blue, pure white in red · exports are not affected · " ++ cap(.clipping) ++ " back to normal")
@@ -7630,32 +7645,89 @@ pub const App = struct {
         // A frame around what the mask does, apart from where it is. It reaches
         // into the margins, so that the sliders line up with those above.
         const first = col.y;
-        col.y += 6;
-        a.maskGrade(col, d, m);
-        col.y += 6;
+        a.maskGrade(col, d, i, m);
         u.border(.{ .x0 = col.x - 8, .y0 = first, .x1 = col.x + col.w + 8, .y1 = col.y }, theme.control_hot, 6, 1);
     }
 
-    /// The controls for the grade of a mask.
-    fn maskGrade(a: *App, col: *Column, d: *const Document, m: *masks.Mask) void {
+    /// What a mask does, in tools with headings as those of the picture.
+    fn maskGrade(a: *App, col: *Column, d: *const Document, i: usize, m: *masks.Mask) void {
+        const u = &a.ui;
+        var any = false;
+        // In the order that the user has the same tools in for the picture.
+        for (a.panels.order) |s| {
+            const t = std.meta.stringToEnum(masks.Tool, @tagName(s)) orelse continue;
+            if (!s.suits(d.edit.medium)) continue;
+            if (any) {
+                u.box(rect(col.x, col.y, col.w, 1), theme.line, 0);
+                col.y += 1;
+            }
+            any = true;
+            const is_open = !a.panels.mask_collapsed.contains(t);
+            a.maskHeading(col, d, i, m, s, t);
+            if (!is_open) continue;
+            switch (t) {
+                .grade => a.maskTones(col, d, m),
+                .slices => a.sliceSliders(col, &m.grade.slices, &a.mask_slice, dials.mask_slice_salt, .{ "Slice hue", "Slice saturation", "Slice density", "Slice center" }),
+                .presence => {
+                    _ = u.slider(col.row(24), "Texture", &m.grade.texture, mask_part);
+                    _ = u.slider(col.row(24), "Clarity", &m.grade.clarity, mask_part);
+                    _ = u.slider(col.row(24), "Dehaze", &m.grade.dehaze, mask_part);
+                },
+                .detail => {
+                    _ = u.slider(col.row(24), "Sharpness", &m.grade.sharpen, mask_part);
+                    _ = u.slider(col.row(24), "Blur", &m.grade.blur, mask_part);
+                },
+            }
+            col.y += 8;
+        }
+    }
+
+    /// As `heading`, for a tool inside a mask. It can't be dragged.
+    fn maskHeading(a: *App, col: *Column, d: *const Document, i: usize, m: *masks.Mask, s: Section, t: masks.Tool) void {
+        const u = &a.ui;
+        const r = col.row(heading_h);
+        const title = s.titleFor(d.edit.medium);
+        const is_open = !a.panels.mask_collapsed.contains(t);
+        const changed = t.differs(&m.grade, &.{});
+        const spots = headingSpots(r);
+        // Scripts would mix them up with those of the picture otherwise.
+        const name, const eye_name, const reset_name = switch (t) {
+            inline else => |k| comptime names: {
+                const word = if (k == .slices) "color slices" else @tagName(k);
+                break :names .{ "Mask " ++ word, "Eye of mask " ++ word, "Reset mask " ++ word };
+            },
+        };
+        const eye: Eye = .{ .mask_tool = .{ .mask = i, .tool = t } };
+        u.called(spots.eye, eye_name);
+        a.eyeButton(spots.eye, eye, theme.panel);
+        const salt = @as(u64, @backingInt(t));
+        if (a.resetMark(spots.reset, ui_mod.id("mask tool reset") +% salt, .{ .name = reset_name, .text = "Sets this tool back in this mask." }, changed)) t.reset(&m.grade);
+        u.tell(spots.handle, tips.inMask(t), "");
+        u.note(.{ .kind = .section, .name = name, .at = spots.handle, .on = is_open });
+        const who = ui_mod.id("mask section") +% salt;
+        _ = u.grab(spots.handle, who);
+        const hot = u.hot(spots.handle, who);
+        if (hot and u.active == who and u.in.released) {
+            a.panels.mask_collapsed.toggle(t);
+            a.savePanels();
+        }
+        a.headingLook(r, title, .{ .open = is_open, .hot = hot, .ink = if (a.isHidden(eye) or a.hidden_masks.isSet(i)) theme.faint else theme.text, .dot = changed });
+    }
+
+    // The salt keeps these apart from the same sliders under Grade.
+    const mask_part = dials.salted(dials.part, dials.mask_salt);
+
+    fn maskTones(a: *App, col: *Column, d: *const Document, m: *masks.Mask) void {
         const u = &a.ui;
         const g = &m.grade;
-        // The salt keeps these apart from the same sliders under Grade.
-        const part = dials.salted(dials.part, dials.mask_salt);
         _ = u.slider(col.row(24), "Exposure", &g.exposure, dials.salted(dials.exposure, dials.mask_salt));
         if (inColor(d)) {
-            _ = u.slider(col.row(24), "Contrast", &g.contrast, part);
+            _ = u.slider(col.row(24), "Contrast", &g.contrast, mask_part);
             col.y += 6;
             a.colorSliders(col, g, &g.wheels, &g.chroma, dials.mask_salt);
             col.y += 6;
-            _ = u.slider(col.row(24), "Shadows", &g.shadows, part);
-            _ = u.slider(col.row(24), "Highlights", &g.highlights, part);
-            col.y += 6;
-            _ = u.slider(col.row(24), "Texture", &g.texture, part);
-            _ = u.slider(col.row(24), "Clarity", &g.clarity, part);
-            _ = u.slider(col.row(24), "Dehaze", &g.dehaze, part);
-            _ = u.slider(col.row(24), "Sharpness", &g.sharpen, part);
-            _ = u.slider(col.row(24), "Blur", &g.blur, part);
+            _ = u.slider(col.row(24), "Shadows", &g.shadows, mask_part);
+            _ = u.slider(col.row(24), "Highlights", &g.highlights, mask_part);
             return;
         }
         const kind: usize = if (g.printing) |p| (if (p.split) 2 else 1) else 0;
@@ -7670,18 +7742,12 @@ pub const App = struct {
         }
         if (g.printing) |*p| a.printingSliders(col, p, 1);
         if (d.edit.tone.invert) _ = u.slider(col.row(24), "Fog", &g.fog, .{ .min = 0, .max = 1, .default = 0, .unit = " D", .salt = 1 });
-        _ = u.slider(col.row(24), "Contrast", &g.contrast, part);
-        _ = u.slider(col.row(24), "Lift", &g.lift, part);
-        _ = u.slider(col.row(24), "Gamma", &g.gamma, part);
-        _ = u.slider(col.row(24), "Gain", &g.gain, part);
-        _ = u.slider(col.row(24), "Shadows", &g.shadows, part);
-        _ = u.slider(col.row(24), "Highlights", &g.highlights, part);
-        col.y += 6;
-        _ = u.slider(col.row(24), "Texture", &g.texture, part);
-        _ = u.slider(col.row(24), "Clarity", &g.clarity, part);
-        _ = u.slider(col.row(24), "Dehaze", &g.dehaze, part);
-        _ = u.slider(col.row(24), "Sharpness", &g.sharpen, part);
-        _ = u.slider(col.row(24), "Blur", &g.blur, part);
+        _ = u.slider(col.row(24), "Contrast", &g.contrast, mask_part);
+        _ = u.slider(col.row(24), "Lift", &g.lift, mask_part);
+        _ = u.slider(col.row(24), "Gamma", &g.gamma, mask_part);
+        _ = u.slider(col.row(24), "Gain", &g.gain, mask_part);
+        _ = u.slider(col.row(24), "Shadows", &g.shadows, mask_part);
+        _ = u.slider(col.row(24), "Highlights", &g.highlights, mask_part);
     }
 
     /// Select the ratio of a crop that was not made just now, such as when
@@ -8387,13 +8453,10 @@ pub const App = struct {
         const u = &a.ui;
         const r = col.row(heading_h);
         const is_open = !a.panels.collapsed.contains(s);
-        var name_color = theme.text;
-        var handle = r;
-        const eye = rect(r.x1 - 24, r.y0 + 7, 24, 22);
-        a.eyeButton(eye, .{ .section = s }, theme.panel);
-        const reset = rect(eye.x0 - 24, eye.y0, 24, 22);
-        if (a.resetButton(reset, s, d)) a.resetTool(s);
-        handle.x1 = reset.x0 - 4;
+        const spots = headingSpots(r);
+        const handle = spots.handle;
+        a.eyeButton(spots.eye, .{ .section = s }, theme.panel);
+        if (a.resetButton(spots.reset, s, d)) a.resetTool(s);
         u.tell(handle, tips.about(s, d.edit.medium), "");
         u.note(.{ .kind = .section, .name = s.titleFor(d.edit.medium), .at = handle, .on = is_open });
         const who = ui_mod.id("section") +% @as(u64, @backingInt(s));
@@ -8412,12 +8475,27 @@ pub const App = struct {
         }
         const moving = a.held_section == s and a.moving_section;
         const hot = u.hot(handle, who);
-        if (moving) name_color = theme.faint;
+        a.headingLook(r, s.titleFor(d.edit.medium), .{
+            .open = is_open,
+            .hot = hot,
+            .ink = if (moving or a.hidden.contains(s)) theme.faint else theme.text,
+            .dot = settings.differs(s, &d.edit, d.origin()),
+        });
+    }
 
+    /// Where the buttons of a heading are, and what is left to click.
+    fn headingSpots(r: Rect) struct { handle: Rect, reset: Rect, eye: Rect } {
+        const eye = rect(r.x1 - 24, r.y0 + 7, 24, 22);
+        const reset = rect(eye.x0 - 24, eye.y0, 24, 22);
+        return .{ .handle = .{ .x0 = r.x0, .y0 = r.y0, .x1 = reset.x0 - 4, .y1 = r.y1 }, .reset = reset, .eye = eye };
+    }
+
+    fn headingLook(a: *App, r: Rect, title: []const u8, look: struct { open: bool, hot: bool, ink: ui_mod.Color, dot: bool }) void {
+        const u = &a.ui;
         const x = r.x0 + 4;
         const y = (r.y0 + r.y1) / 2;
-        const arrow = if (hot) theme.text else theme.dim;
-        if (is_open) {
+        const arrow = if (look.hot) theme.text else theme.dim;
+        if (look.open) {
             u.line(.{ .x = x - 3.5, .y = y - 2 }, .{ .x = x, .y = y + 2 }, arrow, 1.5);
             u.line(.{ .x = x, .y = y + 2 }, .{ .x = x + 3.5, .y = y - 2 }, arrow, 1.5);
         } else {
@@ -8426,19 +8504,21 @@ pub const App = struct {
         }
         var label = r;
         label.x0 += 16;
-        u.label(label, s.titleFor(d.edit.medium), .strong, if (a.hidden.contains(s)) theme.faint else name_color, .left);
+        u.label(label, title, .strong, look.ink, .left);
         // A collapsed section still says that it changes the picture.
-        if (!is_open and settings.differs(s, &d.edit, d.origin())) u.box(rect(reset.x0 - 12, y - 3, 6, 6), theme.accent, 3);
+        if (!look.open and look.dot) u.box(rect(headingSpots(r).reset.x0 - 12, y - 3, 6, 6), theme.accent, 3);
     }
 
     /// Faint while there is nothing to set back.
     fn resetButton(a: *App, r: Rect, s: Section, d: *const Document) bool {
-        const u = &a.ui;
         const enabled = settings.differs(s, &d.edit, &d.withReset(s));
-        const tip = tips.reset(s, d.edit.medium);
+        return a.resetMark(r, ui_mod.id("reset") +% @as(u64, @backingInt(s)), tips.reset(s, d.edit.medium), enabled);
+    }
+
+    fn resetMark(a: *App, r: Rect, who: ui_mod.Id, tip: ui_mod.Tip, enabled: bool) bool {
+        const u = &a.ui;
         u.tell(r, tip.text, tip.keys);
         u.note(.{ .kind = .button, .name = tip.name, .at = r, .enabled = enabled });
-        const who = ui_mod.id("reset") +% @as(u64, @backingInt(s));
         const over = enabled and u.hot(r, who);
         // Taken even if there is nothing to do, so as not to press what is behind.
         _ = u.grab(r, who);
@@ -8475,6 +8555,7 @@ pub const App = struct {
         const who = switch (eye) {
             .section => |s| ui_mod.id("eye") +% @as(u64, @backingInt(s)),
             .mask => |i| ui_mod.id("mask eye") +% i,
+            .mask_tool => |k| ui_mod.id("mask tool eye") +% @backingInt(k.tool),
         };
         u.tell(r, tips.eye, "");
         u.note(.{ .kind = .button, .name = "Eye", .at = r, .on = !a.isHidden(eye) });
@@ -9375,13 +9456,17 @@ pub const App = struct {
 
     /// One slice at a time, with a circle for each as for the curves of the channels.
     fn slicesSection(a: *App, col: *Column, d: *Document) void {
+        a.sliceSliders(col, &d.edit.slices, &a.slice, dials.slice_salt, .{ "Hue", "Saturation", "Density", "Center" });
+    }
+
+    /// Those of the picture or of a mask. The names are for scripts and tooltips.
+    fn sliceSliders(a: *App, col: *Column, all: *slices.Slices, picked: *slices.Name, salt: u64, names: [4][]const u8) void {
         const u = &a.ui;
-        const all = &d.edit.slices;
         const row = col.row(24);
         for (std.enums.values(slices.Name), 0..) |n, i| {
             const cell = rect(row.x0 + 30 * @as(f32, @floatFromInt(i)), row.y0, 28, row.height());
             const one = all.at(n);
-            const chosen = a.slice == n;
+            const chosen = picked.* == n;
             const name = switch (n) {
                 inline else => |known| comptime title: {
                     const tag = @tagName(known);
@@ -9390,10 +9475,10 @@ pub const App = struct {
             };
             u.explain(cell, name);
             u.note(.{ .kind = .button, .name = name, .at = cell, .on = chosen });
-            const who = ui_mod.id(name);
+            const who = ui_mod.id(name) +% salt;
             if (u.grab(cell, who)) {
                 if (u.in.clicks == 2) one.* = .{};
-                a.slice = n;
+                picked.* = n;
             }
             const over = u.hot(cell, who);
             if (chosen or over) u.box(cell, if (chosen) theme.control_hot else theme.control, 4);
@@ -9403,7 +9488,7 @@ pub const App = struct {
             u.border(rect(at.x - 7, at.y - 7, 14, 14), alpha(shade, if (chosen or over) 1 else 0.7), 7, if (chosen) 2.5 else 1.5);
             if (!one.isNeutral()) u.box(rect(at.x - 2.5, at.y - 2.5, 5, 5), shade, 2.5);
         }
-        const n = a.slice;
+        const n = picked.*;
         var title: [16]u8 = undefined;
         const word = std.fmt.bufPrint(&title, "{s}", .{@tagName(n)}) catch unreachable;
         word[0] = std.ascii.toUpper(word[0]);
@@ -9423,11 +9508,12 @@ pub const App = struct {
             u.box(rect(x0, strip.y0 + 13, w, 3), red, 0);
         }
         const s = all.at(n);
-        const part = dials.salted(dials.part, dials.slice_salt + @as(u64, @backingInt(n)));
-        _ = u.slider(col.row(24), "Hue", &s.hue, part);
-        _ = u.slider(col.row(24), "Saturation", &s.saturation, part);
-        _ = u.slider(col.row(24), "Density", &s.density, part);
-        _ = u.slider(col.row(24), "Center", &s.center, part);
+        const part = dials.salted(dials.part, salt + @as(u64, @backingInt(n)));
+        for ([_][]const u8{ "Hue", "Saturation", "Density", "Center" }, names, [_]*f32{ &s.hue, &s.saturation, &s.density, &s.center }) |label, name, v| {
+            const line = col.row(24);
+            u.explain(line, name);
+            _ = u.slider(line, label, v, part);
+        }
         var buf: [64]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "Hue: left to {s}, right to {s}", .{ @tagName(n.previous()), @tagName(n.next()) }) catch "";
         u.label(col.row(20), text, .body, theme.dim, .left);

@@ -3,7 +3,7 @@ using namespace metal;
 
 // ---- picture ----------------------------------------------------------------
 
-constant int max_masks = 16, max_bands = 9, max_slices = 7; // FC_MASKS, FC_BANDS and FC_SLICES; checked by shaders.zig, as are the structs
+constant int max_masks = 16, max_bands = 9, max_slices = 7, max_rings = 136; // FC_MASKS, FC_BANDS, FC_SLICES and FC_RINGS; checked by shaders.zig, as are the structs
 
 struct ImageView {
     float4 view, to_source_x, to_source_y, to_source_w, crop, background, lens_center, lens_k, film_center, film_k, film_r;
@@ -224,7 +224,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in color -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], from_oklab[3], turn, slices[max_slices + 1], tone_base, tone_range, profile, measured[3], above; };
+struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], from_oklab[3], turn, slices[max_rings], tone_base, tone_range, profile, measured[3], above; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -340,24 +340,37 @@ static float3 by_rows(constant float4 *m, float3 v) { return float3(dot(m[0].xyz
 
 // What is done to a hue in radians: turning it, saturation, and stops. Must match
 // Ring.change in src/tools/slices.zig.
-static float3 color_slice(constant ColorFinish &f, float hue) {
-    float h = hue < f.slices[0].x ? hue + 2 * M_PI_F : hue;
+static float3 color_slice(constant float4 *ring, float hue) {
+    float h = hue < ring[0].x ? hue + 2 * M_PI_F : hue;
     int i = 0;
-    while (i < max_slices - 1 && h >= f.slices[i + 1].x) i++;
-    float4 a = f.slices[i], b = f.slices[i + 1];
+    while (i < max_slices - 1 && h >= ring[i + 1].x) i++;
+    float4 a = ring[i], b = ring[i + 1];
     float t = saturate((h - a.x) / (b.x - a.x));
     return mix(a.yzw, b.yzw, float2(t, t * t * (3 - 2 * t)).xyy);
 }
 
+// The same with the slices of masks on top. Must match Rings.change there.
+static float3 color_sliced(constant ColorFinish &f, thread const float *cover, float hue) {
+    float3 out = f.turn.y > 0.5 ? color_slice(f.slices, hue) : float3(0);
+    if (f.turn.w < 0.5) return out;
+    for (int m = 0; m < int(f.chroma.w); m++) {
+        if (cover[m] == 0 || f.mask_chroma[m].w < 0.5) continue;
+        float h = hue + out.x;
+        float3 more = cover[m] * color_slice(f.slices + (m + 1) * (max_slices + 1), h - 2 * M_PI_F * round(h / (2 * M_PI_F)));
+        out = float3(out.x + more.x, (1 + out.y) * (1 + more.y) - 1, out.z + more.z);
+    }
+    return out;
+}
+
 // Must match Chroma.apply in color.zig. `chroma` is saturation, boost, and hue in degrees.
-static float3 color_chroma(constant ColorFinish &f, float3 chroma, float3 wide) {
-    bool sliced = f.turn.y > 0.5;
+static float3 color_chroma(constant ColorFinish &f, thread const float *cover, float3 chroma, float3 wide) {
+    bool sliced = f.turn.y > 0.5 || f.turn.w > 0.5;
     if (all(chroma == 0) && !sliced) return wide;
     float3 cones = by_rows(f.to_cones, wide);
     float3 roots = sign(cones) * pow(abs(cones), 1 / 3.0);
     float3 lab = by_rows(f.oklab, roots);
     float square = dot(lab.yz, lab.yz);
-    float3 own = sliced ? color_slice(f, square > 0 ? atan2(lab.z, lab.y) : 0) : float3(0);
+    float3 own = sliced ? color_sliced(f, cover, square > 0 ? atan2(lab.z, lab.y) : 0) : float3(0);
     float by = (1 + chroma.x) * (1 + chroma.y / (1 + square / (f.chroma.z * f.chroma.z))) * (1 + own.y);
     float turn = chroma.z * (M_PI_F / 180) + own.x;
     float2 to = by * float2(cos(turn), sin(turn));
@@ -400,7 +413,7 @@ static float3 color_graded(constant ColorFinish &f, constant float *curves, floa
         if (any) wide = srgb_light(clamp(sum, 0.0f, srgb_tone(float3(most)).x));
         chroma = clamp(chroma, float3(-1, -1, -180), float3(1, 1, 180));
     }
-    return color_chroma(f, chroma, wide);
+    return color_chroma(f, cover, chroma, wide);
 }
 // To light in sRGB or Display P3. Colors they don't have are eased into them. Must
 // match fwg.Compressor.

@@ -6,6 +6,7 @@
 //! setting for everything. Greys have no hue and stay as they are.
 //! `color.Chroma` applies it, together with what is for all colors.
 const std = @import("std");
+const masks = @import("masks/masks.zig");
 
 pub const Slice = struct {
     /// Where the slice has its full effect. At -1 and 1 that is a good part of
@@ -160,6 +161,49 @@ pub const Ring = struct {
     }
 };
 
+/// The slices of the picture, and those of its masks on top, one after the other as
+/// with nodes. Each goes by the hue that the ones before have left. So hues keep
+/// their order whatever is set, which just adding up their turns wouldn't see to.
+pub const Rings = struct {
+    picture: Ring = .{},
+    masks: [masks.max]Ring = @splat(.{}),
+    /// Whether any mask has some.
+    masked: bool = false,
+
+    pub fn of(s: Slices, list: []const masks.Mask) Rings {
+        var out: Rings = .{ .picture = .of(s) };
+        for (out.masks[0..list.len], list) |*ring, *m| {
+            ring.* = .of(m.grade.slices);
+            out.masked = out.masked or ring.on;
+        }
+        return out;
+    }
+
+    /// Whether there is anything to do where the masks cover this much.
+    pub fn on(r: *const Rings, cover: []const f32) bool {
+        if (r.picture.on) return true;
+        if (r.masked) for (r.masks[0..cover.len], cover) |*ring, k| if (ring.on and k != 0) return true;
+        return false;
+    }
+
+    /// For a hue in radians, from -pi to pi. Must match `color_sliced` in the shader.
+    pub fn change(r: *const Rings, cover: []const f32, hue: f32) Change {
+        var out = r.picture.change(hue);
+        if (r.masked) for (r.masks[0..cover.len], cover) |*ring, k| if (ring.on and k != 0) {
+            const more = ring.change(around(hue + out.turn));
+            out.turn += k * more.turn;
+            out.saturation = (1 + out.saturation) * (1 + k * more.saturation) - 1;
+            out.stops += k * more.stops;
+        };
+        return out;
+    }
+};
+
+/// A hue as from -pi to pi.
+fn around(hue: f32) f32 {
+    return hue - std.math.tau * @round(hue / std.math.tau);
+}
+
 /// How many degrees from one hue to another, the shorter way.
 fn way(from: f32, to: f32) f32 {
     const d = @mod(to - from + 180, 360) - 180;
@@ -240,6 +284,47 @@ test "hues keep their order and have no gaps, whatever is set" {
             }
             last = h + c.turn;
             before = c.saturation;
+        }
+    }
+}
+
+test "slices of masks come on top, by how much there is of the mask" {
+    var list: [3]masks.Mask = @splat(.{});
+    list[0].grade.slices = .{ .blue = .{ .hue = 1, .saturation = 0.5, .density = 1 } };
+    list[2].grade.slices = .{ .magenta = .{ .saturation = -1 }, .blue = .{ .density = 0.5 } };
+    const r: Rings = .of(.{}, &list);
+    const blue = radians(Name.blue.hue());
+    try testing.expect(!r.on(&.{}) and !r.on(&.{ 0, 1, 0 }) and r.on(&.{ 0.1, 0, 0 }));
+    try testing.expectEqual(Change{}, r.change(&.{ 0, 1, 0 }, blue));
+    const half = r.change(&.{ 0.5, 0, 0 }, blue);
+    try testing.expectApproxEqAbs(0.5 * (radians(328) - blue), half.turn, 1e-4);
+    try testing.expectApproxEqAbs(0.25, half.saturation, 1e-4);
+    try testing.expectApproxEqAbs(1, half.stops, 1e-4);
+    // It has become magenta by the time of the last one.
+    const both = r.change(&.{ 1, 0, 1 }, blue);
+    try testing.expectApproxEqAbs(-1, both.saturation, 1e-4);
+    try testing.expectApproxEqAbs(2, both.stops, 1e-3);
+}
+
+test "masks keep the order of hues too" {
+    var random: std.Random.DefaultPrng = .init(6);
+    const r = random.random();
+    for (0..60) |_| {
+        var list: [4]masks.Mask = @splat(.{});
+        var own: Slices = .{};
+        for (std.enums.values(Name)) |n| {
+            own.at(n).* = .{ .hue = @floatFromInt(r.intRangeAtMost(i32, -1, 1)), .center = r.float(f32) * 2 - 1 };
+            for (&list) |*m| m.grade.slices.at(n).* = .{ .hue = @floatFromInt(r.intRangeAtMost(i32, -1, 1)), .center = r.float(f32) * 2 - 1 };
+        }
+        var cover: [4]f32 = undefined;
+        for (&cover) |*k| k.* = if (r.boolean()) 1 else r.float(f32);
+        const rings: Rings = .of(own, &list);
+        var last: ?f32 = null;
+        for (0..3601) |i| {
+            const h = -std.math.pi + std.math.tau * @as(f32, @floatFromInt(i)) / 3600;
+            const now = h + rings.change(&cover, h).turn;
+            if (last) |l| try testing.expect(now >= l - 1e-4);
+            last = now;
         }
     }
 }

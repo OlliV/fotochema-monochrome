@@ -117,6 +117,8 @@ test "the shaders agree on the numbers they share" {
     try std.testing.expectEqual(@as(f64, masks.max), try constant("max_masks"));
     try std.testing.expectEqual(slices.count, c.FC_SLICES);
     try std.testing.expectEqual(@as(f64, slices.count), try constant("max_slices"));
+    try std.testing.expectEqual((masks.max + 1) * (slices.count + 1), c.FC_RINGS);
+    try std.testing.expectEqual(@as(f64, c.FC_RINGS), try constant("max_rings"));
     try std.testing.expectEqual(strip.max, c.FC_BANDS);
     try std.testing.expectEqual(@as(f64, strip.max), try constant("max_bands"));
     try std.testing.expectEqual(@as(f64, tone.Lut.size), try constant("lut_size"));

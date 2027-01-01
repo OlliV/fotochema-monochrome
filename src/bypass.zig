@@ -18,6 +18,25 @@ pub fn without(edit: Edit, initial: *const Edit, hidden: Set) Edit {
     return e;
 }
 
+/// The masks that each of their tools is hidden in.
+pub const ToolSets = std.EnumArray(masks.Tool, MaskSet);
+
+pub fn withoutTools(list: *masks.List, hidden: *const ToolSets) void {
+    for (std.enums.values(masks.Tool)) |t| for (list.items[0..list.len], 0..) |*m, i| if (hidden.get(t).isSet(i)) t.reset(&m.grade);
+}
+
+/// As `follow`, but a mask that was changed only shows the tool it was changed with.
+pub fn followTools(hidden: *const ToolSets, old: *const masks.List, new: *const masks.List) ToolSets {
+    var out: ToolSets = .initFill(.empty);
+    for (origins(old, new)[0..new.len], 0..) |from, i| {
+        const k = from orelse if (old.len == new.len) i else continue;
+        for (std.enums.values(masks.Tool)) |t| {
+            if (hidden.get(t).isSet(k) and !t.differs(&old.items[k].grade, &new.items[i].grade)) out.getPtr(t).set(i);
+        }
+    }
+    return out;
+}
+
 /// Leave out single masks. They keep their place in the list, without a grade.
 pub fn withoutMasks(list: *masks.List, hidden: MaskSet) void {
     for (list.items[0..list.len], 0..) |*m, i| if (hidden.isSet(i)) {
@@ -94,6 +113,28 @@ test "hidden masks are followed through the list" {
     _ = new.append(.{});
     const added = follow(hidden, &old, &new);
     try std.testing.expect(added.isSet(0) and added.isSet(2) and !added.isSet(3));
+}
+
+test "a hidden tool of a mask comes back when it is used" {
+    var old: masks.List = .{};
+    for ([_]f32{ 1, 2 }) |x| _ = old.append(.{ .grade = .{ .exposure = x, .clarity = 0.5 } });
+    var hidden: ToolSets = .initFill(.empty);
+    hidden.getPtr(.presence).set(1);
+
+    var shown = old;
+    withoutTools(&shown, &hidden);
+    try std.testing.expectEqual(@as(f32, 0), shown.items[1].grade.clarity);
+    try std.testing.expectEqual(@as(f32, 2), shown.items[1].grade.exposure);
+    try std.testing.expectEqual(@as(f32, 0.5), shown.items[0].grade.clarity);
+
+    var new = old;
+    new.items[1].grade.exposure = 3;
+    try std.testing.expect(followTools(&hidden, &old, &new).get(.presence).isSet(1));
+    new.items[1].grade.clarity = 0.6;
+    try std.testing.expect(!followTools(&hidden, &old, &new).get(.presence).isSet(1));
+    new = old;
+    new.remove(0);
+    try std.testing.expect(followTools(&hidden, &old, &new).get(.presence).isSet(0));
 }
 
 test "each tool is left out on its own" {

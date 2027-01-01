@@ -4,12 +4,17 @@
 const std = @import("std");
 
 const Section = @import("settings.zig").Section;
+const Tool = @import("tools/masks/masks.zig").Tool;
 
 pub const count = Section.tools.len;
+
+const in_mask = "mask.";
 
 pub const Layout = struct {
     order: [count]Section = Section.tools[0..count].*,
     collapsed: std.EnumSet(Section) = .empty,
+    /// The same inside masks, whose tools are in the order of the others.
+    mask_collapsed: std.EnumSet(Tool) = .empty,
 
     /// Move a section to just before the one now at `gap`, or to the end if
     /// `gap` is `count`.
@@ -23,11 +28,13 @@ pub const Layout = struct {
     }
 
     /// Such as "source,film,-lens,frame,grade,vignette"; a dash is collapsed.
+    /// Those of masks are only there if they are, as "-mask.detail".
     pub fn format(l: *const Layout, buf: []u8) [:0]const u8 {
         var w: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
         for (l.order, 0..) |s, i| {
             w.print("{s}{s}{s}", .{ if (i > 0) "," else "", if (l.collapsed.contains(s)) "-" else "", @tagName(s) }) catch {};
         }
+        for (std.enums.values(Tool)) |t| if (l.mask_collapsed.contains(t)) w.print(",-" ++ in_mask ++ "{s}", .{@tagName(t)}) catch {};
         buf[w.end] = 0;
         return buf[0..w.end :0];
     }
@@ -41,6 +48,10 @@ pub const Layout = struct {
         var it = std.mem.tokenizeScalar(u8, text, ',');
         while (it.next()) |word| {
             const hidden = word[0] == '-';
+            if (hidden and std.mem.startsWith(u8, word[1..], in_mask)) {
+                if (std.meta.stringToEnum(Tool, word[1 + in_mask.len ..])) |t| l.mask_collapsed.insert(t);
+                continue;
+            }
             const s = std.meta.stringToEnum(Section, if (hidden) word[1..] else word) orelse continue;
             if (std.mem.findScalar(Section, Section.tools, s) == null) continue;
             if (seen.contains(s)) continue;
@@ -81,6 +92,11 @@ test "layout survives being saved, and odd text is tolerated" {
     l.move(.grade, 0);
     l.collapsed.insert(.lens);
     try std.testing.expectEqualStrings("grade,source,flat,film,-lens,original,frame,perspective,curve,slices,toning,presence,detail,vignette,hdr,defects,heal,masks", l.format(&buf));
+    try std.testing.expectEqual(l, Layout.parse(l.format(&buf)));
+    l.mask_collapsed = .full;
+    l.collapsed = .full;
+    l.collapsed.remove(.info); // has no heading
+    try std.testing.expect(std.mem.endsWith(u8, l.format(&buf), ",-masks,-mask.grade,-mask.slices,-mask.presence,-mask.detail"));
     try std.testing.expectEqual(l, Layout.parse(l.format(&buf)));
     try std.testing.expectEqual(Layout{}, Layout.parse(""));
     const odd: Layout = .parse("-,future,info,film,film,-grade");

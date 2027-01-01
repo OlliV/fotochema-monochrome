@@ -76,6 +76,8 @@ pub var scale: f32 = 1;
 
 /// Sections that were opened to find something in them.
 pub var opened: std.EnumSet(Section) = .empty;
+/// The same for tools inside masks.
+pub var opened_in_masks: @FieldType(@import("panels.zig").Layout, "mask_collapsed") = .empty;
 
 /// Twice, as the side panel only notices after drawing that it was scrolled too
 /// far, and then everything in it moves.
@@ -83,13 +85,18 @@ pub fn draw(size: [3]f32) void {
     for (0..2) |_| _ = c.fc_headless_render(null, size[0], size[1], scale);
 }
 
-/// Returns whether there is a section of that name that was closed.
+/// Returns whether there is a section of that name that was closed, or had some closed in it.
 fn openSection(app: *App, name: []const u8) bool {
     for (Section.tools) |s| if (same(name, s.title()) and app.panels.collapsed.contains(s)) {
         app.panels.collapsed.remove(s);
         opened.insert(s);
         return true;
     };
+    if (same(name, Section.masks.title()) and app.panels.mask_collapsed.count() > 0) {
+        opened_in_masks.setUnion(app.panels.mask_collapsed);
+        app.panels.mask_collapsed = .empty;
+        return true;
+    }
     return false;
 }
 
@@ -154,7 +161,7 @@ pub fn slide(app: *App, size: [3]f32, name: []const u8, value: f32) !void {
 
 /// Print what can be pressed or slid, of one section or all that is there.
 pub fn list(app: *App, size: [3]f32, section: []const u8) void {
-    _ = openSection(app, section);
+    while (openSection(app, section)) {}
     draw(size);
     var group: []const u8 = "";
     var any = false;
@@ -166,7 +173,8 @@ pub fn list(app: *App, size: [3]f32, section: []const u8) void {
             std.debug.print("[{s}]\n", .{group});
         }
         if (k.kind == .section) {
-            if (!k.on) std.debug.print("  (closed)\n", .{});
+            // Those inside a mask have names of their own.
+            if (!same(k.name, k.group)) std.debug.print("  {s}{s}\n", .{ k.name, if (k.on) "" else " (closed)" }) else if (!k.on) std.debug.print("  (closed)\n", .{});
             continue;
         }
         std.debug.print("  {s} {s}", .{ @tagName(k.kind), k.name });

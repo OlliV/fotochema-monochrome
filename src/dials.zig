@@ -61,8 +61,9 @@ pub const tilt: Slider = .{ .min = -geo.Perspective.most, .max = geo.Perspective
 
 /// Keeps apart what has the same name in the side panel.
 pub const mask_salt = 1;
-/// For the first of the color slices; the others follow.
+/// For the first of the color slices, and for the first of those of masks; the others follow.
 pub const slice_salt = 10;
+pub const mask_slice_salt = 20;
 
 pub fn salted(s: Slider, salt: u64) Slider {
     var r = s;

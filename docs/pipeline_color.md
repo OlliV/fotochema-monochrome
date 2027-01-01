@@ -61,7 +61,7 @@ The matrix is that of LibRaw, as the matrices of cameras are made for scenes, an
 
 Film and these four go into one table for each channel, `Curves`, of 4097 values by the root of the light, as dark tones need the finest steps. The shader knows nothing of what is in it.
 
-Each mask has three tables more, as if it covered everything. They start from the same light as those of the picture, and hold tones: where a mask covers a pixel, the difference it makes is added in tones, by its coverage, and several masks add up. *Saturation*, *Color boost*, and *Hue shift* can't be in the tables, as they mix the channels, so the shader gets those of each mask as numbers and adds them up before it applies them.
+Each mask has three tables more, as if it covered everything. They start from the same light as those of the picture, and hold tones: where a mask covers a pixel, the difference it makes is added in tones, by its coverage, and several masks add up. *Saturation*, *Color boost*, *Hue shift*, and *Color slices* can't be in the tables, as they mix the channels, so the shader gets those of each mask as numbers and adds them up before it applies them.
 
 Masks for some colors go by hue and saturation before the grade, with film already developed (`Finish.ungraded`). Masks for some tones go by the monochrome picture, see below.
 
@@ -242,7 +242,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Tables | `Curves` in `src/color.zig` |
 | Masks | `Finish.masked` in `src/color.zig`, `src/tools/masks/hues.zig` for those limited to some colors |
 | *Saturation*, *Color boost*, and *Hue shift* | `Chroma` in `src/color.zig`, `color_chroma` in the shader |
-| *Color slices* | `Ring` in `src/tools/slices.zig`, applied by `Chroma`; `color_slice` in the shader |
+| *Color slices* | `Ring` in `src/tools/slices.zig`, and `Rings` with those of masks, applied by `Chroma`; `color_slice` and `color_sliced` in the shader |
 | FWG, its log, and fitting | `src/fwg.zig`: `toLog`, `Gamut`, and `Compressor` |
 | HDR | `Finish.pixelAbove` exactly, `Curves.bakeAbove` for the tables; `color_finished` in the shader |
 | All of the finish | `Finish.pixel` exactly, for one pixel; `Finish.run` by tables; `color_finished` in the shader |

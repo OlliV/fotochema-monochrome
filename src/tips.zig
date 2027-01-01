@@ -5,6 +5,7 @@ const ui = @import("ui.zig");
 const Section = @import("settings.zig").Section;
 const Medium = @import("document.zig").Medium;
 const modes = @import("modes.zig");
+const masks = @import("tools/masks/masks.zig");
 const Tip = ui.Tip;
 const cap = @import("keys.zig").cap;
 
@@ -46,6 +47,16 @@ pub fn about(s: Section, medium: Medium) []const u8 {
 }
 
 pub const eye = "Click to see the picture without this, or hold for a moment. Exports still use it.";
+
+/// The heading of a tool inside a mask.
+pub fn inMask(t: masks.Tool) []const u8 {
+    return switch (t) {
+        .grade => "Exposure, contrast and the rest of Grade inside the mask, on top of that for the picture.",
+        .slices => "Hue, saturation and density of some colors inside the mask, on top of Color slices for the picture.",
+        .presence => "Texture, clarity and haze inside the mask, on top of Presence for the picture.",
+        .detail => "Sharpness and blur inside the mask, on top of Detail for the picture.",
+    };
+}
 
 /// The button next to the eye.
 pub fn reset(s: Section, medium: Medium) Tip {
@@ -510,6 +521,18 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Saturation", .text = "Makes the colors inside the mask stronger or weaker, on top of the main saturation." },
             .{ .name = "Color boost", .text = "Makes weak colors inside the mask stronger, on top of the main color boost." },
             .{ .name = "Hue shift", .text = "Turns the hues inside the mask, on top of the main hue shift. Limit the mask to a color to change just that." },
+            .{ .name = "Red slice", .text = "Reds, as of bricks and lips. Double-click to set it back." },
+            .{ .name = "Skin slice", .text = "Skin of any color, and other oranges and browns such as wood. Double-click to set it back." },
+            .{ .name = "Yellow slice", .text = "Yellows, and the lighter greens of leaves. Double-click to set it back." },
+            .{ .name = "Green slice", .text = "Greens. Most leaves and grass lie between this and yellow. Double-click to set it back." },
+            .{ .name = "Cyan slice", .text = "Cyan, as of shallow water. Double-click to set it back." },
+            .{ .name = "Blue slice", .text = "Blues, skies among them. Double-click to set it back." },
+            .{ .name = "Magenta slice", .text = "Magenta, pink and purple. Double-click to set it back." },
+            .{ .name = "Slice hues", .text = "The red line shows which hues the chosen slice changes, and how much. It fades into the slices on either side." },
+            .{ .name = "Slice hue", .text = "Turns these colors inside the mask towards those of the slice on either side. At 100 they become the same." },
+            .{ .name = "Slice saturation", .text = "How strong these colors are inside the mask. −100 leaves only greys, +100 makes them twice as strong." },
+            .{ .name = "Slice density", .text = "Makes these colors darker and richer inside the mask, or lighter to the left. Strong colors change most, greys not at all." },
+            .{ .name = "Slice center", .text = "Moves the slice towards one of its neighbours, to fit a color that lies between two." },
             .{ .name = "Shadows", .text = "Opens up or deepens the dark parts inside the mask." },
             .{ .name = "Highlights", .text = "Brightens the light parts inside the mask, or brings them down." },
             .{ .name = "Texture", .text = "Adds to or takes from the main texture inside the mask." },

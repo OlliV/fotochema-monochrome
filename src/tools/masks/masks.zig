@@ -14,6 +14,7 @@ const hues = @import("hues.zig");
 const Field = @import("../vignette.zig").Field;
 const simd = @import("../../simd.zig");
 const color = @import("../../color.zig");
+const slices = @import("../slices.zig");
 const Vec = geo.Vec;
 
 pub const max = 16;
@@ -39,6 +40,8 @@ pub const Grade = struct {
     /// Only in color, where `color.Finish.masked` adds all of it up.
     wheels: color.Wheels = .{},
     chroma: color.Chroma = .{},
+    /// On top of those of the picture, see `slices.Rings`.
+    slices: slices.Slices = .{},
 
     pub fn mix(g: Grade) local.Mix {
         return .{ .sharpen = g.sharpen, .blur = g.blur, .texture = g.texture, .clarity = g.clarity, .dehaze = g.dehaze };
@@ -61,6 +64,44 @@ pub const Grade = struct {
         return std.meta.eql(g, .{});
     }
 };
+
+/// What a mask does, in the tools that the same is in for the picture. They have the
+/// names of those in `settings.Section`.
+pub const Tool = enum {
+    grade,
+    slices,
+    presence,
+    detail,
+
+    fn of(comptime field: []const u8) Tool {
+        const known = .{ .slices = .slices, .texture = .presence, .clarity = .presence, .dehaze = .presence, .sharpen = .detail, .blur = .detail };
+        return if (@hasField(@TypeOf(known), field)) @field(known, field) else .grade;
+    }
+
+    pub fn reset(t: Tool, g: *Grade) void {
+        const usual: Grade = .{};
+        inline for (comptime std.meta.fieldNames(Grade)) |name| if (of(name) == t) {
+            @field(g, name) = @field(usual, name);
+        };
+    }
+
+    pub fn differs(t: Tool, a: *const Grade, b: *const Grade) bool {
+        inline for (comptime std.meta.fieldNames(Grade)) |name| if (of(name) == t and !std.meta.eql(@field(a, name), @field(b, name))) return true;
+        return false;
+    }
+};
+
+test "the tools of a mask are set back on their own" {
+    const all: Grade = .{ .exposure = 1, .fog = 0.1, .chroma = .{ .hue = 20 }, .slices = .{ .blue = .{ .hue = 1 } }, .dehaze = 0.2, .blur = 0.3 };
+    var g = all;
+    for (std.enums.values(Tool)) |t| {
+        var one = all;
+        t.reset(&one);
+        for (std.enums.values(Tool)) |other| try std.testing.expectEqual(t == other, other.differs(&one, &all));
+        t.reset(&g);
+    }
+    try std.testing.expect(g.isNeutral());
+}
 
 pub const Linear = struct {
     /// Full effect up to here,

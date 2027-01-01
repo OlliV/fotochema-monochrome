@@ -227,13 +227,14 @@ pub const Chroma = struct {
 
     /// Together with what there is for some hues only, which go by the color as it
     /// was before any of this.
-    fn apply(s: Chroma, ring: *const slices.Ring, wide: [3]f32) [3]f32 {
-        if (std.meta.eql(s, .{}) and !ring.on) return wide;
+    fn apply(s: Chroma, rings: *const slices.Rings, cover: []const f32, wide: [3]f32) [3]f32 {
+        const sliced = rings.on(cover);
+        if (std.meta.eql(s, .{}) and !sliced) return wide;
         var roots = fwg.times(fwg.to_cones, wide);
         for (&roots) |*v| v.* = std.math.cbrt(v.*);
         const lab = fwg.times(fwg.oklab_of_roots, roots);
         const square = lab[1] * lab[1] + lab[2] * lab[2];
-        const own = if (ring.on) ring.change(std.math.atan2(lab[2], lab[1])) else slices.Change{};
+        const own = if (sliced) rings.change(cover, std.math.atan2(lab[2], lab[1])) else slices.Change{};
         // Never lets a weaker color overtake a stronger one.
         const by = (1 + s.saturation) * (1 + s.boost / (1 + square / (half * half))) * (1 + own.saturation);
         const turn = std.math.degreesToRadians(s.hue) + own.turn;
@@ -560,7 +561,7 @@ pub const Finish = struct {
     wheels: Wheels,
     channel_curves: curve.Channels,
     chroma: Chroma,
-    ring: slices.Ring = .{},
+    rings: slices.Rings = .{},
     ends: Ends = .{},
     roll_off: f32,
     /// How many stops above white the picture goes in HDR, 0 for no HDR.
@@ -589,7 +590,7 @@ pub const Finish = struct {
             .wheels = e.wheels,
             .channel_curves = e.channel_curves,
             .chroma = e.chroma,
-            .ring = .of(e.slices),
+            .rings = .of(e.slices, e.masks.slice()),
             .roll_off = e.roll_off,
             .hdr_stops = if (modes.of(e.medium).has(.hdr) and e.hdr.enabled) std.math.clamp(e.hdr.stops, 0, 8) else 0,
             .masks = e.masks.slice(),
@@ -782,8 +783,8 @@ pub const Finish = struct {
             for (&above, sums[1]) |*v, t| v.* = srgb.toLight(std.math.clamp(t, 0, srgb.toTone(most)));
         }
         const chroma = f.chromaUnder(cover);
-        plain_light = chroma.apply(&f.ring, plain_light);
-        above = chroma.apply(&f.ring, above);
+        plain_light = chroma.apply(&f.rings, cover, plain_light);
+        above = chroma.apply(&f.rings, cover, above);
         // Where all channels of the sensor are full there is no color to go by, and a
         // grade would tint the sun. Only as far as it is brighter than normally.
         var least: f32 = 1;
@@ -829,7 +830,11 @@ pub const Finish = struct {
         saturation = simd.clamp(saturation, -1, 1);
         boost = simd.clamp(boost, -1, 1);
         hue = simd.clamp(hue, -180, 180);
-        const changed = if (f.ring.on) @as(simd.B, @splat(true)) else (saturation != sp(0)) | (boost != sp(0)) | (hue != sp(0));
+        var sliced: simd.B = @splat(f.rings.picture.on);
+        if (f.rings.masked) for (f.rings.masks[0..cover.len], cover) |*ring, k| if (ring.on) {
+            sliced |= k != sp(0);
+        };
+        const changed = sliced | (saturation != sp(0)) | (boost != sp(0)) | (hue != sp(0));
         if (!@reduce(.Or, changed)) return wide;
         var roots = timesLanes(fwg.to_cones, wide);
         for (&roots) |*v| inline for (0..simd.n) |i| {
@@ -840,14 +845,16 @@ pub const Finish = struct {
         var by = (sp(1) + saturation) * (sp(1) + boost / (sp(1) + square / sp(Chroma.half * Chroma.half)));
         var turn = hue * sp(std.math.rad_per_deg);
         var dim = sp(1);
-        if (f.ring.on) {
-            var less: [simd.n]f32 = undefined;
-            inline for (0..simd.n) |i| {
-                const own = f.ring.change(std.math.atan2(lab[2][i], lab[1][i]));
+        if (@reduce(.Or, sliced)) {
+            var less: [simd.n]f32 = @splat(0);
+            inline for (0..simd.n) |i| if (sliced[i]) {
+                var under: [masks.max]f32 = undefined;
+                for (under[0..cover.len], cover) |*k, all| k.* = all[i];
+                const own = f.rings.change(under[0..cover.len], std.math.atan2(lab[2][i], lab[1][i]));
                 by[i] *= 1 + own.saturation;
                 turn[i] += own.turn;
                 less[i] = own.stops;
-            }
+            };
             const grey = sp(Chroma.half_dense) * lab[0];
             dim = @exp2(-@as(simd.F, less) / sp(3) * square / (square + grey * grey + sp(1e-12)));
         }
@@ -891,7 +898,7 @@ pub const Finish = struct {
             }
             for (&done, sum) |*v, t| v.* = srgb.toLight(std.math.clamp(t, 0, 1));
         }
-        done = f.chromaUnder(cover).apply(&f.ring, done);
+        done = f.chromaUnder(cover).apply(&f.rings, cover, done);
         var out = f.gamut.compressor().apply(f.gamut.of(done));
         for (&out) |*v| v.* = srgb.toTone(std.math.clamp(v.*, 0, 1));
         return out;
@@ -1013,7 +1020,7 @@ pub const Finish = struct {
             .chroma = .{ f.chroma.saturation, f.chroma.boost, Chroma.half, @floatFromInt(f.masks.len) },
             .mask_chroma = @splat(@splat(0)),
             .from_oklab = byRows(fwg.roots_of_oklab),
-            .turn = .{ f.chroma.hue, if (f.ring.on) 1 else 0, Chroma.half_dense, 0 },
+            .turn = .{ f.chroma.hue, if (f.rings.picture.on) 1 else 0, Chroma.half_dense, if (f.rings.masked) 1 else 0 },
             .slices = @splat(@splat(0)),
             .tone_base = undefined,
             .tone_range = undefined,
@@ -1025,9 +1032,12 @@ pub const Finish = struct {
         out.tone_base = ends.base ++ .{@as(f32, if (ends.invert) 1 else 0)};
         out.tone_range = ends.range ++ .{@as(f32, @floatFromInt(@backingInt(gamut)))};
         for (out.mask_chroma[0..f.masks.len], f.masks) |*o, *m| o.* = .{ m.grade.chroma.saturation, m.grade.chroma.boost, m.grade.chroma.hue, 0 };
-        if (f.ring.on) for (&out.slices, f.ring.at, f.ring.changes) |*o, place, v| {
-            o.* = .{ place, v.turn, v.saturation, v.stops };
-        };
+        for (0..1 + f.masks.len) |i| {
+            const ring = if (i == 0) &f.rings.picture else &f.rings.masks[i - 1];
+            if (!ring.on) continue;
+            if (i > 0) out.mask_chroma[i - 1][3] = 1;
+            for (out.slices[i * ring.at.len ..][0..ring.at.len], ring.at, ring.changes) |*o, place, v| o.* = .{ place, v.turn, v.saturation, v.stops };
+        }
         for (&out.camera, f.matrix) |*o, row| o.* = .{ row[0], row[1], row[2], 0 };
         return out;
     }
@@ -1321,7 +1331,7 @@ const Tables = struct {
             const most = srgb.toTone(@exp2(f.hdr_stops));
             for (&done, sum) |*v, x| v.* = if (normal) at(&t.light, std.math.clamp(x, 0, 1)) else srgb.toLight(std.math.clamp(x, 0, most));
         }
-        return f.chromaUnder(cover).apply(&f.ring, done);
+        return f.chromaUnder(cover).apply(&f.rings, cover, done);
     }
 
     /// Light in the space of the picture, with what that lacks eased into it.
@@ -1562,12 +1572,21 @@ const samples = [_]Edit{
     .{ .medium = .color_digital, .tone = .{ .invert = false, .toe = 0 }, .channel_curves = sample_curves },
     masked_sample,
     sliced_sample,
+    sliced_masks_sample,
 };
 const sliced_sample: Edit = blk: {
     var e: Edit = .{ .medium = .color_digital, .tone = .{ .invert = false, .toe = 0 }, .chroma = .{ .hue = -40, .boost = 0.3 }, .slices = sample_slices };
     e.masks.items[0].grade = .{ .chroma = .{ .hue = 170 } };
     e.masks.items[1].grade = .{ .chroma = .{ .hue = -90, .saturation = 0.3 } };
     e.masks.len = 2;
+    break :blk e;
+};
+/// Slices in some masks only.
+const sliced_masks_sample: Edit = blk: {
+    var e: Edit = .{ .medium = .color_digital, .tone = .{ .invert = false, .toe = 0 } };
+    e.masks.items[0].grade = .{ .exposure = 0.3, .slices = sample_slices };
+    e.masks.items[2].grade = .{ .slices = .{ .cyan = .{ .hue = 1, .density = 0.7 }, .yellow = .{ .hue = -0.5, .center = 1, .saturation = 0.5 } } };
+    e.masks.len = 3;
     break :blk e;
 };
 const sample_slices: slices.Slices = .{
@@ -1781,8 +1800,8 @@ test "the shader gives the colors of the exact maths" {
 }
 
 /// Pictures with something above white, with HDR on.
-fn brightSamples() [4]Edit {
-    var out = [_]Edit{ samples[0], samples[1], samples[6], masked_sample };
+fn brightSamples() [6]Edit {
+    var out = [_]Edit{ samples[0], samples[1], samples[6], masked_sample, sliced_sample, sliced_masks_sample };
     for (&out) |*e| {
         e.tone.exposure += 2;
         e.hdr = .{ .enabled = true, .stops = 2 };
@@ -2001,18 +2020,18 @@ test Chroma {
     const strong: [3]f32 = .{ 0.5, 0.1, 0.15 };
     for ([_][3]f32{ weak, strong }) |rgb| {
         // Twice as strong, and grey as light as the color was.
-        try near(2 * fwg.chroma(rgb), fwg.chroma((Chroma{ .saturation = 1 }).apply(&.{}, rgb)), 1e-4);
-        const grey = (Chroma{ .saturation = -1 }).apply(&.{}, rgb);
+        try near(2 * fwg.chroma(rgb), fwg.chroma((Chroma{ .saturation = 1 }).apply(&.{}, &.{}, rgb)), 1e-4);
+        const grey = (Chroma{ .saturation = -1 }).apply(&.{}, &.{}, rgb);
         for (grey) |v| try near(grey[0], v, 1e-5);
     }
     const boost: Chroma = .{ .boost = 1 };
-    const more = [2]f32{ fwg.chroma(boost.apply(&.{}, weak)) / fwg.chroma(weak), fwg.chroma(boost.apply(&.{}, strong)) / fwg.chroma(strong) };
+    const more = [2]f32{ fwg.chroma(boost.apply(&.{}, &.{}, weak)) / fwg.chroma(weak), fwg.chroma(boost.apply(&.{}, &.{}, strong)) / fwg.chroma(strong) };
     try testing.expect(more[0] > 1.9 and more[1] > 1 and more[1] < 1.4);
     // The order of colors stays, at both ends.
     for ([_]f32{ -1, 1 }) |v| {
         var last: f32 = -1;
         for (0..60) |i| {
-            const now = fwg.chroma((Chroma{ .boost = v }).apply(&.{}, fwg.fromOklab(0.6, 0, @as(f32, @floatFromInt(i)) * 0.005)));
+            const now = fwg.chroma((Chroma{ .boost = v }).apply(&.{}, &.{}, fwg.fromOklab(0.6, 0, @as(f32, @floatFromInt(i)) * 0.005)));
             try testing.expect(now > last);
             last = now;
         }
@@ -2023,9 +2042,9 @@ test "hues turn, and nothing else" {
     const near = testing.expectApproxEqAbs;
     const rgb = fwg.fromOklab(0.6, 0.1, 0.02);
     for ([_]f32{ 90, -90, 180 }, [_][2]f32{ .{ -0.02, 0.1 }, .{ 0.02, -0.1 }, .{ -0.1, -0.02 } }) |hue, to| {
-        for (fwg.fromOklab(0.6, to[0], to[1]), (Chroma{ .hue = hue }).apply(&.{}, rgb)) |want, v| try near(want, v, 1e-5);
+        for (fwg.fromOklab(0.6, to[0], to[1]), (Chroma{ .hue = hue }).apply(&.{}, &.{}, rgb)) |want, v| try near(want, v, 1e-5);
     }
-    for ((Chroma{ .hue = 77, .saturation = 0.5 }).apply(&.{}, @splat(0.3))) |v| try near(0.3, v, 1e-5);
+    for ((Chroma{ .hue = 77, .saturation = 0.5 }).apply(&.{}, &.{}, @splat(0.3))) |v| try near(0.3, v, 1e-5);
 }
 
 test "a slice changes its own colors, and density the stronger ones more" {
@@ -2036,17 +2055,17 @@ test "a slice changes its own colors, and density the stronger ones more" {
             return fwg.fromOklab(0.6, strength * @cos(hue), strength * @sin(hue));
         }
     };
-    const ring: slices.Ring = .of(.{ .blue = .{ .hue = 1, .saturation = 0.5 }, .red = .{ .density = 1 } });
+    const ring: slices.Rings = .of(.{ .blue = .{ .hue = 1, .saturation = 0.5 }, .red = .{ .density = 1 } }, &.{});
     const none: Chroma = .{};
-    for (Of.color(.magenta, 0.15), none.apply(&ring, Of.color(.blue, 0.1))) |want, v| try near(want, v, 1e-4);
+    for (Of.color(.magenta, 0.15), none.apply(&ring, &.{}, Of.color(.blue, 0.1))) |want, v| try near(want, v, 1e-4);
     for ([_]slices.Name{ .skin, .yellow, .green, .cyan, .magenta }) |n| {
-        for (Of.color(n, 0.1), none.apply(&ring, Of.color(n, 0.1))) |want, v| try near(want, v, 1e-4);
+        for (Of.color(n, 0.1), none.apply(&ring, &.{}, Of.color(n, 0.1))) |want, v| try near(want, v, 1e-4);
     }
-    for (none.apply(&ring, @splat(0.3))) |v| try near(0.3, v, 1e-4);
+    for (none.apply(&ring, &.{}, @splat(0.3))) |v| try near(0.3, v, 1e-4);
     var last: f32 = 1;
     for ([_]f32{ 0.02, 0.06, 0.15, 0.25 }) |strength| {
         const from = Of.color(.red, strength);
-        const to = none.apply(&ring, from);
+        const to = none.apply(&ring, &.{}, from);
         // All channels alike, so that it is the same color with less light.
         for (from, to) |a, b| try near(to[0] / from[0], b / a, 1e-2);
         try testing.expect(to[0] / from[0] < last);

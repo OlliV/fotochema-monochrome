@@ -20,7 +20,7 @@ typedef struct {
     float kind, radius, width, pad;
 } FcInstance;
 
-enum { FC_MASKS = 16, FC_BANDS = 9, FC_SLICES = 7 };
+enum { FC_MASKS = 16, FC_BANDS = 9, FC_SLICES = 7, FC_RINGS = (FC_MASKS + 1) * (FC_SLICES + 1) };
 
 typedef struct {
     float view[4];        // viewer area in points
@@ -69,10 +69,10 @@ typedef struct {
     float of_cones[3][4];
     float oklab[3][4];
     float chroma[4];    // saturation, color boost, how strong a color is that gets half of the boost, and the number of masks
-    float mask_chroma[FC_MASKS][4]; // what each mask adds to the first two, and to `turn`
+    float mask_chroma[FC_MASKS][4]; // what each mask adds to the first two, and to `turn`; 1 if it has slices
     float from_oklab[3][4]; // to the cube roots of the cones
-    float turn[4];      // how far hues turn, in degrees; 1 if there are slices; how strong a color is, for how light it is, that gets half of their density
-    float slices[FC_SLICES + 1][4]; // slices.Ring in src/tools/slices.zig: a hue, and for it a turn, both in radians, the saturation to add, and how many stops darker; the first again at the end
+    float turn[4];      // how far hues turn, in degrees; 1 if there are slices; how strong a color is, for how light it is, that gets half of their density; 1 if masks have some
+    float slices[FC_RINGS][4]; // slices.Ring in src/tools/slices.zig, of the picture and then of each mask: a hue, and for it a turn, both in radians, the saturation to add, and how many stops darker; the first again at the end
     float tone_base[4]; // InColors.Tones in src/tools/detail.zig; the fourth is 1 for a negative
     float tone_range[4]; // the fourth is the gamut that `screen` goes to, an fwg.Gamut
     float profile[4];   // of a profile of Lightroom: how much of the cooler light there is, and 1 to use its tone curve

@@ -264,11 +264,13 @@ pub const Live = struct {
         const grid_scroll = app.browser.grid.scroll;
         const disturbs = w.disturbs();
         by_name.opened = .empty;
+        by_name.opened_in_masks = .empty;
         c.fc_assistant_acts(true);
         defer {
             c.fc_assistant_acts(false);
             if (disturbs) app.event(.{ .type = if (mouse.x < 0) c.FC_EVENT_LEAVE else c.FC_EVENT_MOVE, .x = mouse.x, .y = mouse.y, .second = second });
             for (std.enums.values(Section)) |s| if (by_name.opened.contains(s)) app.panels.collapsed.insert(s);
+            app.panels.mask_collapsed.setUnion(by_name.opened_in_masks);
             app.inspector_scroll = scroll;
             app.browser.grid.scroll = grid_scroll;
         }
