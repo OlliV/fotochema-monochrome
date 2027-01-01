@@ -1998,6 +1998,8 @@ void fc_choose(const char *title, const char *message, int command, const char *
     });
 }
 
+bool fc_can_ask(void) { return view || asks; }
+
 void fc_confirm(const char *title, const char *message, const char *action) {
     if (!view && asks) {
         fprintf(stderr, "Asks: %s\n%s\n  cmd:confirmed  %s\n", title, message, action);

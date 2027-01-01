@@ -253,6 +253,18 @@ bool fc_headless_export(const char *png_path, const char *preset);
 void fc_show_settings(void);
 // One of its tabs, by name ("General" if none matches), without showing it.
 bool fc_headless_settings(const char *png_path, const char *tab);
+void fc_show_settings_page(const char *title);
+
+// The models for AI noise reduction, by their place in network.m; see model.m. Main thread.
+typedef struct {
+    bool there, loading;
+    float share;       // of the download
+    char problem[256]; // what went wrong with the last one, or ""
+} FcModelState;
+FcModelState fc_model_state(int model);
+void fc_model_download(int model);
+void fc_model_stop(int model);
+void fc_model_remove(int model);
 
 // Assistants (src/platform/assistant.m, src/mcp/live.zig). They come in over a
 // socket in a folder of the user's own. All return -1 if that fails.
@@ -317,6 +329,8 @@ void fc_ask_existing(const char *path, bool batch, bool more);
 bool fc_headless_ask_existing(const char *png_path, bool batch);
 // Asks before doing something; leads to fc_app_command(FC_CMD_CONFIRMED) if the
 // answer is yes. Without a window the answer is yes.
+// Whether there is anybody to ask: a window, or a client without one.
+bool fc_can_ask(void);
 void fc_confirm(const char *title, const char *message, const char *action);
 // Tells something that needs more room than the status bar. Without a window
 // it is printed.
@@ -524,6 +538,7 @@ enum {
     FC_CMD_LIBRARY_ADD,    // the value is a folder, or empty to ask for one
     FC_CMD_LIBRARY_REMOVE, // the value is one of its folders
     FC_CMD_PROCESS,        // the value is "embedded", "film", or the name of an imported file
+    FC_CMD_MODEL,       // download a model for AI noise reduction; the value is its id, or empty for none
     FC_CMD_PROCESS_FILE,   // import one; the value is its path, or empty to ask for one
     FC_CMD_PROCESS_FOLDER, // show the imported ones in the Finder
     FC_CMD_LENS_OWN,       // show the app's folder for lens profiles in the Finder
@@ -571,6 +586,8 @@ void fc_app_field_back(size_t field);  // keep it as it was after all; shows the
 void fc_app_fields_done(bool ok);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export
+const char *fc_app_model_path(int model); // where it is kept, or "". Any thread
+void fc_app_model_changed(void);         // it came or went
 void fc_app_preferences_changed(void);  // something in the Settings window
 void fc_app_colors_chosen(void);         // something the scopes may go by: in the export window, or for the video monitor
 bool fc_monitor_hdr(void);               // the video monitor gets HDR, or would if it were there

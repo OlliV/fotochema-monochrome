@@ -4,6 +4,7 @@ const c = @import("c");
 const App = @import("app.zig").App;
 const settings = @import("settings.zig");
 const camera_profile = @import("camera_profile.zig");
+const denoiser = @import("tools/denoiser.zig");
 const preferences = @import("preferences.zig");
 const color_panel = @import("color_panel.zig");
 const exporter = @import("export/export.zig");
@@ -117,6 +118,12 @@ export fn fc_app_quit() void {
 export fn fc_app_preferences_changed() void {
     usePreferences();
 }
+export fn fc_app_model_path(model: c_int) [*:0]const u8 {
+    return denoiser.path(@intCast(model)).ptr;
+}
+export fn fc_app_model_changed() void {
+    app.modelChanged();
+}
 export fn fc_app_colors_chosen() void {
     app.measureIn(preferences.measuredColors());
     app.exportIn(preferences.exportColors());
@@ -155,6 +162,9 @@ pub fn main(init: std.process.Init) !void {
     app = .init(init.gpa, init.io);
     app.begin();
     defer app.deinit();
+    var models: [4096]u8 = @splat(0);
+    c.fc_support_folder("Models", &models, models.len);
+    denoiser.setFolder(init.io, std.mem.sliceTo(&models, 0));
     if (args.len > 2 and std.mem.eql(u8, args[1], "--script")) return script(init.io, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--mcp-headless")) {
         if (!c.fc_headless_init(shaders)) return error.NoGpu;
@@ -258,7 +268,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
     var n: [7]f32 = @splat(0);
-    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.startsWith(u8, verb, "process") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
+    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.startsWith(u8, verb, "model") and !std.mem.startsWith(u8, verb, "process") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
     }
@@ -291,6 +301,15 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         app.setPresetFolder(arg);
     } else if (std.mem.eql(u8, verb, "processes")) { // processes:folder to keep imported processes in; before opening anything
         camera_profile.setFolder(app.gpa, io, arg);
+    } else if (std.mem.eql(u8, verb, "models")) { // models:folder with the model for AI noise reduction, or to download it to
+        denoiser.setFolder(io, arg);
+        app.modelChanged();
+    } else if (std.mem.eql(u8, verb, "model")) { // model:download, model:remove or model: for how the newest is
+        if (std.mem.eql(u8, arg, "download")) c.fc_model_download(denoiser.newest) else if (std.mem.eql(u8, arg, "remove")) c.fc_model_remove(denoiser.newest);
+        while (c.fc_model_state(denoiser.newest).loading) try io.sleep(.fromMilliseconds(50), .awake);
+        app.modelChanged();
+        const state = c.fc_model_state(denoiser.newest);
+        std.debug.print("model {s} {s}\n", .{ if (state.there) "there" else "missing", std.mem.sliceTo(&state.problem, 0) });
     } else if (std.mem.eql(u8, verb, "process")) { // process:look.cube imports a process and uses it
         app.menu(c.FC_CMD_PROCESS_FILE, arg);
     } else if (std.mem.eql(u8, verb, "menu")) { // menu:command,value as if chosen from a popup menu
@@ -585,6 +604,7 @@ test {
     _ = @import("dcp.zig");
     _ = @import("tools/chart.zig");
     _ = @import("tools/mottle.zig");
+    _ = @import("tools/denoiser.zig");
     _ = @import("tools/noise.zig");
     _ = @import("tools/heal/dust.zig");
     _ = @import("tools/heal/residue.zig");

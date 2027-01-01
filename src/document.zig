@@ -816,6 +816,8 @@ pub const Document = struct {
         const found = if (d.noise) |*f| f else return .{};
         var out = wanted;
         out.detail = found.detail; // another has to be found first
+        out.ai = found.ai;
+        out.model = found.model_name;
         return out;
     }
 
@@ -836,10 +838,10 @@ pub const Document = struct {
     pub fn lacksNoise(d: *const Document, e: *const Edit) bool {
         const want = e.grain();
         if (want.isNone() or d.noiseless) return false;
-        return if (d.noise) |*f| f.detail != want.detail else true;
+        return if (d.noise) |*f| !want.isAlike(.{ .detail = f.detail, .ai = f.ai, .model = f.model_name }) else true;
     }
 
-    /// Takes what `noise.find` found. Null if there is nothing it could go by.
+    /// Takes what `denoiser.find` found. Null if there is nothing it could go by.
     pub fn setNoise(d: *Document, found: ?noise.Found) void {
         d.noiseless = found == null;
         if (found == null) return;
@@ -851,6 +853,13 @@ pub const Document = struct {
         };
     }
 
+    /// Has it found again with AI if something stood in for that, as a model came.
+    pub fn retryNoise(d: *Document) void {
+        if (d.noise) |*f| if (f.stand_in) |why| if (why != .no_mosaic) {
+            f.ai = false;
+        };
+    }
+
     /// Settings for as much noise as there is to be seen in the picture as it is graded.
     /// Null if it can't be measured.
     pub fn measureNoise(d: *Document, e: *const Edit) !?noise.Settings {
@@ -859,6 +868,8 @@ pub const Document = struct {
         const finish: color.Finish = .from(&d.source, e, s.held.?.wb);
         var out: noise.Settings = .suited(color.visibleNoise(&finish, &model, &d.source, &s.small));
         out.detail = e.noise.detail;
+        out.ai = e.noise.ai;
+        out.model = e.noise.model;
         return out;
     }
 

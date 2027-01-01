@@ -3,6 +3,7 @@ const std = @import("std");
 const c = @import("c");
 const mono = @import("mono.zig");
 const noise = @import("tools/noise.zig");
+const denoiser = @import("tools/denoiser.zig");
 const tone = @import("tone.zig");
 const detail = @import("tools/detail.zig");
 const calming = @import("tools/calm.zig");
@@ -199,13 +200,13 @@ const Denoising = struct {
     /// Null if it was waited for.
     thread: ?std.Thread = null,
     source: *const mono.Source,
-    detail: f32,
+    want: noise.Use,
     progress: Progress = .{},
     found: anyerror!?noise.Found = null,
     done: std.atomic.Value(bool) = .init(false),
 
     fn run(j: *Denoising, gpa: std.mem.Allocator) void {
-        j.found = noise.find(gpa, j.source, j.detail, &j.progress);
+        j.found = denoiser.find(gpa, j.source, j.want, &j.progress);
         j.done.store(true, .release);
         c.fc_wake();
     }
@@ -426,6 +427,8 @@ pub const App = struct {
     finding: ?*Finding = null,
     fogging: ?*FogSearch = null,
     denoising: ?*Denoising = null,
+    /// The models that were offered already.
+    asked_models: std.bit_set.Integer(c.FC_MODELS) = .empty,
     /// What was found and is not repaired yet.
     dust: ?Dust = null,
     mend: ?Mend = null,
@@ -1185,6 +1188,7 @@ pub const App = struct {
             c.FC_CMD_ROLL_SHARE => return a.measureRoll(std.mem.eql(u8, value, "both")),
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
             c.FC_CMD_PROCESS => a.useProcess(value),
+            c.FC_CMD_MODEL => return if (value.len > 0) if (denoiser.known(value)) |i| c.fc_model_download(@intCast(i)),
             c.FC_CMD_PROCESS_FILE => if (value.len > 0) a.importProcess(value) else c.fc_choose_process(c.FC_CMD_PROCESS_FILE, "Choose a camera profile (.dcp), a 3D LUT (.cube) or a Lightroom profile (.xmp). The app keeps a copy."),
             c.FC_CMD_PROCESS_FOLDER => return if (camera_profile.library()) |l| a.showFolder(l.folder),
             c.FC_CMD_LENS_OWN => return a.showLensProfiles(),
@@ -4841,7 +4845,8 @@ pub const App = struct {
         const dragging = a.gradual and (a.ui.down or a.panel_turn != null);
         a.seekNoise(d, dragging);
         const look = a.finishedLook(d);
-        d.drawColors(&look, dragging, a.measured_colors) catch {
+        // While a slider moves, the scan can wait. Somebody who holds an eye is looking at it.
+        d.drawColors(&look, dragging and a.held_eye == null, a.measured_colors) catch {
             a.notify("Not enough memory for color", .{});
             return false;
         };
@@ -6974,19 +6979,49 @@ pub const App = struct {
         if (u.button(b[1], "Auto", .{ .enabled = s.enabled })) a.autoNoise(d);
         if (!s.enabled) return;
         col.y += 4;
+        if (u.segmented(col.row(26), &.{ "Standard", "AI" }, if (s.ai) 1 else 0)) |i| a.setNoiseAi(d, i == 1);
+        col.y += 4;
         const usual: noise.Settings = .{};
         const part: Ui.Slider = .{ .min = 0, .max = 1, .default = usual.luminance, .scale = 100, .decimals = 0 };
         _ = u.slider(col.row(24), "Luminance", &s.luminance, part);
         var of_color = part;
         of_color.default = usual.color;
         _ = u.slider(col.row(24), "Color", &s.color, of_color);
-        var of_detail = part;
-        of_detail.default = usual.detail;
-        _ = u.slider(col.row(24), "Detail", &s.detail, of_detail);
+        if (!s.ai) {
+            var of_detail = part;
+            of_detail.default = usual.detail;
+            _ = u.slider(col.row(24), "Detail", &s.detail, of_detail);
+        }
         if (a.denoising) |j| {
             var buf: [64]u8 = undefined;
             u.label(col.row(20), std.fmt.bufPrint(&buf, "Finding the noise… {d:.0}%", .{100 * j.progress.share()}) catch "", .body, theme.dim, .left);
         } else if (d.noiseless) u.label(col.row(20), "The noise can’t be measured", .body, theme.dim, .left);
+        if (s.ai) a.noiseModel(col, d);
+    }
+
+    /// Which model the picture was edited with, and what to do if it isn't there.
+    fn noiseModel(a: *App, col: *Column, d: *Document) void {
+        const u = &a.ui;
+        const s = &d.edit.noise;
+        var buf: [128]u8 = undefined;
+        const i = denoiser.known(s.model.slice()) orelse {
+            u.label(col.row(20), "Standard: the AI model is too new for this app", .body, theme.dim, .left);
+            return;
+        };
+        const name = denoiser.about(i).name;
+        if (!denoiser.suits(&d.source)) return u.label(col.row(20), "Standard, as this isn’t a RAW file", .body, theme.dim, .left);
+        const state = c.fc_model_state(@intCast(i));
+        if (state.loading) {
+            u.label(col.row(20), std.fmt.bufPrint(&buf, "Downloading {s}… {d:.0}%", .{ name, 100 * state.share }) catch "", .body, theme.dim, .left);
+        } else if (!denoiser.ready[i]) {
+            u.label(col.row(20), std.fmt.bufPrint(&buf, "Standard: {s} is missing", .{name}) catch "", .body, theme.dim, .left);
+            if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Download {s}", .{name}) catch "", .{})) c.fc_model_download(@intCast(i));
+        } else {
+            const failed = if (d.noise) |*f| f.stand_in != null and a.denoising == null else false;
+            u.label(col.row(20), std.fmt.bufPrint(&buf, "{s}{s}", .{ if (failed) "Standard, as this failed: " else "Model: ", name }) catch "", .body, theme.dim, .left);
+        }
+        if (i == denoiser.newest) return;
+        if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Change to {s}", .{denoiser.about(denoiser.newest).name}) catch "", .{})) a.useNewestModel(d);
     }
 
     fn defectsSection(a: *App, col: *Column, d: *Document) void {
@@ -7253,11 +7288,12 @@ pub const App = struct {
     /// Has the noise found if the edit needs it, and stops if it no longer does.
     fn seekNoise(a: *App, d: *Document, dragging: bool) void {
         const needed = d.lacksNoise(&d.edit);
-        const wanted = d.edit.noise.detail;
-        if (a.denoising) |j| if (!needed or j.detail != wanted and !dragging) a.stopNoise();
+        const wanted = d.edit.grain();
+        if (a.denoising) |j| if (!needed or !j.want.isAlike(wanted) and !dragging) a.stopNoise();
+        if (!dragging) a.askForModel(d);
         if (!needed or dragging or a.denoising != null) return;
         const j = a.gpa.create(Denoising) catch return;
-        j.* = .{ .source = &d.source, .detail = wanted };
+        j.* = .{ .source = &d.source, .want = wanted };
         if (a.gradual) j.thread = std.Thread.spawn(.{}, Denoising.run, .{ j, a.gpa }) catch null;
         if (j.thread == null) j.run(a.gpa);
         a.denoising = j;
@@ -7288,6 +7324,53 @@ pub const App = struct {
         j.found = null; // the document has it now
         d.setNoise(found);
         if (found == null) a.notify("The noise of this picture can’t be measured", .{});
+    }
+
+    /// Uses AI or not. A picture that had it before keeps its model.
+    fn setNoiseAi(a: *App, d: *Document, on: bool) void {
+        const s = &d.edit.noise;
+        if (on and !denoiser.suits(&d.source)) return a.notify("AI noise reduction needs a RAW file", .{});
+        if (on and s.model.len == 0) return a.useNewestModel(d);
+        s.ai = on;
+    }
+
+    fn useNewestModel(a: *App, d: *Document) void {
+        if (!denoiser.ready[denoiser.newest]) {
+            a.notify("AI noise reduction needs its model, from AI Models in Settings", .{});
+            return c.fc_show_settings_page("AI Models");
+        }
+        d.edit.noise.ai = true;
+        d.edit.noise.model = noise.ModelName.from(std.mem.span(denoiser.about(denoiser.newest).id)).?;
+    }
+
+    /// Offers to download the model a picture was edited with, once for each.
+    fn askForModel(a: *App, d: *const Document) void {
+        const want = d.edit.grain();
+        if (!want.ai or !denoiser.suits(&d.source) or !c.fc_can_ask()) return;
+        const i = denoiser.known(want.model.slice()) orelse return;
+        if (denoiser.ready[i] or a.asked_models.isSet(i) or c.fc_model_state(@intCast(i)).loading) return;
+        a.asked_models.set(i);
+        const about = denoiser.about(i);
+        var title: [128]u8 = undefined;
+        var text: [512]u8 = undefined;
+        c.fc_choose(
+            (std.fmt.bufPrintSentinel(&title, "Download the AI model {s}?", .{about.name}, 0) catch return).ptr,
+            (std.fmt.bufPrintSentinel(&text, "This picture was edited with it, and it isn’t on this Mac. It is {d:.0} MB, from Hugging Face. Until it is here, the picture is shown and exported with standard noise reduction. The edit itself stays as it is.", .{@as(f64, @floatFromInt(about.size)) / 1e6}, 0) catch return).ptr,
+            c.FC_CMD_MODEL,
+            "Download",
+            about.id,
+            "Use Standard for Now",
+            "",
+        );
+    }
+
+    /// A model for AI noise reduction was downloaded or removed.
+    pub fn modelChanged(a: *App) void {
+        const was = denoiser.ready;
+        denoiser.look(a.io);
+        for (denoiser.ready, was) |now, before| if (now and !before) {
+            if (a.doc) |d| d.retryNoise();
+        };
     }
 
     /// Turns it on or off. The first time it chooses how much by itself.

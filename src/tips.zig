@@ -432,6 +432,8 @@ pub fn of(s: Section, medium: Medium) []const Tip {
         .noise => &.{
             .{ .name = "Enable", .text = "Reduces noise. The first time it chooses how much by itself, by how much of it can be seen. Finding it takes a few seconds." },
             .{ .name = "Auto", .text = "Chooses Luminance and Color again. Worth it after the picture was made much lighter or darker." },
+            .{ .name = "Standard", .text = "Finds the noise by what is alike in the picture. Takes a few seconds." },
+            .{ .name = "AI", .text = "Finds the noise with a neural network, which is better at telling fine detail from strong noise. Takes longer, and needs a model that Settings downloads once. RAW files only." },
             .{ .name = "Luminance", .text = "How much of the noise in light and dark goes away. A little that is left looks more natural than none." },
             .{ .name = "Color", .text = "How much of the colored specks and blotches goes away. Usually all of it can." },
             .{ .name = "Detail", .text = "Higher keeps more of the finest texture, but also takes some noise for it. Lower is smoother. The noise is found again, which takes a few seconds." },

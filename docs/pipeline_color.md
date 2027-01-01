@@ -47,9 +47,22 @@ Noise is taken from the RAW before anything else is done to it (`src/tools/noise
 - **Measuring.** The variance of noise is a line: so much per light, and a little that is always there. `Model.measure` fits that line for each color in the file itself, from the calmest blocks of 8 by 8 at each brightness. They are chosen by their coarse contrast and measured by their fine one, which for noise have nothing to do with each other. So no table of cameras or ISO is needed.
 - **Evening out.** `Curve` bends the values so that noise is 1 everywhere (Anscombe's transform for that line). Its way back allows for what the bending does to averages, or shadows would get darker.
 - **Finding.** Each two by two photosites become one cell, with how light it is and three differences in color. The four see places half a cell apart, which would look like color at edges, so that is taken out first and put back afterwards. Blocks that look alike are put together and only what they share is kept (BM3D), once roughly and once more by the result. The same is done before in copies of 1/2, 1/4, and 1/8 size, as blotches are larger than a block. Hot photosites are evened out first.
-- **Taking it away.** What is kept is the noise (`Found`), apart for light and color, in 16-bit floats: 8 bytes for each cell, so 100 MB for 51 megapixels. *Luminance* and *Color* only say how much of each to subtract, which takes milliseconds before the scan is made again. Only *Detail* needs the noise found anew.
+- **Taking it away.** What is kept is the noise (`Found`), apart for light and color, in 16-bit floats: 8 bytes for each cell, so 100 MB for 51 megapixels. *Luminance* and *Color* only say how much of each to subtract, which takes milliseconds before the scan is made again. Only *Detail*, and changing between *Standard* and *AI*, need the noise found anew.
 
 Finding takes about 5 seconds for 51 megapixels on an M2 Pro. In the app it goes on in the background, and the picture is shown with its noise until then (`Document.removable`). Exports find it themselves. Masks that go by tones read the monochrome copy, which keeps its noise, on the screen as in exports.
+
+**With AI** (`src/tools/denoiser.zig`), only the finding differs. The model, a NAFNet named Okeinla, makes three finished planes out of the mosaic. Of those only the color each photosite has is used, and what it differs by from the value in the file, bent by the same `Curve`, is the noise. So flat field, lenses, demosaic, *Luminance*, and *Color* work as before; in tests this also came closer to the truth than the demosaic of the model itself.
+
+- The network is built by hand in MPSGraph from the numbers in the ONNX file (`src/platform/network.m`), in 32-bit floats. The file has to have the size and SHA-256 listed there, so nothing else is ever read. Names of steps in it are relied on.
+- It works on tiles of 1024 by 1024 photosites that overlap by 256 and fade into one another over 128. The model gives each tile a brightness of its own, so each color of a tile is scaled to the mean of what went in, and, where that is nearly black, as in the brightest tile.
+- Values below black go in as they are. Cut off at 0, as the description of the model has it, the shadows get too bright and turn green.
+- Broken photosites are evened out before, as the model takes them for something in the picture.
+- It takes about 10 seconds for 51 megapixels on an M2 Pro, 2 of them for making the network ready.
+- Where it can't be done, `Found.stand_in` says why and the standard way is used: without the model, with one only a newer app knows, for files without a mosaic, or if the GPU fails.
+
+**Versions.** The models the app knows are listed in `src/platform/network.m`, and each edit has the `id` of its own (`noise.Settings.model`). A new one goes at the end of the list, and `FC_MODELS` up by one; the others have to stay, or pictures edited with them would change. If it isn't a NAFNet of the same size, `network:` has to build it too. New edits get the last one. `App.askForModel` offers one that is missing, once for each run of the app.
+
+The models aren't in the app. `src/platform/model.m` downloads them from Hugging Face at a fixed revision to `~/Library/Application Support/Fotochema Monochrome/Models`, for the page *AI Models* in Settings.
 
 *Auto* (`Document.measureNoise`) works out how strong the noise is in finished tones, by the measured line and by how steeply the finish turns light into tones, on the small copy. `Settings.suited` has what follows from that.
 
@@ -235,7 +248,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | White balance, on release | The scan with all repairs, and all that is made from it | Everything |
 | Flat field, vignetting of either lens, lateral color error | Everything except decoding | Everything |
 | *Luminance* and *Color* of *Noise reduction*, on release | The scan with all repairs, and all that is made from it, but not the monochrome copy | Everything |
-| *Noise reduction* turned on, or its *Detail* | The noise, in the background, and then the same | Everything |
+| *Noise reduction* turned on, its *Detail*, or *Standard* or *AI* | The noise, in the background, and then the same | Everything |
 | Repair | The film around it in each plane and in the monochrome copy, layers in use, the finish | That part of the scan, and the layers |
 | Mask: its grade | The finish | Tables and a few numbers |
 | Mask: its shape, strokes, tones, or colors | That mask, the finish | That mask, and the tables |
@@ -250,7 +263,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Step | Code |
 |---|---|
 | The scan | `Source.flatten` and `Source.renderColors` in `src/mono.zig`, called by `scan` in `src/color.zig`; kept in `Document.colors`, by `Document.scanColors` |
-| Noise | `src/tools/noise.zig`: `find`, and `Found.without`, called by `Document.scanWithout`; in the background by `App.seekNoise` |
+| Noise | `src/tools/denoiser.zig`: `find`, which uses `src/tools/noise.zig`: `find`, and `Found.without`, called by `Document.scanWithout`; in the background by `App.seekNoise` |
 | Repairs | `applyColors` in `src/tools/heal/heal.zig` |
 | Presence and detail | `applyDetail` in `src/color.zig`, `InColors` in `src/tools/detail.zig`, `color_detail` in the shader |
 | White balance as kelvin and tint | `src/white.zig` |

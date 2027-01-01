@@ -362,12 +362,31 @@ Press *Enable*. The app measures how much noise the camera has made in this pict
 
 - *Luminance* is how much of the noise in light and dark goes away. *Auto* leaves a little of it, as surfaces without any look like plastic.
 - *Color* is how much of the colored specks and blotches goes away. Usually all of them can.
-- *Detail* keeps more of the finest texture when it is higher, along with some noise, and makes everything smoother when it is lower. The noise has to be found again for it, which takes a few seconds each time.
+- *Standard* and *AI* are two ways of finding the noise; see below.
+- *Detail*, which is only there for *Standard*, keeps more of the finest texture when it is higher, along with some noise, and makes everything smoother when it is lower. The noise has to be found again for it, which takes a few seconds each time.
 - *Auto* chooses *Luminance* and *Color* again. Use it after making the picture much lighter or darker, as that changes how much noise can be seen.
 
 While you drag *Luminance* or *Color*, the picture changes when you let go. Look at it at 1:1 (<kbd>Z</kbd>), as most noise can't be seen when the whole picture is in the window, and use [before and after](#before-and-after) to compare. Broken photosites, which are bright colored dots in the same place in every picture, go away as well.
 
 It works best on RAW files. A TIFF has been through another program, which has changed the noise, so there less of it is found.
+
+*AI* finds the noise with a neural network, which has learned what pictures look like. It is better at telling fine detail from strong noise, so use it for pictures with very little light or that were brightened a lot. With less noise there is little difference, and *Standard* is quicker. *AI* needs a model, which the app downloads once, 117 MB, when you press *Download* in *Settings › AI Models*. After that it works without a connection: pictures are never sent anywhere. It only works on RAW files.
+
+Each edit remembers which version of the model it was made with, and the panel names it. So when there is a newer one, pictures you have finished stay as they are; to use the newer one, press *Change to*. *Settings › AI Models* lists every version the app knows, the older ones too. You can remove one and download it again at any time. If you open a picture whose version isn’t on this Mac, the app asks whether to download it. Until it is there, the picture is shown and exported with *Standard*, and the edit stays as it was.
+
+Here are three pictures at 1:1. In each, the left is without noise reduction, the middle, marked *ours*, is *Standard*, and the right, marked *ai_neg*, is the model for *AI*.
+
+![A dark panel with white letters under a metal edge, three times: full of colored specks on the left, clean with faint blotches in the middle, and clean on the right](images/arc_cmp.png)
+
+A Hasselblad X1D II at ISO 12800, brightened a lot. *AI* leaves the dark panel more even.
+
+![Ribbed metal beside a red ring, three times: grainy on the left, and smooth with all the ribs in the middle and on the right](images/job_cmp.png)
+
+The same camera at ISO 25600, with more light. Both ways are nearly alike.
+
+![Somebody holding a camera in front of a brick wall, three times: grainy on the left, and cleaner in the middle and on the right](images/canon_cmp.png)
+
+A Canon EOS 10D from 2003 at ISO 800. *AI* is a little cleaner, with about as much detail.
 
 *Blur* with *Keep edges*, in [*Detail*](#presence-and-detail), is for film grain.
 
@@ -665,7 +684,7 @@ At full size, without straightening, perspective, or distortion correction, pixe
 
 ### Settings
 
-*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, whether pictures in color are shown in sRGB or Display P3, whether their scopes and clipping go by the export, the screen, or a video monitor, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), *Panels* about [a color panel](#a-color-panel), and *Assistant* about [working with an assistant](#working-with-an-assistant).
+*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, whether pictures in color are shown in sRGB or Display P3, whether their scopes and clipping go by the export, the screen, or a video monitor, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), *Panels* about [a color panel](#a-color-panel), *AI Models* downloads and removes the models for [noise reduction](#noise-reduction) with AI, and *Assistant* about [working with an assistant](#working-with-an-assistant).
 
 ### A video monitor
 

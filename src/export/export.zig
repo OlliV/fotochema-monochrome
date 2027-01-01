@@ -11,7 +11,7 @@ const detail = @import("../tools/detail.zig");
 const calming = @import("../tools/calm.zig");
 const heal = @import("../tools/heal/heal.zig");
 const mottle = @import("../tools/mottle.zig");
-const noise = @import("../tools/noise.zig");
+const denoiser = @import("../tools/denoiser.zig");
 const Progress = @import("../progress.zig").Progress;
 const geo = @import("../tools/frame/geometry.zig");
 const parallel = @import("../parallel.zig");
@@ -329,7 +329,7 @@ fn withoutNoise(gpa: std.mem.Allocator, source: *const mono.Source, edit: *const
     const use = edit.grain();
     if (use.isNone()) return null;
     var progress: Progress = .{};
-    const found = try noise.find(gpa, source, use.detail, &progress) orelse return null;
+    const found = try denoiser.find(gpa, source, use, &progress) orelse return null;
     defer found.deinit();
     return try found.without(source, use);
 }

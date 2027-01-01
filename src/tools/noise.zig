@@ -1,4 +1,5 @@
-//! Takes away the noise of the sensor, for digital pictures in color.
+//! Takes away the noise of the sensor, for digital pictures in color. This is the standard
+//! way of finding it; the one with AI is in denoiser.zig, and only differs in `find`.
 //!
 //! It works on what the photosites measured, before anything else is done to it.
 //! Only there is noise simple: each photosite has its own, and how strong it is
@@ -23,6 +24,7 @@ const parallel = @import("../parallel.zig");
 const simd = @import("../simd.zig");
 const mono = @import("../mono.zig");
 const Progress = @import("../progress.zig").Progress;
+const Text = @import("lens/correction.zig").Text;
 const F = simd.F;
 
 /// Changing these is a matter of a moment, but for `detail`.
@@ -33,11 +35,17 @@ pub const Settings = struct {
     /// ...and of that in color.
     color: f32 = 1,
     /// What to do about what may be either, 0 to 1: more keeps it.
-    detail: f32 = 0.5,
+    detail: f32 = usual_detail,
+    /// Whether to find the noise with a neural network (denoiser.zig), which has no use
+    /// for `detail`.
+    ai: bool = false,
+    /// Which one, by the `id` in network.m, so that the picture stays as it is when there are
+    /// newer ones. Kept while `ai` is off. Empty for the first there was.
+    model: ModelName = .{},
 
     pub fn use(s: Settings) Use {
         const clamp = std.math.clamp;
-        const out: Use = .{ .luminance = clamp(s.luminance, 0, 1), .color = clamp(s.color, 0, 1), .detail = clamp(s.detail, 0, 1) };
+        const out: Use = .{ .luminance = clamp(s.luminance, 0, 1), .color = clamp(s.color, 0, 1), .detail = if (s.ai) usual_detail else clamp(s.detail, 0, 1), .ai = s.ai, .model = if (s.ai) s.model else .{} };
         return if (s.enabled and (out.luminance > 0 or out.color > 0)) out else .{};
     }
 
@@ -64,14 +72,27 @@ pub const Use = struct {
     luminance: f32 = 0,
     color: f32 = 0,
     detail: f32 = 0,
+    ai: bool = false,
+    model: ModelName = .{},
 
     pub fn isNone(u: Use) bool {
         return u.luminance == 0 and u.color == 0;
     }
+    /// Whether the same noise does for both.
+    pub fn isAlike(u: Use, other: Use) bool {
+        return u.detail == other.detail and u.ai == other.ai and std.mem.eql(u8, u.model.slice(), other.model.slice());
+    }
 };
 
+pub const usual_detail = 0.5;
+/// As it is saved. One that is too long would make the whole file unreadable.
+pub const ModelName = Text(64);
+
+/// Why the noise was found without AI though it was wanted.
+pub const StandIn = enum { no_model, unknown_model, no_mosaic, failed };
+
 /// What is there of each cell: two greens with color filters, or one.
-const most = 4;
+pub const most = 4;
 /// Cells along each side of a block.
 const side = 8;
 const Block = [side]F;
@@ -94,12 +115,12 @@ const ease = 0.65;
 /// round with the noise of both, and then without.
 const alike = [2]f32{ 3.2, 0.5 };
 /// How far a photosite is beyond all around it to be a broken one.
-const spark = 4;
+pub const spark = 4;
 
 // ------------------------------------------------------------- the values
 
 /// The photosites or pixels of a source as cells.
-const Cells = struct {
+pub const Cells = struct {
     src: *const mono.Source,
     w: usize,
     h: usize,
@@ -110,7 +131,7 @@ const Cells = struct {
     black: [most]f32,
 
     /// Null if there are no colors.
-    fn of(src: *const mono.Source) ?Cells {
+    pub fn of(src: *const mono.Source) ?Cells {
         const i = &src.info;
         if (!i.mono) return .{ .src = src, .w = i.width / 2, .h = i.height / 2, .n = 4, .colors = i.cfa, .black = i.black };
         if (i.colors == null) return null;
@@ -126,7 +147,7 @@ const Cells = struct {
     }
 
     /// Eight in a row, above black.
-    inline fn lanes(c: *const Cells, channel: usize, x: usize, y: usize) F {
+    pub inline fn lanes(c: *const Cells, channel: usize, x: usize, y: usize) F {
         const all = c.values() + c.place(channel, x, y);
         const step: usize = if (c.n == 3) 3 else 2;
         var out: [simd.n]u16 = undefined;
@@ -136,7 +157,7 @@ const Cells = struct {
 
     /// The first color channel each one is turned into is how light the cell is. The
     /// matrix has no scale, so noise of 1 stays noise of 1.
-    inline fn mix(n: usize, v: [most]F) [most]F {
+    pub inline fn mix(n: usize, v: [most]F) [most]F {
         if (n == 4) {
             const a = v[0] + v[3];
             const b = v[1] + v[2];
@@ -329,7 +350,7 @@ pub const Model = struct {
 };
 
 /// Bends the light of a color so that noise is 1 everywhere, and back.
-const Curve = struct {
+pub const Curve = struct {
     line: Line,
     /// Value at black, and what each unit below it adds.
     zero: f32,
@@ -341,7 +362,7 @@ const Curve = struct {
 
     const size = 1024;
 
-    fn of(line: Line, white: f32) Curve {
+    pub fn of(line: Line, white: f32) Curve {
         var c: Curve = .{ .line = line, .zero = 0, .slope = 1 / @sqrt(line.floor), .shift = undefined, .step = 1 };
         if (line.gain > 0) c.zero = 2 / line.gain * @sqrt(line.floor);
         const top = c.bend(white);
@@ -374,7 +395,7 @@ const Curve = struct {
     fn unbend(c: *const Curve, v: f32) f32 {
         return c.unbendLanes(simd.splat(v))[0];
     }
-    inline fn bendLanes(c: *const Curve, x: F) F {
+    pub inline fn bendLanes(c: *const Curve, x: F) F {
         const below = simd.splat(c.zero) + @min(x, simd.splat(0)) * simd.splat(c.slope);
         if (c.line.gain <= 0) return x * simd.splat(c.slope);
         const above = simd.splat(2 / c.line.gain) * @sqrt(@max(x, simd.splat(0)) * simd.splat(c.line.gain) + simd.splat(c.line.floor));
@@ -387,7 +408,7 @@ const Curve = struct {
         const above = (k * k - simd.splat(c.line.floor)) / simd.splat(c.line.gain);
         return @select(f32, v < simd.splat(c.zero), below, above);
     }
-    inline fn shiftLanes(c: *const Curve, v: F) F {
+    pub inline fn shiftLanes(c: *const Curve, v: F) F {
         const at = simd.clamp((v - simd.splat(c.zero)) / simd.splat(c.step), 0, size);
         const i: simd.U = @intFromFloat(at);
         const t = at - @as(F, @floatFromInt(i));
@@ -400,7 +421,11 @@ const Curve = struct {
 /// The noise of a picture.
 pub const Found = struct {
     model: Model,
+    /// How it was wanted, and what was in the way of AI.
     detail: f32,
+    ai: bool = false,
+    model_name: ModelName = .{},
+    stand_in: ?StandIn = null,
     w: usize,
     h: usize,
     n: usize,
@@ -887,7 +912,8 @@ const Work = struct {
     }
 
     /// Single photosites that are far off, as hot ones are. They would pass for detail.
-    /// If the others of the cell stand out as well, it is a real point of light.
+    /// If the others of the cell stand out as well, it is a real point of light. They come in
+    /// pairs, so one of those around may be as far off.
     fn calmSparks(room: *Room, n: usize, p: Part) void {
         if (n != 4) return;
         // Back to single photosites, in `rough`, which nobody uses yet.
@@ -907,20 +933,23 @@ const Work = struct {
             var beyond: [most]f32 = undefined; // from the range around it
             var any = false;
             for (&off, &beyond, &room.rough) |*o, *far, *plane| {
-                var lo = std.math.inf(f32);
-                var hi = -lo;
+                // The lowest and highest two.
+                var lo: [2]f32 = @splat(std.math.inf(f32));
+                var hi: [2]f32 = @splat(-std.math.inf(f32));
                 var sum: f32 = 0;
                 for ([_]usize{ i - Room.wide, i, i + Room.wide }, 0..) |row, k| {
                     for (plane[row - 1 ..][0..3], 0..) |v, q| {
                         if (k == 1 and q == 1) continue;
-                        lo = @min(lo, v);
-                        hi = @max(hi, v);
+                        lo[1] = @min(lo[1], @max(lo[0], v));
+                        lo[0] = @min(lo[0], v);
+                        hi[1] = @max(hi[1], @min(hi[0], v));
+                        hi[0] = @max(hi[0], v);
                         sum += v;
                     }
                 }
                 const v = plane[i];
-                o.* = v - sum / 8;
-                far.* = if (v > hi + spark) v - hi else if (v < lo - spark) v - lo else 0;
+                o.* = v - (sum - lo[0] - hi[0]) / 6;
+                far.* = if (v > hi[1] + spark) v - hi[1] else if (v < lo[1] - spark) v - lo[1] else 0;
                 any = any or far.* != 0;
             }
             if (!any) continue;
@@ -1250,11 +1279,11 @@ test "noise is measured and taken away, and the picture stays" {
     }
 }
 
-test "a photosite that is full on its own goes, and blown highlights stay" {
+test "a photosite that is full on its own goes, or a pair, and blown highlights stay" {
     const s: MadeUp = try .init(.{ .gain = 2, .floor = 100 }, false);
     defer s.deinit();
-    const hot = 101 * MadeUp.w + 61;
-    s.noisy[hot] = 16383;
+    const broken = [_]usize{ 101 * MadeUp.w + 61, 60 * MadeUp.w + 90, 62 * MadeUp.w + 90 };
+    for (broken) |i| s.noisy[i] = 16383;
     for (200..240) |y| @memset(s.noisy[y * MadeUp.w + 250 ..][0..60], 16383);
     var progress: Progress = .{};
     const found = (try find(testing.allocator, &s.source, 0.5, &progress)).?;
@@ -1262,7 +1291,7 @@ test "a photosite that is full on its own goes, and blown highlights stay" {
     const all = try found.without(&s.source, .{ .luminance = 1, .color = 1, .detail = 0.5 });
     defer all.deinit();
     const scale = all.source.info.white / s.source.info.white;
-    try testing.expectApproxEqAbs(s.clean[hot], @as(f32, @floatFromInt(all.data[hot])) / scale, 80);
+    for (broken) |i| try testing.expectApproxEqAbs(s.clean[i], @as(f32, @floatFromInt(all.data[i])) / scale, 80);
     for (205..235) |y| for (255..305) |x| {
         try testing.expectApproxEqAbs(@as(f32, 16383), @as(f32, @floatFromInt(all.data[y * MadeUp.w + x])) / scale, 1);
     };

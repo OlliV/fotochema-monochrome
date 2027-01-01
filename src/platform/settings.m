@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import "assistant.h"
 #import "monitoring.h"
+#import "network.h"
 #import "platform.h"
 
 // In macos.m: the export options as the export dialogs start with them.
@@ -23,12 +24,17 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSButton *monitor;
 @property(nonatomic) NSPopUpButton *monitorDevice, *monitorSize, *monitorRate, *monitorSignal, *monitorRange, *monitorGamma, *monitorPeak;
 @property(nonatomic) NSTextField *monitorState, *monitorRangeNote;
+// Of each model, by its place in network.m.
+@property(nonatomic) NSMutableArray<NSTextField *> *modelState;
+@property(nonatomic) NSMutableArray<NSProgressIndicator *> *modelProgress;
+@property(nonatomic) NSMutableArray<NSButton *> *modelGet, *modelRemove;
 @property(nonatomic) NSButton *colorPanel, *colorPanelReverse;
 @property(nonatomic) NSSlider *colorPanelLight;
 @property(nonatomic) NSTextField *colorPanelState, *colorPanelPercent, *colorPanelBattery;
 @property(nonatomic) NSImageView *colorPanelBatteryIcon;
 @end
 
+extern NSNotificationName const FCModelChanged; // in model.m
 static NSNotificationName const ColorPanelChanged = @"FCColorPanelChanged";
 
 static SettingsController *settings;
@@ -247,7 +253,42 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     fc_app_color_panel_look();
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshColorPanel) name:ColorPanelChanged object:nil];
 
-    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ monitoring, @"display" ], @[ panels, @"dial.medium" ], @[ assistant, @"sparkles" ] ]) {
+    _modelState = [NSMutableArray new];
+    _modelProgress = [NSMutableArray new];
+    _modelGet = [NSMutableArray new];
+    _modelRemove = [NSMutableArray new];
+    NSMutableArray<NSArray<NSView *> *> *modelRows = [NSMutableArray arrayWithObject:@[ heading(@"Noise Reduction") ]];
+    for (int i = 0; i < FC_MODELS; i++) {
+        const FcModel *m = fc_model(i);
+        NSProgressIndicator *progress = [NSProgressIndicator new];
+        progress.indeterminate = NO;
+        progress.minValue = 0;
+        progress.maxValue = 1;
+        progress.accessibilityLabel = @"Download";
+        [progress.widthAnchor constraintEqualToConstant:320].active = YES;
+        NSButton *get = [NSButton buttonWithTitle:@"Download" target:self action:@selector(getModel:)];
+        NSButton *remove = [NSButton buttonWithTitle:@"Remove" target:self action:@selector(removeModel:)];
+        NSButton *about = [NSButton buttonWithTitle:@"About the Model…" target:self action:@selector(aboutModel:)];
+        get.tag = remove.tag = about.tag = i;
+        [_modelState addObject:note(@"")];
+        [_modelProgress addObject:progress];
+        [_modelGet addObject:get];
+        [_modelRemove addObject:remove];
+        // The newest first.
+        NSArray *rows = @[
+            @[ name([@(m->name) stringByAppendingString:@":"]), _modelState[(NSUInteger)i] ],
+            @[ empty, progress ],
+            @[ empty, [NSStackView stackViewWithViews:@[ get, remove, about ]] ],
+            @[ empty, note([NSString stringWithFormat:@"Made by %s. Free under the GNU General Public License, version 3.", m->maker]) ],
+        ];
+        [modelRows insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, rows.count)]];
+    }
+    [modelRows addObject:@[ empty, note(@"For AI under Noise reduction, in digital color from RAW files. Each edit keeps the model it was made with, and asks for it if it isn’t here. New ones get the newest.") ]];
+    [modelRows addObject:@[ empty, note(@"Models run on this Mac, and pictures never leave it. They are downloaded from Hugging Face, which sees your network address, as any website does.") ]];
+    NSViewController *models = page(@"AI Models", grid(modelRows));
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshModel) name:FCModelChanged object:nil];
+
+    for (NSArray *p in @[ @[ general, @"gearshape" ], @[ exporting, @"square.and.arrow.up" ], @[ monitoring, @"display" ], @[ panels, @"dial.medium" ], @[ models, @"brain" ], @[ assistant, @"sparkles" ] ]) {
         NSTabViewItem *item = [NSTabViewItem tabViewItemWithViewController:p[0]];
         item.image = [NSImage imageWithSystemSymbolName:p[1] accessibilityDescription:item.label];
         [self addTabViewItem:item];
@@ -375,7 +416,34 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
 }
 
 // The folder can also be changed from the lens tool.
+- (void)refreshModel {
+    for (NSUInteger i = 0; i < FC_MODELS; i++) {
+        const FcModelState m = fc_model_state((int)i);
+        NSString *size = [NSByteCountFormatter stringFromByteCount:fc_model((int)i)->size countStyle:NSByteCountFormatterCountStyleFile];
+        _modelState[i].stringValue = m.loading ? [NSString stringWithFormat:@"Downloading %@: %.0f%%", size, 100 * (double)m.share] :
+            m.problem[0] ? [@"The download failed. " stringByAppendingString:@(m.problem)] :
+            m.there ? [NSString stringWithFormat:@"Downloaded. Takes up %@.", size] : [NSString stringWithFormat:@"Not downloaded. It takes %@.", size];
+        _modelProgress[i].doubleValue = (double)m.share;
+        _modelProgress[i].hidden = !m.loading;
+        _modelGet[i].title = m.loading ? @"Stop" : m.problem[0] ? @"Try Again" : @"Download";
+        _modelGet[i].enabled = m.loading || !m.there;
+        _modelRemove[i].enabled = m.there && !m.loading;
+    }
+}
+
+- (void)getModel:(NSButton *)sender {
+    const int i = (int)sender.tag;
+    if (fc_model_state(i).loading) fc_model_stop(i);
+    else fc_model_download(i);
+    [self refreshModel];
+}
+
+- (void)removeModel:(NSButton *)sender { fc_model_remove((int)sender.tag); }
+
+- (void)aboutModel:(NSButton *)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@(fc_model((int)sender.tag)->page)]]; }
+
 - (void)refresh {
+    [self refreshModel];
     [self refreshMonitor];
     [self refreshColorPanel];
     char path[4096];
@@ -506,6 +574,15 @@ void fc_color_panel_changed(void) {
 }
 
 void fc_show_settings(void) { [make().window makeKeyAndOrderFront:nil]; }
+
+void fc_show_settings_page(const char *title) {
+    if (!NSApp.isRunning) return; // a run without windows
+    SettingsController *s = make();
+    for (NSUInteger i = 0; i < s.tabViewItems.count; i++) {
+        if ([s.tabViewItems[i].label isEqualToString:@(title)]) s.selectedTabViewItemIndex = (NSInteger)i;
+    }
+    fc_show_settings();
+}
 
 bool fc_headless_settings(const char *path, const char *tab) {
     @autoreleasepool {
