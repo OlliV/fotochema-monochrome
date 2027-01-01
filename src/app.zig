@@ -7576,7 +7576,7 @@ pub const App = struct {
         // It has to be drawn, and will be soon.
         if (a.mend != null or a.remade != null or !d.drawn or a.gradual and a.ui.down) return;
         if (inColor(d) and d.finished() == null) return;
-        const ask = finder.askOf(a.gpa, d) catch {
+        const ask = finder.askOf(a.gpa, d, target.isFeature()) catch {
             a.seen_parts.set(target, .failed);
             return a.notify("Not enough memory to look for it", .{});
         };
@@ -7778,7 +7778,7 @@ pub const App = struct {
             const choosing = a.tool == .people;
             const row = col.row(24);
             const choices = Column.cells(row, 3);
-            if (u.button(if (choosing) choices[0] else row, if (choosing) "Done" else if (target == .faces) "Choose faces" else "Choose people", .{ .on = choosing })) a.setTool(if (choosing) .view else .people);
+            if (u.button(if (choosing) choices[0] else row, if (choosing) "Done" else if (target == .people) "Choose people" else "Choose faces", .{ .on = choosing })) a.setTool(if (choosing) .view else .people);
             if (choosing) {
                 if (u.button(choices[1], "Everyone", .{})) a.chooseAll(item, true);
                 if (u.button(choices[2], "No one", .{})) a.chooseAll(item, false);
@@ -7795,7 +7795,8 @@ pub const App = struct {
         const what = switch (target) {
             .sky => "Sky",
             .people => "People",
-            .faces => "Faces",
+            // Those of them in which it was found.
+            else => "Faces",
         };
         u.label(last, (if (item.who()) |w|
             std.fmt.bufPrint(&buf, "{s}: {d} of {d}", .{ what, w.chosen(), w.len })
@@ -7821,19 +7822,11 @@ pub const App = struct {
             if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Download {s}, {d:.0} MB", .{ models.about(model).name, size }) catch "", .{})) c.fc_model_download(@intCast(model));
             return;
         };
-        const what = switch (target) {
-            .sky => "the sky",
-            .people => "people",
-            .faces => "faces",
-        };
+        const what = target.name();
         const now = a.seen_parts.get(target) orelse return u.label(col.row(20), std.fmt.bufPrint(&buf, "Looking for {s}…", .{what}) catch "", .body, theme.dim, .left);
         u.label(col.row(20), switch (now) {
             .found => "",
-            .none => switch (target) {
-                .sky => "No sky found, so without effect",
-                .people => "No people found, so without effect",
-                .faces => "No faces found, so without effect",
-            },
+            .none => std.fmt.bufPrint(&buf, "No {s} found, so without effect", .{if (target == .sky) "sky" else what}) catch "",
             .dark => "Too dark to find the sky",
             .failed => std.fmt.bufPrint(&buf, "The search for {s} failed", .{what}) catch "",
         }, .body, theme.dim, .left);

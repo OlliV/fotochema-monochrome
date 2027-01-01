@@ -1,7 +1,8 @@
 //! Smart looks: ready-made looks for a part of the picture that is found by itself.
 //!
 //! The edit has a list of them. Each has settings of its own, among them where its part is:
-//! the sky (sky.zig), or the people or their faces (people.zig). When something is drawn each
+//! the sky (sky.zig), the people or their faces (people.zig), or eyes and the like
+//! (features.zig). When something is drawn each
 //! is one more mask on top of those of the user (`Edit.drawn`), so nothing else in the edit
 //! changes, and it can be turned down or taken away on its own.
 const std = @import("std");
@@ -28,8 +29,33 @@ pub const Target = enum {
     sky,
     people,
     faces,
+    skin,
+    eyes,
+    teeth,
+    brows,
 
     pub const all = std.enums.values(Target);
+
+    /// A part of faces, which takes a closer look.
+    pub fn isFeature(t: Target) bool {
+        return switch (t) {
+            .sky, .people, .faces => false,
+            .skin, .eyes, .teeth, .brows => true,
+        };
+    }
+
+    /// What it is called in a sentence.
+    pub fn name(t: Target) [:0]const u8 {
+        return switch (t) {
+            .sky => "the sky",
+            .people => "people",
+            .faces => "faces",
+            .skin => "facial skin",
+            .eyes => "open eyes",
+            .teeth => "teeth",
+            .brows => "eyebrows",
+        };
+    }
 };
 
 /// The names are saved.
@@ -40,13 +66,17 @@ pub const Look = enum {
     darker_background,
     brighter_people,
     light_on_faces,
+    smooth_skin,
+    brighter_eyes,
+    whiter_teeth,
+    darker_eyebrows,
 
     pub const all = std.enums.values(Look);
 
     pub fn part(l: Look) Part {
         return switch (l) {
             .deeper_sky, .dramatic_sky, .warm_sky => .sky,
-            .darker_background, .brighter_people, .light_on_faces => .portrait,
+            .darker_background, .brighter_people, .light_on_faces, .smooth_skin, .brighter_eyes, .whiter_teeth, .darker_eyebrows => .portrait,
         };
     }
 
@@ -55,6 +85,10 @@ pub const Look = enum {
             .deeper_sky, .dramatic_sky, .warm_sky => .sky,
             .darker_background, .brighter_people => .people,
             .light_on_faces => .faces,
+            .smooth_skin => .skin,
+            .brighter_eyes => .eyes,
+            .whiter_teeth => .teeth,
+            .darker_eyebrows => .brows,
         };
     }
 
@@ -77,6 +111,10 @@ pub const Look = enum {
             .darker_background => "Darker background",
             .brighter_people => "Brighter people",
             .light_on_faces => "Light on faces",
+            .smooth_skin => "Smooth skin",
+            .brighter_eyes => "Brighter eyes",
+            .whiter_teeth => "Whiter teeth",
+            .darker_eyebrows => "Darker eyebrows",
         };
     }
 
@@ -131,6 +169,10 @@ pub const Item = union(Look) {
     darker_background: Background,
     brighter_people: Portrait,
     light_on_faces: Portrait,
+    smooth_skin: Portrait,
+    brighter_eyes: Portrait,
+    whiter_teeth: Portrait,
+    darker_eyebrows: Portrait,
 
     pub fn look(item: *const Item) Look {
         return item.*;
@@ -195,6 +237,11 @@ pub const Item = union(Look) {
             .darker_background => |s| if (in_color) .{ .exposure = -1.3, .chroma = .{ .saturation = -s.fade } } else .{ .exposure = -1.3 },
             .brighter_people => .{ .exposure = 0.8 },
             .light_on_faces => .{ .exposure = 0.9 },
+            // Blotches and lines are as large as what clarity changes. Pores are smaller, and stay.
+            .smooth_skin => .{ .texture = -1, .clarity = -1 },
+            .brighter_eyes => .{ .exposure = 0.7, .texture = 0.4 },
+            .whiter_teeth => if (in_color) .{ .exposure = 0.5, .chroma = .{ .saturation = -0.7 } } else .{ .exposure = 0.6 },
+            .darker_eyebrows => .{ .exposure = -0.8 },
         };
     }
 

@@ -105,13 +105,13 @@ What an edit depends on is stored in it, not looked up again: the lens coefficie
 |---|---|
 | all | `amount`, from 0 to 1; `found`, where it is |
 | `deeper_sky`, `dramatic_sky`, `warm_sky` | No others |
-| `brighter_people`, `light_on_faces` | `who`, the people it is for |
+| `brighter_people`, `light_on_faces`, `smooth_skin`, `brighter_eyes`, `whiter_teeth`, `darker_eyebrows` | `who`, the people it is for |
 | `darker_background` | `who`; `fade`, how much of its color goes, from 0 to 1. Its `found` are the people who stay as they are, and it is everywhere else |
 
 - A setting that is missing is as in a look that was just added, so one can be given more settings later. An entry with an unknown `look` is left out, and so is a setting that look doesn't have.
 - Each look is there at most once.
-- `found` is as in a found mask. Its `model` is the `id` from `src/platform/weights.m` of the model that found the sky, or for people and faces the request of Vision with its revision and the version of macOS, such as `vision-people-1-macos-27.2.1`. For faces the map also has how much light each has room for.
-- `who` is there only if more than one person was found. Its `people` have the place of their head in source pixels, as `x` and `y`, and `off` if the look isn't for them. `parts` is a map as large as the one in `found`, with the number of whose each place is: 1 for the first, and 0 for nobody. While somebody is off, `all` is the map for everyone, and `found` the one for those who are left, which is what is drawn.
+- `found` is as in a found mask. Its `model` is the `id` from `src/platform/weights.m` of the model that found the sky, or for people and faces the request of Vision with its revision and the version of macOS, such as `vision-people-1-macos-27.2.1`. Skin, eyes, teeth, and eyebrows are from `vision-landmarks-3`. For `light_on_faces` the map also has how much light each has room for.
+- `who` is there only if more than one person was found, or for a feature of faces, if more than one face has it that can be seen. Its `people` have the place of their head in source pixels, as `x` and `y`, and `off` if the look isn't for them. `parts` is a map as large as the one in `found`, with the number of whose each place is: 1 for the first, and 0 for nobody. While somebody is off, `all` is the map for everyone, and `found` the one for those who are left, which is what is drawn.
 - Without `found`, as after pasting, it is looked for when the picture is opened or exported.
 - Looks for the same thing each have a copy of it. That takes some room, but each stays whole on its own.
 

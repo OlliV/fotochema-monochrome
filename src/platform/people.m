@@ -13,14 +13,16 @@ const FcVisionModel *fc_vision_model(int i) {
         all[1] = (FcVisionModel){"Who is who, up to four people", "Person Instance Mask", (int)VNGeneratePersonInstanceMaskRequestRevision1};
         all[2] = (FcVisionModel){"Faces", "Face Rectangles", (int)VNDetectFaceRectanglesRequestRevision3};
         all[3] = (FcVisionModel){"People from the head to the waist", "Human Rectangles", (int)VNDetectHumanRectanglesRequestRevision2};
+        all[4] = (FcVisionModel){"Eyes, eyebrows, mouth, and jaw", "Face Landmarks", (int)VNDetectFaceLandmarksRequestRevision3};
     });
     return &all[i];
 }
 
 // An update of macOS may bring other models under the same revision, so it is named as well.
-void fc_people_name(bool faces, char *out, size_t size) {
+void fc_people_name(int what, char *out, size_t size) {
+    static const char *const names[] = { "people-1", "faces-3", "landmarks-3" };
     const NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
-    snprintf(out, size, "vision-%s-macos-%ld.%ld.%ld", faces ? "faces-3" : "people-1", (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion);
+    snprintf(out, size, "vision-%s-macos-%ld.%ld.%ld", names[what], (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion);
 }
 
 static VNImageRequestHandler *look_at(const uint8_t *rgba, size_t stride, size_t w, size_t h) {
@@ -70,6 +72,7 @@ static int take(NSArray<VNDetectedObjectObservation *> *from, size_t w, size_t h
             .x = CGRectGetMidX(r) * w, .y = (1 - CGRectGetMidY(r)) * h,
             .w = r.size.width * w, .h = r.size.height * h,
             .roll = [o isKindOfClass:VNFaceObservation.class] ? ((VNFaceObservation *)o).roll.floatValue : 0,
+            .yaw = [o isKindOfClass:VNFaceObservation.class] ? ((VNFaceObservation *)o).yaw.floatValue : 0,
         };
     }
     return n;
@@ -117,6 +120,42 @@ bool fc_people_find(const uint8_t *rgba, size_t w, size_t h, float *out, FcPeopl
         if (!people->bodies) return true;
         people->body_count = take(bodies.results, w, h, people->bodies, people->body_count);
         take_numbers(each, w, h, people->whose);
+        return true;
+    }
+}
+
+bool fc_face_points(const uint8_t *rgba, size_t w, size_t h, const FcFace *face, FcFacePoints *out) {
+    @autoreleasepool {
+        VNImageRequestHandler *handler = look_at(rgba, w, w, h);
+        if (!handler) return false;
+        const CGRect box = CGRectMake((face->x - face->w / 2) / w, 1 - (face->y + face->h / 2) / h, face->w / w, face->h / h);
+        VNDetectFaceLandmarksRequest *points = [VNDetectFaceLandmarksRequest new];
+        points.revision = VNDetectFaceLandmarksRequestRevision3;
+        points.inputFaceObservations = @[ [VNFaceObservation observationWithBoundingBox:box] ];
+        NSError *error = nil;
+        if (![handler performRequests:@[ points ] error:&error]) {
+            NSLog(@"Finding the features of a face failed: %@", error.localizedDescription);
+            return false;
+        }
+        VNFaceLandmarks2D *marks = points.results.firstObject.landmarks;
+        if (!marks) return false;
+        VNFaceLandmarkRegion2D *const parts[FC_FACE_PARTS] = {
+            [FC_FACE_LEFT_EYE] = marks.leftEye, [FC_FACE_RIGHT_EYE] = marks.rightEye,
+            [FC_FACE_LEFT_BROW] = marks.leftEyebrow, [FC_FACE_RIGHT_BROW] = marks.rightEyebrow,
+            [FC_FACE_LIPS] = marks.outerLips, [FC_FACE_MOUTH] = marks.innerLips, [FC_FACE_JAW] = marks.faceContour,
+        };
+        int n = 0;
+        for (int i = 0; i < FC_FACE_PARTS; i++) {
+            out->from[i] = n;
+            const NSUInteger count = parts[i].pointCount;
+            if (count < 3 || count > 32 || n + count > 128) return false;
+            const CGPoint *p = [parts[i] pointsInImageOfSize:CGSizeMake(w, h)];
+            for (NSUInteger k = 0; k < count; k++, n++) {
+                out->xy[n][0] = p[k].x;
+                out->xy[n][1] = h - p[k].y;
+            }
+        }
+        out->from[FC_FACE_PARTS] = n;
         return true;
     }
 }

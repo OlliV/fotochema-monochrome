@@ -133,7 +133,17 @@ The network gives the same numbers as ONNX Runtime. It takes about 1.5 s the fir
 
 To choose people (`src/tools/smart_looks/crowd.zig`), a second map says whose each place is. Vision has a map of who is who as well, which follows outlines well but has only four numbers, so that people further back share one. It also finds each body, but only as a box. So each place goes to the nearest body, as long as it has the number that most of that body has, and what is left over and large enough is one more person. Neighbours who share a number are then looked at again, two at a time in only their part of the picture, where they get numbers of their own. Faces are found one by one, so there each place goes to the strongest oval. Choosing makes a new map out of these two at once, and everything that draws knows only that one.
 
-It takes about 0.1 s. Apple may change what is behind a revision with an update of macOS, so the edit names both, and keeps what was found. `fc_vision_model` lists every model of Apple that the app uses, for *AI Models* in Settings; another one, or another revision, has to go there as well.
+**Finding skin, eyes, teeth, and eyebrows** (`src/tools/smart_looks/features.zig`) starts with the same faces:
+
+1. The picture is copied once more at up to 3072 pixels, in the finished colors of the picture before it was edited (`sky.Fine`). In monochrome it is the light of the scan.
+2. Each face that is at least 48 of those pixels wide gets an upright close-up, made as bright as a good portrait. Vision finds points along its features there.
+3. The points are only outlines, and always there, also for what is hidden. So past 38° of turn the far eye and eyebrow are left out, and past 62° the face is. Eyes and eyebrows are left out as well if the skin under an eye is less than 6% as light as the cheek, which is sunglasses or a deep shadow, and teeth if the mouth is closed by its inner outline.
+4. What is inside is sorted by color and light, compared with the same face, so that it works for any skin: skin is what is like the cheeks, eyebrows are darker than those, and teeth are less red than the lips. Without color, teeth are what is lighter than the lips.
+5. All faces go into one map, no larger than they need, with a value for every 4 pixels of the scan at most, as masks are no finer.
+
+*Smooth skin* is less *Texture* and *Clarity*, whose sizes go by the picture and not by the face. So a small face in a large group gets smoother than a close-up.
+
+Finding people takes about 0.1 s, and features a little more for each face. Apple may change what is behind a revision with an update of macOS, so the edit names both, and keeps what was found. `fc_vision_model` lists every model of Apple that the app uses, for *AI Models* in Settings; another one, or another revision, has to go there as well.
 
 ### HDR
 

@@ -20,7 +20,7 @@ typedef struct {
     float kind, radius, width, pad;
 } FcInstance;
 
-enum { FC_MASKS = 22, FC_BANDS = 9, FC_SLICES = 7, FC_RINGS = (FC_MASKS + 1) * (FC_SLICES + 1) };
+enum { FC_MASKS = 26, FC_BANDS = 9, FC_SLICES = 7, FC_RINGS = (FC_MASKS + 1) * (FC_SLICES + 1) };
 
 typedef struct {
     float view[4];        // viewer area in points

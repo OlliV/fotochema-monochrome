@@ -149,8 +149,8 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentTexture:blueTexture atIndex:2];
         [encoder setFragmentTexture:maskTexture atIndex:3];
         for (int i = 0; i < FC_LAYERS; i++) [encoder setFragmentTexture:layerTextures[i] atIndex:4 + i];
-        _Static_assert(sizeof colorFinish <= 4096, "the most setFragmentBytes takes");
-        [encoder setFragmentBytes:&colorFinish length:sizeof colorFinish atIndex:1];
+        // More than the 4096 bytes that setFragmentBytes takes.
+        [encoder setFragmentBuffer:[device newBufferWithBytes:&colorFinish length:sizeof colorFinish options:MTLResourceStorageModeShared] offset:0 atIndex:1];
         [encoder setFragmentBuffer:colorCurves offset:0 atIndex:2];
         [encoder setFragmentBuffer:colorLook offset:0 atIndex:3];
         [encoder setFragmentBuffer:colorProof offset:0 atIndex:4];
@@ -159,7 +159,7 @@ void fc_submit(const FcFrame *f) {
             if (left.proof[0] > 0.5f) left.proof[0] = 0; // the edited picture, beside the print
             else {
                 left.detail[3] = left.vignette[2] = left.overlay = left.strip[0] = 0;
-                [encoder setFragmentBytes:&beforeFinish length:sizeof beforeFinish atIndex:1];
+                [encoder setFragmentBuffer:[device newBufferWithBytes:&beforeFinish length:sizeof beforeFinish options:MTLResourceStorageModeShared] offset:0 atIndex:1];
                 [encoder setFragmentBuffer:beforeColors offset:0 atIndex:2];
                 [encoder setFragmentBuffer:beforeLook offset:0 atIndex:3];
                 if (f->own_before && beforeScan[2]) for (int i = 0; i < 3; i++) [encoder setFragmentTexture:beforeScan[i] atIndex:i];
@@ -458,7 +458,7 @@ int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFi
         id<MTLCommandBuffer> commands = [[gpu newCommandQueue] commandBuffer];
         id<MTLComputeCommandEncoder> compute = [commands computeCommandEncoder];
         [compute setComputePipelineState:pipeline];
-        [compute setBytes:finish length:sizeof *finish atIndex:0];
+        [compute setBuffer:[gpu newBufferWithBytes:finish length:sizeof *finish options:MTLResourceStorageModeShared] offset:0 atIndex:0];
         [compute setBuffer:[gpu newBufferWithBytes:tables length:count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:1];
         [compute setBuffer:[gpu newBufferWithBytes:in length:n * 16 options:MTLResourceStorageModeShared] offset:0 atIndex:2];
         [compute setBuffer:results offset:0 atIndex:3];

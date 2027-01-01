@@ -22,7 +22,7 @@ const Vec = geo.Vec;
 /// How many the user can have.
 pub const most = 16;
 /// How many can be drawn: those, and those of Smart looks (`Edit.drawn`).
-pub const max = most + 6;
+pub const max = most + 10;
 
 /// Added to the grade of the whole picture where the mask covers it.
 pub const Grade = struct {

@@ -62,16 +62,18 @@ void fc_sky_close(FcSkyFinder *n);
 typedef struct {
     float x, y, w, h; // the middle and size; of a face from the eyebrows to the chin
     float roll;       // how far the head leans, in radians
+    float yaw;        // how far it is turned, negative to the left of the picture
 } FcFace;
 // The models of Apple for that, all of them in the framework Vision, for Settings to list.
-enum { FC_VISION_MODELS = 4 };
+enum { FC_VISION_MODELS = 5 };
 typedef struct {
     const char *finds, *name;
     int revision;
 } FcVisionModel;
 const FcVisionModel *fc_vision_model(int i);
 // What found them, for the edit to keep.
-void fc_people_name(bool faces, char *out, size_t size);
+enum { FC_VISION_PEOPLE, FC_VISION_FACES, FC_VISION_FEATURES };
+void fc_people_name(int what, char *out, size_t size);
 // `rgba` is a picture as on a screen, `w` by `h`, upright. `out` is as large, 1 where there
 // are people. `bodies`, if any, get everybody from the head to the waist, and `whose` a number
 // for whom each place belongs to, which tells at most four apart and is 0 for nobody. Returns
@@ -85,3 +87,11 @@ bool fc_people_find(const uint8_t *rgba, size_t w, size_t h, float *out, FcPeopl
 // Only the numbers, in a part of the picture that is `stride` wide, where they tell those few
 // people apart better. All 0 if it failed.
 void fc_people_apart(const uint8_t *rgba, size_t stride, size_t w, size_t h, uint8_t *whose);
+// Points along the features of one face, in a close-up. They are always there, and guessed for
+// what is hidden. Left and right are as in the picture. Returns false if there are none.
+enum { FC_FACE_LEFT_EYE, FC_FACE_RIGHT_EYE, FC_FACE_LEFT_BROW, FC_FACE_RIGHT_BROW, FC_FACE_LIPS, FC_FACE_MOUTH, FC_FACE_JAW, FC_FACE_PARTS };
+typedef struct {
+    float xy[128][2];
+    int from[FC_FACE_PARTS + 1]; // where each part starts, and the last one ends; no part has more than 32
+} FcFacePoints;
+bool fc_face_points(const uint8_t *rgba, size_t w, size_t h, const FcFace *face, FcFacePoints *out);

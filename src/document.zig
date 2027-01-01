@@ -16,6 +16,7 @@ const hues = @import("tools/masks/hues.zig");
 const curve = @import("tools/curve.zig");
 const slices = @import("tools/slices.zig");
 const fwg = @import("fwg.zig");
+const srgb = @import("srgb.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const inpaint = @import("tools/heal/inpaint.zig");
@@ -784,6 +785,32 @@ pub const Document = struct {
         }
         finish.runWith(curves, f32, f32, in, w, 0, 0, to, w, cover);
         return out;
+    }
+
+    /// The scan in the colors of the camera, if it is there.
+    pub fn cameraPlanes(d: *const Document) ?[3][]const f16 {
+        const s = if (d.colors) |*s| s else return null;
+        if (s.held == null) return null;
+        return .{ s.planes[0], s.planes[1], s.planes[2] };
+    }
+
+    /// From those colors, made smaller, to linear light on a screen, for an edit without its
+    /// masks or anything that goes by what is around a place.
+    pub fn finishPlain(d: *const Document, gpa: std.mem.Allocator, edit: *const Edit, planes: [3][]f32, w: usize) !void {
+        const held = (d.colors orelse return error.NotDrawn).held orelse return error.NotDrawn;
+        var e = edit.*;
+        e.masks = .{};
+        const finish: color.Finish = .from(&d.source, &e, held.wb);
+        var raster: masks.Raster = .init(gpa, 8, 8, 8);
+        defer raster.deinit();
+        try raster.drawAll(&e.masks);
+        const curves = try gpa.alloc(color.Curves, 1);
+        defer gpa.free(curves);
+        color.Curves.bakeAll(curves, &finish);
+        finish.runWith(curves, f32, f32, .{ planes[0], planes[1], planes[2] }, w, 0, 0, planes, w, .{ .raster = &raster, .step = 1 });
+        for (planes) |p| for (p) |*v| {
+            v.* = srgb.toLight(std.math.clamp(v.*, 0, 1));
+        };
     }
 
     pub const Sketch = struct {

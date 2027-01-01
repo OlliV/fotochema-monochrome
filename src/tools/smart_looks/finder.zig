@@ -1,7 +1,9 @@
-//! Finds what Smart looks are for in a picture: the sky (sky.zig), or people (people.zig).
+//! Finds what Smart looks are for in a picture: the sky (sky.zig), people (people.zig), or the
+//! features of their faces (features.zig).
 const std = @import("std");
 const models = @import("../../models.zig");
 const modes = @import("../../modes.zig");
+const features = @import("features.zig");
 const people = @import("people.zig");
 const sky = @import("sky.zig");
 const Document = @import("../../document.zig").Document;
@@ -21,6 +23,10 @@ pub fn find(gpa: std.mem.Allocator, ask: *const Ask, target: Target) Answer {
         .sky => sky.find(gpa, ask),
         .people => people.find(gpa, ask, false),
         .faces => people.find(gpa, ask, true),
+        .skin => features.find(gpa, ask, .skin),
+        .eyes => features.find(gpa, ask, .eyes),
+        .teeth => features.find(gpa, ask, .teeth),
+        .brows => features.find(gpa, ask, .brows),
     };
 }
 
@@ -44,7 +50,9 @@ pub fn settle(gpa: std.mem.Allocator, d: *Document) !void {
         if (ask == null) {
             d.renderSource();
             if (mode.channels == .three) try d.drawColors(&d.edit, false, .srgb);
-            ask = try askOf(gpa, d);
+            var fine = false;
+            for (Target.all) |t| fine = fine or t.isFeature() and d.edit.smart.lacks(t);
+            ask = try askOf(gpa, d, fine);
         }
         switch (find(gpa, ask.?, target)) {
             .found => |f| d.edit.smart.tell(target, f.place),

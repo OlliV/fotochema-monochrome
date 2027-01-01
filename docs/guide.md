@@ -417,6 +417,12 @@ And under *Portrait*:
 - *Darker background*: makes everything but the people darker, which calms a busy background. In color, *Fade color* sets how much of its color it loses as well.
 - *Brighter people*: lifts the people, clothes and all.
 - *Light on faces*: a soft light on each face. Faces that are nearly white already, as from a flash, get less of it. That is measured when you add the look, so if you change the brightness of the picture a lot afterwards, take the look off and add it again.
+- *Smooth skin*: evens out blotches, lines, and shine on faces. Pores, stubble, and beards stay.
+- *Brighter eyes*: lifts the eyes and brings out their detail.
+- *Whiter teeth*: lighter, and in color less yellow. Lips stay as they are.
+- *Darker eyebrows*: gives light eyebrows more weight.
+
+The last four look closely at each face and try to leave out what can't be seen: closed eyes and mouths, eyes behind sunglasses, and the far eye of somebody who is turned away. If an eye is found where there is none, use *Choose faces* to leave that person out. Faces in profile and very small ones are left alone. Thick frames of glasses may be taken for eyebrows.
 
 Several can be on together, each once. In the list they have their full names, such as *Deeper sky*. Click one to select it. *Amount* is how strong it is, × takes it off, and the eye hides it to compare; as with all eyes, exports still use it.
 

@@ -19,6 +19,7 @@ const settings = @import("../../settings.zig");
 const toning = @import("../toning.zig");
 const thumbnail = @import("../../browser/thumbnail.zig");
 const Document = @import("../../document.zig").Document;
+const Edit = @import("../../document.zig").Edit;
 const Rect = geo.Rect;
 
 /// The one that looks, which is the newest there is. Older ones stay known, as edits name them.
@@ -71,8 +72,11 @@ pub const Ask = struct {
     w: usize,
     h: usize,
     box: Rect,
+    /// For features of faces, which are small.
+    fine: ?Fine = null,
 
     pub fn deinit(a: *Ask, gpa: std.mem.Allocator) void {
+        if (a.fine) |*f| f.deinit(gpa);
         gpa.free(a.guide);
         gpa.destroy(a);
     }
@@ -84,15 +88,64 @@ pub const Ask = struct {
     }
 };
 
+/// The picture in more detail, in linear light. In greys all three planes are the same.
+pub const Fine = struct {
+    planes: [3][]const f32,
+    w: usize,
+    h: usize,
+    /// As for `Ask.guide`.
+    box: Rect,
+    /// Source pixels for one of these.
+    step: f32,
+
+    const long = 3072;
+
+    fn deinit(f: *const Fine, gpa: std.mem.Allocator) void {
+        gpa.free(f.planes[0]);
+        if (f.planes[1].ptr != f.planes[0].ptr) for (f.planes[1..]) |p| gpa.free(p);
+    }
+
+    fn of(gpa: std.mem.Allocator, d: *const Document, e: *const Edit, area: Rect) !Fine {
+        const mode = modes.of(e.medium);
+        const src_w = d.source.info.width;
+        if (mode.channels == .one) {
+            const g = try smaller(gpa, d.pixels, src_w, mode.film and e.tone.invert, area, Fine.long);
+            return .{ .planes = @splat(g.data), .w = g.w, .h = g.h, .box = g.box, .step = @floatFromInt(g.step) };
+        }
+        const from = d.cameraPlanes() orelse return error.NotDrawn;
+        var planes: [3][]f32 = undefined;
+        var n: usize = 0;
+        errdefer for (planes[0..n]) |p| gpa.free(p);
+        var last: Smaller = undefined;
+        for (&planes, from) |*p, plane| {
+            last = try smaller(gpa, plane, src_w, false, area, Fine.long);
+            p.* = last.data;
+            n += 1;
+        }
+        try d.finishPlain(gpa, e, planes, last.w);
+        return .{ .planes = .{ planes[0], planes[1], planes[2] }, .w = last.w, .h = last.h, .box = last.box, .step = @floatFromInt(last.step) };
+    }
+};
+
+const Smaller = struct { data: []f32, w: usize, h: usize, box: Rect, step: usize };
+
 /// The light in `area` of the scan, as tones from 0 at its darkest to 1, for `Ask.guide`.
-pub fn guideOf(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, negative: bool, area: Rect) !struct { data: []f32, w: usize, h: usize, box: Rect } {
+pub fn guideOf(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, negative: bool, area: Rect) !Smaller {
+    const out = try smaller(gpa, pixels, src_w, negative, area, long);
+    errdefer gpa.free(out.data);
+    try stretch(gpa, out.data);
+    return out;
+}
+
+/// That light as it is, with at most `side_long` values along the longer side.
+fn smaller(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, negative: bool, area: Rect, side_long: usize) !Smaller {
     const src_h = pixels.len / src_w;
     const x0: usize = @intFromFloat(std.math.clamp(area.x0, 0, @as(f32, @floatFromInt(src_w - 2))));
     const y0: usize = @intFromFloat(std.math.clamp(area.y0, 0, @as(f32, @floatFromInt(src_h - 2))));
     const x1: usize = @intFromFloat(std.math.clamp(area.x1, @as(f32, @floatFromInt(x0 + 2)), @as(f32, @floatFromInt(src_w))));
     const y1: usize = @intFromFloat(std.math.clamp(area.y1, @as(f32, @floatFromInt(y0 + 2)), @as(f32, @floatFromInt(src_h))));
     // No larger than leaves two each way.
-    const step = @max(1, @min(std.math.divCeil(usize, @max(x1 - x0, y1 - y0), long) catch unreachable, @min(x1 - x0, y1 - y0) / 2));
+    const step = @max(1, @min(std.math.divCeil(usize, @max(x1 - x0, y1 - y0), side_long) catch unreachable, @min(x1 - x0, y1 - y0) / 2));
     const w = (x1 - x0) / step;
     const h = (y1 - y0) / step;
     const data = try gpa.alloc(f32, w * h);
@@ -119,11 +172,10 @@ pub fn guideOf(gpa: std.mem.Allocator, pixels: []const f16, src_w: usize, negati
         }
     };
     parallel.balanced(h, &Work{ .pixels = pixels, .src_w = src_w, .x0 = x0, .y0 = y0, .step = step, .w = w, .data = data, .negative = negative }, Work.rows);
-    try stretch(gpa, data);
     const middle = @as(f32, @floatFromInt(step)) / 2;
     const fx: f32 = @floatFromInt(x0);
     const fy: f32 = @floatFromInt(y0);
-    return .{ .data = data, .w = w, .h = h, .box = .{
+    return .{ .data = data, .w = w, .h = h, .step = step, .box = .{
         .x0 = fx + middle,
         .y0 = fy + middle,
         .x1 = fx + @as(f32, @floatFromInt(w * step)) - middle,
@@ -192,8 +244,8 @@ pub fn greys() @TypeOf(toning.Table.of(.{}).palette()) {
 
 /// Copies what it takes to find something in an open picture, which has to be drawn. The
 /// picture is as it was before it was worked on, but for exposure, and straight as the
-/// camera or the film was held.
-pub fn askOf(gpa: std.mem.Allocator, d: *const Document) !*Ask {
+/// camera or the film was held. `fine` is for the features of faces.
+pub fn askOf(gpa: std.mem.Allocator, d: *const Document, fine: bool) !*Ask {
     var e = settings.before(&d.edit, d.origin());
     e.tone.exposure = d.edit.tone.exposure;
     e.lens.enabled = false;
@@ -225,8 +277,10 @@ pub fn askOf(gpa: std.mem.Allocator, d: *const Document) !*Ask {
     defer gpa.free(plane);
     const a = g.toSource(.{ .x = g.crop.x0, .y = g.crop.y0 });
     const b = g.toSource(.{ .x = g.crop.x1, .y = g.crop.y1 });
-    const guide = try guideOf(gpa, d.pixels, d.source.info.width, mode.film and e.tone.invert, .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) });
+    const area: Rect = .{ .x0 = @min(a.x, b.x), .y0 = @min(a.y, b.y), .x1 = @max(a.x, b.x), .y1 = @max(a.y, b.y) };
+    const guide = try guideOf(gpa, d.pixels, d.source.info.width, mode.film and e.tone.invert, area);
     errdefer gpa.free(guide.data);
+    out.fine = if (fine) try .of(gpa, d, &e, area) else null;
     out.frame = g.crop;
     out.to_frame = g.frameToSource().inverse();
     out.guide = guide.data;
@@ -324,7 +378,7 @@ fn sample(seen: []const f32, u: f32, v: f32) f32 {
 }
 
 /// The mean of what is within `radius` each way, as far as there is anything.
-fn blur(data: []f32, room: []f32, w: usize, radius: usize) void {
+pub fn blur(data: []f32, room: []f32, w: usize, radius: usize) void {
     const h = data.len / w;
     const Work = struct {
         in: []const f32,

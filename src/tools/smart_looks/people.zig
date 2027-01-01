@@ -62,6 +62,23 @@ const Picture = struct {
     }
 };
 
+/// The faces in a picture and where there are people, for a closer look (features.zig).
+pub const Faces = struct {
+    faces: []const c.FcFace,
+    cover: []const f32,
+    w: usize,
+    h: usize,
+
+    pub fn of(arena: std.mem.Allocator, ask: *const Ask) !Faces {
+        const p: Picture = try .of(arena, ask);
+        const cover = try arena.alloc(f32, p.w * p.h);
+        const heads = try arena.alloc(c.FcFace, most_faces);
+        var found: c.FcPeople = .{ .faces = heads.ptr, .face_count = most_faces, .bodies = null, .body_count = 0, .whose = null };
+        if (!c.fc_people_find(p.rgba.ptr, p.w, p.h, cover.ptr, &found)) return error.Failed;
+        return .{ .faces = heads[0..@intCast(found.face_count)], .cover = cover, .w = p.w, .h = p.h };
+    }
+};
+
 fn look(gpa: std.mem.Allocator, ask: *const Ask, faces: bool) !Answer {
     const p: Picture = try .of(gpa, ask);
     defer gpa.free(p.rgba);
@@ -366,7 +383,7 @@ fn light(now: *const thumbnail.Thumb, cover: []f32, whose: []u8, w: usize, h: us
 }
 
 /// A head seen from any side, with an edge as soft as that of light.
-const Oval = struct {
+pub const Oval = struct {
     x: f32,
     y: f32,
     a: f32,
@@ -375,14 +392,14 @@ const Oval = struct {
     sin: f32,
     strength: f32 = 1,
 
-    fn of(f: c.FcFace) Oval {
+    pub fn of(f: c.FcFace) Oval {
         const cos = @cos(f.roll);
         const sin = @sin(f.roll);
         // What was found ends at the eyebrows.
         const up = 0.12 * f.h;
         return .{ .x = f.x + up * sin, .y = f.y - up * cos, .a = 0.56 * f.w, .b = 0.7 * f.h, .cos = cos, .sin = sin };
     }
-    fn distance(o: *const Oval, x: f32, y: f32) f32 {
+    pub fn distance(o: *const Oval, x: f32, y: f32) f32 {
         const dx = x - o.x;
         const dy = y - o.y;
         return std.math.hypot((dx * o.cos + dy * o.sin) / o.a, (dy * o.cos - dx * o.sin) / o.b);
@@ -439,7 +456,7 @@ fn judge(gpa: std.mem.Allocator, ask: *const Ask, cover: []const f32, whose: []c
     // A face was seen as one, so it may be small.
     if (share < if (faces) 1e-5 else @as(f32, least)) return .none;
     var name: [64]u8 = @splat(0);
-    c.fc_people_name(faces, &name, name.len);
+    c.fc_people_name(if (faces) c.FC_VISION_FACES else c.FC_VISION_PEOPLE, &name, name.len);
     var list: [Crowd.most]crowd.Person = undefined;
     const to_source = ask.to_frame.inverse();
     for (list[0..people.len], people) |*o, p| {
@@ -470,7 +487,7 @@ fn at(t: *const thumbnail.Thumb, u: f32, v: f32) [3]f32 {
     return t.rgb(&sky.greys()[0], x, y);
 }
 
-fn between(data: []const f32, w: usize, h: usize, x_: f32, y_: f32) f32 {
+pub fn between(data: []const f32, w: usize, h: usize, x_: f32, y_: f32) f32 {
     const x = std.math.clamp(x_, 0, @as(f32, @floatFromInt(w - 1)));
     const y = std.math.clamp(y_, 0, @as(f32, @floatFromInt(h - 1)));
     const i: usize = @min(w - 2, @as(usize, @intFromFloat(x)));
@@ -504,7 +521,7 @@ test "light falls on the faces of people, less where there is no room for it" {
     for (cover, 0..) |*v, i| v.* = if (i / 600 < 210) 1 else 0;
     const whose = try gpa.alloc(u8, 600 * 400);
     defer gpa.free(whose);
-    light(now, cover, whose, 600, 400, &.{ .{ .x = 150, .y = 200, .w = 80, .h = 80, .roll = 0 }, .{ .x = 450, .y = 200, .w = 80, .h = 80, .roll = 0.4 } });
+    light(now, cover, whose, 600, 400, &.{ .{ .x = 150, .y = 200, .w = 80, .h = 80, .roll = 0, .yaw = 0 }, .{ .x = 450, .y = 200, .w = 80, .h = 80, .roll = 0.4, .yaw = 0 } });
     try testing.expectApproxEqAbs(1, cover[195 * 600 + 150], 1e-3);
     try testing.expectApproxEqAbs(0.15, cover[195 * 600 + 450], 1e-3);
     try testing.expectEqual(1, whose[195 * 600 + 150]);
@@ -530,12 +547,12 @@ test "people are told apart by their outlines, and by their bodies where those d
         v.* = if (n.* == 0 or y < 20) 0 else 1;
     }
     var people: [Crowd.most]Vec = undefined;
-    const n = try split(gpa, null, cover, whose, w, 400, &.{.{ .x = 250, .y = 60, .w = 40, .h = 40, .roll = 0 }}, &.{
-        .{ .x = 100, .y = 200, .w = 200, .h = 360, .roll = 0 },
-        .{ .x = 250, .y = 150, .w = 100, .h = 260, .roll = 0 },
-        .{ .x = 350, .y = 150, .w = 100, .h = 260, .roll = 0 },
+    const n = try split(gpa, null, cover, whose, w, 400, &.{.{ .x = 250, .y = 60, .w = 40, .h = 40, .roll = 0, .yaw = 0 }}, &.{
+        .{ .x = 100, .y = 200, .w = 200, .h = 360, .roll = 0, .yaw = 0 },
+        .{ .x = 250, .y = 150, .w = 100, .h = 260, .roll = 0, .yaw = 0 },
+        .{ .x = 350, .y = 150, .w = 100, .h = 260, .roll = 0, .yaw = 0 },
         // Nobody is here.
-        .{ .x = 550, .y = 150, .w = 100, .h = 260, .roll = 0 },
+        .{ .x = 550, .y = 150, .w = 100, .h = 260, .roll = 0, .yaw = 0 },
     }, &people);
     try testing.expectEqual(4, n);
     for ([_][3]usize{ .{ 100, 200, 1 }, .{ 280, 350, 1 }, .{ 240, 200, 2 }, .{ 360, 200, 3 }, .{ 360, 380, 3 }, .{ 750, 200, 4 }, .{ 550, 200, 0 }, .{ 100, 5, 0 } }) |q|
@@ -546,7 +563,7 @@ test "people are told apart by their outlines, and by their bodies where those d
 
 test "how dark a face is makes no difference" {
     const gpa = testing.allocator;
-    const o: Oval = .of(.{ .x = 30, .y = 20, .w = 20, .h = 20, .roll = 0 });
+    const o: Oval = .of(.{ .x = 30, .y = 20, .w = 20, .h = 20, .roll = 0, .yaw = 0 });
     for ([_]u8{ 20, 70, 120, 175 }) |grey| {
         const now = try plain(gpa, grey);
         defer gpa.destroy(now);
@@ -561,7 +578,7 @@ test "a picture without people has none, and the macOS is named" {
     try testing.expect(find(gpa, ask, false) == .none);
     try testing.expect(find(gpa, ask, true) == .none);
     var name: [64]u8 = @splat(0);
-    c.fc_people_name(true, &name, name.len);
+    c.fc_people_name(c.FC_VISION_FACES, &name, name.len);
     const id = std.mem.sliceTo(&name, 0);
     try testing.expect(std.mem.startsWith(u8, id, "vision-faces-3-macos-"));
     try testing.expectEqual(2, std.mem.count(u8, nameOf(id).?, "."));

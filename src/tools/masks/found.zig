@@ -12,7 +12,7 @@ pub const Found = struct {
     box: Rect = .{ .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 },
     map: Map = .{},
     /// The model that found it, if it was one: its id in weights.m (sky.zig), or what
-    /// `fc_people_name` says (people.zig).
+    /// `fc_people_name` says (people.zig, features.zig).
     model: ModelName = .{},
 
     /// For looking up many places.
