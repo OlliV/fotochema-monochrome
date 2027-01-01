@@ -513,7 +513,7 @@ void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
         betweenTexture = nil;
     }
     layerTextures[layer] = nil; // before making the next, as they are large
-    if (layer != FC_LAYER_BANDS) {
+    if (layer != FC_LAYER_BANDS && layer != FC_LAYER_CALM) {
         layerTextures[layer] = newImage(pixels, w, h);
         return;
     }

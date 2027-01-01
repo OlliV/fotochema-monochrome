@@ -16,10 +16,23 @@ pub const Settings = struct {
     stops: f32 = 2,
     /// The finished tone from which on highlights are brightened.
     start: f32 = 0.85,
-    /// How far to go by the film without its grain, 0 to 1.
+    /// How far to go by the film without its grain, 0 to 1. Files without it had all of
+    /// it, but pictures start with less, see `starting`.
     smooth: f32 = 1,
+    /// Of color negatives, how far each color is brightened by its own density rather
+    /// than all of them by that of the brightest, 0 to 1.
+    color: f32 = 0.5,
     /// How many stops darker the shadows get, the most in black.
     dim: f32 = 0,
+
+    /// What pictures start with. All of *Smooth grain* takes the life out of skies, and
+    /// the sparkle out of what is small and bright.
+    pub const starting: Settings = .{ .smooth = 0.5 };
+
+    /// The same, but as pictures start now if HDR was never used.
+    pub fn orStarting(s: Settings) Settings {
+        return if (std.meta.eql(s, Settings{})) starting else s;
+    }
 };
 
 /// What the shader needs: log2 of the light where it starts, how much more of
@@ -135,4 +148,11 @@ test "the screen limits it, and it can be off" {
     // Too dark a picture to have any.
     lut.bake(.{ .range = 100 });
     try std.testing.expectEqual(none, of(&lut, true, on, 16));
+}
+
+test "pictures start with less smooth grain, and edits that use HDR stay as they are" {
+    try std.testing.expectEqual(Settings.starting, (Settings{}).orStarting());
+    const used: Settings = .{ .enabled = true };
+    try std.testing.expectEqual(used, used.orStarting());
+    try std.testing.expectEqual(1, used.smooth);
 }

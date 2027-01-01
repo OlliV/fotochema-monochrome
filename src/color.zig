@@ -27,6 +27,8 @@ const flat = @import("tools/flat/flat.zig");
 const lens = @import("tools/lens/correction.zig");
 const curve = @import("tools/curve.zig");
 const detail = @import("tools/detail.zig");
+const calming = @import("tools/calm.zig");
+const hdr = @import("hdr.zig");
 const heal = @import("tools/heal/heal.zig");
 const masks = @import("tools/masks/masks.zig");
 const slices = @import("tools/slices.zig");
@@ -566,6 +568,8 @@ pub const Finish = struct {
     roll_off: f32,
     /// How many stops above white the picture goes in HDR, 0 for no HDR.
     hdr_stops: f32 = 0,
+    /// The same of color negatives, whose density says it, rather than the grade.
+    shine: ?Shine = null,
     /// The brightest light there is before the grade: white where the sensor is
     /// full, or where the paper is.
     top: f32 = 1,
@@ -610,8 +614,65 @@ pub const Finish = struct {
         if (!is_film) out.top = @min(16, gain * out.full);
         if (out.film == null) out.white = 1 / gain;
         out.rollOff();
+        if (out.film) |*d| if (out.hdr_stops > 0 and d.kind == .negative) {
+            out.shine = .of(&out, d, &e.hdr);
+        };
+        // Slides have none yet.
+        if (is_film and out.shine == null) out.hdr_stops = 0;
         return out;
     }
+
+    /// How many stops brighter a color of a negative gets in HDR. Film goes on recording
+    /// above the density that gets white, or nearly, in the normal picture.
+    const Shine = struct {
+        /// By the developed code of a channel, 0 to 1.
+        stops: [steps + 1]f32,
+        /// `color` of hdr.Settings.
+        color: f32,
+        start: f32,
+
+        const steps = 512;
+
+        fn of(f: *const Finish, d: *const film.Development, s: *const hdr.Settings) Shine {
+            // The mean density of film that is grey with each code.
+            var density: [steps + 1]f32 = @splat(0);
+            var next: [3]usize = @splat(0);
+            const fine = 4 * steps;
+            for (0..fine + 1) |j| {
+                const x = @as(f32, @floatFromInt(j)) / fine;
+                var codes: [3]f32 = undefined;
+                for (&codes, d.levels.low, d.levels.high) |*v, low, high| v.* = high - x * (high - low);
+                for (&next, d.finish(codes), codes) |*i, got, code| {
+                    while (i.* <= steps and (@as(f32, @floatFromInt(i.*)) / steps <= got or j == fine)) : (i.* += 1) density[i.*] -= std.math.log10(@max(srgb.toLight(code), 1e-5)) / 3;
+                }
+            }
+            var out: Shine = .{ .stops = @splat(0), .color = std.math.clamp(s.color, 0, 1), .start = s.start };
+            const more = @exp2(f.grade.exposure);
+            const begin = for (density, 0..) |v, i| {
+                const u = @as(f32, @floatFromInt(i)) / steps;
+                if (f.channel_curves.of()[1].eval(graded(f.gradeFor(1), f.ends, u * more / (1 + u * (more - 1)))) >= s.start) break v;
+            } else return out;
+            for (&out.stops, density) |*o, v| o.* = hdr.rise(.{ begin, grading.stop, f.hdr_stops, s.start }, v);
+            return out;
+        }
+
+        /// For each color by itself. `wide` is the light of the scan in FWG.
+        fn each(s: *const Shine, d: *const film.Development, wide: [3]f32) [3]f32 {
+            var out = d.finish(film.codesOf(wide));
+            for (&out) |*v| v.* = at(&s.stops, v.*);
+            return out;
+        }
+
+        /// What light is multiplied by, from `each`, where the normal picture has the
+        /// tones `normal`. What was made darker by a mask is left alone.
+        fn gains(s: *const Shine, own: [3]f32, normal: [3]f32) [3]f32 {
+            const most = @max(own[0], own[1], own[2]);
+            const share = ramp(@max(normal[0], normal[1], normal[2]), s.start - 0.15, s.start);
+            var out: [3]f32 = undefined;
+            for (&out, own) |*o, v| o.* = @exp2(share * std.math.lerp(most, v, s.color));
+            return out;
+        }
+    };
 
     /// Black and white in each channel of the scan, before the grade.
     fn tones(f: *const Finish) detail.InColors.Tones {
@@ -647,6 +708,8 @@ pub const Finish = struct {
 
     /// Whether the grade, or that of a mask, takes anything above white, which is all that HDR can show.
     pub fn goesAbove(f: *const Finish) bool {
+        if (f.shine) |*s| return s.stops[Shine.steps] > 0.01;
+        if (f.film != null) return false;
         if (f.ends.top > 1.001) return true;
         for (f.masks) |*m| if (f.masked(m).ends.top > 1.001) return true;
         return false;
@@ -763,6 +826,11 @@ pub const Finish = struct {
     /// it is between the normal picture, which is `pixel`, and the one in HDR, as
     /// programs do it with the gain map of a file.
     pub fn pixelAbove(f: *const Finish, camera: [3]f32, cover: []const f32, room: f32) [3]f32 {
+        return f.pixelAboveBy(camera, camera, cover, room);
+    }
+
+    /// The same where a color negative is brightened by the scan `calm`, without grain.
+    fn pixelAboveBy(f: *const Finish, camera: [3]f32, calm: [3]f32, cover: []const f32, room: f32) [3]f32 {
         const normal = f.pixel(camera, cover);
         const share = @min(1, room / f.hdr_stops);
         if (!(f.hdr_stops > 0) or share <= 0) return normal;
@@ -782,6 +850,10 @@ pub const Finish = struct {
             for (&plain_light, sums[0]) |*v, t| v.* = srgb.toLight(std.math.clamp(t, 0, 1));
             for (&above, sums[1]) |*v, t| v.* = srgb.toLight(std.math.clamp(t, 0, srgb.toTone(most)));
         }
+        if (f.shine) |*s| {
+            above = plain_light;
+            for (&above, s.gains(s.each(&f.film.?, f.light(calm)), normal)) |*v, by| v.* *= by;
+        }
         const chroma = f.chromaUnder(cover);
         plain_light = chroma.apply(&f.rings, cover, plain_light);
         above = chroma.apply(&f.rings, cover, above);
@@ -791,7 +863,7 @@ pub const Finish = struct {
         for (camera, f.scale) |v, by| least = @min(least, v * by / f.full);
         const top = @max(above[0], above[1], above[2]);
         const gain = @log2(@max(top, 1e-6) / @max(plain_light[0], plain_light[1], plain_light[2], 1e-6));
-        const blank = ramp(least, blank_from, blank_to) * ramp(gain, 0, 1);
+        const blank = if (f.shine != null) 0 else ramp(least, blank_from, blank_to) * ramp(gain, 0, 1);
         for (&above) |*v| v.* = std.math.lerp(v.*, top, blank);
         var rgb = f.gamut.compressor().apply(f.gamut.of(above));
         // Another space can need more of one color than there may be.
@@ -953,9 +1025,23 @@ pub const Finish = struct {
         parallel.balanced(out[0].len / out_w, &work, Work.rows);
     }
 
+    /// How HDR of a color negative leaves out grain.
+    pub const Grain = struct {
+        calm: *const calming.Calm,
+        /// The scan it was made from, before *Detail*.
+        planes: [3][]const f16,
+        smooth: f32,
+
+        fn calmingAt(g: *const Grain, w: usize, x: usize, y: usize) [3]f32 {
+            var camera: [3]f32 = undefined;
+            for (&camera, g.planes) |*v, plane| v.* = plane[y * w + x];
+            return calming.calming(g.calm.sample(@as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5), camera, g.smooth);
+        }
+    };
+
     /// As `run`, but what `pixelAbove` makes of it with all the room, for exports. The
     /// light is divided by 2 to the power of `hdr_stops` to fit into tones.
-    pub fn runAbove(f: *const Finish, gpa: std.mem.Allocator, comptime In: type, in: [3][]const In, w: usize, x0: usize, y0: usize, out: [3][]f32, out_w: usize, cover: Cover) !void {
+    pub fn runAbove(f: *const Finish, gpa: std.mem.Allocator, comptime In: type, in: [3][]const In, w: usize, x0: usize, y0: usize, out: [3][]f32, out_w: usize, cover: Cover, grain: ?Grain) !void {
         const each = 1 + f.masks.len;
         const curves = try gpa.alloc(Curves, 2 * each);
         defer gpa.free(curves);
@@ -973,6 +1059,7 @@ pub const Finish = struct {
             out: [3][]f32,
             out_w: usize,
             cover: Cover,
+            grain: ?Grain,
             fn rows(j: *const @This(), first: usize, last: usize) void {
                 const count = j.f.masks.len;
                 var under: [masks.max][simd.n]f32 = undefined;
@@ -985,11 +1072,15 @@ pub const Finish = struct {
                     for (own[0..count], under[0..count]) |*v, lanes| v.* = lanes[lane];
                     var camera: [3]f32 = undefined;
                     for (&camera, j.in) |*v, plane| v.* = @floatCast(plane[(j.y0 + y) * j.w + j.x0 + x]);
-                    for (j.out, j.tables.pixelAbove(j.above, j.f, camera, own[0..count])) |plane, v| plane[y * j.out_w + x] = v;
+                    var calm = camera;
+                    if (j.grain) |*g| for (&calm, g.calmingAt(j.w, j.x0 + x, j.y0 + y)) |*v, by| {
+                        v.* *= by;
+                    };
+                    for (j.out, j.tables.pixelAbove(j.above, j.f, camera, calm, own[0..count])) |plane, v| plane[y * j.out_w + x] = v;
                 };
             }
         };
-        const work: Work = .{ .f = f, .tables = &tables, .above = curves[each..], .in = in, .w = w, .x0 = x0, .y0 = y0, .out = out, .out_w = out_w, .cover = cover };
+        const work: Work = .{ .f = f, .tables = &tables, .above = curves[each..], .in = in, .w = w, .x0 = x0, .y0 = y0, .out = out, .out_w = out_w, .cover = cover, .grain = grain };
         parallel.balanced(out[0].len / out_w, &work, Work.rows);
     }
 
@@ -1027,6 +1118,7 @@ pub const Finish = struct {
             .profile = if (f.look) |*look| look.numbers() else @splat(0),
             .measured = byRows(f.measured.matrix()),
             .above = .{ f.hdr_stops, blank_from, blank_to, gain_offset },
+            .shine = if (f.shine) |*s| .{ 1, s.color, s.start, 0 } else @splat(0),
         };
         const ends = f.tones();
         out.tone_base = ends.base ++ .{@as(f32, if (ends.invert) 1 else 0)};
@@ -1130,8 +1222,16 @@ pub const Curves = struct {
         }
     }
 
-    /// The same for HDR, which the shader needs as well if `f.hdr_stops` isn't 0.
+    /// The same for HDR, which the shader needs as well if `f.hdr_stops` isn't 0. Of a
+    /// color negative it is how many stops brighter each color gets, and only the first counts.
     pub fn bakeAbove(out: *Curves, f: *const Finish, i: usize) void {
+        if (f.shine) |*s| {
+            for (0..size + 1) |k| {
+                const root = @as(f32, @floatFromInt(k)) / size * reachOf(f);
+                for (&out.channels, s.each(&f.film.?, @splat(root * root))) |*table, v| table[k] = v;
+            }
+            return;
+        }
         const own = if (i == 0) f.* else f.masked(&f.masks[i - 1]);
         const reach = reachOf(f);
         for (0..size + 1) |k| {
@@ -1297,11 +1397,17 @@ const Tables = struct {
 
     /// `Finish.pixelAbove` with all the room, its light divided by the most there is.
     /// `above` are the tables for HDR.
-    fn pixelAbove(t: *const Tables, above: []const Curves, f: *const Finish, camera: [3]f32, cover: []const f32) [3]f32 {
+    /// `calm` is as for `Finish.pixelAboveBy`.
+    fn pixelAbove(t: *const Tables, above: []const Curves, f: *const Finish, camera: [3]f32, calm: [3]f32, cover: []const f32) [3]f32 {
         const most = @exp2(f.hdr_stops);
         const wide = f.light(camera);
-        var bright = t.gradedBy(above, f, wide, cover);
-        var least: f32 = 1;
+        var bright = if (f.shine) |*s| blk: {
+            var v = t.beforeChroma(t.curves, f, wide, cover);
+            const normal = t.pixel(f, camera, cover);
+            for (&v, s.gains(above[0].apply(f.light(calm), t.reach), normal)) |*x, by| x.* *= by;
+            break :blk f.chromaUnder(cover).apply(&f.rings, cover, v);
+        } else t.gradedBy(above, f, wide, cover);
+        var least: f32 = if (f.shine != null) 0 else 1;
         for (camera, f.scale) |v, by| least = @min(least, v * by / f.full);
         if (least > blank_from) {
             const usual = t.gradedBy(t.curves, f, wide, cover);
@@ -1318,6 +1424,11 @@ const Tables = struct {
 
     /// Light after the grade by `curves`, masks and chroma.
     fn gradedBy(t: *const Tables, curves: []const Curves, f: *const Finish, wide: [3]f32, cover: []const f32) [3]f32 {
+        return f.chromaUnder(cover).apply(&f.rings, cover, t.beforeChroma(curves, f, wide, cover));
+    }
+
+    /// The same without chroma.
+    fn beforeChroma(t: *const Tables, curves: []const Curves, f: *const Finish, wide: [3]f32, cover: []const f32) [3]f32 {
         var done = curves[0].apply(wide, t.reach);
         if (anyOf(cover)) {
             // Normal light ends at 1, which the tables are for.
@@ -1331,7 +1442,7 @@ const Tables = struct {
             const most = srgb.toTone(@exp2(f.hdr_stops));
             for (&done, sum) |*v, x| v.* = if (normal) at(&t.light, std.math.clamp(x, 0, 1)) else srgb.toLight(std.math.clamp(x, 0, most));
         }
-        return f.chromaUnder(cover).apply(&f.rings, cover, done);
+        return done;
     }
 
     /// Light in the space of the picture, with what that lacks eased into it.
@@ -1806,13 +1917,21 @@ test "the shader gives the colors of the exact maths" {
 }
 
 /// Pictures with something above white, with HDR on.
-fn brightSamples() [6]Edit {
-    var out = [_]Edit{ samples[0], samples[1], samples[6], masked_sample, sliced_sample, sliced_masks_sample };
+fn brightSamples() [9]Edit {
+    var negative = masked_sample;
+    negative.medium = .color_film;
+    negative.colors = samples[2].colors;
+    negative.tone.invert = true;
+    var out = [_]Edit{ samples[0], samples[1], samples[6], masked_sample, sliced_sample, sliced_masks_sample, samples[2], samples[3], negative };
     for (&out) |*e| {
         e.tone.exposure += 2;
         e.hdr = .{ .enabled = true, .stops = 2 };
     }
     out[2].roll_off = 0;
+    for (out[6..]) |*e| e.tone.exposure -= 2;
+    out[7].hdr.color = 1;
+    out[7].hdr.start = 0.6;
+    out[8].hdr.color = 0.2;
     return out;
 }
 
@@ -1840,6 +1959,7 @@ test "the shader shows colors in HDR as the exact maths has them" {
         }
         var view = std.mem.zeroes(c.FcImageView);
         view.hdr[2] = room;
+        view.hdr_smooth[0] = 0.6;
         const finish = f.forShader(1, .window);
         switch (c.fc_test_colors(@import("platform/shaders.zig").source, &view, &finish, &tables[0].channels[0], 2 * each * Curves.floats, &camera_profile.Table.none, camera_profile.Table.none.len, &unproofed, unproofed.len, &in[0], &out[0], n)) {
             0 => {},
@@ -1848,7 +1968,12 @@ test "the shader shows colors in HDR as the exact maths has them" {
         }
         for (in, out) |v, got| {
             const cover = sampleCover(v[3]);
-            for (f.pixelAbove(v[0..3].*, cover[0..f.masks.len], room), got[0..3].*) |exact, x| {
+            // The grain that `color_test` makes up.
+            var texel: [4]f32 = .{ v[3] - 0.5, 0.2, 0.3 * v[3], v[3] };
+            for (texel[0..3], v[0..3]) |*o, one| o.* += @log2(@max(one, 1e-7));
+            var calm = v[0..3].*;
+            for (&calm, calming.calming(texel, calm, 0.6)) |*o, by| o.* *= by;
+            for (f.pixelAboveBy(v[0..3].*, calm, cover[0..f.masks.len], room), got[0..3].*) |exact, x| {
                 try testing.expectApproxEqAbs(exact, x, 3.0 / 255.0);
                 // What is added before comparing makes it a little more in between.
                 try testing.expect(x <= srgb.toTone(@exp2(@min(room, 2))) + 5e-3);
@@ -1881,7 +2006,7 @@ test "exports in HDR are what the screen shows with all the room" {
     for (brightSamples()) |e| for (std.enums.values(fwg.Gamut)) |gamut| {
         var f: Finish = .of(&source, &e);
         f.gamut = gamut;
-        try f.runAbove(gpa, f16, .{ planes[0], planes[1], planes[2] }, w, 0, 0, out, w, .{});
+        try f.runAbove(gpa, f16, .{ planes[0], planes[1], planes[2] }, w, 0, 0, out, w, .{}, null);
         for (0..w * h) |i| {
             const camera: [3]f32 = .{ planes[0][i], planes[1][i], planes[2][i] };
             for (f.pixelAbove(camera, &.{}, f.hdr_stops), out) |want, o| try testing.expectApproxEqAbs(want, srgb.toTone(srgb.toLight(o[i]) * @exp2(f.hdr_stops)), 3.0 / 255.0);
@@ -1897,7 +2022,7 @@ test "exports in HDR are what the screen shows with all the room" {
         for (0..1000) |i| {
             const camera: [3]f32 = .{ planes[0][i], planes[1][i], planes[2][i] };
             const cover = sampleCover(random.random().float(f32));
-            const got = tables.pixelAbove(curves[each..], &f, camera, cover[0..f.masks.len]);
+            const got = tables.pixelAbove(curves[each..], &f, camera, camera, cover[0..f.masks.len]);
             for (f.pixelAbove(camera, cover[0..f.masks.len], f.hdr_stops), got) |want, o| try testing.expectApproxEqAbs(want, srgb.toTone(srgb.toLight(o) * @exp2(f.hdr_stops)), 3.0 / 255.0);
         }
     };
@@ -1942,10 +2067,38 @@ test "HDR leaves what is below the knee, and a full sensor is white" {
     e.masks.items[0].grade.exposure = 1;
     e.masks.len = 1;
     try testing.expect(Finish.of(&source, &e).goesAbove());
-    // Film has none yet.
-    e = samples[2];
+    // Slides have none yet.
+    e = samples[4];
     e.hdr.enabled = true;
     try testing.expectEqual(0, Finish.of(&source, &e).hdr_stops);
+}
+
+test "a color negative gets brighter where it is dense, and stays as it is below that" {
+    const source = testSource();
+    var random: std.Random.DefaultPrng = .init(12);
+    for ([_]f32{ 0, 0.5, 1 }) |share| {
+        var e = samples[2];
+        e.hdr = .{ .enabled = true, .color = share };
+        const f: Finish = .of(&source, &e);
+        try testing.expect(f.goesAbove());
+        var below: usize = 0;
+        var above: usize = 0;
+        for (0..5000) |i| {
+            const camera = sampleColor(random.random(), i);
+            const normal = f.pixel(camera, &.{});
+            const got = f.pixelAbove(camera, &.{}, 2);
+            try testing.expectEqual(normal, f.pixelAbove(camera, &.{}, 0));
+            const top = @max(normal[0], normal[1], normal[2]);
+            if (top < 0.7) {
+                below += 1;
+                for (normal, got) |want, v| try testing.expectApproxEqAbs(want, v, 1e-4);
+            } else for (got) |v| {
+                if (v > 1.01) above += 1;
+                try testing.expect(v <= srgb.toTone(4) + 1e-3);
+            }
+        }
+        try testing.expect(below > 50 and above > 50);
+    }
 }
 
 test "colors in Display P3 are the same but for what sRGB lacks" {

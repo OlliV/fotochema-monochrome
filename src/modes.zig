@@ -166,7 +166,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
     .color_film = .{
         .channels = .three,
         .pictures = "pictures of color film",
-        .tools = colorTools("Color head", .usual, .{ .named = "Scanning lens" }, .usual, .none),
+        .tools = colorTools("Color head", .usual, .{ .named = "Scanning lens" }, .usual, .usual),
         .repairs = color_repairs,
         .polarity = true,
         .monochrome = false,
@@ -283,7 +283,7 @@ test "a mode without a tool has none of its settings, and its repairs go around"
     try t.expectEqual(settings.Set.full.differenceWith(.initMany(&.{ .lens_center, .filters, .process, .wheels, .channel_curves, .chroma, .slices, .roll_off })), parts(.film));
     try t.expect(parts(.color_digital).contains(.process) and !parts(.color_film).contains(.process) and !parts(.digital).contains(.process));
     try t.expect(parts(.digital).contains(.lens_center));
-    try t.expect(parts(.color_digital).contains(.hdr) and !parts(.color_film).contains(.hdr));
+    try t.expect(parts(.color_digital).contains(.hdr) and parts(.color_film).contains(.hdr));
     try t.expect(!parts(.digital).contains(.mottle) and !parts(.digital).contains(.original_profile) and !parts(.digital).contains(.polarity));
     try t.expect(parts(.digital).contains(.levels) and parts(.digital).contains(.heal));
     try t.expectEqual(.patch, of(.digital).repairAfter(.film));

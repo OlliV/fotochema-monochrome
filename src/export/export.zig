@@ -8,6 +8,7 @@ const modes = @import("../modes.zig");
 const tone = @import("../tone.zig");
 const masks = @import("../tools/masks/masks.zig");
 const detail = @import("../tools/detail.zig");
+const calming = @import("../tools/calm.zig");
 const heal = @import("../tools/heal/heal.zig");
 const mottle = @import("../tools/mottle.zig");
 const geo = @import("../tools/frame/geometry.zig");
@@ -282,9 +283,15 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
         last.gamut = gamut;
         if (edit.masks.readsColors()) raster.reading.setHues(gpa, try .of(gpa, &last, f16, .{ planes[0], planes[1], planes[2] }, w, masks.Raster.detail, 1));
         try raster.drawAll(&edit.masks);
-        try colors.applyDetail(gpa, planes, w, &last, &edit, &raster, .{ .x0 = area.x0, .y0 = area.y0, .x1 = area.x0 + area.w, .y1 = area.y0 + area.h });
         const dim = hdr.dimming(edit.hdr, std.math.inf(f32));
         const shines = want_hdr and last.hdr_stops > 0 and (dim > 0 or last.goesAbove());
+        // Grain is found in the scan as it is, as on the screen.
+        const calms = shines and last.shine != null and edit.hdr.smooth > 0;
+        var calm: calming.Calm = if (calms) try .of(gpa, .{ planes[0], planes[1], planes[2] }, w) else .{};
+        defer calm.deinit(gpa);
+        const as_scanned: []f16 = if (calms and colors.layersFor(&edit).any) try pages.dupe(f16, pixels) else &.{};
+        defer pages.free(as_scanned);
+        try colors.applyDetail(gpa, planes, w, &last, &edit, &raster, .{ .x0 = area.x0, .y0 = area.y0, .x1 = area.x0 + area.w, .y1 = area.y0 + area.h });
         try last.run(gpa, f16, f32, planes, w, area.x0, area.y0, parts, area.w, .{ .raster = &raster });
         if (!shines) {
             pages.free(pixels); // not needed for the rest, and large
@@ -293,7 +300,9 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const mono.Source, edit: Ed
         out.rgb = try reframeAll(gpa, parts, w, h, area, edit);
         errdefer for (out.rgb) |image| gpa.free(image.data);
         if (shines) {
-            try last.runAbove(gpa, f16, planes, w, area.x0, area.y0, parts, area.w, .{ .raster = &raster });
+            const scan = if (as_scanned.len > 0) as_scanned else pixels;
+            const grain: colors.Finish.Grain = .{ .calm = &calm, .planes = .{ scan[0 .. w * h], scan[w * h ..][0 .. w * h], scan[2 * w * h ..] }, .smooth = edit.hdr.smooth };
+            try last.runAbove(gpa, f16, planes, w, area.x0, area.y0, parts, area.w, .{ .raster = &raster }, if (calms) grain else null);
             pages.free(pixels);
             held = false;
             // The vignette knows nothing above white, so it comes afterwards.

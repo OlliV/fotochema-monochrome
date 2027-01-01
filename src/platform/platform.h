@@ -78,6 +78,7 @@ typedef struct {
     float profile[4];   // of a profile of Lightroom: how much of the cooler light there is, and 1 to use its tone curve
     float measured[3][4]; // from Fotochema Wide Gamut to where clipping is marked
     float above[4];     // HDR: how many stops above white it goes, 0 for none; from where to where a sensor that gets full loses its color; what is added to light before comparing it
+    float shine[4];     // HDR of a color negative: 1 if it is one, whose tables for HDR say how many stops brighter each color gets; `color` and `start` of hdr.Settings
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.
@@ -400,7 +401,7 @@ void fc_upload_color_proof(const float *values, size_t count);
 // (one per pixel) are made of, mottle, and log2 of the light without grain.
 // Null frees the memory. A picture in color has the first three as well, of which
 // SOFT is for red, and the last two.
-enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYER_SOFT_GREEN, FC_LAYER_SOFT_BLUE, FC_LAYERS };
+enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYER_SOFT_GREEN, FC_LAYER_SOFT_BLUE, FC_LAYER_CALM, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
 // How to make FINE or one of the SOFT layers: what detail.recipe in src/tools/detail.zig
 // says.

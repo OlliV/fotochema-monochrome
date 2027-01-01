@@ -74,6 +74,7 @@ pub const Presets = struct {
         // A part that did not exist yet has nothing to say.
         var parts = settings.parse(v.parts, .empty);
         var edit = v.edit;
+        edit.hdr = edit.hdr.orStarting();
         if (sidecar.Old.of(arena, bytes)) |old| if (old.edit) |o| {
             if (o.carryOver(&edit) and parts.contains(.vignette)) parts.insert(.lens_edges);
         };

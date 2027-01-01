@@ -421,10 +421,11 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Feather", .text = "How gradually the edges change. 0 gives a hard line." },
         },
         .hdr => &.{
-            .{ .name = "Enable HDR", .text = "Brightens highlights, and dims shadows if you like. What is squeezed into white can be told apart again: in monochrome by the density of the film, in color by your own grade.", .keys = cap(.hdr) },
+            .{ .name = "Enable HDR", .text = "Brightens highlights, and dims shadows if you like. What is squeezed into white can be told apart again: by the density of the film, or in digital color by your own grade.", .keys = cap(.hdr) },
             .{ .name = "Above white", .text = "How many stops brighter than usual highlights may get, as far as the screen has room." },
             .{ .name = "Start", .text = "The tone of the finished picture from which on it gets brighter. Lower takes in more of the picture." },
-            .{ .name = "Smooth grain", .text = "Goes by shapes rather than single grains, so that grain in the highlights stands out less." },
+            .{ .name = "Highlight color", .text = "At 100% each color gets brighter by its own density, for the most color and tones in skies. At 0% all do alike, and keep the colors of the normal picture." },
+            .{ .name = "Smooth grain", .text = "Goes by shapes rather than single grains, so that grain in the highlights stands out less. Too much makes skies look smooth and sparkles dull." },
             .{ .name = "Dim shadows", .text = "How many stops darker the deepest shadows get. Less in lighter ones, and nothing from the middle tones on." },
         },
         .defects => &.{

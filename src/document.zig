@@ -387,6 +387,7 @@ pub const Document = struct {
         var start: Edit = .{
             .source = .{ .sensor = source.sensor(), .wb_r = source.gain_r, .wb_b = source.gain_b },
             .geometry = geometry,
+            .hdr = .starting,
             .lens = if (first) |f| f.lenses.settingsFor(&source.info, .film) else .{},
         };
         filmFromFile(&start, info.polarity);
@@ -1387,6 +1388,7 @@ pub const Document = struct {
             if (w.number == saved.current) current = i;
             var v: Version = .{ .number = w.number, .name = w.name, .paper = w.paper, .edit = try settings.dupe(arena, w.edit) };
             v.edit.source.sensor = d.source.sensor();
+            v.edit.hdr = v.edit.hdr.orStarting();
             // The file may have been replaced by one without colors.
             if (!d.source.hasColors()) v.edit.medium = modes.find(modes.of(v.edit.medium).film, false);
             v.edit.lens.coefficients = v.edit.lens.coefficients.sane();

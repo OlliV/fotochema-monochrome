@@ -593,6 +593,7 @@ test {
     _ = @import("roll/colors.zig");
     _ = @import("roll/development.zig");
     _ = @import("tools/frame/perspective.zig");
+    _ = @import("tools/calm.zig");
     _ = @import("tools/detail.zig");
     _ = @import("tools/curve.zig");
     _ = @import("tools/slices.zig");

@@ -224,7 +224,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in color -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], from_oklab[3], turn, slices[max_rings], tone_base, tone_range, profile, measured[3], above; };
+struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], from_oklab[3], turn, slices[max_rings], tone_base, tone_range, profile, measured[3], above, shine; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -395,8 +395,8 @@ static float3 color_curves(constant float *curves, float3 at, int3 i) {
 // in color.zig, whose tests run this and compare. `curves` has a table of
 // `color_size` + 1 for each channel of the picture, then for those of each mask,
 // and `cover` how much of each mask there is.
-// The grade, by the tables from `curves` on, up to light of `most`.
-static float3 color_graded(constant ColorFinish &f, constant float *curves, float3 at, int3 i, thread const float *cover, float most) {
+// The grade, by the tables from `curves` on, up to light of `most`, which `gains` multiply.
+static float3 color_graded(constant ColorFinish &f, constant float *curves, float3 at, int3 i, thread const float *cover, float most, float3 gains) {
     float3 wide = color_curves(curves, at, i);
     float3 chroma = float3(f.chroma.xy, f.turn.x);
     int count = int(f.chroma.w);
@@ -413,7 +413,7 @@ static float3 color_graded(constant ColorFinish &f, constant float *curves, floa
         if (any) wide = srgb_light(clamp(sum, 0.0f, srgb_tone(float3(most)).x));
         chroma = clamp(chroma, float3(-1, -1, -180), float3(1, 1, 180));
     }
-    return color_chroma(f, cover, chroma, wide);
+    return color_chroma(f, cover, chroma, wide * gains);
 }
 // To light in sRGB or Display P3. Colors they don't have are eased into them. Must
 // match fwg.Compressor.
@@ -429,31 +429,50 @@ static float3 color_fitted(constant ColorFinish &f, float3 wide) {
 }
 
 // With room for HDR, `room` stops above white, tones go above 1. That has to match
-// Finish.pixelAbove. `above` has the tables for it.
-static float3 color_finished(constant ColorFinish &f, constant float *curves, constant float *above, float room, device const float *look, float3 scan, thread const float *cover, thread float &brightest) {
+// Finish.pixelAbove. `above` has the tables for it. `calm` is the scan without grain,
+// which the colors of a negative are brightened by.
+static float3 color_finished(constant ColorFinish &f, constant float *curves, constant float *above, float room, device const float *look, float3 scan, float3 calm, thread const float *cover, thread float &brightest) {
     scan = min(scan * f.scale.xyz, f.scale.w);
     float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));
     wide = color_look(f, look, wide);
     float3 at = saturate(sqrt(max(wide, 0)) / f.bend.z) * color_size;
     int3 i = min(int3(at), color_size - 1);
-    wide = color_graded(f, curves, at, i, cover, 1);
+    wide = color_graded(f, curves, at, i, cover, 1, 1);
     // Fitting leaves the brightest channel as it is, so this is the same as after it.
     float3 measured = by_rows(f.measured, wide);
     brightest = srgb_tone(float3(saturate(max3(measured.r, measured.g, measured.b)))).x;
     float3 rgb = saturate(color_fitted(f, wide));
     if (f.above.x <= 0 || room <= 0) return srgb_tone(rgb);
     float most = exp2(f.above.x);
-    float3 bright = color_graded(f, above, at, i, cover, most);
+    float3 bright;
+    bool film = f.shine.x > 0.5;
+    if (film) {
+        calm = min(calm * f.scale.xyz, f.scale.w);
+        float3 dense = float3(dot(f.camera[0].xyz, calm), dot(f.camera[1].xyz, calm), dot(f.camera[2].xyz, calm));
+        float3 place = saturate(sqrt(max(dense, 0)) / f.bend.z) * color_size;
+        float3 own = color_curves(above, place, min(int3(place), color_size - 1));
+        float3 normal = srgb_tone(rgb);
+        float share = ramp(max3(normal.r, normal.g, normal.b), f.shine.z - 0.15, f.shine.z);
+        bright = color_graded(f, curves, at, i, cover, 1, exp2(share * mix(float3(max3(own.r, own.g, own.b)), own, f.shine.y)));
+    } else bright = color_graded(f, above, at, i, cover, most, 1);
     // A full sensor knows no color, and the grade would tint the sun.
     float top = max3(bright.r, bright.g, bright.b);
     float gain = log2(max(top, 1e-6) / max(max3(wide.r, wide.g, wide.b), 1e-6));
     float least = min3(scan.r, scan.g, scan.b) / f.scale.w;
-    bright = mix(bright, float3(top), ramp(least, f.above.y, f.above.z) * ramp(gain, 0, 1));
+    if (!film) bright = mix(bright, float3(top), ramp(least, f.above.y, f.above.z) * ramp(gain, 0, 1));
     bright = color_fitted(f, bright);
     bright = max(bright * min(1.0f, most / max(max3(bright.r, bright.g, bright.b), 1e-6)), 0);
     // With less room than that, in between, as with a gain map.
     float3 from = rgb + f.above.w;
     return srgb_tone(max(from * pow((bright + f.above.w) / from, min(1.0f, room / f.above.x)) - f.above.w, 0));
+}
+
+// What the light of a pixel is multiplied by to calm grain. Must match calming in calm.zig.
+static float3 calming(float4 texel, float3 scan, float smooth) {
+    float3 off = log2(max(scan, 1e-7)) - texel.rgb;
+    float shared = (off.r + off.g + off.b) / 3;
+    float less = smooth * (1 - texel.a), less_color = min(1.0f, 2 * smooth) * (0.85 - 0.45 * texel.a);
+    return exp2(-shared * less - (off - shared) * less_color);
 }
 
 // What Detail and Presence do to the scan. These must match InColors in detail.zig. `a` is
@@ -521,7 +540,7 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
                                texture2d<float> blue [[texture(2)]], texture2d_array<float> masks [[texture(3)]],
                                texture2d<float> color_bands [[texture(4)]], texture2d<float> color_fine [[texture(5)]],
                                texture2d<float> soft_red [[texture(6)]], texture2d<float> soft_green [[texture(9)]],
-                               texture2d<float> soft_blue [[texture(10)]]) {
+                               texture2d<float> soft_blue [[texture(10)]], texture2d<float> calm [[texture(11)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
     constexpr sampler sharp(min_filter::linear, mag_filter::nearest, mip_filter::linear, address::clamp_to_edge);
     float3 p = float3(in.point, 1);
@@ -536,6 +555,8 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
                                   : float3(soft_red.sample(smooth, uv).r, soft_green.sample(smooth, uv).r, soft_blue.sample(smooth, uv).r);
     bool inside = all(in.point >= v.crop.xy) && all(in.point < v.crop.zw);
     if (missing || (!inside && v.outside <= 0)) return color_out(finish, v.background);
+    float3 calmed = 1;
+    if (finish.shine.x > 0.5 && v.hdr.z > 0 && v.hdr_smooth.x > 0) calmed = calming(calm.sample(smooth, uv * v.hdr_smooth.zw, level(0)), scan, v.hdr_smooth.x);
     float cover[max_masks];
     int count = int(finish.chroma.w);
     for (int m = 0; m < count; m++) cover[m] = masks.sample(smooth, uv * v.mask_scale, m, level(0)).r;
@@ -552,7 +573,7 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
     float brightest;
     int tables = (count + 1) * 3 * (color_size + 1);
-    float3 value = color_finished(finish, curves + band * tables, curves + (int(finish.knee.w) + band) * tables, v.hdr.z, look, scan, cover, brightest);
+    float3 value = color_finished(finish, curves + band * tables, curves + (int(finish.knee.w) + band) * tables, v.hdr.z, look, scan, scan * calmed, cover, brightest);
     value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
     brightest = vignette(v, brightest, in.point);
     // As in image_fragment, but not before editing, which has no HDR.
@@ -585,9 +606,10 @@ kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant floa
     for (int m = 0; m < max_masks; m++) cover[m] = m % 2 == 0 ? in[i].w : 1 - in[i].w;
     float3 scan = in[i].rgb;
     float k = in[i].w;
+    float3 calmed = calming(float4(log2(max(scan, 1e-7)) + float3(k - 0.5, 0.2, 0.3 * k), k), scan, v.hdr_smooth.x);
     if (v.detail.w > 0.5) scan = color_detail(v, finish, scan, v.mix_a[0], v.mix_b[0].x, float4(k - 0.5, 0.5 - k, 0.6 * k, 0.5 * k), 0.4 * k - 0.2, float3(k - 0.5, 0.3 * k, -0.2 * k));
     float brightest;
-    float3 value = color_finished(finish, curves, curves + (int(finish.chroma.w) + 1) * 3 * (color_size + 1), v.hdr.z, look, scan, cover, brightest);
+    float3 value = color_finished(finish, curves, curves + (int(finish.chroma.w) + 1) * 3 * (color_size + 1), v.hdr.z, look, scan, scan * calmed, cover, brightest);
     out[i] = float4(value, brightest);
     if (v.proof.x > 0.5) out[i] = on_paper(finish, papers, out[i].rgb);
 }

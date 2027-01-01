@@ -4,6 +4,7 @@ const c = @import("c");
 const mono = @import("mono.zig");
 const tone = @import("tone.zig");
 const detail = @import("tools/detail.zig");
+const calming = @import("tools/calm.zig");
 const curve = @import("tools/curve.zig");
 const slices = @import("tools/slices.zig");
 const geo = @import("tools/frame/geometry.zig");
@@ -290,6 +291,10 @@ pub const App = struct {
     /// The same for a picture in color, and the scan they were made from.
     color_layers: detail.InColors,
     color_layers_of: ?u32 = null,
+    /// The scan without grain that HDR of color negatives goes by, and `stamp` of the
+    /// scan it was made from, also if that failed.
+    calm: calming.Calm = .{},
+    calm_of: ?u32 = null,
     /// The radii that the GPU has made its layers of single pixels for, in monochrome too.
     made_radii: [c.FC_LAYERS]f32 = @splat(0),
     /// Whether what masks limited to some tones go by is out of date.
@@ -4510,7 +4515,9 @@ pub const App = struct {
             if (a.doc) |d| if (inColor(d)) {
                 const own = a.shownHdr(d);
                 if (own.enabled) image.hdr[2] = @log2(@max(room, 1));
-                image.hdr_smooth[1] = hdr.dimming(own, room);
+                image.hdr_smooth = .{ 0, hdr.dimming(own, room), 0, 0 };
+                const calm = &a.calm;
+                if (calm.w > 0) image.hdr_smooth = .{ own.smooth, hdr.dimming(own, room), g.src_w / (@as(f32, @floatFromInt(calm.w)) * calm.factor), g.src_h / (@as(f32, @floatFromInt(calm.h)) * calm.factor) };
             };
         }
         const shape = a.curves.shape;
@@ -4690,7 +4697,9 @@ pub const App = struct {
         if (inColor(d)) {
             if (a.refreshColors(d)) stale = true;
             a.refreshColorLayers(d);
+            a.refreshCalm(d);
         } else {
+            a.forgetCalm();
             a.color_layers.deinit();
             a.color_layers_of = null;
             if (!a.compare and a.refreshLayers(d, look.layers())) stale = true;
@@ -4817,7 +4826,7 @@ pub const App = struct {
         const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
         var finished = color.Finish.from(&d.source, &look, s.held.?.wb);
         a.goes_above = finished.goesAbove();
-        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors, .measured = a.measured_colors, .stops = finished.hdr_stops };
+        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors, .measured = a.measured_colors, .stops = finished.hdr_stops, .shine = if (finished.shine) |*of| .{ of.start, of.color } else null };
         // Changes the scan, not the tables, but what the scopes show.
         const presence = wanted.key.presence;
         wanted.key.presence = .{};
@@ -4859,7 +4868,7 @@ pub const App = struct {
         a.shown_finish = wanted;
         return true;
     }
-    const ShownFinish = struct { key: color.Key, strip: ?Strip, gamut: fwg.Gamut, measured: fwg.Gamut, stops: f32 };
+    const ShownFinish = struct { key: color.Key, strip: ?Strip, gamut: fwg.Gamut, measured: fwg.Gamut, stops: f32, shine: ?[2]f32 };
     const ColorBands = struct {
         /// Those of the normal picture, then as many for HDR if it has that.
         curves: []color.Curves,
@@ -5093,6 +5102,36 @@ pub const App = struct {
         const radii = if (b.bands.len > 0) [2]f32{ need.sharpen, need.blur } else @as([2]f32, @splat(0));
         a.makeLayer(c.FC_LAYER_FINE, radii[0], &detail.recipe(.fine, detail.InColors.light, radii[0], full), again);
         for ([_]usize{ c.FC_LAYER_SOFT, c.FC_LAYER_SOFT_GREEN, c.FC_LAYER_SOFT_BLUE }, 0..) |which, k| a.makeLayer(which, radii[1], &detail.recipe(.soft, detail.only(k), radii[1], full), again);
+    }
+
+    /// For *Smooth grain* of a color negative in HDR.
+    fn refreshCalm(a: *App, d: *const Document) void {
+        const s = if (d.colors) |*s| s else return a.forgetCalm();
+        const own = a.shownHdr(d);
+        if (!own.enabled or !(own.smooth > 0) or d.edit.medium != .color_film or !d.edit.tone.invert) return a.forgetCalm();
+        // As with the layers, the last one is good enough during a drag.
+        if (a.calm_of == s.stamp or a.calm_of != null and a.ui.down) return;
+        a.calm.deinit(a.gpa);
+        a.calm_of = s.stamp;
+        a.makeCalm(s.planes, d.source.info.width) catch {
+            a.calm.deinit(a.gpa);
+            a.notify("Not enough memory for Smooth grain", .{});
+        };
+        a.sendLayer(c.FC_LAYER_CALM, undefined, a.calm.w > 0 and a.shown_layers[c.FC_LAYER_CALM], false, 0, 0);
+    }
+    fn makeCalm(a: *App, planes: color.Planes, w: usize) !void {
+        a.calm = try .of(a.gpa, .{ planes[0], planes[1], planes[2] }, w);
+        const small = try a.gpa.alloc([4]f16, a.calm.texels.len);
+        defer a.gpa.free(small);
+        for (small, a.calm.texels) |*to, texel| for (to, texel) |*o, v| {
+            o.* = @floatCast(v);
+        };
+        a.sendLayer(c.FC_LAYER_CALM, small.ptr, true, true, a.calm.w, a.calm.h);
+    }
+    fn forgetCalm(a: *App) void {
+        a.calm.deinit(a.gpa);
+        a.calm_of = null;
+        a.dropLayer(c.FC_LAYER_CALM);
     }
 
     /// Has the GPU make a layer of single pixels, or drop it if the radius is 0.
@@ -7077,6 +7116,7 @@ pub const App = struct {
         a.layers.deinit();
         a.color_layers.deinit();
         a.color_layers_of = null;
+        a.forgetCalm();
     }
 
     fn newMask(a: *App, kind: MaskKind) void {
@@ -8951,17 +8991,19 @@ pub const App = struct {
     fn hdrSection(a: *App, col: *Column, d: *Document) void {
         const u = &a.ui;
         const s = &d.edit.hdr;
-        const usual: hdr.Settings = .{};
+        const usual: hdr.Settings = .starting;
         if (u.checkbox(col.row(20), "Enable HDR", s.enabled)) s.enabled = !s.enabled;
         if (!s.enabled) return;
         col.y += 4;
+        if (d.edit.medium == .color_film and !d.edit.tone.invert) return u.label(col.row(20), "Slides in color have no HDR yet", .body, theme.dim, .left);
         const part: Ui.Slider = .{ .min = 0, .max = 1, .default = usual.smooth, .scale = 100, .decimals = 0, .unit = "%", .salt = 4 };
         _ = u.slider(col.row(24), "Above white", &s.stops, .{ .min = 0, .max = 3, .default = usual.stops, .decimals = 1, .unit = " EV" });
-        // Color goes by the grade, which begins to make room for what is above white
+        // Digital color goes by the grade, which begins to make room for what is above white
         // where *Roll-off* does.
-        const in_color = inColor(d);
-        if (!in_color) _ = u.slider(col.row(24), "Start", &s.start, .{ .min = 0.5, .max = 0.98, .default = usual.start, .scale = 100, .decimals = 0, .unit = "%" });
-        if (!in_color) _ = u.slider(col.row(24), "Smooth grain", &s.smooth, part);
+        const by_grade = d.edit.medium == .color_digital;
+        if (!by_grade) _ = u.slider(col.row(24), "Start", &s.start, .{ .min = 0.5, .max = 0.98, .default = usual.start, .scale = 100, .decimals = 0, .unit = "%" });
+        if (d.edit.medium == .color_film) _ = u.slider(col.row(24), "Highlight color", &s.color, .{ .min = 0, .max = 1, .default = usual.color, .scale = 100, .decimals = 0, .unit = "%", .salt = 5 });
+        if (!by_grade) _ = u.slider(col.row(24), "Smooth grain", &s.smooth, part);
         _ = u.slider(col.row(24), "Dim shadows", &s.dim, .{ .min = 0, .max = 2, .default = usual.dim, .decimals = 1, .unit = " EV" });
         var best: f32 = 1;
         const now = @log2(c.fc_hdr_room(&best));
@@ -8972,8 +9014,8 @@ pub const App = struct {
             "Not shown with clipping or zones"
         else if (best < 1.05)
             "This screen can’t show HDR"
-        else if (in_color and !a.goes_above)
-            "Nothing is above white · raise Exposure or Gain"
+        else if (inColor(d) and !a.goes_above)
+            (if (by_grade) "Nothing is above white · raise Exposure or Gain" else "Nothing is as light as Start")
         else if (now < @min(s.stops, @log2(best)) - 0.05)
             std.fmt.bufPrint(&buf, "Room for {d:.1} EV · more on a dimmer screen", .{now}) catch ""
         else
