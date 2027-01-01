@@ -6,11 +6,13 @@ const std = @import("std");
 const points = 1024;
 const rights = "No copyright, use freely";
 const cprt_len = std.mem.alignForward(usize, 8 + rights.len + 1, 4);
-const xyz_len = 20;
 const curve_len = 12 + points * 2;
 
-const white = [3]u32{ 0xF6D6, 0x10000, 0xD32D }; // D50
-// The primaries of sRGB, adapted to that.
+// The white that ICC converts through, D50. That of the pixels is D65, which
+// only `adapted` says: the matrix from D65 to D50, row by row.
+const white = [3]u32{ 0xF6D6, 0x10000, 0xD32D };
+const adapted = [9]u32{ 0x10C42, 0x05DE, 0xFFFFF325, 0x0793, 0xFD90, 0xFFFFFBA1, 0xFFFFFDA2, 0x03DC, 0xC06E };
+// The primaries of sRGB, adapted to D50.
 const red = [3]u32{ 0x6FA2, 0x38F5, 0x0390 };
 const green = [3]u32{ 0x6299, 0xB785, 0x18DA };
 const blue = [3]u32{ 0x24A0, 0x0F84, 0xB6CF };
@@ -19,14 +21,14 @@ const red_p3 = [3]u32{ 0x83DF, 0x3DBF, 0xFFFFFFBB };
 const green_p3 = [3]u32{ 0x4ABF, 0xB137, 0x0AB9 };
 const blue_p3 = [3]u32{ 0x2838, 0x110B, 0xC8B9 };
 
-const grey_tags = [_]Tag{ .{ "wtpt", white }, .{ "kTRC", null } };
-const rgb_tags = tagsOf(red, green, blue);
-const p3_tags = tagsOf(red_p3, green_p3, blue_p3);
-fn tagsOf(r: [3]u32, g: [3]u32, b: [3]u32) [7]Tag {
-    return .{ .{ "wtpt", white }, .{ "rXYZ", r }, .{ "gXYZ", g }, .{ "bXYZ", b }, .{ "rTRC", null }, .{ "gTRC", null }, .{ "bTRC", null } };
+const grey_tags = [_]Tag{ .{ "wtpt", &white }, .{ "chad", &adapted }, .{ "kTRC", null } };
+const rgb_tags = tagsOf(&red, &green, &blue);
+const p3_tags = tagsOf(&red_p3, &green_p3, &blue_p3);
+fn tagsOf(r: *const [3]u32, g: *const [3]u32, b: *const [3]u32) [8]Tag {
+    return .{ .{ "wtpt", &white }, .{ "chad", &adapted }, .{ "rXYZ", r }, .{ "gXYZ", g }, .{ "bXYZ", b }, .{ "rTRC", null }, .{ "gTRC", null }, .{ "bTRC", null } };
 }
-/// Three numbers, or the tone curve.
-const Tag = struct { *const [4]u8, ?[3]u32 };
+/// Numbers, or the tone curve.
+const Tag = struct { *const [4]u8, ?[]const u32 };
 
 const grey_name = "Grey, sRGB tone curve";
 const rgb_name = "sRGB";
@@ -41,7 +43,7 @@ fn descLen(name: []const u8) usize {
 
 fn length(name: []const u8, tags: []const Tag) usize {
     var n = 128 + 4 + (2 + tags.len) * 12 + descLen(name) + cprt_len + curve_len;
-    for (tags) |t| n += if (t[1] != null) xyz_len else 0;
+    for (tags) |t| n += if (t[1]) |numbers| 8 + numbers.len * 4 else 0;
     return n;
 }
 
@@ -49,7 +51,7 @@ fn build(comptime space: *const [4]u8, comptime name: []const u8, comptime tags:
     @setEvalBranchQuota(200_000);
     var p: [length(name, tags)]u8 = @splat(0);
     put(&p, 0, u32, p.len);
-    put(&p, 8, u32, 0x02100000); // version 2.1
+    put(&p, 8, u32, 0x02400000); // version 2.4, the first with `chad`
     p[12..16].* = "mntr".*;
     p[16..20].* = space.*;
     p[20..24].* = "XYZ ".*;
@@ -73,14 +75,15 @@ fn build(comptime space: *const [4]u8, comptime name: []const u8, comptime tags:
     // The curve comes last, and all channels share it.
     const curve = p.len - curve_len;
     for (tags, 2..) |t, i| {
-        const xyz = t[1] orelse {
+        const numbers = t[1] orelse {
             entry(&p, i, t[0], curve, curve_len);
             continue;
         };
-        entry(&p, i, t[0], at, xyz_len);
-        p[at..][0..4].* = "XYZ ".*;
-        for (xyz, 0..) |v, k| put(&p, at + 8 + k * 4, u32, v);
-        at += xyz_len;
+        const len = 8 + numbers.len * 4;
+        entry(&p, i, t[0], at, len);
+        p[at..][0..4].* = if (std.mem.eql(u8, t[0], "chad")) "sf32".* else "XYZ ".*;
+        for (numbers, 0..) |v, k| put(&p, at + 8 + k * 4, u32, v);
+        at += len;
     }
     p[curve..][0..4].* = "curv".*;
     put(&p, curve + 8, u32, points);
@@ -124,4 +127,12 @@ test "the primaries are those of the color spaces" {
             try std.testing.expectApproxEqAbs(row[k], v, 0.0002);
         };
     }
+}
+
+test "the white of the pixels is D65" {
+    const fwg = @import("../fwg.zig");
+    for (fwg.adaptation(fwg.d65, fwg.d50), 0..) |row, y| for (row, 0..) |want, x| {
+        const v = @as(f64, @floatFromInt(@as(i32, @bitCast(adapted[y * 3 + x])))) / 65536;
+        try std.testing.expectApproxEqAbs(want, v, 0.00002);
+    };
 }
