@@ -114,6 +114,18 @@ pub const Curve = struct {
     }
 };
 
+/// Curves for red, green and blue, each on its own. Only in colour, after the one for all
+/// three.
+pub const Channels = struct {
+    red: Curve = .{},
+    green: Curve = .{},
+    blue: Curve = .{},
+
+    pub fn of(c: *const Channels) [3]*const Curve {
+        return .{ &c.red, &c.green, &c.blue };
+    }
+};
+
 pub const zones = [_][]const u8{ "0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X" };
 
 /// Where a finished tone lies between zone 0, black, and zone X, white. Zone V

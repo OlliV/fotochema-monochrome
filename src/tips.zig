@@ -55,7 +55,7 @@ pub fn reset(s: Section, medium: Medium) Tip {
             .frame => if (!modes.of(medium).film) "Back to the whole picture, not straightened. It stays the right way up." else "Back to the whole scan, not straightened. It stays the right way up.",
             .perspective => "Removes the perspective correction.",
             .grade => "Sets everything in Grade back. Film base, range and point curve stay.",
-            .curve => "Removes all points.",
+            .curve => "Removes all points, in color those of red, green and blue as well.",
             .heal => "Removes all repairs.",
             .masks => "Removes all masks.",
             else => "Sets everything in this section back.",
@@ -329,6 +329,10 @@ pub fn of(s: Section, medium: Medium) []const Tip {
         },
         .curve => &.{
             .{ .name = "Graph", .text = "Click to add a point and drag it. Double-click it, or drag it out, to remove it. The scale is in zones from black (0) to white (X), with middle grey at V." },
+            .{ .name = "All channels", .text = "The curve for red, green and blue together. Those of the channels show behind it. Double-click to make it straight." },
+            .{ .name = "Red channel", .text = "A curve for red alone: up for more red, down for more cyan. Double-click to make it straight." },
+            .{ .name = "Green channel", .text = "A curve for green alone: up for more green, down for more magenta. Double-click to make it straight." },
+            .{ .name = "Blue channel", .text = "A curve for blue alone: up for more blue, down for more yellow. Double-click to make it straight." },
         },
         .toning => &.{
             .{ .name = "Selenium", .text = "Cool plum shadows and almost neutral highlights. Click again to remove it." },

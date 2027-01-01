@@ -126,7 +126,7 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 - [Masks](#masks) have the same wheels, *Saturation* and *Color boost* on top of the main ones, with *Exposure*, *Contrast*, *Shadows*, *Highlights*, and all of *Presence* and *Detail*, so a sky can be cooler than the rest, or everything but a face grey. *Limit to tones* works as well, by how light things are, and [*Limit to colors*](#masks-for-some-colors) by hue and saturation. What masks have besides in monochrome is kept, but does nothing in color.
 - [Heal](#heal) has *Dust* and *Patches*. What it copies is matched to its surroundings in red, green, and blue each. *Drying marks* and *Spills* can't be repaired in color yet; those you repaired in monochrome stay repaired.
 - *Roll-off* is there instead of *Shoulder*. When the *White point*, *Exposure*, *Contrast*, or the wheels put something above white, it eases that back, as the shoulder of film does, so bright parts keep their detail and bright colours run gently into white. Higher values begin at darker tones, and 0 cuts everything above white off. It also slows *Lift* down above 100, so that some of the picture is left even at 200. Otherwise it changes nothing as long as nothing is above white.
-- The rest of *Grade* and *Point curve* work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as colour paper has none.
+- The rest of *Grade*, and *Point curve* with the white circle, work on red, green, and blue alike, so greys stay grey. More contrast also makes colours stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as colour paper has none.
 - The histogram shows only how light the colours are. Exported files and pages from *Print* are in colour, unless the export options say greyscale.
 - *Compare*, *Proof*, and showing clipping or zones are only there in monochrome.
 
@@ -242,6 +242,8 @@ As in the darkroom, a split grade over the whole picture looks much like a singl
 ### Point curve
 
 A curve over the finished tones, after everything in *Grade*. Click to add a point, drag it out of the graph, or double-click it to remove it. The scale is in paper zones, 0 to X with middle grey at V, and the status bar shows the zone under the pointer.
+
+In [color](#monochrome-or-color), the circles above the graph choose what the curve is for: white for red, green, and blue together, or one of them alone. Raise the curve of red for more red and lower it for more cyan; with green the other colour is magenta, and with blue it is yellow. In the left part of the graph that tints the dark tones, in the right part the light ones. The curves of the single colours come after the white one. Those that do something have a dot in their circle and show faintly behind the one you work on. Double-click a circle to make its curve straight again.
 
 ### Presence and detail
 

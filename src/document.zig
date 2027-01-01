@@ -13,6 +13,7 @@ const sidecar = @import("sidecar.zig");
 const lens = @import("tools/lens/correction.zig");
 const masks = @import("tools/masks/masks.zig");
 const hues = @import("tools/masks/hues.zig");
+const curve = @import("tools/curve.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const patching = @import("tools/heal/patch.zig");
@@ -106,6 +107,8 @@ pub const Edit = struct {
     filtration: color.Filters = .{},
     /// On top of `tone.lift`, `gamma` and `gain`, for each colour. Only in colour.
     wheels: color.Wheels = .{},
+    /// After `tone.curve`, for each colour. Only in colour.
+    channel_curves: curve.Channels = .{},
     /// How strong the colours are. Only in colour.
     chroma: color.Chroma = .{},
     /// How gently what the grade pushes above white runs into it, 0..1. Only in
@@ -252,6 +255,18 @@ const Colors = struct {
         }
         return .{ .planes = .{ all[0 .. w * h], all[w * h ..][0 .. w * h], all[2 * w * h ..] }, .small = proxies[0..3].*, .done = proxies[3..6].*, .seen = proxies[6], .raster = .init(gpa, w, h, mono.Proxy.factor) };
     }
+    /// How much of each mask there is at a place in the source.
+    fn coverAt(s: *const Colors, e: *const Edit, room: *[masks.max]f32, x: f32, y: f32) []const f32 {
+        for (room[0..e.masks.len], 0..) |*v, m| v.* = s.raster.sample(m, .{ .x = x, .y = y });
+        return room[0..e.masks.len];
+    }
+    /// The scan there, at `i` in `small`, with what changes contrast between areas.
+    fn lightAt(s: *const Colors, e: *const Edit, f: *const color.Finish, cover: []const f32, i: usize, x: f32, y: f32) [3]f32 {
+        var light: [3]f32 = .{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] };
+        if (s.layers) |*l| color.changePixel(&light, l, f, e, cover, .{ .x = x, .y = y });
+        return light;
+    }
+
     fn deinit(s: *Colors, gpa: std.mem.Allocator) void {
         std.heap.page_allocator.free(s.planes[0].ptr[0 .. s.planes[0].len * 3]);
         for (&s.small, &s.done) |*p, *q| {
@@ -688,11 +703,9 @@ pub const Document = struct {
         const s = if (d.colors) |*s| s else return null;
         const i = s.small[0].index(x, y) orelse return null;
         const f: color.Finish = .from(&d.source, e, (s.held orelse return null).wb);
-        var cover: [masks.max]f32 = undefined;
-        for (cover[0..e.masks.len], 0..) |*v, m| v.* = s.raster.sample(m, .{ .x = x, .y = y });
-        var light: [3]f32 = .{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] };
-        if (s.layers) |*l| color.changePixel(&light, l, &f, e, cover[0..e.masks.len], .{ .x = x, .y = y });
-        return color.greyOf(f.pixel(light, cover[0..e.masks.len]));
+        var room: [masks.max]f32 = undefined;
+        const cover = s.coverAt(e, &room, x, y);
+        return color.greyOf(f.pixel(s.lightAt(e, &f, cover, i, x, y), cover));
     }
 
     /// Find the white balance and the matrix with a chart that is in this place in the
@@ -701,6 +714,17 @@ pub const Document = struct {
         const s = if (d.colors) |*s| s else return null;
         const held = s.held orelse return null;
         return chart.match(.{ s.planes[0], s.planes[1], s.planes[2] }, d.source.info.width, held.wb, quad);
+    }
+
+    /// The tone that the curve of one channel gets at a place in the source, 0 being red, for
+    /// an edit without that curve. Of masks only what they do to the scan, as their grades
+    /// come later.
+    pub fn toneOfChannel(d: *const Document, e: *const Edit, x: f32, y: f32, channel: usize) ?f32 {
+        const s = if (d.colors) |*s| s else return null;
+        const i = s.small[0].index(x, y) orelse return null;
+        const f: color.Finish = .from(&d.source, e, (s.held orelse return null).wb);
+        var room: [masks.max]f32 = undefined;
+        return f.channelsOf(s.lightAt(e, &f, s.coverAt(e, &room, x, y), i, x, y))[channel];
     }
 
     /// What the picture in colour looks like from afar, for scopes and

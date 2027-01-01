@@ -24,6 +24,7 @@ const white = @import("white.zig");
 const camera_profile = @import("camera_profile.zig");
 const flat = @import("tools/flat/flat.zig");
 const lens = @import("tools/lens/correction.zig");
+const curve = @import("tools/curve.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const masks = @import("tools/masks/masks.zig");
@@ -246,6 +247,7 @@ pub const Key = struct {
     filters: film.Filters,
     grade: grading.Params,
     wheels: Wheels,
+    channel_curves: curve.Channels,
     chroma: Chroma,
     roll_off: f32,
     presence: detail.Presence,
@@ -256,7 +258,7 @@ pub const Key = struct {
         var local = e.masks;
         for (local.items[0..local.len]) |*m| m.name = .{};
         const process: camera_profile.Settings = if (modes.of(e.medium).film) .{} else e.camera_profile;
-        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .chroma = e.chroma, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
+        return .{ .scan = .of(e), .process = process.kind, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .channel_curves = e.channel_curves, .chroma = e.chroma, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
     }
 };
 
@@ -432,6 +434,7 @@ pub const Finish = struct {
     look: ?*const camera_profile.Table,
     grade: grading.Params,
     wheels: Wheels,
+    channel_curves: curve.Channels,
     chroma: Chroma,
     ends: Ends = .{},
     roll_off: f32,
@@ -453,6 +456,7 @@ pub const Finish = struct {
             .look = if (is_film) null else camera_profile.tableFor(&e.camera_profile),
             .grade = gradeOf(e),
             .wheels = e.wheels,
+            .channel_curves = e.channel_curves,
             .chroma = e.chroma,
             .roll_off = e.roll_off,
             .masks = e.masks.slice(),
@@ -569,7 +573,7 @@ pub const Finish = struct {
         } else for (&out, wide) |*o, v| {
             o.* = srgb.toTone(@max(0, v) * more);
         }
-        for (&out, 0..) |*v, k| v.* = srgb.toLight(graded(f.gradeFor(k), f.ends, v.*));
+        for (&out, f.channel_curves.of(), 0..) |*v, own, k| v.* = srgb.toLight(own.eval(graded(f.gradeFor(k), f.ends, v.*)));
         return out;
     }
 
@@ -612,6 +616,11 @@ pub const Finish = struct {
         var out = timesLanes(fwg.of_cones, roots);
         for (&out, wide) |*o, v| o.* = @select(f32, changed, o.*, v);
         return out;
+    }
+
+    /// The tones of the three channels after the grade and the curves, without masks.
+    pub fn channelsOf(f: *const Finish, camera: [3]f32) [3]f32 {
+        return tonesOf(f.finished(f.light(camera)));
     }
 
     /// With what the wheels add for one of the colours.
@@ -1112,10 +1121,19 @@ const samples = [_]Edit{
     .{ .medium = .color_film, .colors = .{ .measured = true, .gain = 1.4, .levels = sample_levels, .balance = .{ .green = 9, .blue = 22 } }, .filtration = .{ .magenta = 10 }, .tone = .{ .exposure = 0.7, .lift = -0.1, .gamma = 0.2, .highlights = -0.5, .printing = .{ .grade = 3 } }, .wheels = .{ .lift = .{ .red = 0.2 }, .gamma = .{ .green = -0.3, .blue = 0.1 }, .gain = .{ .blue = -0.4 } }, .chroma = .{ .saturation = -0.3, .boost = -0.6 } },
     .{ .medium = .color_film, .tone = .{ .invert = false, .toe = 0, .shoulder = 0 }, .colors = .{ .measured = true, .gain = 0.9, .levels = sample_levels } },
     .{ .medium = .color_film },
+    .{ .medium = .color_digital, .tone = .{ .invert = false, .toe = 0 }, .channel_curves = sample_curves },
     masked_sample,
+};
+const sample_curves: curve.Channels = blk: {
+    var out: curve.Channels = .{};
+    _ = out.red.insert(.{ 0.4, 0.55 });
+    _ = out.blue.insert(.{ 0.3, 0.2 });
+    out.blue.move(0, .{ 0, 0.1 });
+    break :blk out;
 };
 const masked_sample: Edit = blk: {
     var e: Edit = .{ .medium = .color_digital, .source = .{ .wb_r = 2, .wb_b = 1.5 }, .tone = .{ .invert = false, .exposure = 0.4, .toe = 0 }, .chroma = .{ .saturation = 0.2 } };
+    e.channel_curves = sample_curves;
     e.masks.items[0].grade = .{ .exposure = 1.5, .contrast = 0.3, .wheels = .{ .gamma = .{ .red = 0.6, .blue = -0.4 } }, .chroma = .{ .saturation = 0.5 } };
     e.masks.items[1].grade = .{ .exposure = -2, .lift = 0.4, .gamma = -0.3, .gain = -0.5, .shadows = 0.4, .highlights = -0.6, .chroma = .{ .saturation = -0.9, .boost = 0.8 } };
     e.masks.items[2] = .{};
@@ -1274,6 +1292,7 @@ test "an untouched grade changes nothing, and any grade keeps greys grey" {
         var plainly = e;
         plainly.tone = .{ .invert = e.tone.invert, .toe = soft_end, .shoulder = soft_end };
         plainly.wheels = .{};
+        plainly.channel_curves = .{};
         const f: Finish = .of(&source, &plainly);
         for ([_]f32{ 0, 0.02, 0.3, 0.9 }) |v| {
             const want = if (f.film) |*d| d.apply(@splat(v)) else @as([3]f32, @splat(v));
@@ -1289,6 +1308,21 @@ test "an untouched grade changes nothing, and any grade keeps greys grey" {
     for ([_]f32{ 0.01, 0.1, 0.3 }) |v| {
         const rgb = f.pixel(@splat(v), &.{});
         for (rgb) |x| try testing.expectApproxEqAbs(rgb[0], x, 0.002);
+    }
+}
+
+test "the curve of a channel changes that one only, after the curve for all" {
+    const source = testSource();
+    var e: Edit = .{ .medium = .color_digital, .tone = .{ .invert = false, .toe = 0, .shoulder = 0 } };
+    _ = e.tone.curve.insert(.{ 0.5, 0.4 });
+    const before = Finish.of(&source, &e);
+    _ = e.channel_curves.red.insert(.{ 0.4, 0.6 });
+    const after = Finish.of(&source, &e);
+    for ([_]f32{ 0, 0.05, 0.2, 0.6, 1 }) |v| {
+        const a = tonesOf(before.finished(@splat(v)));
+        const b = tonesOf(after.finished(@splat(v)));
+        try testing.expectApproxEqAbs(e.channel_curves.red.eval(a[0]), b[0], 1e-5);
+        try testing.expectEqual(a[1..3].*, b[1..3].*);
     }
 }
 
