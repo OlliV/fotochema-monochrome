@@ -4346,7 +4346,7 @@ pub const App = struct {
         a.pointer_zone = null;
         // Not going by `compare`, which is only held for a moment.
         c.fc_show_hdr(if (a.doc) |d| !a.inGrid() and a.shown(d).hdr.enabled else false);
-        if (a.browser.shown and !a.ui.down and !a.bare) a.updateThumb();
+        if (a.browser.shown and !a.ui.down and a.panel_turn == null and !a.bare) a.updateThumb();
         a.layout(.{});
 
         var frame = std.mem.zeroes(c.FcFrame);
@@ -4688,12 +4688,13 @@ pub const App = struct {
         if (a.shown_finish) |now| if (std.meta.eql(now, wanted)) return changed;
         // Large for the stack, and rarely needed.
         const bands = if (strip) |of| of.count() else 1;
-        const curves = a.gpa.alloc(color.Curves, bands * (1 + look.masks.len)) catch {
+        const banded: []color.Curves = if (strip == null) &.{} else a.gpa.alloc(color.Curves, bands * (1 + look.masks.len)) catch {
             a.notify("Not enough memory for colour", .{});
             return changed;
         };
-        defer a.gpa.free(curves);
-        parallel.rows(curves.len, ColorBands{ .curves = curves, .bands = bands, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
+        defer a.gpa.free(banded);
+        const curves = if (strip == null) s.curves else banded;
+        if (strip != null) parallel.rows(curves.len, ColorBands{ .curves = curves, .bands = bands, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
         const finished = color.Finish.from(&d.source, &look, s.held.?.wb);
         // A table is large, and stays while the sliders move.
         if (a.shown_look == null or a.shown_look.? != finished.look) {

@@ -6,6 +6,7 @@
 const std = @import("std");
 const c = @import("c");
 const mono = @import("../mono.zig");
+const parallel = @import("../parallel.zig");
 const modes = @import("../modes.zig");
 const color = @import("../color.zig");
 const flat = @import("../tools/flat/flat.zig");
@@ -61,7 +62,7 @@ pub const Stamp = extern struct {
 
 /// `scale` converts the edit's source pixels to the proxy's. The proxy has either
 /// light, or tones that are `finished` but for the vignette.
-fn draw(comptime finished: bool, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, scale: geo.Vec) void {
+fn draw(comptime finished: bool, out: *Thumb, proxy: *const mono.Proxy, edit: *const Edit, curves: if (finished) void else *const masks.Curves, raster: ?*const masks.Raster, layers: ?*const Layers, scale: geo.Vec) void {
     const view = edit.view();
     const crop = view.geometry.crop;
     const limit: f32 = side;
@@ -69,27 +70,44 @@ fn draw(comptime finished: bool, out: *Thumb, proxy: *const mono.Proxy, edit: *c
     out.w = @intFromFloat(std.math.clamp(@round(crop.width() * k), 1, limit));
     out.h = @intFromFloat(std.math.clamp(@round(crop.height() * k), 1, limit));
     const m = view.mapping();
-    const edges = edit.vignette.over(crop);
-    const n = 2; // samples each way; the proxy is hardly larger
-    for (0..out.h) |y| for (0..out.w) |x| {
-        var sum: f32 = 0;
-        var hits: f32 = 0;
-        var place: geo.Vec = .{ .x = 0, .y = 0 };
-        for (0..n) |j| for (0..n) |i| {
-            const p = m.apply(.{
-                .x = std.math.lerp(crop.x0, crop.x1, at(x * n + i, out.w * n)),
-                .y = std.math.lerp(crop.y0, crop.y1, at(y * n + j, out.h * n)),
-            });
-            if (proxy.sample(p.x * scale.x, p.y * scale.y)) |v| {
-                sum += v;
-                place = p;
-                hits += 1;
-            }
-        };
-        const middle: geo.Vec = .{ .x = std.math.lerp(crop.x0, crop.x1, at(x, out.w)), .y = std.math.lerp(crop.y0, crop.y1, at(y, out.h)) };
-        const v = if (hits > 0) curves.finished(raster, layers, if (finished) color.asLight(sum / hits) else sum / hits, place, .{}, &edges, middle) else 0;
-        out.pixels[y * out.w + x] = @intFromFloat(v * 255 + 0.5);
+    const Rows = struct {
+        out: *Thumb,
+        proxy: *const mono.Proxy,
+        curves: if (finished) void else *const masks.Curves,
+        raster: ?*const masks.Raster,
+        layers: ?*const Layers,
+        scale: geo.Vec,
+        crop: geo.Rect,
+        m: @TypeOf(m),
+        edges: @TypeOf(edit.vignette.over(crop)),
+
+        fn run(j: *const @This(), first: usize, last: usize) void {
+            const n = 2; // samples each way; the proxy is hardly larger
+            const w = j.out.w;
+            const h = j.out.h;
+            for (first..last) |y| for (0..w) |x| {
+                var sum: f32 = 0;
+                var hits: f32 = 0;
+                var place: geo.Vec = .{ .x = 0, .y = 0 };
+                for (0..n) |down| for (0..n) |i| {
+                    const p = j.m.apply(.{
+                        .x = std.math.lerp(j.crop.x0, j.crop.x1, at(x * n + i, w * n)),
+                        .y = std.math.lerp(j.crop.y0, j.crop.y1, at(y * n + down, h * n)),
+                    });
+                    if (j.proxy.sample(p.x * j.scale.x, p.y * j.scale.y)) |v| {
+                        sum += v;
+                        place = p;
+                        hits += 1;
+                    }
+                };
+                const middle: geo.Vec = .{ .x = std.math.lerp(j.crop.x0, j.crop.x1, at(x, w)), .y = std.math.lerp(j.crop.y0, j.crop.y1, at(y, h)) };
+                const v = if (hits == 0) 0 else if (finished) j.edges.apply(std.math.clamp(sum / hits, 0, 1), middle) else j.curves.finished(j.raster, j.layers, sum / hits, place, .{}, &j.edges, middle);
+                j.out.pixels[y * w + x] = @intFromFloat(v * 255 + 0.5);
+            };
+        }
     };
+    const job: Rows = .{ .out = out, .proxy = proxy, .curves = curves, .raster = raster, .layers = layers, .scale = scale, .crop = crop, .m = m, .edges = edit.vignette.over(crop) };
+    if (finished) parallel.balanced(out.h, &job, Rows.run) else job.run(0, out.h);
 }
 fn at(i: usize, n: usize) f32 {
     return (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(n));
@@ -107,12 +125,9 @@ pub fn fromEdit(gpa: std.mem.Allocator, out: *Thumb, proxy: *const mono.Proxy, e
 }
 
 fn fromColors(gpa: std.mem.Allocator, out: *Thumb, colors: *const [3]mono.Proxy, edit: *const Edit) !void {
-    const curves = try gpa.create(masks.Curves);
-    defer gpa.destroy(curves);
-    curves.bake(edit.tone, edit.detail, edit.presence, &edit.masks);
     const planes = try gpa.alloc(Thumb, 3);
     defer gpa.free(planes);
-    for (planes, colors) |*plane, *proxy| draw(true, plane, proxy, edit, curves, null, null, .{ .x = 1, .y = 1 });
+    for (planes, colors) |*plane, *proxy| draw(true, plane, proxy, edit, {}, null, null, .{ .x = 1, .y = 1 });
     combine(out, planes[0..3]);
 }
 

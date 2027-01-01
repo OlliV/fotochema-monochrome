@@ -236,6 +236,8 @@ const Colors = struct {
     layers: ?detail.InColors = null,
     /// The scan they were made from, by `stamp`.
     layers_of: u32 = 0,
+    /// The tables `done` was made with, for the GPU as well.
+    curves: []color.Curves = &.{},
 
     fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Colors {
         // Straight from the system, as they are large.
@@ -259,6 +261,7 @@ const Colors = struct {
         s.seen.deinit(gpa);
         s.raster.deinit();
         if (s.layers) |*l| l.deinit();
+        gpa.free(s.curves);
         s.repairs.deinit(gpa);
     }
 };
@@ -636,7 +639,13 @@ pub const Document = struct {
             color.changeArea(f32, own, &s.layers.?, s.small[0].w, &finish, e, cover, .{ .x1 = s.small[0].w, .y1 = s.small[0].h });
             for (&in, own) |*i, o| i.* = o;
         }
-        try finish.run(d.gpa, f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w, cover);
+        if (s.curves.len != 1 + e.masks.len) {
+            d.gpa.free(s.curves);
+            s.curves = &.{};
+            s.curves = try d.gpa.alloc(color.Curves, 1 + e.masks.len);
+        }
+        color.Curves.bakeAll(s.curves, &finish);
+        finish.runWith(s.curves, f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w, cover);
         color.see(&s.done, &s.seen);
         s.drawn = key;
     }

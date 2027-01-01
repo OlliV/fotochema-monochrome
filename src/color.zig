@@ -399,10 +399,10 @@ pub fn asLight(tone: f32) f32 {
 }
 
 /// The tone of a grey as light as these finished colours.
+const grey_weights = [3]f32{ 0.2126, 0.7152, 0.0722 };
 pub fn greyOf(rgb: [3]f32) f32 {
-    const weights = [3]f32{ 0.2126, 0.7152, 0.0722 };
     var sum: f32 = 0;
-    for (rgb, weights) |v, k| sum += k * srgb.toLight(v);
+    for (rgb, grey_weights) |v, k| sum += k * srgb.toLight(v);
     return srgb.toTone(sum);
 }
 
@@ -573,6 +573,47 @@ pub const Finish = struct {
         return out;
     }
 
+    /// As `light`, for several pixels.
+    fn lightLanes(f: *const Finish, camera: [3]simd.F) [3]simd.F {
+        var out: [3]simd.F = @splat(@splat(0));
+        for (&out, f.matrix) |*o, row| for (row, camera, f.scale) |k, v, by| {
+            o.* += simd.splat(k) * @min(v * simd.splat(by), simd.splat(f.full));
+        };
+        if (f.look) |look| inline for (0..simd.n) |i| {
+            for (&out, look.apply(.{ out[0][i], out[1][i], out[2][i] })) |*o, v| o[i] = v;
+        };
+        return out;
+    }
+
+    /// As `chromaUnder` and `Chroma.apply`.
+    fn chromaLanes(f: *const Finish, cover: []const simd.F, wide: [3]simd.F) [3]simd.F {
+        const sp = simd.splat;
+        var saturation = sp(f.chroma.saturation);
+        var boost = sp(f.chroma.boost);
+        for (f.masks[0..cover.len], cover) |*m, k| {
+            saturation += k * sp(m.grade.chroma.saturation);
+            boost += k * sp(m.grade.chroma.boost);
+        }
+        saturation = simd.clamp(saturation, -1, 1);
+        boost = simd.clamp(boost, -1, 1);
+        const changed = (saturation != sp(0)) | (boost != sp(0));
+        if (!@reduce(.Or, changed)) return wide;
+        var roots = timesLanes(fwg.to_cones, wide);
+        for (&roots) |*v| inline for (0..simd.n) |i| {
+            v[i] = std.math.cbrt(v[i]);
+        };
+        const lab = timesLanes(fwg.oklab_of_roots, roots);
+        const far = (lab[1] * lab[1] + lab[2] * lab[2]) / sp(Chroma.half * Chroma.half);
+        const by = (sp(1) + saturation) * (sp(1) + boost / (sp(1) + far));
+        for (&roots) |*v| {
+            const x = lab[0] + by * (v.* - lab[0]);
+            v.* = x * x * x;
+        }
+        var out = timesLanes(fwg.of_cones, roots);
+        for (&out, wide) |*o, v| o.* = @select(f32, changed, o.*, v);
+        return out;
+    }
+
     /// With what the wheels add for one of the colours.
     fn gradeFor(f: *const Finish, k: usize) grading.Params {
         var own = f.grade;
@@ -607,7 +648,12 @@ pub const Finish = struct {
     pub fn run(f: *const Finish, gpa: std.mem.Allocator, comptime In: type, comptime T: type, in: [3][]const In, w: usize, x0: usize, y0: usize, out: [3][]T, out_w: usize, cover: Cover) !void {
         const curves = try gpa.alloc(Curves, 1 + f.masks.len);
         defer gpa.free(curves);
-        parallel.rows(curves.len, Curves.Bake{ .f = f, .out = curves }, Curves.Bake.rows);
+        Curves.bakeAll(curves, f);
+        f.runWith(curves, In, T, in, w, x0, y0, out, out_w, cover);
+    }
+
+    /// The same with tables that are there already.
+    pub fn runWith(f: *const Finish, curves: []const Curves, comptime In: type, comptime T: type, in: [3][]const In, w: usize, x0: usize, y0: usize, out: [3][]T, out_w: usize, cover: Cover) void {
         const tables: Tables = .of(f, curves);
         const Work = struct {
             f: *const Finish,
@@ -619,23 +665,31 @@ pub const Finish = struct {
             out: [3][]T,
             out_w: usize,
             cover: Cover,
-            fn rows(j: @This(), first: usize, last: usize) void {
+            fn rows(j: *const @This(), first: usize, last: usize) void {
                 const count = j.f.masks.len;
-                var several: [masks.max][simd.n]f32 = undefined;
-                var under: [masks.max]f32 = undefined;
-                for (first..last) |y| for (0..j.out_w) |x| {
-                    const n = x % simd.n;
-                    if (n == 0) for (several[0..count], 0..) |*s, m| {
-                        s.* = j.cover.lanes(m, j.x0 + x, j.y0 + y);
-                    };
-                    for (under[0..count], several[0..count]) |*v, *s| v.* = s[n];
-                    const i = (j.y0 + y) * j.w + j.x0 + x;
-                    const rgb = j.tables.pixel(j.f, .{ j.in[0][i], j.in[1][i], j.in[2][i] }, under[0..count]);
-                    for (j.out, rgb) |plane, v| plane[y * j.out_w + x] = @floatCast(v);
-                };
+                var under: [masks.max]simd.F = undefined;
+                for (first..last) |y| {
+                    var x: usize = 0;
+                    while (x < j.out_w) : (x += simd.n) {
+                        for (under[0..count], 0..) |*v, m| v.* = j.cover.lanes(m, j.x0 + x, j.y0 + y);
+                        const n = @min(simd.n, j.out_w - x);
+                        const begin = (j.y0 + y) * j.w + j.x0 + x;
+                        var camera: [3]simd.F = undefined;
+                        for (&camera, j.in) |*o, plane| {
+                            var some: [simd.n]f32 = @splat(0);
+                            for (some[0..n], plane[begin..][0..n]) |*s, v| s.* = @floatCast(v);
+                            o.* = some;
+                        }
+                        for (j.out, j.tables.pixels(j.f, camera, under[0..count])) |plane, v| {
+                            const some: [simd.n]f32 = v;
+                            for (plane[y * j.out_w + x ..][0..n], some[0..n]) |*o, s| o.* = @floatCast(s);
+                        }
+                    }
+                }
             }
         };
-        parallel.balanced(out[0].len / out_w, Work{ .f = f, .tables = &tables, .in = in, .w = w, .x0 = x0, .y0 = y0, .out = out, .out_w = out_w, .cover = cover }, Work.rows);
+        const work: Work = .{ .f = f, .tables = &tables, .in = in, .w = w, .x0 = x0, .y0 = y0, .out = out, .out_w = out_w, .cover = cover };
+        parallel.balanced(out[0].len / out_w, &work, Work.rows);
     }
 
     /// What the shader needs besides the `Curves`, which are, for each of the
@@ -712,32 +766,41 @@ pub const Curves = struct {
         return if (f.film != null) 1 else 4;
     }
 
+    /// Tables are made in this many parts, on several cores.
+    pub const parts = 16;
+
     /// That of the picture, then those of the masks.
-    pub const Bake = struct {
-        f: *const Finish,
-        out: []Curves,
-
-        pub fn rows(b: Bake, from: usize, to: usize) void {
-            for (b.out[from..to], from..) |*o, i| o.bakeOne(b.f, i);
-        }
-    };
-
-    /// The one for the picture, if `i` is 0, or for the mask before that. Those of
-    /// masks have tones rather than light, as that is what is added up.
-    pub fn bakeOne(out: *Curves, f: *const Finish, i: usize) void {
-        if (i == 0) return out.bake(f);
-        out.bake(&f.masked(&f.masks[i - 1]));
-        for (&out.channels) |*table| for (table) |*v| {
-            v.* = srgb.toTone(v.*);
+    pub fn bakeAll(out: []Curves, f: *const Finish) void {
+        const Work = struct {
+            f: *const Finish,
+            out: []Curves,
+            fn rows(b: @This(), from: usize, to: usize) void {
+                for (from..to) |i| b.out[i / parts].bakePart(b.f, i / parts, i % parts);
+            }
         };
+        parallel.balanced(out.len * parts, Work{ .f = f, .out = out }, Work.rows);
     }
 
-    fn bake(out: *Curves, f: *const Finish) void {
+    pub fn bakeOne(out: *Curves, f: *const Finish, i: usize) void {
+        for (0..parts) |part| out.bakePart(f, i, part);
+    }
+
+    /// Of the one for the picture, if `i` is 0, or for the mask before that. Those of
+    /// masks have tones rather than light, as that is what is added up.
+    pub fn bakePart(out: *Curves, f: *const Finish, i: usize, part: usize) void {
+        const own = if (i == 0) f.* else f.masked(&f.masks[i - 1]);
         const reach = reachOf(f);
-        for (0..size + 1) |i| {
-            const root = @as(f32, @floatFromInt(i)) / size * reach;
-            for (&out.channels, f.finished(@splat(root * root))) |*table, v| table[i] = v;
+        for (part * (size + 1) / parts..(part + 1) * (size + 1) / parts) |k| {
+            const root = @as(f32, @floatFromInt(k)) / size * reach;
+            for (&out.channels, own.finished(@splat(root * root))) |*table, v| table[k] = if (i == 0) v else srgb.toTone(v);
         }
+    }
+
+    /// As `apply`.
+    fn lanes(t: *const Curves, wide: [3]simd.F, reach: f32) [3]simd.F {
+        var out = wide;
+        for (&out, &t.channels) |*v, *table| v.* = atLanes(table, @min(simd.splat(1), @sqrt(@max(simd.splat(0), v.*)) / simd.splat(reach)));
+        return out;
     }
 
     fn apply(t: *const Curves, wide: [3]f32, reach: f32) [3]f32 {
@@ -755,18 +818,53 @@ fn at(table: anytype, x: f32) f32 {
     return table[i] + (f - @as(f32, @floatFromInt(i))) * (table[i + 1] - table[i]);
 }
 
-/// How light finished colours are, for `Document.seen`.
+/// As `at`, for several.
+fn atLanes(table: []const f32, x: simd.F) simd.F {
+    const f = x * simd.splat(@floatFromInt(table.len - 1));
+    const i = @min(@as(simd.U, @splat(@intCast(table.len - 2))), @as(simd.U, @intFromFloat(f)));
+    const a = simd.gather(f32, table, i);
+    return a + (f - @as(simd.F, @floatFromInt(i))) * (simd.gather(f32, table, i + @as(simd.U, @splat(1))) - a);
+}
+
+/// As `fwg.times`.
+fn timesLanes(comptime m: fwg.Matrix, v: [3]simd.F) [3]simd.F {
+    var out: [3]simd.F = undefined;
+    inline for (&out, m) |*o, r| o.* = simd.splat(@floatCast(r[0])) * v[0] + simd.splat(@floatCast(r[1])) * v[1] + simd.splat(@floatCast(r[2])) * v[2];
+    return out;
+}
+
+/// How light finished colours are, for `Document.seen`: `asLight` of `greyOf`, by tables.
 pub fn see(done: *const [3]mono.Proxy, out: *mono.Proxy) void {
+    const size = 4096;
     const Work = struct {
         done: *const [3]mono.Proxy,
         out: *mono.Proxy,
-        fn rows(j: @This(), from: usize, to: usize) void {
-            for (from * j.out.w..to * j.out.w) |i| {
-                j.out.data[i] = asLight(greyOf(.{ j.done[0].data[i], j.done[1].data[i], j.done[2].data[i] }));
+        light: [size + 1]f32,
+        /// From the root of the light.
+        seen: [size + 1]f32,
+        fn rows(j: *const @This(), from: usize, to: usize) void {
+            var i = from * j.out.w;
+            const end = to * j.out.w;
+            while (i < end) : (i += simd.n) {
+                const n = @min(simd.n, end - i);
+                var sum = simd.splat(0);
+                for (j.done, grey_weights) |*plane, k| {
+                    var some: [simd.n]f32 = @splat(0);
+                    @memcpy(some[0..n], plane.data[i..][0..n]);
+                    sum += simd.splat(k) * atLanes(&j.light, simd.clamp(some, 0, 1));
+                }
+                const some: [simd.n]f32 = atLanes(&j.seen, @sqrt(simd.clamp(sum, 0, 1)));
+                @memcpy(j.out.data[i..][0..n], some[0..n]);
             }
         }
     };
-    parallel.balanced(out.h, Work{ .done = done, .out = out }, Work.rows);
+    var work: Work = .{ .done = done, .out = out, .light = undefined, .seen = undefined };
+    for (&work.light, &work.seen, 0..) |*light, *seen, i| {
+        const t = @as(f32, @floatFromInt(i)) / size;
+        light.* = srgb.toLight(t);
+        seen.* = asLight(srgb.toTone(t * t));
+    }
+    parallel.balanced(out.h, &work, Work.rows);
 }
 
 /// What `Finish.pixel` does to one value at a time, worked out beforehand, as a
@@ -803,6 +901,41 @@ const Tables = struct {
                 table[i] = 1 - compressor.apply(rgb)[k];
             }
         }
+        return out;
+    }
+
+    /// Eight at once. Does what `pixel` does, step by step; a test checks it.
+    fn pixels(t: *const Tables, f: *const Finish, camera: [3]simd.F, cover: []const simd.F) [3]simd.F {
+        const sp = simd.splat;
+        const zero = sp(0);
+        const wide = f.lightLanes(camera);
+        var done = t.curves[0].lanes(wide, t.reach);
+        var any: simd.B = @splat(false);
+        for (cover) |k| any |= k != zero;
+        if (@reduce(.Or, any)) {
+            var plainly = done;
+            for (&plainly) |*v| v.* = atLanes(&t.tone, @sqrt(simd.clamp(v.*, 0, 1)));
+            var sum = plainly;
+            for (t.curves[1..][0..cover.len], cover) |*own, k| if (@reduce(.Or, k != zero)) {
+                for (&sum, plainly, own.lanes(wide, t.reach)) |*v, a, b| v.* += k * (b - a);
+            };
+            for (&done, sum) |*v, x| v.* = @select(f32, any, atLanes(&t.light, simd.clamp(x, 0, 1)), v.*);
+        }
+        const rgb = timesLanes(comptime fwg.outOf(fwg.srgb), f.chromaLanes(cover, done));
+        const top = @max(rgb[0], rgb[1], rgb[2]);
+        const far = top * sp(fwg.Compressor.threshold);
+        const lit = top > zero;
+        const some = @select(f32, lit, top, sp(1)); // nothing is divided by 0
+        const rare = lit & (top - @min(rgb[0], rgb[1], rgb[2]) > sp(far_off) * top);
+        var out = rgb;
+        for (&out, &t.closer) |*v, *table| {
+            const eased = top - top * atLanes(table, simd.clamp((top - v.*) / (some * sp(far_off)), 0, 1));
+            v.* = @select(f32, lit & (top - v.* > far), eased, v.*);
+        }
+        if (@reduce(.Or, rare)) inline for (0..simd.n) |i| if (rare[i]) {
+            for (&out, compressor.apply(.{ rgb[0][i], rgb[1][i], rgb[2][i] })) |*v, x| v[i] = x;
+        };
+        for (&out) |*v| v.* = atLanes(&t.tone, @sqrt(simd.clamp(v.*, 0, 1)));
         return out;
     }
 
@@ -1020,6 +1153,53 @@ test "the tables give the colours of the exact maths" {
             const cover = sampleCover(random.random().float(f32));
             for (f.pixel(camera, cover[0..f.masks.len]), tables.pixel(&f, camera, cover[0..f.masks.len])) |exact, v| try testing.expectApproxEqAbs(exact, v, 0.5 / 255.0);
         }
+    }
+}
+
+test "eight pixels at once are what they are one at a time" {
+    const source = testSource();
+    var random: std.Random.DefaultPrng = .init(3);
+    const r = random.random();
+    const curves = try testing.allocator.alloc(Curves, 1 + masks.max);
+    defer testing.allocator.free(curves);
+    for (samples) |e| {
+        const f: Finish = .of(&source, &e);
+        const own = curves[0 .. 1 + f.masks.len];
+        Curves.bakeAll(own, &f);
+        const tables: Tables = .of(&f, own);
+        for (0..4000) |round| {
+            var camera: [3]simd.F = undefined;
+            var cover: [masks.max]simd.F = undefined;
+            inline for (0..simd.n) |i| {
+                for (&camera, sampleColor(r, round + i)) |*o, v| o[i] = if (round == 0 and i == 0) 0 else v;
+                for (&cover, sampleCover(if (r.boolean()) r.float(f32) else 0)) |*o, v| o[i] = v;
+            }
+            const all = tables.pixels(&f, camera, cover[0..f.masks.len]);
+            inline for (0..simd.n) |i| {
+                var under: [masks.max]f32 = undefined;
+                for (&under, cover) |*o, v| o.* = v[i];
+                const one = tables.pixel(&f, .{ camera[0][i], camera[1][i], camera[2][i] }, under[0..f.masks.len]);
+                for (one, all) |want, v| try testing.expectApproxEqAbs(want, v[i], 1e-6);
+            }
+        }
+    }
+}
+
+test "how light colours are, by tables" {
+    const gpa = testing.allocator;
+    var random: std.Random.DefaultPrng = .init(4);
+    var done: [3]mono.Proxy = undefined;
+    for (&done) |*p| p.* = try .init(gpa, 8 * 101, 8 * 7);
+    defer for (&done) |*p| p.deinit(gpa);
+    var out: mono.Proxy = try .init(gpa, 8 * 101, 8 * 7);
+    defer out.deinit(gpa);
+    for (&done) |*p| for (p.data, 0..) |*v, i| {
+        v.* = if (i < 3) 0 else std.math.pow(f32, random.random().float(f32), 3);
+    };
+    see(&done, &out);
+    for (out.data, 0..) |v, i| {
+        const want = greyOf(.{ done[0].data[i], done[1].data[i], done[2].data[i] });
+        try testing.expectApproxEqAbs(want, std.math.pow(f32, v, 1.0 / 2.2), 0.2 / 255.0);
     }
 }
 
