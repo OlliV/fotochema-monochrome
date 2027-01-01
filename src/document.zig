@@ -1291,17 +1291,6 @@ pub const Document = struct {
         d.edit.heal = list;
     }
 
-    /// Fill a repair with a model, or copy if there is none.
-    pub fn setHealModel(d: *Document, index: usize, model: models.Name) !void {
-        const list = try d.arena.allocator().dupe(heal.Spot, d.edit.heal);
-        list[index].model = model;
-        // Those that are filled need nothing to copy.
-        if (model.len == 0 and std.meta.eql(list[index].from, .{ 0, 0 })) {
-            list[index].from = try d.otherSource(index, &.{}) orelse return error.NoSource;
-        }
-        d.edit.heal = list;
-    }
-
     /// Have all repairs with AI made with this model.
     pub fn changeHealModels(d: *Document, model: models.Name) !void {
         const list = try d.arena.allocator().dupe(heal.Spot, d.edit.heal);

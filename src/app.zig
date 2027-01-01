@@ -173,6 +173,8 @@ const heal_max = 9.25;
 const drying_usual = 5.8;
 const spill_usual = 6.6;
 const edge_usual = 6;
+/// Wider too, as it is for things rather than specks.
+const ai_usual = 6.6;
 const dust_usual = 75;
 
 /// Marks to go through before they are repaired, from dust or from drying.
@@ -426,8 +428,9 @@ pub const App = struct {
     brush: Brush = .{},
     /// Radius of the healing brush in source pixels, as a power of two.
     heal_size: f32 = heal_usual,
-    /// Whether it fills what it repairs with AI, where there is any.
+    /// Whether it fills with AI instead of copying, for `.film` in digital color; see `healsWithAi`.
     heal_ai: bool = false,
+    ai_size: f32 = ai_usual,
     /// What the brush repairs. Those for drying marks, spills and edges have sizes of
     /// their own, and patches need none.
     healing: heal.Spot.Kind = .film,
@@ -3749,7 +3752,7 @@ pub const App = struct {
             't' => a.cycleStrip(),
             's' => a.toggleArea(),
             'a' => if (a.tool == .heal and a.canFind()) a.toggleDust(),
-            'l' => if (a.tool == .heal) if (a.doc) |d| a.setHealing(modes.of(d.edit.medium).repairAfter(a.healing)),
+            'l' => if (a.tool == .heal) if (a.doc) |d| a.nextHealing(d),
             'o' => if (a.tool == .heal) {
                 a.heal_outlines = !a.heal_outlines;
             } else {
@@ -5964,6 +5967,10 @@ pub const App = struct {
                 cap(.heal_remove) ++ " remove · " ++ sizes ++ finish
             else if (a.healing == .patch and a.selectedHeal() == null)
                 "Drag from the middle of a round patch to its edge · " ++ cap(.drying) ++ " rectangles · " ++ finish ++ " · click an outline to select it"
+            else if (a.healsWithAi() and a.selectedHeal() == null)
+                "Paint over all of what should go, and a little around it · " ++ sizes ++ cap(.drying) ++ " dust · " ++ finish ++ " · click a repair to select it"
+            else if (a.healing == .rectangle and a.selectedHeal() == null and d.edit.medium == .color_digital)
+                "Drag along one side of a rectangular patch, from corner to corner · " ++ cap(.drying) ++ " AI · " ++ finish ++ " · click an outline to select it"
             else if (a.healing == .rectangle and a.selectedHeal() == null)
                 "Drag along one side of a rectangular patch, from corner to corner · " ++ cap(.drying) ++ " dust · " ++ finish ++ " · click an outline to select it"
             else if (a.healing == .drying and a.selectedHeal() == null)
@@ -6560,7 +6567,7 @@ pub const App = struct {
             .drying => a.drying_size,
             .spill => a.spill_size,
             .edge => a.edge_size,
-            else => a.heal_size,
+            else => if (a.healsWithAi()) a.ai_size else a.heal_size,
         });
     }
 
@@ -6569,19 +6576,20 @@ pub const App = struct {
             .drying => &a.drying_size,
             .spill => &a.spill_size,
             .edge => &a.edge_size,
-            else => &a.heal_size,
+            else => if (a.healsWithAi()) &a.ai_size else &a.heal_size,
         };
     }
 
     /// Whether there is a search for what is being repaired.
     fn canFind(a: *const App) bool {
-        return !a.healing.isPatch();
+        return !a.healing.isPatch() and !a.healsWithAi();
     }
 
     fn setHealing(a: *App, kind: heal.Spot.Kind) void {
         // Both kinds of spills are looked for together.
         const same = a.healing.isSpill() and kind.isSpill();
         a.healing = kind;
+        a.heal_ai = false;
         a.selectHeal(null);
         if (!same) a.forgetDust();
     }
@@ -6604,35 +6612,30 @@ pub const App = struct {
         return s.isAi() and inColor(a.doc.?) and inpaint.works(s.model.slice());
     }
 
-    /// Whether there is a choice between copying and AI.
-    fn offersHealAi(a: *const App) bool {
-        return a.healing == .film and a.doc.?.edit.medium == .color_digital;
+    /// Whether the brush is the one that fills with AI.
+    fn healsWithAi(a: *const App) bool {
+        const d = a.doc orelse return false;
+        return a.heal_ai and a.healing == .film and d.edit.medium == .color_digital;
     }
 
-    /// Has the selected repair, or the next ones if none is, made with AI or not.
-    fn setHealAi(a: *App, on: bool) void {
-        const d = a.doc.?;
-        const newest = models.newest(.heal);
-        if (on and !models.ready[newest]) {
-            a.notify("AI repairs need their model, from AI Models in Settings", .{});
-            return c.fc_show_settings_page("AI Models");
-        }
-        const i = a.selectedHeal() orelse {
-            a.heal_ai = on;
-            return;
-        };
-        const s = &d.edit.heal[i];
-        if (s.kind != .film or s.isAi() == on) return;
-        d.setHealModel(i, if (on) models.nameOf(newest) else .{}) catch |e| switch (e) {
-            error.NoSource => a.notify("Nothing nearby to repair this with", .{}),
-            else => a.notify("Not enough memory", .{}),
-        };
+    fn setHealAi(a: *App) void {
+        a.setHealing(.film);
+        a.heal_ai = true;
+        a.forgetDust();
     }
 
-    /// What the next repair is filled with. Empty to copy.
-    fn healModel(a: *const App) models.Name {
+    /// The next thing to repair, around and around. AI is the last.
+    fn nextHealing(a: *App, d: *const Document) void {
+        const next = modes.of(d.edit.medium).repairAfter(a.healing);
+        if (next == .film and d.edit.medium == .color_digital and !a.healsWithAi()) return a.setHealAi();
+        a.setHealing(if (a.healsWithAi()) .film else next);
+    }
+
+    /// What the next repair is filled with. Empty to copy, null if the model isn't there.
+    fn healModel(a: *const App) ?models.Name {
+        if (!a.healsWithAi()) return .{};
         const newest = models.newest(.heal);
-        return if (a.heal_ai and a.offersHealAi() and models.ready[newest]) models.nameOf(newest) else .{};
+        return if (models.ready[newest]) models.nameOf(newest) else null;
     }
 
     /// Which model the repairs were made with, and what to do if it isn't there.
@@ -6653,8 +6656,11 @@ pub const App = struct {
             if (!inpaint.works(s.model.slice())) missing = i;
             older = older or i != newest;
         };
-        if (!any) return;
         var buf: [128]u8 = undefined;
+        // Before there are any, for the brush.
+        const wanted = missing == null and a.healsWithAi() and !models.ready[newest];
+        if (wanted) missing = newest;
+        if (!any and !wanted) return;
         if (unknown) u.label(col.row(20), "Copied: the AI model is too new for this app", .body, theme.dim, .left);
         if (missing) |i| {
             const name = models.about(i).name;
@@ -6664,7 +6670,7 @@ pub const App = struct {
             } else if (models.ready[i]) {
                 u.label(col.row(20), std.fmt.bufPrint(&buf, "Copied, as this failed: {s}", .{name}) catch "", .body, theme.dim, .left);
             } else {
-                u.label(col.row(20), std.fmt.bufPrint(&buf, "Copied: {s} is missing", .{name}) catch "", .body, theme.dim, .left);
+                u.label(col.row(20), std.fmt.bufPrint(&buf, "{s}{s}", .{ if (wanted) "Needs the AI model " else "Copied, without the AI model ", name }) catch "", .body, theme.dim, .left);
                 if (u.button(col.row(24), std.fmt.bufPrint(&buf, "Download {s}", .{name}) catch "", .{})) c.fc_model_download(@intCast(i));
             }
         }
@@ -7009,10 +7015,10 @@ pub const App = struct {
                         } else if (a.healing == .edge) {
                             const found = d.addEdge(a.healRadius(), a.stroke.items) catch false;
                             if (!found) a.notify("No edge stands out there; paint along more of it, and keep it well inside the brush", .{});
-                        } else {
-                            const found = d.addHeal(a.healRadius(), a.stroke.items, a.healModel()) catch false;
+                        } else if (a.healModel()) |model| {
+                            const found = d.addHeal(a.healRadius(), a.stroke.items, model) catch false;
                             if (!found) a.notify("No film nearby to repair this with; try a smaller brush", .{});
-                        }
+                        } else a.notify("Download the AI model first, under Heal", .{});
                     }
                 }
             }
@@ -7162,7 +7168,7 @@ pub const App = struct {
         if (u.button(b[1], "Show repairs", .{ .on = on and a.heal_outlines, .enabled = on })) a.heal_outlines = !a.heal_outlines;
         col.y += 4;
         const mode = modes.of(d.edit.medium);
-        var names: [4][]const u8 = undefined;
+        var names: [5][]const u8 = undefined;
         var kinds: [4]heal.Spot.Kind = undefined;
         var many: usize = 0;
         var chosen: usize = 0;
@@ -7173,8 +7179,11 @@ pub const App = struct {
             kinds[many] = kind;
             many += 1;
         }
-        if (u.segmented(col.row(26), names[0..many], chosen)) |i| {
-            a.setHealing(kinds[i]);
+        const tools = if (d.edit.medium == .color_digital) many + 1 else many;
+        if (tools > many) names[many] = "AI";
+        const ai = a.healsWithAi();
+        if (u.segmented(col.row(26), names[0..tools], if (ai) many else chosen)) |i| {
+            if (i == many) a.setHealAi() else a.setHealing(kinds[i]);
             if (!on) a.command(c.FC_CMD_HEAL);
         }
         if (a.healing.isSpill()) {
@@ -7191,18 +7200,13 @@ pub const App = struct {
                 if (!on) a.command(c.FC_CMD_HEAL);
             }
         }
-        if (a.offersHealAi()) {
-            col.y += 4;
-            const ai = if (a.selectedHeal()) |i| d.edit.heal[i].isAi() else a.heal_ai;
-            if (u.segmented(col.row(26), &.{ "Copy", "AI" }, if (ai) 1 else 0)) |i| a.setHealAi(i == 1);
-        }
         var buf: [64]u8 = undefined;
         // The outline of a patch is drawn, not painted.
         if (!a.healing.isPatch()) _ = u.slider(col.row(24), "Size", a.healSize(), .{ .min = heal_min, .max = heal_max, .default = switch (a.healing) {
             .drying => drying_usual,
             .spill => spill_usual,
             .edge => edge_usual,
-            else => heal_usual,
+            else => if (ai) ai_usual else heal_usual,
         }, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * a.healRadius()}) catch "" });
         const picked = on and a.selectedHeal() != null;
         const e = Column.cells(col.row(24), 3);
@@ -7222,7 +7226,7 @@ pub const App = struct {
             .spill, .edge => "spills",
             else => "dust",
         }, 100 * a.finding.?.progress.share() }) catch "" else if (finding) (if (found == 0) "Nothing found" else "Click a red outline to leave it alone") else if (count == 0) switch (a.healing) {
-            .film => "Click specks, paint along hairs and scratches",
+            .film => if (ai) "Paint over all of what should go" else "Click specks, paint along hairs and scratches",
             .drying => "Click spots, paint along lines",
             .spill => "Paint over spills, with some film around them",
             .edge => "Paint along the edge",

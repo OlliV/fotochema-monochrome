@@ -165,7 +165,7 @@ What each does:
 - *Lift*, *Gamma*, and *Gain* in *Grade* are color wheels, as in DaVinci Resolve. Drag on a wheel towards a color to push the dark parts, the middle tones, or the light parts that way. The ridged ring under it, and the number below that, turn all three colors up or down together, and the three small numbers are red, green, and blue alone. Hold <kbd>Shift</kbd> for fine steps, and double-click to reset. They count in stops, as film and the eye do, so *Lift* is gentler on black than in monochrome. All of them go to 200, twice as far as in monochrome.
 - *Saturation* makes all colors stronger or weaker, down to greys at −100. *Color boost* does it mostly to weak colors, so it can liven up a dull picture without making strong ones garish. Both leave how light a color is. *Hue shift* turns all hues around the circle, to the right from red towards yellow and to the left from red towards magenta. To change only some colors, use [*Color slices*](#color-slices).
 - [Masks](#masks) have the same wheels, *Saturation*, *Color boost*, *Hue shift* and [*Color slices*](#color-slices) on top of the main ones, with *Exposure*, *Contrast*, *Shadows*, *Highlights*, and all of *Presence* and *Detail*, so a sky can be cooler than the rest, or everything but a face grey. *Limit to tones* works as well, by how light things are, and [*Limit to colors*](#masks-for-some-colors) by hue and saturation. What masks have besides in monochrome is kept, but does nothing in color.
-- [Heal](#heal) has *Dust* and *Patches*. It looks for a place to copy from that has the same colors around it, and matches what it copies to its surroundings in red, green, and blue each. *Drying marks* and *Spills* can't be repaired in color yet; those you repaired in monochrome stay repaired.
+- [Heal](#heal) has *Dust*, *Patches*, and [*AI*](#healing-with-ai). *Dust* looks for a place to copy from that has the same colors around it, and matches what it copies to its surroundings in red, green, and blue each. *Drying marks* and *Spills* can't be repaired in color yet; those you repaired in monochrome stay repaired.
 - *Roll-off* is there instead of *Shoulder*. When the *White point*, *Exposure*, *Contrast*, or the wheels put something above white, it eases that back, as the shoulder of film does, so bright parts keep their detail and bright colors run gently into white. Higher values begin at darker tones, and 0 cuts everything above white off. It also slows *Lift* down above 100, so that some of the picture is left even at 200. Otherwise it changes nothing as long as nothing is above white.
 - The rest of *Grade*, and *Point curve* with the white circle, work on red, green, and blue alike, so greys stay grey. More contrast also makes colors stronger. On film, *Exposure* works like *Density* in the *Color head*, but in stops: black and white stay where they are. With digital pictures it can bring back highlights above the *White point*. *Toe* starts at 0. There are no paper grades, as color paper has none.
 - Pictures in color are shown in sRGB, or in Display P3 if you choose it under *Settings › General*. Display P3 has stronger reds, oranges, and greens, if your screen can show them. [Exports](#export) have a choice of their own, so choose the same for both to see what the file will look like.
@@ -511,17 +511,17 @@ Click a speck, or paint along a hair or scratch, and it is replaced with film fr
 
 ### Healing with AI
 
-In digital color, *Dust* has a choice between *Copy* and *AI*. *Copy* is as above. *AI* fills what you paint over with a neural network, which makes up what could be there by what is around it: lines, edges, railings, and bricks go on behind what you take away. Use it where there is nothing alike nearby to copy, and for small objects. In skies and other even areas *Copy* does as well.
+In digital color, *Heal* has a third tool beside *Dust* and *Patches*. *AI* fills what you paint over with a neural network, which makes up what could be there by what is around it: lines, edges, railings, and bricks go on behind what you take away. Use it where there is nothing alike nearby to copy, and for small objects. For specks, and in skies and other even areas, *Dust* does as well.
 
-It needs a model, which the app downloads once, 208 MB, when you press *Download* in *Settings › AI Models*. After that it works without a connection: pictures are never sent anywhere.
+It needs a model, which the app downloads once, 208 MB, when you press *Download* under the tool or in *Settings › AI Models*. After that it works without a connection: pictures are never sent anywhere.
 
 - Paint over *all* of what should go, with its shadow and a little around it. What is left at the edge of the stroke is taken for part of the picture and carried on.
 - Keep the stroke off things that should stay, as their colors can spread into the repair.
 - The smaller the repair, the sharper it gets. Large objects leave an area that looks right from afar but soft from close up.
 - What was behind an object is a guess. Look at it at 1:1.
-- *Find* always repairs with copies. To have one of those filled instead, click it and press *AI*.
+- *Find* is only there for *Dust*, and always copies. If one of its repairs doesn't look right, remove it and paint over the place with *AI*.
 
-Click a repair to select it, then press *Copy* or *AI* to change how it is made. Each repair remembers which version of the model it was made with, as [noise reduction](#noise-reduction) does, so it stays as it is when there is a newer one. Without that model, the app asks whether to download it, and until it is there the repair is copied from nearby.
+Each repair remembers which version of the model it was made with, as [noise reduction](#noise-reduction) does, so it stays as it is when there is a newer one. Without that model, the app asks whether to download it, and until it is there the repair is copied from nearby.
 
 ### Drying marks
 
@@ -870,7 +870,7 @@ Contact sheets lay out the pictures chosen, or all that pass the rating filter i
 | <kbd>H</kbd> | Heal dust and scratches (<kbd>Enter</kbd> when done) |
 | <kbd>N</kbd>, <kbd>Delete</kbd> (repair selected) | Copy from other film, remove the repair |
 | <kbd>A</kbd> (healing) | Find dust, drying marks, or spills (<kbd>Enter</kbd> to repair them, <kbd>Esc</kbd> to drop them) |
-| <kbd>L</kbd> (healing) | Switch between dust, drying marks, spills, and patches |
+| <kbd>L</kbd> (healing) | Switch between dust, drying marks, spills, patches, and AI |
 | <kbd>O</kbd> (healing) | Show or hide the outlines of repairs |
 | <kbd>M</kbd>, <kbd>Shift</kbd>+<kbd>M</kbd>, <kbd>K</kbd> | New gradient, radial, or brush mask |
 | <kbd>O</kbd> | Show the selected mask in red |
