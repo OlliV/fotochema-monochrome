@@ -1,10 +1,10 @@
 # Fotochema Monochrome Help
 
-Fotochema Monochrome turns black-and-white negatives scanned with a camera into positives, and prints and exports them. Edits are saved next to the scans, and the scans themselves are never changed.
+Fotochema Monochrome edits, prints, and exports pictures on film that were scanned with a camera, and digital pictures straight from one. Both can be in monochrome or in color, and film can be negative or positive. Everything starts as a picture of film in monochrome; *Digital* and *Color*, above the tools, change that. Edits are saved next to the pictures, and the pictures themselves are never changed.
 
 - [Cameras and scanners](#cameras-and-scanners): which RAW files open, and what helps.
 - [Finding your way](#finding-your-way): the side panel, the file browser, searching all rolls, culling, before and after, and clipping and zones.
-- [From scan to positive](#from-scan-to-positive): RAW to monochrome, inverting, flat fields, and lens profiles.
+- [From scan to positive](#from-scan-to-positive): film or digital, monochrome or color, camera profiles, inverting, flat fields, and lens profiles.
 - [Framing](#framing): turning, straightening, cropping, and perspective.
 - [Grading](#grading): test strips, paper grades, curves, masks, vignette, toning, and HDR.
 - [Dust and scratches](#dust-and-scratches): healing, drying marks, spills, patches, and mottle.
@@ -114,7 +114,19 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 
 ### Monochrome or color
 
-*Monochrome* and *Color*, beside them, say whether the picture keeps its colours. Everything starts as *Monochrome*. Color is new, and most tools are still missing from it: there is the colour of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*.
+*Monochrome* and *Color*, beside them, say whether the picture keeps its colours. Everything starts as *Monochrome*. In color there are the colour of the light, *Flat field*, both lenses, *Frame*, *Perspective*, *Grade* with its test strip, *Point curve*, *Presence*, *Detail*, *Vignette*, *Heal* and *Masks*. *Toning*, *HDR*, and *Film defects* are only for monochrome. To begin with, see [Color step by step](#color-step-by-step).
+
+![The editor with a digital picture in color: a vectorscope and a parade above the color wheels on the right, and coloured balls in the picture](images/color.jpg)
+
+*The pictures of color tools here show a generated scene.*
+
+The first tools are not the same for film and for digital pictures:
+
+| *Film* and *Color* | *Digital* and *Color* |
+|---|---|
+| ![The tools Color head with cyan, magenta, yellow and density, Flat field, and Film with Negative and Positive](images/color-film-tools.jpg) | ![The tools White balance with Process, Match color chart, Temp and Tint, then Flat field and White point](images/color-digital-tools.jpg) |
+
+What each does:
 
 - With *Film*, a negative is inverted and its orange mask taken away. Black, white and the balance of the colours are measured in the scan once. Crop to the picture and press *Auto* in *Film* to measure it better, as the light around the film counts as well otherwise. Choose *Positive* for slides. A slide in its mount is measured without the mount and the light around it, but cropping to the picture first is still surer.
 - *Color head* has the dials of an enlarger for film: *Cyan*, *Magenta*, *Yellow*, and *Density*, in hundredths of density. They work as in the darkroom. For a negative, adding a filter takes its own colour away from the picture, and adding density makes it lighter; for a slide it is the other way round. They start at what the film was measured to need, on the scale of real enlargers: about 50 magenta and 50 yellow for film with an orange mask, and more for film without one. No paper or enlarger is quite like another, so take the numbers as a guide. *Density* is lower for thick negatives, which need more light. If you copy the *Color head* to another picture, it gets the same numbers. Change magenta and yellow first, and leave cyan at 0.
@@ -133,7 +145,29 @@ Switching keeps the rest of the edit, but sets the conversion, polarity, and whi
 - [*Proof*](#proofing-for-paper) works in color too, and can also warn of colours the paper can’t show.
 - [*Show Clipping*](#clipping-and-zones) works in color too. *Show Zones* is only there in monochrome.
 
-What was set in the missing tools is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
+What was set in tools that are only for monochrome is kept, and is back when you switch to *Monochrome*. Files from film scanners and monochrome sensors are always *Monochrome*.
+
+![The wheels of Lift, Gamma, and Gain with their rings and numbers: Lift is pushed towards blue and Gain towards orange, and under them are Saturation, Color boost, Shadows, Highlights, Toe, and Roll-off](images/color-wheels.jpg)
+
+*Lift towards blue and Gain towards orange: cool shadows and warm light.*
+
+#### Color step by step
+
+For a negative or a slide:
+
+1. Choose *Film* and *Color*, and for a slide *Positive* in *Film*.
+2. Crop to the picture in *Frame*, then press *Auto* in *Film*, so that only the picture is measured.
+3. Set how light it is with *Density* in *Color head*, then take away what is left of a colour cast with *Magenta* and *Yellow*. In the *Parade*, something grey is equally high in all three colours.
+4. Grade it with the wheels, *Contrast*, and *Saturation*, then go on to *Masks* and *Heal*.
+
+For a digital picture:
+
+1. Choose *Digital* and *Color*.
+2. Choose a [*Process*](#process) if you have a profile for the camera, or stay with *Embedded*.
+3. Set the white balance with *Temp* and *Tint*, or pick something grey in the picture.
+4. Set *White point*, or press *Auto* there, then grade as above. *Roll-off* eases bright parts into white.
+
+To do the same to more pictures, [copy and paste](#copy-and-paste) the settings, or save them as a [preset](#presets).
 
 #### Scopes for color
 
@@ -143,6 +177,10 @@ With *Color*, the buttons under the scopes choose what they show, as in DaVinci 
 - *RGB* shows the same three on top of one another. They are white where the picture is grey.
 - *Waveform* is the one from monochrome, which shows only how light the colours are.
 - *Vectorscope* shows the hues, in place of the histogram. The direction from the middle is the hue, and the further out, the stronger the colour; grey is in the middle. The small boxes are where colour bars of 75% are, for red (*R*), magenta (*Mg*), blue (*B*), cyan (*Cy*), green (*G*), and yellow (*Yl*). Skin of any colour lies near the slanted line. *2×* shows the middle at twice the size, for colours that aren't strong. Press *Vectorscope* again for the histogram, which shows only how light the colours are.
+
+| *Parade* and *Vectorscope* | *RGB* and the histogram |
+|---|---|
+| ![A vectorscope with an arm for each colour of ball, above a parade of red, green, and blue](images/scopes-parade.jpg) | ![A histogram in grey, above a waveform of red, green, and blue on top of one another](images/scopes-rgb.jpg) |
 
 *Intensity* makes what they draw brighter or darker, but not the picture. More shows what there is little of, and less shows where most of it is. *Waveform* and the histogram don't change with it.
 
