@@ -21,6 +21,8 @@ static NSString *setting(const char *key) {
     return @(value) ?: @"";
 }
 
+bool fc_monitor_hdr(void) { return showing ? video.peak > 0 : [setting("monitorRange") isEqualToString:@"pq"]; }
+
 bool fc_monitor_on(void) { return [setting("monitor") isEqualToString:@"1"]; }
 
 // ---- what is chosen, as far as the device can do it
@@ -106,6 +108,7 @@ static void use(void) {
         fc_request_redraw();
     }
     [NSNotificationCenter.defaultCenter postNotificationName:FCMonitorChanged object:nil];
+    fc_app_colors_chosen();
 }
 
 static void devicesChanged(void) {
@@ -120,6 +123,7 @@ static void devicesChanged(void) {
     }
     use();
     [NSNotificationCenter.defaultCenter postNotificationName:FCMonitorChanged object:nil];
+    fc_app_colors_chosen();
 }
 
 bool fc_monitor_look(void) {

@@ -223,7 +223,7 @@ fragment float4 image_fragment(ImageOut in [[stage_in]], constant ImageView &v [
 // ---- a picture in colour -------------------------------------------------------
 
 // FcColorFinish in platform.h.
-struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range, profile; };
+struct ColorFinish { float4 camera[3], screen[3], window[3], scale, knee, bend, to_cones[3], of_cones[3], oklab[3], chroma, mask_chroma[max_masks], tone_base, tone_range, profile, measured[3]; };
 constant int color_size = 4096; // steps in color.Curves; checked by shaders.zig
 
 // The table of a process. Table.forShader in camera_profile.zig writes it: this,
@@ -364,7 +364,7 @@ static float3 color_curves(constant float *curves, float3 at, int3 i) {
 // in color.zig, whose tests run this and compare. `curves` has a table of
 // `color_size` + 1 for each channel of the picture, then for those of each mask,
 // and `cover` how much of each mask there is.
-static float3 color_finished(constant ColorFinish &f, constant float *curves, device const float *look, float3 scan, thread const float *cover) {
+static float3 color_finished(constant ColorFinish &f, constant float *curves, device const float *look, float3 scan, thread const float *cover, thread float &brightest) {
     scan = min(scan * f.scale.xyz, f.scale.w);
     float3 wide = float3(dot(f.camera[0].xyz, scan), dot(f.camera[1].xyz, scan), dot(f.camera[2].xyz, scan));
     wide = color_look(f, look, wide);
@@ -386,7 +386,11 @@ static float3 color_finished(constant ColorFinish &f, constant float *curves, de
         if (any) wide = srgb_light(saturate(sum));
         chroma = clamp(chroma, -1.0f, 1.0f);
     }
-    float3 rgb = by_rows(f.screen, color_chroma(f, chroma, wide));
+    wide = color_chroma(f, chroma, wide);
+    // Fitting leaves the brightest channel as it is, so this is the same as after it.
+    float3 measured = by_rows(f.measured, wide);
+    brightest = srgb_tone(float3(saturate(max3(measured.r, measured.g, measured.b)))).x;
+    float3 rgb = by_rows(f.screen, wide);
     // Colours that sRGB or Display P3 doesn't have are eased into it. Must match fwg.Compressor.
     float top = max3(rgb.r, rgb.g, rgb.b);
     if (top > 0) {
@@ -491,15 +495,16 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
     }
     // Each band of the test strip has tables of its own, for exposure as well.
     int band = min(int(strip_band(v, in.point)), int(finish.knee.w) - 1);
-    float3 value = color_finished(finish, curves + band * (count + 1) * 3 * (color_size + 1), look, scan, cover);
+    float brightest;
+    float3 value = color_finished(finish, curves + band * (count + 1) * 3 * (color_size + 1), look, scan, cover, brightest);
     value = float3(vignette(v, value.r, in.point), vignette(v, value.g, in.point), vignette(v, value.b, in.point));
+    brightest = vignette(v, brightest, in.point);
     // Steps on the finished picture go above this, where the values are those that exports
     // have. Below it only what is drawn over the picture, for the window. Every return
     // goes through `color_out`, or video gets tones for light.
-    float top = max3(value.r, value.g, value.b);
     if (v.proof.x > 0.5) {
         float4 print = on_paper(finish, papers, value);
-        value = v.proof.y > 0.5 && print.w > 0 && top > paper_black ? marked_red : print.rgb;
+        value = v.proof.y > 0.5 && print.w > 0 && max3(value.r, value.g, value.b) > paper_black ? marked_red : print.rgb;
     }
     if (finish.bend.w > 0.5 && finish.bend.w < 1.5) {
         // The window is in sRGB, where what only Display P3 has is below 0 or above 1.
@@ -507,8 +512,8 @@ fragment float4 color_fragment(ImageOut in [[stage_in]], constant ImageView &v [
         value = sign(light) * srgb_tone(abs(light));
     }
     // By the brightest channel: what is above white is cut off there, and black has none.
-    // Scopes.update counts the same.
-    if (v.marks.x > 0.5) value = marked(v, top, value);
+    // In the colour space that the scopes measure in; Scopes.update counts the same.
+    if (v.marks.x > 0.5) value = marked(v, brightest, value);
     if (v.overlay > 0.5) value = mix(value, marked_red, 0.55 * masks.sample(smooth, uv * v.mask_scale, int(v.overlay) - 1, level(0)).r);
     return color_out(finish, float4(inside ? value : mix(v.background.rgb, value, v.outside), 1));
 }
@@ -523,7 +528,9 @@ kernel void color_test(constant ColorFinish &finish [[buffer(0)]], constant floa
     float3 scan = in[i].rgb;
     float k = in[i].w;
     if (v.detail.w > 0.5) scan = color_detail(v, finish, scan, v.mix_a[0], v.mix_b[0].x, float4(k - 0.5, 0.5 - k, 0.6 * k, 0.5 * k), 0.4 * k - 0.2, float3(k - 0.5, 0.3 * k, -0.2 * k));
-    out[i] = float4(color_finished(finish, curves, look, scan, cover), 1);
+    float brightest;
+    float3 value = color_finished(finish, curves, look, scan, cover, brightest);
+    out[i] = float4(value, brightest);
     if (v.proof.x > 0.5) out[i] = on_paper(finish, papers, out[i].rgb);
 }
 

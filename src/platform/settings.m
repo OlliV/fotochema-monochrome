@@ -17,7 +17,7 @@ static const CGFloat kPageWidth = 520;
 @property(nonatomic) NSWindow *window;
 @property(nonatomic) NSTextField *lensFolder;
 @property(nonatomic) NSButton *lensStop;
-@property(nonatomic) NSPopUpButton *roll, *film, *screenColors, *stripSteps, *stripStop;
+@property(nonatomic) NSPopUpButton *roll, *film, *screenColors, *measureColors, *stripSteps, *stripStop;
 @property(nonatomic) NSButton *assistant, *addClaude, *setupCopier;
 @property(nonatomic) NSTextField *assistantState;
 @property(nonatomic) NSButton *monitor;
@@ -114,6 +114,12 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _screenColors.target = self;
     _screenColors.action = @selector(chooseScreenColors:);
 
+    // As in src/preferences.zig.
+    _measureColors = [NSPopUpButton new];
+    [_measureColors addItemsWithTitles:@[ @"Export", @"Generic", @"Monitoring (UltraStudio)" ]];
+    _measureColors.target = self;
+    _measureColors.action = @selector(chooseMeasureColors:);
+
     _stripSteps = [NSPopUpButton new];
     [_stripSteps addItemsWithTitles:@[ @"5 steps", @"7 steps", @"9 steps" ]];
     _stripStop = [NSPopUpButton new];
@@ -140,6 +146,8 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
         @[ heading(@"Screen") ],
         @[ name(@"Colour pictures in:"), _screenColors ],
         @[ empty, note(@"Display P3 has stronger reds, oranges and greens, on screens that can show them. Exports have a choice of their own, under Colour space.") ],
+        @[ name(@"Scopes and clipping for:"), _measureColors ],
+        @[ empty, note(@"The colours they go by for pictures in colour. Export is what the export window last had under Colour space, Generic what is chosen above for the screen, and Monitoring what the video monitor gets.") ],
         @[ heading(@"Test Strip") ],
         @[ name(@"Starts with:"), strip ],
         @[ empty, note(@"Its own buttons, in Grade, change it until the app quits.") ],
@@ -388,6 +396,10 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     char colors[16];
     fc_get_setting("screenColors", colors, sizeof colors);
     [_screenColors selectItemAtIndex:strcmp(colors, "display_p3") == 0];
+    char measure[16];
+    fc_get_setting("measureColors", measure, sizeof measure);
+    const NSInteger goes = [@[ @"export", @"generic", @"monitoring" ] indexOfObject:@(measure)];
+    [_measureColors selectItemAtIndex:goes == NSNotFound ? 0 : goes];
     char lets[8];
     fc_get_setting("assistant", lets, sizeof lets);
     _assistant.state = lets[0] == '1';
@@ -438,6 +450,11 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     fc_set_setting("screenColors", sender.indexOfSelectedItem == 1 ? "display_p3" : "srgb");
     fc_app_preferences_changed();
     fc_request_redraw();
+}
+
+- (void)chooseMeasureColors:(NSPopUpButton *)sender {
+    fc_set_setting("measureColors", (const char *[]){"export", "generic", "monitoring"}[MIN(MAX(sender.indexOfSelectedItem, 0), 2)]);
+    fc_app_colors_chosen();
 }
 
 - (void)turnAssistants:(bool)on {

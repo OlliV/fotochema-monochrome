@@ -73,6 +73,7 @@ typedef struct {
     float tone_base[4]; // InColors.Tones in src/tools/detail.zig; the fourth is 1 for a negative
     float tone_range[4]; // the fourth is the gamut that `screen` goes to, an fwg.Gamut
     float profile[4];   // of a profile of Lightroom: how much of the cooler light there is, and 1 to use its tone curve
+    float measured[3][4]; // from Fotochema Wide Gamut to where clipping is marked
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.
@@ -367,7 +368,8 @@ void fc_upload_color_look(const float *values, size_t count);
 // For tests: what the shader makes of `n` colours of the camera, four floats
 // each. The fourth is how much there is of every other mask, the first included;
 // of the rest there is what is left. With `detail` in `view`, that is applied as well,
-// with layers made up from the fourth, and with `proof` the paper, whose fourth value comes out too. 0 if it worked, 1 without a GPU, 2 if the shader failed.
+// with layers made up from the fourth, and with `proof` the paper, whose fourth value comes out too. Without it the fourth is the
+// brightest channel in `measured`. 0 if it worked, 1 without a GPU, 2 if the shader failed.
 int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *papers, size_t paper_count, const float *in, float *out, size_t n);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
@@ -563,7 +565,8 @@ void fc_app_fields_done(bool ok);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export
 void fc_app_preferences_changed(void);  // something in the Settings window
-void fc_app_export_chosen(void);         // something in the export window was chosen and kept
+void fc_app_colors_chosen(void);         // something the scopes may go by: in the export window, or for the video monitor
+bool fc_monitor_hdr(void);               // the video monitor gets HDR, or would if it were there
 
 // The DaVinci Resolve Micro Color Panel (src/color_panel.zig), for the Settings
 // window.

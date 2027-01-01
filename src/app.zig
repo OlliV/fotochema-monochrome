@@ -311,8 +311,8 @@ pub const App = struct {
     shown_presence: ?detail.Presence = null,
     /// For pictures in colour. Chosen in the Settings window.
     screen_colors: fwg.Gamut = .srgb,
-    /// Chosen in the export window. The scopes measure in it as well.
-    export_colors: fwg.Gamut = .srgb,
+    /// What the scopes measure in, and clipping is marked in: `preferences.measuredColors`.
+    measured_colors: fwg.Gamut = .srgb,
     /// The table of the process that the GPU has, which may be none.
     shown_look: ?usize = null,
     /// The light set last with Temp and Tint, and what became of it.
@@ -4721,8 +4721,8 @@ pub const App = struct {
     }
 
     pub fn measureIn(a: *App, gamut: fwg.Gamut) void {
-        if (a.export_colors == gamut) return;
-        a.export_colors = gamut;
+        if (a.measured_colors == gamut) return;
+        a.measured_colors = gamut;
         c.fc_request_redraw_in(0);
     }
 
@@ -4744,7 +4744,7 @@ pub const App = struct {
         if (a.proofing) a.refreshColorProof();
         const look = a.finishedLook(d);
         const dragging = a.gradual and (a.ui.down or a.panel_turn != null);
-        d.drawColors(&look, dragging, a.export_colors) catch {
+        d.drawColors(&look, dragging, a.measured_colors) catch {
             a.notify("Not enough memory for colour", .{});
             return false;
         };
@@ -4762,7 +4762,7 @@ pub const App = struct {
             changed = true;
         }
         const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
-        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors, .measured = a.export_colors };
+        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors, .measured = a.measured_colors };
         // Changes the scan, not the tables, but what the scopes show.
         const presence = wanted.key.presence;
         wanted.key.presence = .{};
@@ -4793,6 +4793,7 @@ pub const App = struct {
             a.shown_look = look_at;
         }
         finished.gamut = a.screen_colors;
+        finished.measured = a.measured_colors;
         const finish = finished.forShader(bands, .window);
         c.fc_upload_color_finish(&finish, &finished.forShader(bands, .video), &finished.forShader(bands, .hdr_video), @ptrCast(curves.ptr), curves.len * color.Curves.floats);
         a.shown_finish = wanted;
@@ -5072,11 +5073,12 @@ pub const App = struct {
         }
         const now = a.unhidden(d);
         const b = settings.before(&now, d.origin());
-        const want: BeforeFinish = .{ .key = .of(&b), .held = held.wb, .gamut = a.screen_colors };
+        const want: BeforeFinish = .{ .key = .of(&b), .held = held.wb, .gamut = a.screen_colors, .measured = a.measured_colors };
         if (std.meta.eql(a.shown_before_finish, @as(?BeforeFinish, want))) return;
         a.shown_before_finish = null;
         var finish = color.Finish.from(&d.source, &b, held.wb);
         finish.gamut = a.screen_colors;
+        finish.measured = a.measured_colors;
         const failed = "Not enough memory to show before";
         const curves = a.gpa.create(color.Curves) catch return a.notify(failed, .{});
         defer a.gpa.destroy(curves);
@@ -5087,7 +5089,7 @@ pub const App = struct {
         c.fc_upload_before_finish(&finish.forShader(1, .window), &finish.forShader(1, .video), &finish.forShader(1, .hdr_video), @ptrCast(curves), color.Curves.floats, values.ptr, values.len);
         a.shown_before_finish = want;
     }
-    const BeforeFinish = struct { key: color.Key, held: [2]f32, gamut: fwg.Gamut };
+    const BeforeFinish = struct { key: color.Key, held: [2]f32, gamut: fwg.Gamut, measured: fwg.Gamut };
 
     fn forgetBeforeColors(a: *App) void {
         if (a.shown_before_finish != null) c.fc_upload_before_finish(null, null, null, null, 0, null, 0);
@@ -9284,7 +9286,7 @@ pub const App = struct {
 
     /// The name of the colour space that the scopes measure in.
     fn measuredIn(a: *App, at: Vec) void {
-        a.ui.label(.{ .x0 = at.x, .x1 = at.x + 80, .y0 = at.y - 6, .y1 = at.y + 6 }, switch (a.export_colors) {
+        a.ui.label(.{ .x0 = at.x, .x1 = at.x + 80, .y0 = at.y - 6, .y1 = at.y + 6 }, switch (a.measured_colors) {
             .srgb => "sRGB",
             .display_p3 => "Display P3",
         }, .body, .{ 0.66, 0.62, 0.46, 1 }, .left);

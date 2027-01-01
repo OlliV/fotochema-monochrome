@@ -92,7 +92,7 @@ If you have several screens, *View › Full Screen Picture On* chooses which one
 
 ### Clipping and zones
 
-*View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. In color, red also marks where only one or two of red, green, and blue are full, as anything brighter is cut off there, and blue only what has no color left at all. There are no zones in color. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails, and saved edits are not affected.
+*View › Show Clipping* (<kbd>J</kbd>) marks what is pure black in blue and pure white in red, the same parts that light the dots on the histogram. *View › Show Zones* (<kbd>Shift</kbd>+<kbd>J</kbd>) shows each zone, from 0 to X, as a flat grey of its own, and the zone under the pointer in red. In color, red also marks where only one or two of red, green, and blue are full, as anything brighter is cut off there, and blue only what has no color left at all. The marks go by the same colours as the [scopes](#scopes-for-color), usually those of exports. There are no zones in color. Both show the picture's own tones, also while proofing, and both sides of *Compare*. They are only for looking, like *Proof*: exports, thumbnails, and saved edits are not affected.
 
 ![Statues under an arcade shown in flat greys, one for each zone, with the clouds under the pointer in red and Zone VII in the status bar](images/zones.jpg)
 
@@ -146,7 +146,7 @@ With *Color*, the buttons under the scopes choose what they show, as in DaVinci 
 
 *Intensity* makes what they draw brighter or darker, but not the picture. More shows what there is little of, and less shows where most of it is. *Waveform* and the histogram don't change with it.
 
-They measure the cropped picture in the *Colour space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
+They measure the cropped picture in the *Colour space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. *Settings › General › Scopes and clipping for* can make them go by something else: *Generic* is how the app shows colours on your own screen, and *Monitoring (UltraStudio)* what a [video monitor](#a-video-monitor) gets, which is sRGB, or Display P3 with HDR. [*Show Clipping*](#clipping-and-zones) goes by the same. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
 
 ### Process
 
@@ -538,7 +538,7 @@ At full size, without straightening, perspective, or distortion correction, pixe
 
 ### Settings
 
-*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, whether pictures in color are shown in sRGB or Display P3, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), *Panels* about [a color panel](#a-color-panel), and *Assistant* about [working with an assistant](#working-with-an-assistant).
+*Fotochema Monochrome › Settings…* (<kbd>Cmd</kbd>+<kbd>,</kbd>) holds what applies to the whole app rather than to one picture. *General* has the extra folder of lens profiles, and whether measuring a roll asks each time, shares the film base and range, or only the film base, which way the film runs in the holder, along the long or the short side of the scan, for *Find* under *Heal*, whether pictures in color are shown in sRGB or Display P3, whether their scopes and clipping go by the export, the screen, or a video monitor, and how many steps the test strip starts with and how far apart. *Export* has what the export window starts with, including where files go and how they are named; each export also keeps what it used for the next one. *Monitoring* is about [a video monitor](#a-video-monitor), *Panels* about [a color panel](#a-color-panel), and *Assistant* about [working with an assistant](#working-with-an-assistant).
 
 ### A video monitor
 

@@ -456,6 +456,8 @@ pub const Finish = struct {
     masks: []const masks.Mask,
     /// What it is finished in.
     gamut: fwg.Gamut = .srgb,
+    /// What the shader marks clipping in.
+    measured: fwg.Gamut = .srgb,
 
     pub fn of(source: *const mono.Source, e: *const Edit) Finish {
         const m = &e.colors;
@@ -740,6 +742,7 @@ pub const Finish = struct {
             .tone_base = undefined,
             .tone_range = undefined,
             .profile = if (f.look) |*look| look.numbers() else @splat(0),
+            .measured = byRows(f.measured.matrix()),
         };
         const ends = f.tones();
         out.tone_base = ends.base ++ .{@as(f32, if (ends.invert) 1 else 0)};
@@ -1311,10 +1314,15 @@ test "the shader gives the colours of the exact maths" {
             f.look = .{ .dcp = .{ .profile = &profile, .cool = 0.3, .tone_curve = s % 2 == 0 } };
         } else if (with_table) f.look = .{ .table = &table };
         f.gamut = gamut;
+        // Clipping is marked in another one, by the brightest channel there.
+        f.measured = if (gamut == .srgb) .display_p3 else .srgb;
+        var other = f;
+        other.gamut = f.measured;
         const look: []const f32 = if (with_profile) packed_profile else if (with_table) packed_table else &camera_profile.Table.none;
         const all = curves[0 .. 1 + f.masks.len];
         for (all, 0..) |*o, i| o.bakeOne(&f, i);
         const tables: Tables = .of(&f, all);
+        const other_tables: Tables = .of(&other, all);
         for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{random.random().float(f32)};
         const finish = f.forShader(1, .window);
         switch (c.fc_test_colors(@import("platform/shaders.zig").source, &view, &finish, &curves[0].channels[0], all.len * Curves.floats, look.ptr, look.len, &unproofed, unproofed.len, &in[0], &out[0], n)) {
@@ -1337,6 +1345,7 @@ test "the shader gives the colours of the exact maths" {
             const cover = sampleCover(v[3]);
             // What exports make of it.
             for (tables.pixel(&f, light, cover[0..f.masks.len]), got[0..3].*) |exported, x| try testing.expectApproxEqAbs(exported, x, 0.5 / 255.0);
+            try testing.expectApproxEqAbs(std.mem.max(f32, &other_tables.pixel(&other, light, cover[0..f.masks.len])), got[3], 0.5 / 255.0);
             // Where a curve begins steeply in the deepest shadows, the steps of the tables show.
             var off: f32 = 0;
             for (f.pixel(light, cover[0..f.masks.len]), got[0..3].*) |exact, x| off = @max(off, @abs(exact - x));

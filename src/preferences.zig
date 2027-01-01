@@ -75,6 +75,33 @@ pub fn screenColors() fwg.Gamut {
     return std.meta.stringToEnum(fwg.Gamut, std.mem.sliceTo(&buf, 0)) orelse .srgb;
 }
 
+/// What the scopes of pictures in colour measure in, and clipping is marked in: setting
+/// `measureColors`. `generic` is as on the screen, `monitoring` as the video monitor gets it.
+pub const Measure = enum { @"export", generic, monitoring };
+
+pub fn measuredColors() fwg.Gamut {
+    var buf: [16]u8 = @splat(0);
+    c.fc_get_setting("measureColors", &buf, buf.len);
+    return switch (parseMeasure(std.mem.sliceTo(&buf, 0))) {
+        .@"export" => exportColors(),
+        .generic => screenColors(),
+        // As Finish.forShader fits them. Rec. 709 has the primaries of sRGB.
+        .monitoring => if (c.fc_monitor_hdr()) .display_p3 else .srgb,
+    };
+}
+
+fn parseMeasure(text: []const u8) Measure {
+    return std.meta.stringToEnum(Measure, text) orelse .@"export";
+}
+
+test parseMeasure {
+    try std.testing.expectEqual(.@"export", parseMeasure(""));
+    try std.testing.expectEqual(.@"export", parseMeasure("export"));
+    try std.testing.expectEqual(.generic, parseMeasure("generic"));
+    try std.testing.expectEqual(.monitoring, parseMeasure("monitoring"));
+    try std.testing.expectEqual(.@"export", parseMeasure("paper"));
+}
+
 /// The colours that pictures in colour are exported in, as last chosen in the export window:
 /// its settings `exportGamut` and `exportColor`. Those in greyscale are in sRGB.
 pub fn exportColors() fwg.Gamut {
