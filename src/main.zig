@@ -117,6 +117,9 @@ export fn fc_app_quit() void {
 export fn fc_app_preferences_changed() void {
     usePreferences();
 }
+export fn fc_app_export_chosen() void {
+    app.measureIn(preferences.exportColors());
+}
 export fn fc_app_color_panel_look() void {
     color_panel.look();
 }
@@ -140,6 +143,7 @@ fn usePreferences() void {
     app.strip.step = strip.step;
     app.screen_colors = preferences.screenColors();
     app.showScopes(preferences.scopes());
+    app.measureIn(preferences.exportColors());
     if (live) |*l| l.set(preferences.letsAssistants());
 }
 

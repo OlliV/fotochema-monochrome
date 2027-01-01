@@ -14,6 +14,7 @@ const lens = @import("tools/lens/correction.zig");
 const masks = @import("tools/masks/masks.zig");
 const hues = @import("tools/masks/hues.zig");
 const curve = @import("tools/curve.zig");
+const fwg = @import("fwg.zig");
 const detail = @import("tools/detail.zig");
 const heal = @import("tools/heal/heal.zig");
 const patching = @import("tools/heal/patch.zig");
@@ -230,6 +231,8 @@ const Colors = struct {
     seen: mono.Proxy,
     /// What `done` was made for.
     drawn: ?color.Key = null,
+    /// What `done` and `seen` are in.
+    drawn_in: fwg.Gamut = .srgb,
     /// Where the masks are, as large as `small`, and what those that go by tones
     /// were read from.
     raster: masks.Raster,
@@ -443,7 +446,7 @@ pub const Document = struct {
                 p.done.store(1000 + @as(u32, @intFromFloat(1000 * d.repairedShare(d.edit.heal))), .monotonic);
             }
             // Here rather than in the window, which would stand still.
-            if (modes.of(d.edit.medium).channels == .three) d.drawColors(&d.edit, false) catch {};
+            if (modes.of(d.edit.medium).channels == .three) d.drawColors(&d.edit, false, .srgb) catch {};
         } else if (draw) d.renderSource();
         return d;
     }
@@ -601,10 +604,11 @@ pub const Document = struct {
 
     /// Bring `colors` up to date for an edit of such a mode. `quick` is for while a
     /// control is dragged: then another white balance only scales the scan.
-    pub fn drawColors(d: *Document, e: *const Edit, quick: bool) !void {
+    /// Thumbnails need sRGB, and the scopes what exports are in.
+    pub fn drawColors(d: *Document, e: *const Edit, quick: bool, gamut: fwg.Gamut) !void {
         const s = try d.scanColors(e, quick);
         const key: color.Key = .of(e);
-        if (s.drawn) |now| if (std.meta.eql(now, key)) return;
+        if (s.drawn) |now| if (s.drawn_in == gamut and std.meta.eql(now, key)) return;
         var in: [3][]const f32 = undefined;
         var out: [3][]f32 = undefined;
         for (&in, &out, &s.small, &s.done) |*i, *o, *small, *done| {
@@ -630,7 +634,8 @@ pub const Document = struct {
         s.raster.reading.tone = e.tone;
         try s.raster.drawAll(&e.masks);
         const cover: color.Cover = .{ .raster = &s.raster, .step = mono.Proxy.factor };
-        const finish: color.Finish = .from(&d.source, e, s.held.?.wb);
+        var finish: color.Finish = .from(&d.source, e, s.held.?.wb);
+        finish.gamut = gamut;
         const n = s.small[0].data.len;
         var changed: []f32 = &.{};
         defer d.gpa.free(changed);
@@ -661,8 +666,9 @@ pub const Document = struct {
         }
         color.Curves.bakeAll(s.curves, &finish);
         finish.runWith(s.curves, f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w, cover);
-        color.see(&s.done, &s.seen);
+        color.see(&s.done, gamut, &s.seen);
         s.drawn = key;
+        s.drawn_in = gamut;
     }
 
     /// The scan in colour with its repairs, unless it is there.

@@ -1917,6 +1917,7 @@ static void choose(NSPopUpButton *p, NSInteger i) { [p selectItemAtIndex:MIN(MAX
     [saved setInteger:o.existing forKey:@"exportExisting"];
     [saved setObject:_chosen forKey:@"exportPreset"];
     [saved setObject:_base forKey:@"exportBase"];
+    fc_app_export_chosen();
 }
 @end
 

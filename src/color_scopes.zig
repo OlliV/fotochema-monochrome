@@ -2,7 +2,7 @@
 //! green and blue, next to each other or on top of one another, and a vectorscope.
 //! From ScopesCore of https://github.com/OlliV/lrc-scopes, for eight samples at once.
 //!
-//! They measure the finished tones in sRGB, as scopes for video do. Unlike the
+//! They measure the finished tones as they are in exports. Unlike the
 //! previews of Lightroom these aren't in steps of 8 bits, so nothing is dithered.
 const std = @import("std");
 const geo = @import("tools/frame/geometry.zig");
@@ -19,6 +19,11 @@ pub const Shown = struct {
     vectors: bool = true,
     /// The middle of the vectorscope at twice the size.
     zoomed: bool = false,
+    /// How bright the traces are, 1 being the usual.
+    intensity: f32 = 1,
+
+    pub const min_intensity = 0.1;
+    pub const max_intensity = 2.5;
 
     /// `grey` is the waveform that monochrome has.
     pub const Wave = enum { parade, rgb, grey };
@@ -29,11 +34,13 @@ pub const Shown = struct {
         out.wave = std.meta.stringToEnum(Wave, it.first()) orelse return out;
         out.vectors = !std.mem.eql(u8, it.next() orelse return out, "histogram");
         out.zoomed = std.mem.eql(u8, it.next() orelse return out, "2");
+        const percent = std.fmt.parseInt(u16, it.next() orelse return out, 10) catch return out;
+        out.intensity = std.math.clamp(@as(f32, @floatFromInt(percent)) / 100, min_intensity, max_intensity);
         return out;
     }
 
     pub fn format(s: Shown, buf: *[32]u8) [:0]const u8 {
-        return std.fmt.bufPrintSentinel(buf, "{t},{s},{s}", .{ s.wave, if (s.vectors) "vectorscope" else "histogram", if (s.zoomed) "2" else "1" }, 0) catch unreachable;
+        return std.fmt.bufPrintSentinel(buf, "{t},{s},{s},{d:.0}", .{ s.wave, if (s.vectors) "vectorscope" else "histogram", if (s.zoomed) "2" else "1", s.intensity * 100 }, 0) catch unreachable;
     }
 };
 
@@ -187,7 +194,7 @@ pub const Traces = struct {
                         var n: @Vector(simd.n, u16) = @splat(0);
                         for (&j.traces.parts) |*part| n += part.waves[c][y][x..][0..simd.n].*;
                         if (@reduce(.Max, n) == 0) continue;
-                        const v = glow(@floatFromInt(n), norm);
+                        const v = glow(@floatFromInt(n), norm, j.shown.intensity);
                         if (parade) {
                             out[c * across + x ..][0..simd.n].* = pixels(.{ v * simd.splat(tint[0]), v * simd.splat(tint[1]), v * simd.splat(tint[2]) });
                         } else for (&sum, tint) |*s, k| {
@@ -220,7 +227,7 @@ pub const Traces = struct {
                     // with some white.
                     const top = @max(sum[0], sum[1], sum[2]);
                     const dark = top <= sum[3] * sp(1e-4);
-                    const v = glow(sum[3], norm);
+                    const v = glow(sum[3], norm, j.shown.intensity);
                     var rgb: [3]simd.F = undefined;
                     for (&rgb, sum[0..3]) |*o, s| o.* = @select(f32, dark, sp(1), sp(0.25) + sp(0.75) * s / @select(f32, dark, sp(1), top)) * v;
                     out[x..][0..simd.n].* = pixels(rgb);
@@ -235,9 +242,9 @@ pub const Traces = struct {
 
     /// How bright a place with `n` samples is. The root lifts single ones, as on a scope
     /// with a tube, and many get close to 1 without reaching it.
-    inline fn glow(n: simd.F, norm: f32) simd.F {
-        const gain = 1.6;
-        return simd.splat(1) - simd.exp2(simd.splat(-gain * std.math.log2e) * @sqrt(n * simd.splat(norm)));
+    inline fn glow(n: simd.F, norm: f32, intensity: f32) simd.F {
+        const gain = 1.6 * intensity;
+        return simd.splat(1) - simd.exp2(simd.splat(-gain * @as(f32, std.math.log2e)) * @sqrt(n * simd.splat(norm)));
     }
 
     inline fn pixels(rgb: [3]simd.F) simd.U {
@@ -364,11 +371,41 @@ test "colours show where the marks are" {
     try testing.expect(traces.wave[Traces.wave_h - 1][Traces.wave_w / 2] != Traces.opaque_black);
 }
 
+test "intensity makes the traces brighter, and black stays black" {
+    var t: TestPicture = try .init(anyColor);
+    defer t.deinit();
+    const traces = try testing.allocator.create(Traces);
+    defer testing.allocator.destroy(traces);
+    var last = [2]u64{ 0, 0 };
+    var lit = [2]usize{ 0, 0 };
+    for ([_]f32{ Shown.min_intensity, 1, Shown.max_intensity }, 0..) |intensity, i| {
+        traces.update(&t.small, t.view, .{}, .{ .intensity = intensity });
+        var sum = [2]u64{ 0, 0 };
+        var n = [2]usize{ 0, 0 };
+        for ([_][]const u32{ @ptrCast(&traces.wave), @ptrCast(&traces.vectors) }, &sum, &n) |all, *s, *count| for (all) |v| {
+            s.* += (v & 0xff) + (v >> 8 & 0xff) + (v >> 16 & 0xff);
+            if (v != Traces.opaque_black) count.* += 1;
+        };
+        for (sum, last) |now, before| try testing.expect(now > before);
+        // The same places, only brighter.
+        if (i > 0) try testing.expectEqual(lit, n);
+        last = sum;
+        lit = n;
+    }
+}
+
 test "what is shown is remembered" {
     var buf: [32]u8 = undefined;
     for (std.enums.values(Shown.Wave)) |wave| for ([_]bool{ false, true }) |a| for ([_]bool{ false, true }) |b| {
         const s: Shown = .{ .wave = wave, .vectors = a, .zoomed = b };
         try testing.expectEqual(s, Shown.parse(s.format(&buf)));
     };
+    for ([_]f32{ Shown.min_intensity, 0.57, Shown.max_intensity }) |v| {
+        const s: Shown = .{ .intensity = v };
+        try testing.expectApproxEqAbs(v, Shown.parse(s.format(&buf)).intensity, 0.001);
+    }
+    // As it was saved before there was an intensity, and one out of range.
+    try testing.expectEqual(Shown{ .wave = .rgb, .zoomed = true }, Shown.parse("rgb,vectorscope,2"));
+    try testing.expectEqual(Shown{ .intensity = Shown.max_intensity }, Shown.parse("parade,vectorscope,1,900"));
     for ([_][]const u8{ "", "what", "what,histogram" }) |text| try testing.expectEqual(Shown{}, Shown.parse(text));
 }

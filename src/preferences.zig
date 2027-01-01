@@ -75,6 +75,29 @@ pub fn screenColors() fwg.Gamut {
     return std.meta.stringToEnum(fwg.Gamut, std.mem.sliceTo(&buf, 0)) orelse .srgb;
 }
 
+/// The colours that pictures in colour are exported in, as last chosen in the export window:
+/// its settings `exportGamut` and `exportColor`. Those in greyscale are in sRGB.
+pub fn exportColors() fwg.Gamut {
+    var color: [8]u8 = @splat(0);
+    c.fc_get_setting("exportColor", &color, color.len);
+    var gamut: [8]u8 = @splat(0);
+    c.fc_get_setting("exportGamut", &gamut, gamut.len);
+    return parseExport(std.mem.sliceTo(&color, 0), std.mem.sliceTo(&gamut, 0));
+}
+
+fn parseExport(color: []const u8, gamut: []const u8) fwg.Gamut {
+    if ((std.fmt.parseInt(c_int, color, 10) catch c.FC_COLOR_IF_TONED) == c.FC_COLOR_NEVER) return .srgb;
+    return if ((std.fmt.parseInt(c_int, gamut, 10) catch c.FC_GAMUT_SRGB) == c.FC_GAMUT_P3) .display_p3 else .srgb;
+}
+
+test parseExport {
+    try std.testing.expectEqual(.srgb, parseExport("", ""));
+    try std.testing.expectEqual(.srgb, parseExport("0", "0"));
+    try std.testing.expectEqual(.display_p3, parseExport("0", "1"));
+    try std.testing.expectEqual(.display_p3, parseExport("", "1"));
+    try std.testing.expectEqual(.srgb, parseExport("1", "1"));
+}
+
 /// The scopes of pictures in colour, which are chosen below them: setting `scopes`.
 pub fn scopes() color_scopes.Shown {
     var buf: [32]u8 = @splat(0);

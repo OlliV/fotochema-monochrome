@@ -156,6 +156,16 @@ pub const Gamut = enum {
             inline else => |own| times(comptime outOf(spaceOf(own)), v),
         };
     }
+    /// How much its red, green and blue add to how light a colour is.
+    pub fn weights(g: Gamut) [3]f32 {
+        return switch (g) {
+            .srgb => .{ 0.2126, 0.7152, 0.0722 },
+            .display_p3 => comptime blk: {
+                const row = product(to_xyz_d65, into(display_p3))[1];
+                break :blk .{ @floatCast(row[0]), @floatCast(row[1]), @floatCast(row[2]) };
+            },
+        };
+    }
     pub fn compressor(g: Gamut) Compressor {
         return switch (g) {
             .srgb => .to_srgb,

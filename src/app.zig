@@ -311,6 +311,8 @@ pub const App = struct {
     shown_presence: ?detail.Presence = null,
     /// For pictures in colour. Chosen in the Settings window.
     screen_colors: fwg.Gamut = .srgb,
+    /// Chosen in the export window. The scopes measure in it as well.
+    export_colors: fwg.Gamut = .srgb,
     /// The table of the process that the GPU has, which may be none.
     shown_look: ??*const camera_profile.Table = null,
     /// The light set last with Temp and Tint, and what became of it.
@@ -1376,7 +1378,7 @@ pub const App = struct {
         // Hidden tools are missing from the pixels, but not from the thumbnail.
         if (a.thumb_stale) {
             d.renderSource();
-            if (inColor(d)) d.drawColors(&d.edit, false) catch {};
+            if (inColor(d)) d.drawColors(&d.edit, false, .srgb) catch {};
         }
         a.updateThumb();
         // Edits that could not be saved would be filed under the wrong ones.
@@ -1388,7 +1390,11 @@ pub const App = struct {
     fn updateThumb(a: *App) void {
         const d = a.doc orelse return;
         if (!a.thumb_stale or !std.meta.eql(d.rendered, d.edit.rendered())) return;
-        if (inColor(d) and !d.showsColors(&d.edit)) return;
+        if (inColor(d)) {
+            if (!d.showsColors(&d.edit)) return;
+            // Not in what the scopes measure; `refresh` draws it in that again.
+            d.drawColors(&d.edit, false, .srgb) catch return;
+        }
         thumbnail.fromDocument(a.gpa, &a.thumb, d, if (a.raster.shows(&d.edit.masks, d.edit.tone)) &a.raster else null) catch return;
         a.browser.update(d.path, &a.thumb);
         a.thumb_stale = !a.browser.has(d.path);
@@ -4694,6 +4700,12 @@ pub const App = struct {
         a.traces_stale = false;
     }
 
+    pub fn measureIn(a: *App, gamut: fwg.Gamut) void {
+        if (a.export_colors == gamut) return;
+        a.export_colors = gamut;
+        c.fc_request_redraw_in(0);
+    }
+
     pub fn showScopes(a: *App, choice: color_scopes.Shown) void {
         if (std.meta.eql(a.scopes_shown, choice)) return;
         a.scopes_shown = choice;
@@ -4712,7 +4724,7 @@ pub const App = struct {
         if (a.proofing) a.refreshColorProof();
         const look = a.finishedLook(d);
         const dragging = a.gradual and (a.ui.down or a.panel_turn != null);
-        d.drawColors(&look, dragging) catch {
+        d.drawColors(&look, dragging, a.export_colors) catch {
             a.notify("Not enough memory for colour", .{});
             return false;
         };
@@ -4730,7 +4742,7 @@ pub const App = struct {
             changed = true;
         }
         const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
-        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors };
+        var wanted: ShownFinish = .{ .key = s.drawn.?, .strip = strip, .gamut = a.screen_colors, .measured = a.export_colors };
         // Changes the scan, not the tables, but what the scopes show.
         const presence = wanted.key.presence;
         wanted.key.presence = .{};
@@ -4765,7 +4777,7 @@ pub const App = struct {
         a.shown_finish = wanted;
         return true;
     }
-    const ShownFinish = struct { key: color.Key, strip: ?Strip, gamut: fwg.Gamut };
+    const ShownFinish = struct { key: color.Key, strip: ?Strip, gamut: fwg.Gamut, measured: fwg.Gamut };
     const ColorBands = struct {
         curves: []color.Curves,
         bands: usize,
@@ -7971,6 +7983,12 @@ pub const App = struct {
             u.explain(r, "Vectorscope");
             a.drawVectorscope(r);
         } else {
+            if (a.doc != null and inColor(a.doc.?)) {
+                // A line above it for the name.
+                const line = top.row(18);
+                u.box(.{ .x0 = line.x0, .y0 = line.y0, .x1 = line.x1, .y1 = line.y1 + 10 }, theme.well, 4);
+                a.measuredIn(.{ .x = line.x0 + 8, .y = line.y0 + 11 });
+            }
             const histogram = top.row(84);
             u.explain(histogram, "Histogram");
             a.drawHistogram(histogram);
@@ -7986,6 +8004,13 @@ pub const App = struct {
         if (a.doc != null and inColor(a.doc.?)) {
             top.y += 8;
             a.scopeButtons(top.row(24));
+            // The old ones have none.
+            if (scopes.wave != .grey or scopes.vectors) {
+                top.y += 4;
+                var choice = a.scopes_shown;
+                const limits = color_scopes.Shown;
+                if (u.slider(top.row(24), "Intensity", &choice.intensity, .{ .min = limits.min_intensity, .max = limits.max_intensity, .default = 1, .scale = 100, .decimals = 0, .unit = "%" })) a.chooseScopes(choice);
+            }
         }
         top.y += 12;
         u.box(rect(x, top.y, inspector_w, 1), theme.line, 0);
@@ -9236,6 +9261,14 @@ pub const App = struct {
         }
     }
 
+    /// The name of the colour space that the scopes measure in.
+    fn measuredIn(a: *App, at: Vec) void {
+        a.ui.label(.{ .x0 = at.x, .x1 = at.x + 80, .y0 = at.y - 6, .y1 = at.y + 6 }, switch (a.export_colors) {
+            .srgb => "sRGB",
+            .display_p3 => "Display P3",
+        }, .body, .{ 0.66, 0.62, 0.46, 1 }, .left);
+    }
+
     fn drawVectorscope(a: *App, r: Rect) void {
         const u = &a.ui;
         u.box(r, theme.well, 4);
@@ -9260,6 +9293,7 @@ pub const App = struct {
             u.label(.{ .x0 = at.x - 12, .x1 = at.x + 12, .y0 = at.y - 6, .y1 = at.y + 6 }, t.name, .body, theme.dim, .center);
         }
         a.clippingLamps(r);
+        a.measuredIn(.{ .x = r.x0 + 8, .y = r.y1 - 14 });
         var choice = a.scopes_shown;
         if (u.button(rect(r.x1 - 34, r.y1 - 26, 28, 20), "2×", .{ .on = choice.zoomed })) {
             choice.zoomed = !choice.zoomed;

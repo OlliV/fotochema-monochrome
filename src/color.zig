@@ -857,11 +857,13 @@ fn timesLanes(comptime m: fwg.Matrix, v: [3]simd.F) [3]simd.F {
 }
 
 /// How light finished colours are, for `Document.seen`: `asLight` of `greyOf`, by tables.
-pub fn see(done: *const [3]mono.Proxy, out: *mono.Proxy) void {
+/// `gamut` is what they are in.
+pub fn see(done: *const [3]mono.Proxy, gamut: fwg.Gamut, out: *mono.Proxy) void {
     const size = 4096;
     const Work = struct {
         done: *const [3]mono.Proxy,
         out: *mono.Proxy,
+        weights: [3]f32,
         light: [size + 1]f32,
         /// From the root of the light.
         seen: [size + 1]f32,
@@ -871,7 +873,7 @@ pub fn see(done: *const [3]mono.Proxy, out: *mono.Proxy) void {
             while (i < end) : (i += simd.n) {
                 const n = @min(simd.n, end - i);
                 var sum = simd.splat(0);
-                for (j.done, grey_weights) |*plane, k| {
+                for (j.done, j.weights) |*plane, k| {
                     var some: [simd.n]f32 = @splat(0);
                     @memcpy(some[0..n], plane.data[i..][0..n]);
                     sum += simd.splat(k) * atLanes(&j.light, simd.clamp(some, 0, 1));
@@ -881,7 +883,7 @@ pub fn see(done: *const [3]mono.Proxy, out: *mono.Proxy) void {
             }
         }
     };
-    var work: Work = .{ .done = done, .out = out, .light = undefined, .seen = undefined };
+    var work: Work = .{ .done = done, .out = out, .weights = gamut.weights(), .light = undefined, .seen = undefined };
     for (&work.light, &work.seen, 0..) |*light, *seen, i| {
         const t = @as(f32, @floatFromInt(i)) / size;
         light.* = srgb.toLight(t);
@@ -1234,11 +1236,22 @@ test "how light colours are, by tables" {
     for (&done) |*p| for (p.data, 0..) |*v, i| {
         v.* = if (i < 3) 0 else std.math.pow(f32, random.random().float(f32), 3);
     };
-    see(&done, &out);
+    see(&done, .srgb, &out);
     for (out.data, 0..) |v, i| {
         const want = greyOf(.{ done[0].data[i], done[1].data[i], done[2].data[i] });
         try testing.expectApproxEqAbs(want, std.math.pow(f32, v, 1.0 / 2.2), 0.2 / 255.0);
     }
+    // The same colours are as light in Display P3, which has all of those in sRGB.
+    for (0..done[0].data.len) |i| {
+        var light: [3]f32 = undefined;
+        for (&light, &done) |*o, *p| o.* = srgb.toLight(p.data[i]);
+        const wide = fwg.times(comptime fwg.product(fwg.outOf(fwg.display_p3), fwg.inverse(fwg.outOf(fwg.srgb))), light);
+        for (&done, wide) |*p, v| p.data[i] = srgb.toTone(std.math.clamp(v, 0, 1));
+    }
+    const before = try gpa.dupe(f32, out.data);
+    defer gpa.free(before);
+    see(&done, .display_p3, &out);
+    for (out.data, before) |v, want| try testing.expectApproxEqAbs(std.math.pow(f32, want, 1.0 / 2.2), std.math.pow(f32, v, 1.0 / 2.2), 0.5 / 255.0);
 }
 
 test "the shader gives the colours of the exact maths" {

@@ -562,6 +562,7 @@ void fc_app_fields_done(bool ok);
 void fc_app_save(void);
 void fc_app_quit(void);  // last call: save and finish any export
 void fc_app_preferences_changed(void);  // something in the Settings window
+void fc_app_export_chosen(void);         // something in the export window was chosen and kept
 
 // The DaVinci Resolve Micro Color Panel (src/color_panel.zig), for the Settings
 // window.

@@ -144,7 +144,9 @@ With *Color*, the buttons under the scopes choose what they show, as in DaVinci 
 - *Waveform* is the one from monochrome, which shows only how light the colours are.
 - *Vectorscope* shows the hues, in place of the histogram. The direction from the middle is the hue, and the further out, the stronger the colour; grey is in the middle. The small boxes are where colour bars of 75% are, for red (*R*), magenta (*Mg*), blue (*B*), cyan (*Cy*), green (*G*), and yellow (*Yl*). Skin of any colour lies near the slanted line. *2×* shows the middle at twice the size, for colours that aren't strong. Press *Vectorscope* again for the histogram, which shows only how light the colours are.
 
-They measure the cropped picture in sRGB, whatever it is shown or exported in.
+*Intensity* makes what they draw brighter or darker, but not the picture. More shows what there is little of, and less shows where most of it is. *Waveform* and the histogram don't change with it.
+
+They measure the cropped picture in the *Colour space* that was last chosen in the [export](#export) window, and change with it. So they show what will be in the file, whatever the screen shows. Its name, *sRGB* or *Display P3*, is shown in yellow on the vectorscope or the histogram. The histogram and *Waveform* go by it too. With exports in greyscale, it is sRGB.
 
 ### Process
 

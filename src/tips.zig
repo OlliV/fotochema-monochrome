@@ -71,6 +71,7 @@ pub const top = [_]Tip{
     .{ .name = "Parade", .text = "The waveforms of red, green, and blue next to each other, from black at 0 to white at 1023. Where all three are alike, the picture is grey." },
     .{ .name = "RGB", .text = "The waveforms of red, green, and blue on top of one another. They are white where the picture is grey." },
     .{ .name = "Vectorscope", .text = "The hues in the picture, stronger colours further from the middle. Skin lies near the slanted line; the boxes are for color bars of 75%. The button swaps this and the histogram." },
+    .{ .name = "Intensity", .text = "How bright the colors are drawn in the scopes. More shows what there is little of, less shows where most of it is. The picture stays the same." },
     .{ .name = "2×", .text = "Shows the middle of the vectorscope at twice the size, for colours that aren't strong." },
     .{ .name = "Paper", .text = "What the picture is shown on. Papers called approximate are typical ones, for when there is no profile. Exports stay the same.", .keys = cap(.proof) ++ " proof on or off" },
     .{ .name = "Perceptual", .text = "Fits all tones into those of the paper as its profile suggests. Choose the same when printing." },
