@@ -179,10 +179,13 @@ pub const Warp = struct {
         const there = @sqrt((x * x + y * y) * m.inv_r2);
         var lo: f32 = 0;
         var hi = there / 4;
-        for (0..6) |_| {
-            if (m.moved(hi) >= there) break;
+        // In small steps: not far outside the picture the polynomial of a profile may turn
+        // around, and a place beyond that isn't the one that is looked for.
+        for (0..36) |_| {
+            const now = m.moved(hi);
+            if (now >= there or now < m.moved(lo)) break;
             lo = hi;
-            hi *= 2;
+            hi *= 1.1;
         }
         for (0..24) |_| {
             const r = (lo + hi) / 2;
@@ -233,3 +236,13 @@ pub const Mapping = struct {
         return m.warp.applyLanes(m.film.applyLanes(m.frame.applyLanes(p)));
     }
 };
+
+test "distortion is undone up to the corners, also where the profile means nothing beyond" {
+    // Of a real lens. Twice as far out as the corners it would mirror the picture.
+    const m: Warp = .fit(6064, 4040, .{ 0.5, 0.5 }, .{ -0.016886, 0.029003, -0.019794 });
+    for ([_]Vec{ .{ .x = 0, .y = 0 }, .{ .x = 6064, .y = 0 }, .{ .x = 10, .y = 4040 }, .{ .x = 3000, .y = 0 }, .{ .x = 3032, .y = 2020 } }) |p| {
+        const q = m.apply(m.undo(p));
+        try std.testing.expectApproxEqAbs(p.x, q.x, 0.02);
+        try std.testing.expectApproxEqAbs(p.y, q.y, 0.02);
+    }
+}
