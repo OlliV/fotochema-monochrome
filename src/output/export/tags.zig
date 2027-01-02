@@ -8,7 +8,7 @@ const Allocator = std.mem.Allocator;
 
 pub const Size = struct { w: u32, h: u32 };
 
-const Type = enum(u16) { byte = 1, ascii = 2, short = 3, long = 4, rational = 5, undefined = 7 };
+pub const Type = enum(u16) { byte = 1, ascii = 2, short = 3, long = 4, rational = 5, undefined = 7, signed_rational = 10 };
 
 const Entry = struct {
     tag: u16,
@@ -25,7 +25,7 @@ const Entry = struct {
 };
 
 /// Makes directories that will be at `base` in a file.
-const Writer = struct {
+pub const Writer = struct {
     arena: Allocator,
     endian: std.builtin.Endian,
     base: usize,
@@ -38,7 +38,7 @@ const Writer = struct {
     }
 
     /// Returns where in the file it starts.
-    fn directory(w: *Writer, entries: []Entry) !u32 {
+    pub fn directory(w: *Writer, entries: []Entry) !u32 {
         std.mem.sort(Entry, entries, {}, Entry.before);
         if ((w.base + w.out.items.len) % 2 == 1) try w.out.append(w.arena, 0);
         const start = w.base + w.out.items.len;
@@ -66,19 +66,19 @@ const Writer = struct {
     }
 };
 
-const List = struct {
+pub const List = struct {
     arena: Allocator,
     endian: std.builtin.Endian,
     items: std.ArrayList(Entry) = .empty,
 
-    fn add(l: *List, tag: u16, t: Type, count: usize, data: []const u8) !void {
+    pub fn add(l: *List, tag: u16, t: Type, count: usize, data: []const u8) !void {
         try l.items.append(l.arena, .{ .tag = tag, .type = @backingInt(t), .count = @intCast(count), .data = data });
     }
-    fn text(l: *List, tag: u16, s: []const u8) !void {
+    pub fn text(l: *List, tag: u16, s: []const u8) !void {
         if (s.len == 0) return;
         try l.add(tag, .ascii, s.len + 1, try std.mem.concat(l.arena, u8, &.{ s, "\x00" }));
     }
-    fn ints(l: *List, tag: u16, comptime T: type, t: Type, count: usize, values: []const T) !void {
+    pub fn ints(l: *List, tag: u16, comptime T: type, t: Type, count: usize, values: []const T) !void {
         const bytes = try l.arena.alloc(u8, values.len * @sizeOf(T));
         for (values, 0..) |v, i| std.mem.writeInt(T, bytes[i * @sizeOf(T) ..][0..@sizeOf(T)], v, l.endian);
         try l.add(tag, t, count, bytes);
@@ -92,7 +92,7 @@ const List = struct {
 };
 
 /// The entries for the first directory. Others are written to `w`.
-fn rootEntries(arena: Allocator, w: *Writer, m: *const Metadata, size: Size) !List {
+pub fn rootEntries(arena: Allocator, w: *Writer, m: *const Metadata, size: Size) !List {
     var exif: List = .{ .arena = arena, .endian = w.endian };
     try exif.add(0x9000, .undefined, 4, "0232");
     try exif.ints(0xa002, u32, .long, 1, &.{size.w});

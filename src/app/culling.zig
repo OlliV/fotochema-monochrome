@@ -130,7 +130,7 @@ pub fn freePaths(a: *App, paths: [][:0]u8) void {
 /// Ask before moving files to the Trash: RAWs with their sidecars, or only
 /// the sidecars.
 pub fn askTrash(a: *App, whole: bool) void {
-    if (a.loader != null or a.exporting != null or a.batch != null or a.pasting != null) return a.notify("Wait until the files have been read or written", .{});
+    if (a.loader != null or a.exporting != null or a.batch != null or a.stitching != null or a.pasting != null) return a.notify("Wait until the files have been read or written", .{});
     // So that edits made a moment ago are there to be deleted.
     if (!whole) a.save();
     const paths = a.targets() catch return;
@@ -174,7 +174,7 @@ pub fn anyRejects(a: *const App) bool {
 }
 
 pub fn askTrashRejected(a: *App) void {
-    if (a.loader != null or a.exporting != null or a.batch != null or a.pasting != null) return a.notify("Wait until the files have been read or written", .{});
+    if (a.loader != null or a.exporting != null or a.batch != null or a.stitching != null or a.pasting != null) return a.notify("Wait until the files have been read or written", .{});
     const paths = rejects(a) catch return;
     if (paths.len == 0) {
         a.freePaths(paths);

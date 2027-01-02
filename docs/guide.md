@@ -103,6 +103,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
   - [Whole rolls of film](#whole-rolls-of-film)
   - [Presets](#presets)
   - [Versions](#versions)
+  - [Stitching panoramas](#stitching-panoramas)
 - [Proofing for paper](#proofing-for-paper)
 - [Metadata and export](#metadata-and-export)
   - [Metadata](#metadata)
@@ -1002,6 +1003,20 @@ A picture can have several numbered versions, each a complete edit of its own wi
 | Metadata | ✓ |
 
 In the grid, <kbd>Cmd</kbd>+<kbd>'</kbd> starts a new version of every selected picture, to which a preset can then be applied. The grid, pasting, and exports use the version chosen last; thumbnails and exported files say which one if there are several. The rating belongs to the picture. All versions are in the sidecar. Versions of the app from before this feature can't read a sidecar with several.
+
+### Stitching panoramas
+
+Pictures that overlap can be joined into one large picture, if they were taken in one of two ways: by turning the camera, or with a technical camera by moving the back behind a lens that stays where it is. The app finds out which it was. Select them in the grid, and choose *Image › Stitch Pictures…* or *Stitch* in the right-click menu. The order doesn't matter, nor how many rows there are, but each has to overlap others by about a fifth or more, with something to recognise there.
+
+The app finds where each picture belongs, hides the seams where the pictures agree best, and evens out differences in exposure. It asks what to keep: *Rectangle* is the largest one inside the outline, and *Everything* the whole outline with black around it. The result is a new DNG next to the pictures, named after the first one with *-Stitched* at the end. It is edited like a RAW: white balance, highlights, and the range of the sensor are all there. The pictures themselves aren't changed. *Stop* in the toolbar ends it without writing anything.
+
+- **Turning the camera** needs the focal length, which most lenses tell the camera, and a camera whose sensor size is known. The result is as if projected on a cylinder: the horizon is level and straight, and upright lines stay so, but other long straight lines are bent. Keep the focal length and focus the same. If something is close, turn the camera around the middle of the lens rather than around the tripod screw, or near things don't fit.
+- **Lens correction** is used for a turned camera: the [profile](#lens-profiles) and *Vignetting* of the first picture are applied to all of them, and they fit together better with one. If no profile was found by itself, choose one for the first picture before stitching. Where only the back moved no lens is corrected, as its middle is in another place in each picture.
+- **What else is used of their edits** is the [*Flat field*](#flat-field) of each picture, as falloff and color cast are different at each position of the back. Set it before stitching, since it can't be done afterwards. DNGs that Lightroom has corrected with its *Flat-Field Correction* bring their own. Everything else, such as exposure, crop, and repairs, is left out, so do that on the result.
+- **Size.** Results more than 16384 pixels wide or high are made smaller to fit, see [Cameras and scanners](#cameras-and-scanners).
+- **Things that moved**, such as clouds, branches, and people, are taken from one picture each where possible. Look along the edges of them at 1:1.
+- **Exposure** may differ a little between the pictures. It is best to keep it, and the focus and aperture, the same.
+- **How well they fit** is said in pixels when it is done, and how the app thinks they were taken. Around one or less is good; a few are usual where something close was photographed with a turned camera. Pictures taken while walking along something don't fit, and the app refuses those that it finds no place for.
 
 ## Proofing for paper
 

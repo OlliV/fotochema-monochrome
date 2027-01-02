@@ -26,7 +26,7 @@ pub fn openInfo(a: *App) void {
 pub fn openInfoFor(a: *App) void {
     if (a.info != null) return c.fc_attend_fields();
     if (a.loader != null) return a.notify("Wait until the picture has been opened", .{});
-    if (a.pasting != null or a.batch != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+    if (a.pasting != null or a.batch != null or a.stitching != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
     // What the files say is what is shown.
     a.save();
     const paths = a.targets() catch return a.notify("Not enough memory", .{});

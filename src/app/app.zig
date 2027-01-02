@@ -45,6 +45,8 @@ const color_scopes = @import("../pipeline/analysis/color_scopes.zig");
 const batch = @import("../output/export/batch.zig");
 const naming = @import("../output/export/naming.zig");
 const Batch = batch.Batch;
+const stitching = @import("stitching.zig");
+const Stitching = stitching.Stitching;
 const clipboard = @import("../ui/clipboard.zig");
 const process_form = @import("../ui/process_form.zig");
 const modes = @import("../document/modes.zig");
@@ -537,6 +539,7 @@ pub const App = struct {
     browser: browser.Browser,
     page: Page = .edit,
     batch: ?*Batch = null,
+    stitching: ?*Stitching = null,
     /// The dialog for choosing settings, while that is open.
     form: ?clipboard.Form = null,
     /// The dialog for a new process.
@@ -702,6 +705,10 @@ pub const App = struct {
     pub const gather = pasting.gather;
     pub const answerForm = pasting.answerForm;
     pub const askRoll = pasting.askRoll;
+    pub const askStitch = stitching.askStitch;
+    pub const stitch = stitching.stitch;
+    pub const finishStitching = stitching.finishStitching;
+    pub const stopStitching = stitching.stopStitching;
     pub const measureRoll = pasting.measureRoll;
     pub const judgeDevelopment = pasting.judgeDevelopment;
     pub const bendAll = pasting.bendAll;
@@ -1115,6 +1122,7 @@ pub const App = struct {
             if (b.asking.swap(false, .acquire)) a.askExisting(std.mem.sliceTo(&b.asked, 0), b.asked_more);
             if (b.done.load(.acquire)) a.finishBatch();
         }
+        if (a.stitching) |j| if (j.done.load(.acquire)) a.finishStitching();
         defer a.advancePaste();
         defer a.syncRating();
         if (a.scanner != null and a.scanned.load(.acquire)) a.finishScan();
@@ -1233,6 +1241,7 @@ pub const App = struct {
             },
             c.FC_CMD_SAVE_PDF => return if (value.len > 0) a.output(.{ .pdf = a.gpa.dupeSentinel(u8, value, 0) catch return }) else a.askPdf(),
             c.FC_CMD_ROLL_SHARE => return a.measureRoll(std.mem.eql(u8, value, "both")),
+            c.FC_CMD_STITCH_KEEP => return a.stitch(std.mem.eql(u8, value, "everything")),
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
             c.FC_CMD_PROCESS => a.useProcess(value),
             c.FC_CMD_MODEL => return if (value.len > 0) if (models.named(value)) |i| c.fc_model_download(@intCast(i)),
@@ -1258,6 +1267,7 @@ pub const App = struct {
             c.FC_CMD_INFO,
             c.FC_CMD_INSPECT,
             c.FC_CMD_ROLL,
+            c.FC_CMD_STITCH,
             c.FC_CMD_DEVELOPMENT,
             c.FC_CMD_BEND,
             c.FC_CMD_EXPORT,
@@ -1277,6 +1287,7 @@ pub const App = struct {
         a.storeThumb();
         a.finishExport();
         a.stopBatch();
+        a.stopStitching();
     }
 
     pub fn deinit(a: *App) void {
@@ -1284,6 +1295,7 @@ pub const App = struct {
         if (a.traces) |t| a.gpa.destroy(t);
         a.finishExport();
         a.stopBatch();
+        a.stopStitching();
         if (a.asked) |x| a.forgetAsked(x);
         if (a.pasting) |p| p.destroy();
         if (a.pasted) |p| p.destroy();
@@ -1585,16 +1597,16 @@ pub const App = struct {
             c.FC_CMD_DEFAULT_RESET => return a.start.preset != null,
             c.FC_CMD_COPY, c.FC_CMD_PRESET_SAVE, c.FC_CMD_DEFAULT_SAVE => return if (a.inGrid()) a.browser.current() != null else a.doc != null,
             c.FC_CMD_VERSION_NEW => return if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
-            c.FC_CMD_INFO => if (a.inGrid()) return a.targetCount() > 0 and a.pasting == null and a.batch == null and a.exporting == null,
-            c.FC_CMD_ROLL => return a.inGrid() and a.browser.picked() > 1 and a.pasting == null and a.batch == null and a.exporting == null,
-            c.FC_CMD_DEVELOPMENT => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.exporting == null,
-            c.FC_CMD_BEND => return (if (a.inGrid()) a.targetCount() > 0 else if (a.doc) |d| modes.of(d.edit.medium).has(.original) else false) and a.pasting == null and a.batch == null and a.exporting == null,
+            c.FC_CMD_INFO => if (a.inGrid()) return a.targetCount() > 0 and a.pasting == null and a.batch == null and a.stitching == null and a.exporting == null,
+            c.FC_CMD_ROLL, c.FC_CMD_STITCH => return a.inGrid() and a.browser.picked() > 1 and a.pasting == null and a.batch == null and a.stitching == null and a.exporting == null,
+            c.FC_CMD_DEVELOPMENT => return (if (a.inGrid()) a.targetCount() > 0 else a.doc != null) and a.pasting == null and a.batch == null and a.stitching == null and a.exporting == null,
+            c.FC_CMD_BEND => return (if (a.inGrid()) a.targetCount() > 0 else if (a.doc) |d| modes.of(d.edit.medium).has(.original) else false) and a.pasting == null and a.batch == null and a.stitching == null and a.exporting == null,
             c.FC_CMD_PASTE => return a.copied != null and if (a.inGrid()) a.targetCount() > 0 and a.pasting == null else a.doc != null,
             c.FC_CMD_UNDO => if (a.inGrid()) return a.pasted != null and a.pasting == null,
             c.FC_CMD_TRASH_REJECTED => return a.anyRejects(),
             c.FC_CMD_RATE_0...c.FC_CMD_RATE_5, c.FC_CMD_REJECT, c.FC_CMD_TRASH, c.FC_CMD_TRASH_EDITS => return a.targetCount() > 0 or a.doc != null and !a.inGrid(),
             c.FC_CMD_ZOOM_IN, c.FC_CMD_ZOOM_OUT => if (a.inGrid()) return a.page == .grid,
-            c.FC_CMD_EXPORT => if (a.inGrid()) return a.targetCount() > 0 and a.batch == null and a.exporting == null and a.pasting == null,
+            c.FC_CMD_EXPORT => if (a.inGrid()) return a.targetCount() > 0 and a.batch == null and a.stitching == null and a.exporting == null and a.pasting == null,
             else => {},
         }
         // The rest is about the open picture, which the grid doesn't show.
@@ -1610,7 +1622,7 @@ pub const App = struct {
             c.FC_CMD_RESET_GRADE => suits(d, .grade),
             c.FC_CMD_MASK_LINEAR, c.FC_CMD_MASK_RADIAL, c.FC_CMD_MASK_BRUSH, c.FC_CMD_MASK_OVERLAY => suits(d, .masks),
             c.FC_CMD_ZONES => !inColor(d),
-            c.FC_CMD_EXPORT => a.exporting == null and a.batch == null,
+            c.FC_CMD_EXPORT => a.exporting == null and a.batch == null and a.stitching == null,
             else => true,
         };
     }
@@ -1654,6 +1666,7 @@ pub const App = struct {
             c.FC_CMD_DEFAULT_RESET => return a.askDefault(),
             c.FC_CMD_PASTE => return a.paste(),
             c.FC_CMD_ROLL => return a.askRoll(),
+            c.FC_CMD_STITCH => return a.askStitch(),
             c.FC_CMD_DEVELOPMENT => return a.judgeDevelopment(),
             c.FC_CMD_BEND => return if (a.inGrid()) a.bendAll() else a.autoBend(),
             c.FC_CMD_INFO => if (a.inGrid() or a.aim.len > 0) return a.openInfoFor(),
@@ -1855,7 +1868,7 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.reading != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.demoireing != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.reading != null or a.batch != null or a.stitching != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.demoireing != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
     }
 
     pub fn reveal(a: *App, s: Section) void {

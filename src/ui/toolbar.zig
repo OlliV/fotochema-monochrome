@@ -79,6 +79,11 @@ pub fn exportButton(a: *App, name: []const u8, enabled: bool) void {
         if (a.ui.button(r, if (stopping) "Stopping…" else "Stop", .{ .enabled = !stopping })) b.stop();
         return;
     }
+    if (a.stitching) |j| {
+        const stopping = j.progress.stopped.load(.monotonic);
+        if (a.ui.button(r, if (stopping) "Stopping…" else "Stop", .{ .enabled = !stopping })) j.progress.stop();
+        return;
+    }
     if (a.pasting) |p| {
         if (a.ui.button(r, if (p.cancel) "Stopping…" else "Stop", .{ .enabled = !p.cancel })) p.cancel = true;
         return;

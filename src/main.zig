@@ -257,6 +257,7 @@ test {
     _ = @import("core/color_science/icc.zig");
     _ = @import("core/color_science/srgb.zig");
     _ = @import("core/color_science/white_balance.zig");
+    _ = @import("core/fft.zig");
     _ = @import("core/files.zig");
     _ = @import("core/geometry/geometry.zig");
     _ = @import("core/geometry/perspective.zig");
@@ -288,6 +289,8 @@ test {
     _ = @import("output/print/print.zig");
     _ = @import("output/print/proof.zig");
     _ = @import("output/print/sheet.zig");
+    _ = @import("output/stitch/dng.zig");
+    _ = @import("output/stitch/stitch.zig");
     _ = @import("pipeline/analysis/color_scopes.zig");
     _ = @import("pipeline/analysis/exposed_frame.zig");
     _ = @import("pipeline/analysis/film_range.zig");
@@ -327,6 +330,12 @@ test {
     _ = @import("pipeline/smart_looks/looks.zig");
     _ = @import("pipeline/smart_looks/people.zig");
     _ = @import("pipeline/smart_looks/sky.zig");
+    _ = @import("pipeline/stitch/blend.zig");
+    _ = @import("pipeline/stitch/layout.zig");
+    _ = @import("pipeline/stitch/match.zig");
+    _ = @import("pipeline/stitch/seams.zig");
+    _ = @import("pipeline/stitch/solve.zig");
+    _ = @import("pipeline/stitch/turn.zig");
     _ = @import("pipeline/tone/curve.zig");
     _ = @import("pipeline/tone/hdr.zig");
     _ = @import("pipeline/tone/strip.zig");
