@@ -1,9 +1,13 @@
 //! Makes edits of what a catalog of Lightroom Classic says was done to a picture: how it
-//! is framed, its white balance and its caption.
+//! is framed, its white balance, its caption, and how film was made a picture of it.
 const std = @import("std");
 const c = @import("c");
 const geo = @import("../../core/geometry/geometry.zig");
 const kelvins = @import("../../core/color_science/white_balance.zig");
+const srgb = @import("../../core/color_science/srgb.zig");
+const film = @import("../../pipeline/color/film.zig");
+const tone = @import("../../pipeline/tone/tone.zig");
+const Curve = @import("../../pipeline/tone/curve.zig").Curve;
 const catalog = @import("../../resources/lightroom/catalog.zig");
 const Camera = @import("../../resources/camera_profile/camera.zig").Camera;
 const leaf = @import("../../resources/camera_profile/leaf.zig");
@@ -23,7 +27,7 @@ pub fn isImported(saved: *const sidecar.Saved) bool {
 
 pub const Result = struct {
     saved: sidecar.Saved,
-    /// Something could not be taken over: a crop, or white balance.
+    /// Something could not be taken over: a crop, white balance, or the tones of film.
     partly: bool = false,
 };
 
@@ -41,7 +45,13 @@ pub fn added(arena: std.mem.Allocator, d: *Document, before: *const sidecar.Save
         // The user has said by now whether it is of film.
         if (before.edit()) |old| d.setMedium(&e, old.medium);
         const plain = e;
+        // First, as film may start the other way round.
+        const as_film = if (look.film) |*f| setFilm(&e, d, f) else true;
         if (!apply(&e, &d.source.info, look)) out.partly = true;
+        // Last, as it is measured inside the crop.
+        if (!as_film) out.partly = true else if (look.film) |*f| if (!develop(&e, d, f)) {
+            out.partly = true;
+        };
         // An edit that says nothing new is no use beside others.
         if (i == 0 and p.looks.len == 1 and before.versions.len > 0 and std.meta.eql(e, plain)) continue;
         if (!std.meta.eql(e, plain)) differs = true;
@@ -99,6 +109,72 @@ fn apply(e: *Edit, info: *const c.FcRawInfo, look: *const catalog.Look) bool {
         } else all = false;
     };
     return all;
+}
+
+/// Returns whether the picture can be of such film.
+fn setFilm(e: *Edit, d: *Document, f: *const catalog.Conversion) bool {
+    const medium: @TypeOf(e.medium) = if (f.color) .color_film else .film;
+    if (!d.allows(medium)) return false;
+    d.setMedium(e, medium);
+    e.tone.invert = f.negative;
+    return true;
+}
+
+/// Measures the film as the app does, and adds what makes its tones those of Lightroom.
+/// Roughly: its curves say what becomes of each tone of a scan as it reads the RAW. The app
+/// reads it in another way, but both are alike against the thinnest film.
+fn develop(e: *Edit, d: *Document, f: *const catalog.Conversion) bool {
+    d.measureLevels(e) catch return false;
+    if (!f.color) {
+        e.tone.curve = greyCurve(&e.tone, f);
+        return true;
+    }
+    if (!e.colors.measured) return false;
+    e.channel_curves = colorCurves(&e.colors, f);
+    return true;
+}
+
+/// As many as can still be moved by hand.
+const nodes = 9;
+
+/// What Lightroom makes of film that lets through `share` of the light of the thinnest.
+fn toneOf(f: *const catalog.Conversion, channel: usize, share: f32) f32 {
+    return std.math.clamp(f.tones[channel].eval(srgb.toTone(srgb.toLight(f.thin[channel]) * share)), 0, 1);
+}
+
+fn append(to: *Curve, p: [2]f32) void {
+    // The app may give tones near the ends next to no room.
+    if (to.len > 0 and p[0] < to.points[to.len - 1][0] + 0.01) return;
+    to.points[to.len] = p;
+    to.len += 1;
+}
+
+fn greyCurve(start: *const tone.Params, f: *const catalog.Conversion) Curve {
+    var plain = start.*;
+    plain.curve = .{};
+    var out: Curve = .{};
+    for (0..nodes) |i| {
+        const light = @exp2(tone.lightOf(plain, @as(f32, @floatFromInt(i)) / (nodes - 1)));
+        const thinnest = std.math.pow(f32, 10, plain.base);
+        append(&out, .{ tone.apply(plain, light), toneOf(f, 1, light / thinnest) });
+    }
+    return out;
+}
+
+fn colorCurves(m: *const @import("../../pipeline/color/film_levels.zig").Measured, f: *const catalog.Conversion) @FieldType(Edit, "channel_curves") {
+    const kind: film.Kind = if (f.negative) .negative else .positive;
+    const as_usual: film.Settings = .of(kind, &.{ .levels = m.levels, .balance = m.balance });
+    const d: film.Development = .of(m.levels, &as_usual, .{});
+    var out: [3]Curve = @splat(.{});
+    for (0..nodes) |i| {
+        const u = @as(f32, @floatFromInt(i)) / (nodes - 1);
+        var codes: [3]f32 = undefined;
+        for (&codes, d.levels.low, d.levels.high) |*v, low, high| v.* = if (f.negative) std.math.lerp(high, low, u) else std.math.lerp(low, high, u);
+        for (&out, d.finish(codes), codes, m.levels.high, 0..) |*curve, x, code, high, k| {
+            append(curve, .{ x, toneOf(f, k, srgb.toLight(code) / srgb.toLight(high)) });
+        }
+    }
+    return .{ .red = out[0], .green = out[1], .blue = out[2] };
 }
 
 fn sameView(a: geo.Geometry, b: geo.Geometry) bool {
@@ -195,6 +271,41 @@ test "turning a picture as it is changes nothing, and film keeps its white balan
     try testing.expectApproxEqAbs(5, got.tint, 0.5);
     // A crop of what had its perspective corrected would show something else.
     try testing.expect(!apply(&e, &info, &.{ .crop = .{ .left = 0.1 }, .transformed = true, .width = 800, .height = 600 }));
+}
+
+/// A conversion where 0.4 in the scan is clear film, and that is black.
+fn testFilm(color: bool, negative: bool) catalog.Conversion {
+    var line: Curve = .{ .len = 3 };
+    line.points[0..3].* = if (negative) .{ .{ 0, 0.9 }, .{ 0.2, 0.5 }, .{ 0.4, 0.1 } } else .{ .{ 0, 0.1 }, .{ 0.2, 0.5 }, .{ 0.4, 0.9 } };
+    return .{ .color = color, .negative = negative, .tones = @splat(line), .thin = @splat(0.4) };
+}
+
+test "film gets the tones it has in Lightroom" {
+    for ([_]bool{ true, false }) |negative| {
+        const grey = testFilm(false, negative);
+        var p: tone.Params = .{ .invert = negative, .base = -0.3, .range = 1.4 };
+        p.curve = greyCurve(&p, &grey);
+        try testing.expect(p.curve.usable() and p.curve.len > 5);
+        // Of half the light, and of a tenth.
+        for ([_]f32{ 1, 0.5, 0.1 }) |share| {
+            const want = toneOf(&grey, 1, share);
+            try testing.expectApproxEqAbs(want, tone.apply(p, std.math.pow(f32, 10, -0.3) * share), 0.02);
+        }
+
+        const f = testFilm(true, negative);
+        const m: @import("../../pipeline/color/film_levels.zig").Measured = .{ .measured = true, .levels = .{ .low = .{ 0.2, 0.15, 0.1 }, .high = .{ 0.9, 0.7, 0.5 }, .mean = 0.45 }, .balance = .{ .green = 5, .blue = 15 } };
+        const curves = colorCurves(&m, &f);
+        const usual: film.Settings = .of(if (negative) .negative else .positive, &.{ .levels = m.levels, .balance = m.balance });
+        const d: film.Development = .of(m.levels, &usual, .{});
+        for ([_]f32{ 0.9, 0.5, 0.2 }) |share| {
+            var codes: [3]f32 = undefined;
+            for (&codes, m.levels.high) |*v, high| v.* = srgb.toTone(srgb.toLight(high) * share);
+            for (d.finish(codes), curves.of(), 0..) |v, curve, k| {
+                try testing.expect(curve.usable());
+                try testing.expectApproxEqAbs(toneOf(&f, k, share), curve.eval(v), 0.02);
+            }
+        }
+    }
 }
 
 test "captions go where there are none" {

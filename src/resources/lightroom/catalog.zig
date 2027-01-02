@@ -5,6 +5,7 @@
 //! mostly compressed. Virtual copies are pictures of their own there, of the same file.
 const std = @import("std");
 const c = @import("c");
+const Curve = @import("../../pipeline/tone/curve.zig").Curve;
 const Database = @import("sqlite.zig").Database;
 
 /// Part of a picture, as Lightroom counts it: from 0 to 1 across and down the picture as it
@@ -35,6 +36,17 @@ pub const Orientation = struct {
 
 pub const Light = struct { kelvin: f32, tint: f32 };
 
+/// How film was made a picture with Negative Lab Pro. All of it ends up in tone curves, so
+/// those are all that is needed, whatever it was told.
+pub const Conversion = struct {
+    color: bool,
+    negative: bool,
+    /// Of red, green and blue: from the tone of the scan to that of the picture.
+    tones: [3]Curve,
+    /// The tone that the thinnest film has in the scan.
+    thin: [3]f32,
+};
+
 /// What was done to a picture, or to a virtual copy of it.
 pub const Look = struct {
     /// Of a virtual copy. Empty for the picture itself.
@@ -45,6 +57,7 @@ pub const Look = struct {
     orientation: ?Orientation = null,
     /// Null if it is as the camera had it.
     light: ?Light = null,
+    film: ?Conversion = null,
     /// Of the picture, as the file has it. 0 if unknown.
     width: f64 = 0,
     height: f64 = 0,
@@ -52,7 +65,7 @@ pub const Look = struct {
     /// Whether there is more to it than showing the file as it is.
     pub fn isEdited(l: *const Look) bool {
         const turned = if (l.orientation) |o| !std.meta.eql(o, Orientation{}) else false;
-        return l.crop != null or l.light != null or turned;
+        return l.crop != null or l.light != null or l.film != null or turned;
     }
 };
 
@@ -194,7 +207,8 @@ fn unpack(gpa: std.mem.Allocator, bytes: []const u8) ![]const u8 {
     return text;
 }
 
-/// Goes through `s = { Name = value, … }`, leaving out what is in tables inside it.
+/// Goes through `s = { Name = value, … }`. Of a table inside it, the value is all from its
+/// start, and what is in it is left out.
 const Fields = struct {
     text: []const u8,
     at: usize = 0,
@@ -221,7 +235,7 @@ const Fields = struct {
                 f.space();
                 if (f.at >= f.text.len) return null;
                 switch (f.text[f.at]) {
-                    '{' => continue,
+                    '{' => return .{ .name = name, .value = f.text[f.at..] },
                     '"' => return .{ .name = name, .value = f.string() },
                     else => return .{ .name = name, .value = f.word() },
                 }
@@ -250,16 +264,133 @@ const Fields = struct {
     }
 };
 
+/// The tables right inside one, each from its start.
+const Tables = struct {
+    fields: Fields,
+
+    fn next(t: *Tables) ?[]const u8 {
+        const f = &t.fields;
+        while (f.at < f.text.len) switch (f.text[f.at]) {
+            '{' => {
+                f.depth += 1;
+                f.at += 1;
+                if (f.depth == 2) return f.text[f.at - 1 ..];
+            },
+            '}' => {
+                f.at += 1;
+                f.depth -|= 1;
+                if (f.depth == 0) return null;
+            },
+            '"' => _ = f.string(),
+            else => f.at += 1,
+        };
+        return null;
+    }
+};
+
+/// Points of a tone curve, 0 to 255, either as numbers or as `"x,y"`.
+const Points = struct {
+    at: [most][2]f32 = undefined,
+    len: usize = 0,
+
+    const most = 64;
+
+    fn from(table: []const u8) ?Points {
+        var out: Points = .{};
+        const end = std.mem.findScalar(u8, table, '}') orelse return null;
+        var numbers = std.mem.tokenizeAny(u8, table[0..end], "{}\", \t\r\n");
+        while (numbers.next()) |x| {
+            if (out.len == most) return null;
+            const p = [2]f32{ tone(x) orelse return null, tone(numbers.next() orelse return null) orelse return null };
+            if (out.len > 0 and p[0] <= out.at[out.len - 1][0]) return null;
+            out.at[out.len] = p;
+            out.len += 1;
+        }
+        return if (out.len < 2) null else out;
+    }
+
+    fn tone(text: []const u8) ?f32 {
+        const v = std.fmt.parseFloat(f32, text) catch return null;
+        return if (v >= 0 and v <= 255) v / 255 else null;
+    }
+
+    fn first(p: *const Points) [2]f32 {
+        return p.at[0];
+    }
+    fn last(p: *const Points) [2]f32 {
+        return p.at[p.len - 1];
+    }
+
+    /// Straight between the points, which are close together where it bends.
+    fn eval(p: *const Points, x: f32) f32 {
+        if (x <= p.first()[0]) return p.first()[1];
+        for (p.at[0 .. p.len - 1], p.at[1..p.len]) |a, b| {
+            if (x <= b[0]) return std.math.lerp(a[1], b[1], (x - a[0]) / (b[0] - a[0]));
+        }
+        return p.last()[1];
+    }
+};
+
+/// The curves of a conversion. In color there are two for each channel: the first only
+/// turns the negative around, and the second is in a mask over all of the picture.
+const Curves = struct {
+    first: [3]?Points = @splat(null),
+    second: [3]?Points = @splat(null),
+
+    fn readMasks(curves: *Curves, table: []const u8) void {
+        var all: Tables = .{ .fields = .{ .text = table } };
+        while (all.next()) |mask| {
+            var found: [3]?Points = @splat(null);
+            var ours = false;
+            var fields: Fields = .{ .text = mask };
+            while (fields.next()) |f| {
+                const Name = enum { CorrectionName, CorrectionActive, RedCurve, GreenCurve, BlueCurve };
+                switch (std.meta.stringToEnum(Name, f.name) orelse continue) {
+                    .CorrectionName => ours = std.mem.eql(u8, f.value, "Negative Lab Pro"),
+                    .CorrectionActive => if (std.mem.eql(u8, f.value, "false")) break,
+                    .RedCurve => found[0] = .from(f.value),
+                    .GreenCurve => found[1] = .from(f.value),
+                    .BlueCurve => found[2] = .from(f.value),
+                }
+            } else if (ours) curves.second = found;
+        }
+    }
+
+    /// Null if the curves are not those of film.
+    fn conversion(curves: *const Curves, color: bool, by_profile: bool) ?Conversion {
+        var out: Conversion = .{ .color = color, .negative = undefined, .tones = undefined, .thin = undefined };
+        for (&out.tones, &out.thin, curves.first, curves.second, 0..) |*tones, *thin, one, two, k| {
+            const p = one orelse return null;
+            const negative = p.first()[1] > p.last()[1];
+            if (k > 0 and negative != out.negative) return null;
+            out.negative = negative;
+            // Any picture can have a curve that goes up.
+            if (!negative and (!by_profile or p.len == 2 and p.first()[0] == 0 and p.last()[0] == 1)) return null;
+            thin.* = p.last()[0];
+            if (!(thin.* > 0.02)) return null;
+            tones.* = .{ .len = tones.points.len };
+            for (&tones.points, 0..) |*to, i| {
+                const x = thin.* * @as(f32, @floatFromInt(i)) / (tones.points.len - 1);
+                const y = p.eval(x);
+                to.* = .{ x, if (two) |more| more.eval(y) else y };
+            }
+        }
+        return out;
+    }
+};
+
 fn readSettings(text: []const u8, look: *Look) void {
     var crop: Crop = .{};
     var kelvin: ?f64 = null;
     var tint: f64 = 0;
     var as_shot = true;
     var has_crop = true;
-    var negative = false;
+    var by_profile = false;
+    var grey = false;
+    var curves: Curves = .{};
     var fields: Fields = .{ .text = text };
     while (fields.next()) |f| {
-        const Name = enum { CropLeft, CropTop, CropRight, CropBottom, CropAngle, HasCrop, WhiteBalance, Temperature, Tint, PerspectiveVertical, PerspectiveHorizontal, PerspectiveRotate, PerspectiveAspect, PerspectiveX, PerspectiveY, PerspectiveScale, PerspectiveUpright, CameraProfile };
+        const Name = enum { CropLeft, CropTop, CropRight, CropBottom, CropAngle, HasCrop, WhiteBalance, Temperature, Tint, PerspectiveVertical, PerspectiveHorizontal, PerspectiveRotate, PerspectiveAspect, PerspectiveX, PerspectiveY, PerspectiveScale, PerspectiveUpright, CameraProfile, ConvertToGrayscale, ToneCurvePV2012Red, ToneCurvePV2012Green, ToneCurvePV2012Blue, MaskGroupBasedCorrections };
         const name = std.meta.stringToEnum(Name, f.name) orelse continue;
         switch (name) {
             .WhiteBalance => {
@@ -267,9 +398,17 @@ fn readSettings(text: []const u8, look: *Look) void {
                 continue;
             },
             .CameraProfile => {
-                negative = std.mem.startsWith(u8, f.value, "Negative Lab");
+                by_profile = std.mem.startsWith(u8, f.value, "Negative Lab");
                 continue;
             },
+            .ConvertToGrayscale => {
+                grey = std.mem.eql(u8, f.value, "true");
+                continue;
+            },
+            .ToneCurvePV2012Red => curves.first[0] = .from(f.value),
+            .ToneCurvePV2012Green => curves.first[1] = .from(f.value),
+            .ToneCurvePV2012Blue => curves.first[2] = .from(f.value),
+            .MaskGroupBasedCorrections => curves.readMasks(f.value),
             .HasCrop => {
                 has_crop = !std.mem.eql(u8, f.value, "false");
                 continue;
@@ -287,13 +426,15 @@ fn readSettings(text: []const u8, look: *Look) void {
             .Temperature => kelvin = v,
             .Tint => tint = v,
             .PerspectiveScale => look.transformed = look.transformed or v != 100,
-            .WhiteBalance, .HasCrop, .CameraProfile => unreachable,
+            .WhiteBalance, .HasCrop, .CameraProfile, .ConvertToGrayscale => unreachable,
+            .ToneCurvePV2012Red, .ToneCurvePV2012Green, .ToneCurvePV2012Blue, .MaskGroupBasedCorrections => {},
             else => look.transformed = look.transformed or v != 0,
         }
     }
     if (has_crop and !std.meta.eql(crop, Crop{})) look.crop = crop;
+    look.film = curves.conversion(!grey, by_profile);
     // Negative Lab Pro balances the negative, as a part of turning it into a picture.
-    if (!as_shot and !negative) if (kelvin) |k| if (k > 0) {
+    if (!as_shot and !by_profile and look.film == null) if (kelvin) |k| if (k > 0) {
         look.light = .{ .kelvin = @floatCast(k), .tint = @floatCast(tint) };
     };
 }
@@ -327,6 +468,51 @@ test "only the settings themselves count, not those of masks and looks inside th
     try testing.expect(plain.light == null);
 
     for ([_][]const u8{ "", "s = {", "s = { CropLeft", "s = { CropLeft =", "s = { A = \"", "s = { A = \"\\", "}}}" }) |bad| readSettings(bad, &plain);
+}
+
+test "film is known by its curves" {
+    var grey: Look = .{};
+    readSettings(
+        \\s = { CameraProfile = "Camera Standard", ConvertToGrayscale = true, Temperature = 3000, WhiteBalance = "Custom",
+        \\ToneCurvePV2012Blue = { 51, 255, 153, 0 }, ToneCurvePV2012Green = { 51, 255, 153, 0 }, ToneCurvePV2012Red = { 51, 255, 153, 0 } }
+    , &grey);
+    const g = grey.film.?;
+    try testing.expect(!g.color and g.negative and grey.isEdited() and grey.light == null);
+    try testing.expectApproxEqAbs(0.6, g.thin[0], 1e-6);
+    try testing.expectApproxEqAbs(0.5, g.tones[2].eval(0.4), 0.01);
+    try testing.expectApproxEqAbs(1, g.tones[2].eval(0.1), 0.01);
+
+    // In color the rest is in a mask, maybe beside others.
+    var color: Look = .{};
+    readSettings(
+        \\s = { CameraProfile = "Negative Lab v2.3", ConvertToGrayscale = false,
+        \\MaskGroupBasedCorrections = { { RedCurve = { "0,0", "255,9" }, CorrectionName = "Mask 1" },
+        \\  { BlueCurve = { "0,51", "255,255" }, CorrectionActive = true, CorrectionMasks = { { What = "}" } }, CorrectionName = "Negative Lab Pro" } },
+        \\ToneCurvePV2012 = { 0, 0, 255, 255 }, ToneCurvePV2012Blue = { 0, 255, 102, 0 },
+        \\ToneCurvePV2012Green = { 0, 255, 102, 0 }, ToneCurvePV2012Red = { 0, 255, 102, 0 } }
+    , &color);
+    const f = color.film.?;
+    try testing.expect(f.color and f.negative);
+    try testing.expectApproxEqAbs(0, f.tones[0].eval(0.4), 1e-6);
+    try testing.expectApproxEqAbs(0.2, f.tones[2].eval(0.4), 1e-6);
+    try testing.expectApproxEqAbs(0.6, f.tones[2].eval(0.2), 1e-3);
+
+    // A curve of a slide goes up, as any other may, so the profile has to tell.
+    const up = "ToneCurvePV2012Blue = { 9, 0, 99, 255 }, ToneCurvePV2012Green = { 9, 0, 99, 255 }, ToneCurvePV2012Red = { 9, 0, 99, 255 } }";
+    var slide: Look = .{};
+    readSettings("s = { CameraProfile = \"Negative Lab v2.3\", " ++ up, &slide);
+    try testing.expect(!slide.film.?.negative);
+    for ([_][]const u8{
+        "s = { CameraProfile = \"Adobe Color\", " ++ up,
+        "s = { ToneCurvePV2012Red = { 0, 255, 255, 0 } }",
+        "s = { ToneCurvePV2012Red = { 0, 255, 255",
+        "s = { ToneCurvePV2012Red = { 9 }, ToneCurvePV2012Green = { a, b }, ToneCurvePV2012Blue = {} }",
+        "s = { MaskGroupBasedCorrections = { { { RedCurve = {",
+    }) |text| {
+        var none: Look = .{};
+        readSettings(text, &none);
+        try testing.expect(none.film == null);
+    }
 }
 
 /// As much of a catalog as is read.

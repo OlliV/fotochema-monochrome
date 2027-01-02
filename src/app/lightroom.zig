@@ -165,7 +165,7 @@ pub fn tell(a: *App, p: *const Paste, undo: []const u8) void {
         const n = p.done.items.len;
         w.print("{s} {d} {s} from Lightroom", .{ if (p.at < p.paths.len) "Stopped after importing" else "Imported", n, if (n == 1) "picture" else "pictures" }) catch |e| break :told e;
         if (m.waiting > 0) w.print(" · {d} in the cloud wait for their edits", .{m.waiting}) catch |e| break :told e;
-        if (m.incomplete > 0) w.print(" · {d} without their crop or white balance", .{m.incomplete}) catch |e| break :told e;
+        if (m.incomplete > 0) w.print(" · {d} without all of their edits", .{m.incomplete}) catch |e| break :told e;
         if (m.left > 0) w.print(" · {d} had nothing new", .{m.left}) catch |e| break :told e;
         if (p.failed > 0) w.print(" · {d} failed, the first was {s}", .{ p.failed, std.fs.path.basename(p.paths[p.first_failed]) }) catch |e| break :told e;
         if (n > 0) w.print(" · {s}", .{undo}) catch |e| break :told e;

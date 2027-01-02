@@ -1028,10 +1028,13 @@ The app finds where each picture belongs, hides the seams where the pictures agr
 | Stars | The rating, unless you have rated the picture here |
 | Crop, angle, rotation, and flips | *Frame*, in a version called *Lightroom* |
 | White balance, if you changed it | *White balance*, in the same version, for RAWs that are digital and in color |
+| Film converted with Negative Lab Pro | *Film*, as a negative or a slide, in color or monochrome, with the tones as a *Curve*, in the same version |
 | Virtual copies | A version each, called *Lightroom* and the name of the copy |
 | Captions | The caption in the metadata, where there is none |
 
-Tone, color, black and white, masks, repairs, keywords, flags, and color labels are not imported. The white balance has the same temperature and tint as in Lightroom, but may look a little different, as each app describes cameras in its own way. For DNGs from Leaf backs it is the other way around: they look alike, and the numbers differ.
+Other tone and color, black and white of digital pictures, masks, repairs, keywords, flags, and color labels are not imported. The white balance has the same temperature and tint as in Lightroom, but may look a little different, as each app describes cameras in its own way. For DNGs from Leaf backs it is the other way around: they look alike, and the numbers differ.
+
+Film from Negative Lab Pro looks roughly as it did, not exactly. The app measures the film itself, and then follows the curves that the conversion left in the catalog, so you can go on with all tools from there. Looks such as *Frontier* are left out. Scans that don't use the camera profile of Negative Lab can come out darker. *Auto* in *Film* measures anew, but keeps the curves.
 
 Nothing that you did here is replaced. If a picture has edits, what comes from Lightroom is added as another version, and the one you were using stays in use. Importing again only adds what is new: a picture that has a version called *Lightroom* keeps it as it is, and gets stars if it has none.
 
@@ -1041,7 +1044,7 @@ Some things are left out, and the status bar says how many:
 - **Crops of pictures with corrected perspective** in Lightroom, as they would show another part of the picture.
 - **White balance of MOS files from Leaf backs**, as Lightroom counts it in a way that isn't in the file. DNGs of them are fine.
 - **Pictures that were moved** since Lightroom last saw them.
-- **White balance of pictures converted with Negative Lab Pro**, as it belongs to that conversion.
+- **White balance of pictures converted with Negative Lab Pro**, as it belongs to that conversion. It is in the curves already.
 
 In the grid, <kbd>Cmd</kbd>+<kbd>Z</kbd> takes back the whole import. *Stop* at the top ends it early, and keeps what was done so far.
 
