@@ -7,6 +7,7 @@ const catalog = @import("../resources/catalog/catalog.zig");
 const lightroom = @import("../resources/catalog/lightroom.zig");
 const listing = @import("browser/listing.zig");
 const Importing = @import("../document/edits/paste.zig").Importing;
+const ImportOptions = @import("../document/edits/paste.zig").ImportOptions;
 const Paste = @import("../document/edits/paste.zig").Paste;
 const App = @import("app.zig").App;
 
@@ -93,16 +94,21 @@ pub fn finishCatalog(a: *App) void {
         }
         return forget(a);
     };
-    const all = count(a, found.pictures, .all);
-    const here = count(a, found.pictures, .folder);
-    if (all.pictures == 0) {
+    var all: [4]Count = undefined;
+    var here: [4]Count = undefined;
+    for (&all, &here, 0..) |*x, *y, i| {
+        const parts: catalog.Parts = .{ .look = i & 1 != 0, .negative_lab = i & 2 != 0 };
+        x.* = count(a, found.pictures, .all, parts);
+        y.* = count(a, found.pictures, .folder, parts);
+    }
+    if (all[3].pictures == 0) {
         if (found.missing > 0) a.notify("None of the pictures in this catalog are where {s} last saw them", .{j.program.name()}) //
         else a.notify("There is nothing to import in this catalog", .{});
         return forget(a);
     }
     var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
     defer arena_state.deinit();
-    ask(arena_state.allocator(), j.program, all, here, &found) catch {
+    ask(arena_state.allocator(), j.program, &all, &here, &found) catch {
         a.notify("Not enough memory", .{});
         forget(a);
     };
@@ -114,26 +120,27 @@ const Count = struct {
     /// Of those, only in the cloud, and their size.
     offline: usize = 0,
     bytes: u64 = 0,
-    /// The disk of the first of them, and what is left on it.
+    /// The disk of the first of them, or else of the first picture, and what is left on it.
     disk: u64 = 0,
     free: u64 = 0,
 };
 
-fn count(a: *const App, pictures: []const catalog.Picture, scope: Scope) Count {
+fn count(a: *const App, pictures: []const catalog.Picture, scope: Scope, parts: catalog.Parts) Count {
     var out: Count = .{};
-    for (pictures) |*p| if (isMeant(a, p, scope)) {
+    for (pictures) |*p| if (isMeant(a, p, scope, parts)) {
+        if (out.pictures == 0 or p.offline and out.offline == 0) c.fc_disk_space(p.path.ptr, &out.disk, &out.free);
         out.pictures += 1;
-        out.raws += @intFromBool(p.needsRaw());
-        if (!p.offline or !p.needsRaw()) continue;
-        if (out.offline == 0) c.fc_disk_space(p.path.ptr, &out.disk, &out.free);
+        if (!p.needsRaw(parts)) continue;
+        out.raws += 1;
+        if (!p.offline) continue;
         out.offline += 1;
         out.bytes += p.size;
     };
     return out;
 }
 
-fn isMeant(a: *const App, p: *const catalog.Picture, scope: Scope) bool {
-    return !p.isEmpty() and (scope == .all or isIn(a.browser.folder, p.path));
+fn isMeant(a: *const App, p: *const catalog.Picture, scope: Scope, parts: catalog.Parts) bool {
+    return !p.isEmpty(parts) and (scope == .all or isIn(a.browser.folder, p.path));
 }
 
 /// Also in folders inside it.
@@ -142,36 +149,87 @@ fn isIn(folder: []const u8, path: []const u8) bool {
     return f.len > 0 and std.mem.startsWith(u8, path, f) and path.len > f.len and path[f.len] == '/';
 }
 
-fn ask(arena: std.mem.Allocator, program: catalog.Program, all: Count, here: Count, found: *const catalog.Catalog) !void {
-    const some = here.pictures > 0 and here.pictures < all.pictures;
-    var text: std.Io.Writer.Allocating = .init(arena);
-    const w = &text.writer;
-    w.print("{s}. Edits go into new versions named {s}, and nothing you did here is replaced.", .{ switch (program) {
-        .lightroom => "Stars, captions, crops, white balance and virtual copies are imported, and film converted with Negative Lab Pro, but no other tone and color",
-        .capture_one => "Stars, descriptions, crops, rotation, white balance and variants are imported, and roughly the same look",
-    }, program.name() }) catch return error.OutOfMemory;
-    if (all.raws > all.offline) w.print("\n\n{s}{d} {s} to be read, which takes a while. You can stop at any time.", .{ if (some) "For the whole catalog, " else "", all.raws - all.offline, if (all.raws - all.offline == 1) "RAW has" else "RAWs have" }) catch return error.OutOfMemory;
-    if (all.offline > 0) w.print("\n\n{d} {s} only in the cloud. Without being downloaded they get just their stars for now.", .{ all.offline, if (all.offline == 1) "RAW is" else "RAWs are" }) catch return error.OutOfMemory;
-    if (found.moved > 0) w.print("\n\n{d} were moved since, and were found by their name and size.", .{found.moved}) catch return error.OutOfMemory;
-    if (found.missing > 0) w.print("\n\n{d} are no longer where {s} last saw them, and are left out.", .{ found.missing, program.name() }) catch return error.OutOfMemory;
-    const title = if (some) try std.fmt.allocPrintSentinel(arena, "Import from {s}?", .{program.name()}, 0) else try std.fmt.allocPrintSentinel(arena, "Import {d} {s} from {s}?", .{ all.pictures, if (all.pictures == 1) "picture" else "pictures", program.name() }, 0);
-    const first = if (some) try std.fmt.allocPrintSentinel(arena, "Only This Folder ({d})", .{here.pictures}, 0) else "Import";
-    const downloads: c.FcDownloads = .{
-        .box = "Download RAWs that are only in the cloud",
-        .added = download_too,
-        .total = all.disk,
-        .free = all.free,
+/// The numbers are in the order of those in `FcImportQuestion`, so the last are for everything.
+fn ask(arena: std.mem.Allocator, program: catalog.Program, all: *const [4]Count, here: *const [4]Count, found: *const catalog.Catalog) !void {
+    const most = &all[3];
+    const some = here[3].pictures > 0 and here[3].pictures < most.pictures;
+    const has_film = for (found.pictures) |*p| {
+        if (for (p.looks) |*l| {
+            if (l.film != null) break true;
+        } else false) break true;
+    } else false;
+    var question: c.FcImportQuestion = .{
+        .message = (try message(arena, program, found)).ptr,
+        .answers = if (some) .{ "Only This Folder", "Whole Catalog" } else .{ "Import", null },
+        .parts = .{ "Match the look", if (has_film) "Negative Lab Pro" else null },
+        .parts_added = .{ look_too, negative_lab_too },
+        .group = "Plugins",
+        .numbers = undefined,
+        .download = "Download RAWs that are only in the cloud",
+        .download_added = download_too,
+        .total = most.disk,
+        .free = most.free,
         .reserve = Importing.reserve,
         .names = if (some) .{ "This folder", "Whole catalog" } else .{ "These pictures", null },
-        .bytes = if (some) .{ here.bytes, all.bytes } else .{ all.bytes, 0 },
     };
-    const message = try arena.dupeSentinel(u8, text.written(), 0);
-    const second = if (some) try std.fmt.allocPrintSentinel(arena, "Whole Catalog ({d})", .{all.pictures}, 0) else null;
-    c.fc_choose_download(title.ptr, message.ptr, c.FC_CMD_CATALOG_IMPORT, first.ptr, if (some) "folder" else "all", if (second) |x| x.ptr else null, if (some) "all" else null, if (all.offline > 0) &downloads else null);
+    for (&question.numbers, all, here) |*n, *x, *y| {
+        n.* = .{
+            .message = (try reading(arena, x, if (some) y else null)).ptr,
+            .bytes = if (some) .{ y.bytes, x.bytes } else .{ x.bytes, 0 },
+        };
+    }
+    const title = try std.fmt.allocPrintSentinel(arena, "Import from {s}?", .{program.name()}, 0);
+    c.fc_choose_import(title.ptr, c.FC_CMD_CATALOG_IMPORT, if (some) "folder" else "all", if (some) "all" else null, &question);
+}
+
+/// What doesn't depend on the boxes.
+fn message(arena: std.mem.Allocator, program: catalog.Program, found: *const catalog.Catalog) ![:0]const u8 {
+    var text: std.Io.Writer.Allocating = .init(arena);
+    const w = &text.writer;
+    w.print("{s}. Edits go into new versions named {s}, and nothing you did here is replaced.\n\nMatching the look makes digital pictures roughly as bright and colorful as in {s}.", .{ switch (program) {
+        .lightroom => "Stars, captions, crops, white balance and virtual copies are imported",
+        .capture_one => "Stars, descriptions, crops, rotation, white balance and variants are imported",
+    }, program.name(), program.name() }) catch return error.OutOfMemory;
+    if (found.moved > 0) w.print("\n\n{d} {s} by name and size.", .{ found.moved, if (found.moved == 1) "was moved since, and was found" else "were moved since, and were found" }) catch return error.OutOfMemory;
+    if (found.missing == 1) w.print("\n\n1 is no longer where {s} last saw it, and is left out.", .{program.name()}) catch return error.OutOfMemory;
+    if (found.missing > 1) w.print("\n\n{d} are no longer where {s} last saw them, and are left out.", .{ found.missing, program.name() }) catch return error.OutOfMemory;
+    return arena.dupeSentinel(u8, text.written(), 0);
+}
+
+/// And what does. `here` is for the folder, if that is a choice.
+fn reading(arena: std.mem.Allocator, all: *const Count, here: ?*const Count) ![:0]const u8 {
+    var text: std.Io.Writer.Allocating = .init(arena);
+    const w = &text.writer;
+    const local = all.raws - all.offline;
+    const plural = if (all.pictures == 1) "picture" else "pictures";
+    if (here) |y| w.print("{d} {s} to import, of which {d} in this folder.", .{ all.pictures, plural, y.pictures }) catch return error.OutOfMemory //
+    else w.print("{d} {s} to import.", .{ all.pictures, plural }) catch return error.OutOfMemory;
+    if (local > 0) w.print("\n\n{s}{d} {s} to be read, which takes a while. You can stop at any time.", .{ if (here != null) "For the whole catalog, " else "", local, if (local == 1) "RAW has" else "RAWs have" }) catch return error.OutOfMemory;
+    if (all.offline > 0) w.print("\n\n{d} {s} only in the cloud. Without being downloaded they get just their stars for now.", .{ all.offline, if (all.offline == 1) "RAW is" else "RAWs are" }) catch return error.OutOfMemory;
+    return arena.dupeSentinel(u8, text.written(), 0);
 }
 
 /// After the scope in an answer.
+const look_too = ",look";
+const negative_lab_too = ",negative_lab";
 const download_too = ",download";
+
+const Answer = struct {
+    scope: Scope,
+    options: ImportOptions,
+
+    fn from(value: []const u8) ?Answer {
+        var parts = std.mem.splitScalar(u8, value, ',');
+        var out: Answer = .{ .scope = std.meta.stringToEnum(Scope, parts.first()) orelse return null, .options = .{ .parts = .{ .look = false, .negative_lab = false } } };
+        while (parts.next()) |part| {
+            if (std.mem.eql(u8, part, look_too[1..])) out.options.parts.look = true //
+            else if (std.mem.eql(u8, part, negative_lab_too[1..])) out.options.parts.negative_lab = true //
+            else if (std.mem.eql(u8, part, download_too[1..])) out.options.download = true //
+            else return null;
+        }
+        return out;
+    }
+};
 
 /// The answer.
 pub fn importPictures(a: *App, value: []const u8) void {
@@ -179,14 +237,13 @@ pub fn importPictures(a: *App, value: []const u8) void {
     if (!a.catalog_asked) return;
     if (isBusy(a)) return a.notify("Wait until the files have been read or written", .{});
     defer forget(a);
-    const download = std.mem.endsWith(u8, value, download_too);
-    const scope = std.meta.stringToEnum(Scope, if (download) value[0 .. value.len - download_too.len] else value) orelse return;
+    const answer = Answer.from(value) orelse return;
     const found = j.result catch return;
     var list: std.ArrayList(catalog.Picture) = .empty;
     defer list.deinit(a.gpa);
-    for (found.pictures) |*p| if (isMeant(a, p, scope)) list.append(a.gpa, p.*) catch return a.notify("Not enough memory", .{});
-    if (list.items.len == 0) return a.notify("None of the pictures in this folder are in the catalog", .{});
-    a.pasting = Paste.createImport(a.gpa, a.io, j.program, list.items, download, &a.start) catch return a.notify("Not enough memory", .{});
+    for (found.pictures) |*p| if (isMeant(a, p, answer.scope, answer.options.parts)) list.append(a.gpa, p.*) catch return a.notify("Not enough memory", .{});
+    if (list.items.len == 0) return a.notify("There is nothing to import for the pictures in this folder", .{});
+    a.pasting = Paste.createImport(a.gpa, a.io, j.program, list.items, answer.options, &a.start) catch return a.notify("Not enough memory", .{});
     a.notice[0] = 0;
     a.advancePaste();
 }
@@ -219,4 +276,11 @@ pub fn tell(a: *App, p: *const Paste, undo: []const u8) void {
 test "a folder holds what is in it, and not what only starts alike" {
     try std.testing.expect(isIn("/a/b", "/a/b/c.dng") and isIn("/a/b/", "/a/b/x/c.dng"));
     try std.testing.expect(!isIn("/a/b", "/a/bc/c.dng") and !isIn("", "/a/b/c.dng") and !isIn("/a/b", "/a/b"));
+}
+
+test "an answer says what to import" {
+    try std.testing.expectEqual(Answer{ .scope = .folder, .options = .{ .parts = .{ .look = false, .negative_lab = false } } }, Answer.from("folder").?);
+    try std.testing.expectEqual(Answer{ .scope = .all, .options = .{ .download = true } }, Answer.from("all" ++ look_too ++ negative_lab_too ++ download_too).?);
+    try std.testing.expectEqual(Answer{ .scope = .all, .options = .{ .parts = .{ .negative_lab = false } } }, Answer.from("all" ++ look_too).?);
+    for ([_][]const u8{ "", "none", "all,", "all,more" }) |bad| try std.testing.expectEqual(null, Answer.from(bad));
 }

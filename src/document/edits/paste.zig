@@ -93,6 +93,12 @@ pub const Rolling = struct {
     }
 };
 
+pub const ImportOptions = struct {
+    parts: catalog.Parts = .{},
+    /// RAWs that are only in the cloud.
+    download: bool = false,
+};
+
 /// Taking over what was done in another program. Stars and captions only go where there are none,
 /// and edits into versions of their own.
 pub const Importing = struct {
@@ -220,7 +226,7 @@ pub const Paste = struct {
     }
 
     /// Give `pictures` what a catalog says about them, which is copied.
-    pub fn createImport(gpa: std.mem.Allocator, io: std.Io, program: catalog.Program, pictures: []const catalog.Picture, download: bool, start: ?*Start) !*Paste {
+    pub fn createImport(gpa: std.mem.Allocator, io: std.Io, program: catalog.Program, pictures: []const catalog.Picture, options: ImportOptions, start: ?*Start) !*Paste {
         const p = try create(gpa, io, .{}, "", false, &.{}, start);
         errdefer p.destroy();
         const arena = p.arena.allocator();
@@ -231,11 +237,15 @@ pub const Paste = struct {
             path.* = it.path;
             it.caption = try arena.dupe(u8, it.caption);
             const looks = try arena.dupe(catalog.Look, it.looks);
-            for (looks) |*l| l.name = try arena.dupe(u8, l.name);
+            for (looks) |*l| {
+                l.name = try arena.dupe(u8, l.name);
+                if (!options.parts.look) l.rendering = null;
+                if (!options.parts.negative_lab) l.film = null;
+            }
             it.looks = looks;
         }
         p.paths = paths;
-        p.importing = .{ .program = program, .pictures = list, .download = download };
+        p.importing = .{ .program = program, .pictures = list, .download = options.download };
         return p;
     }
 
@@ -456,7 +466,7 @@ pub const Paste = struct {
         const before = sidecar.peek(arena, p.io, path) orelse if (sidecar.summary(p.gpa, p.io, path).exists) return error.UnreadableSidecar else sidecar.Saved{};
         p.before = before;
         if (imported.isImported(&before, m.program)) return before;
-        const edits = pic.needsRaw() or pic.caption.len > 0 and before.versions.len == 0;
+        const edits = pic.needsRaw(.{}) or pic.caption.len > 0 and before.versions.len == 0;
         if (!edits) return try imported.captioned(arena, &before, pic.caption) orelse before;
         // It may have been downloaded since the catalog was read, or be gone from this Mac.
         var modified: i64 = 0;
@@ -709,7 +719,7 @@ test "importing from Lightroom adds versions and stars, once, and can be undone"
         .{ .path = paths[2], .looks = &.{warm} },
         .{ .path = paths[3], .rating = 4, .looks = &.{.{}} },
     };
-    const p: *Paste = try .createImport(gpa, io, .lightroom, &pictures, false, null);
+    const p: *Paste = try .createImport(gpa, io, .lightroom, &pictures, .{}, null);
     defer p.destroy();
     try finish(p);
     try testing.expectEqual(0, p.failed);
@@ -729,10 +739,22 @@ test "importing from Lightroom adds versions and stars, once, and can be undone"
     try testing.expect(old.versions.len == 2 and old.current == 4 and old.edit().?.tone.shadows == -0.3);
     try testing.expectEqual(2, sidecar.peek(arena, io, paths[3]).?.rating);
 
-    const again: *Paste = try .createImport(gpa, io, .lightroom, &pictures, false, null);
+    const again: *Paste = try .createImport(gpa, io, .lightroom, &pictures, .{}, null);
     defer again.destroy();
     try finish(again);
     try testing.expect(again.failed == 0 and again.done.items.len == 0 and again.importing.?.left == 4);
+
+    // Parts can be left out.
+    const bright: catalog.Look = .{ .rendering = .{ .tones = .{}, .changed = true } };
+    const film: catalog.Look = .{ .film = .{ .color = false, .negative = true, .tones = @splat(.{}), .thin = @splat(0.5) } };
+    for ([_]catalog.Look{ bright, film }, 0..) |look, i| for ([_]bool{ true, false }) |with| {
+        const one = [_]catalog.Picture{.{ .path = paths[3], .looks = &.{look} }};
+        const parts: catalog.Parts = .{ .look = i != 0 or with, .negative_lab = i != 1 or with };
+        const q: *Paste = try .createImport(gpa, io, .lightroom, &one, .{ .parts = parts }, null);
+        defer q.destroy();
+        try testing.expectEqual(with, one[0].needsRaw(parts));
+        try testing.expectEqual(with, q.importing.?.pictures[0].needsRaw(.{}));
+    };
 
     try testing.expectEqual(0, p.undo(null));
     for (paths[0..2]) |path| try testing.expect(!sidecar.summary(gpa, io, path).exists);

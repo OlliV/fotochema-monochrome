@@ -275,7 +275,7 @@ test "a catalog tells what was done to its pictures, and moved ones are found" {
         // Found by its name and size, and only rated.
         const two = all.pictures[1];
         try testing.expect(std.mem.endsWith(u8, two.path, "/Pictures/Best/2.arw") and two.size == 4);
-        try testing.expect(two.rating == 5 and two.caption.len == 0 and !two.needsRaw());
+        try testing.expect(two.rating == 5 and two.caption.len == 0 and !two.needsRaw(.{}));
     }
     // Not among all of the user's files.
     const careful = try read(arena, io, path, anyArw, try std.fmt.allocPrint(arena, "{s}/Pictures/2023/me", .{folder}));

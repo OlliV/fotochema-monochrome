@@ -166,84 +166,224 @@ static NSString *sizeText(uint64_t bytes) {
 @end
 
 // Whether all of it can be downloaded, and how much will be.
-static bool downloadFits(const FcDownloads *d, int i, uint64_t *will) {
-    const uint64_t room = d->free > d->reserve ? d->free - d->reserve : 0;
-    *will = MIN(d->bytes[i], room);
-    return d->bytes[i] <= room;
+static bool downloadFits(const FcImportQuestion *q, uint64_t bytes, uint64_t *will) {
+    const uint64_t room = q->free > q->reserve ? q->free - q->reserve : 0;
+    *will = MIN(bytes, room);
+    return bytes <= room;
 }
 
-static NSString *downloadText(const FcDownloads *d, int i) {
+static NSString *downloadText(const FcImportQuestion *q, uint64_t bytes) {
     uint64_t will;
-    if (d->bytes[i] == 0) return @"Nothing to download";
-    if (downloadFits(d, i, &will)) return [NSString stringWithFormat:@"%@ to download, %@ left afterwards", sizeText(d->bytes[i]), sizeText(d->free - will)];
-    if (will == 0) return [NSString stringWithFormat:@"%@ to download, but only %@ left, and %@ are kept free: no room", sizeText(d->bytes[i]), sizeText(d->free), sizeText(d->reserve)];
-    return [NSString stringWithFormat:@"%@ to download, but only %@ left: stops after about %@", sizeText(d->bytes[i]), sizeText(d->free), sizeText(will)];
+    if (bytes == 0) return @"Nothing to download";
+    if (downloadFits(q, bytes, &will)) return [NSString stringWithFormat:@"%@ to download, %@ left afterwards", sizeText(bytes), sizeText(q->free - will)];
+    if (will == 0) return [NSString stringWithFormat:@"%@ to download, but only %@ left, and %@ are kept free: no room", sizeText(bytes), sizeText(q->free), sizeText(q->reserve)];
+    return [NSString stringWithFormat:@"%@ to download, but only %@ left: stops after about %@", sizeText(bytes), sizeText(q->free), sizeText(will)];
 }
 
-// As wide as the text of an alert.
-static const double alert_width = 280;
-
-static NSTextField *smallText(NSString *text, NSColor *color) {
+static NSTextField *smallText(NSString *text, NSColor *color, double width) {
     NSTextField *t = [NSTextField wrappingLabelWithString:text];
     t.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
     t.textColor = color;
     t.selectable = NO;
-    t.preferredMaxLayoutWidth = alert_width;
+    t.preferredMaxLayoutWidth = width;
     return t;
 }
 
-static NSView *downloadView(const FcDownloads *d, NSButton *box) {
+// The question in a window. The numbers follow the boxes for the parts.
+@interface FCImportQuestion : NSObject
+@end
+
+@implementation FCImportQuestion {
+    FcImportQuestion q; // its texts don't last, so these are used instead:
+    NSString *messages[4], *names[2], *parts_added[2], *download_added;
+    NSAlert *alert;
+    NSStackView *below;
+    NSButton *parts[2], *download;
+    FCDiskBar *bars[2];
+    NSTextField *message, *headings[2], *texts[2];
+    double width;
+}
+
+- (instancetype)initWithTitle:(const char *)title question:(const FcImportQuestion *)question {
+    self = [super init];
+    q = *question;
+    // The text of an alert becomes as wide as this.
+    width = 430;
+    download_added = @(q.download_added);
+    for (int k = 0; k < 4; k++) {
+        messages[k] = @(q.numbers[k].message);
+    }
+    for (int i = 0; i < 2; i++) names[i] = q.names[i] ? @(q.names[i]) : nil;
+    below = [self column];
+    // As high as the longest.
+    message = smallText(@"", NSColor.labelColor, width);
+    message.font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+    double high = 0;
+    for (int k = 0; k < 4; k++) {
+        message.stringValue = messages[k];
+        if (messages[k].length) high = MAX(high, message.intrinsicContentSize.height);
+    }
+    if (high > 0) {
+        [below addArrangedSubview:message];
+        [message.widthAnchor constraintEqualToConstant:width].active = YES;
+        [message.heightAnchor constraintEqualToConstant:high].active = YES;
+        [below setCustomSpacing:14 afterView:message];
+    }
+    for (int i = 0; i < 2 && q.parts[i]; i++) {
+        parts[i] = [NSButton checkboxWithTitle:@(q.parts[i]) target:self action:@selector(changed)];
+        parts[i].state = NSControlStateValueOn;
+        parts_added[i] = @(q.parts_added[i]);
+        NSView *row = i == 1 ? [self groupOf:parts[i] called:@(q.group)] : parts[i];
+        [below addArrangedSubview:row];
+        [below setCustomSpacing:12 afterView:row];
+    }
+    [self addDownloads:@(q.download)];
+    alert = [NSAlert new];
+    alert.messageText = @(title);
+    alert.informativeText = @(q.message);
+    [alert addButtonWithTitle:@(q.answers[0])];
+    if (q.answers[1]) [alert addButtonWithTitle:@(q.answers[1])];
+    [alert addButtonWithTitle:@"Cancel"];
+    [self changed];
+    [below layoutSubtreeIfNeeded]; // a box has no margins before
+    // An alert begins it a little before its own text.
+    const double before = 6;
+    below.edgeInsets = NSEdgeInsetsMake(0, before, 0, 0);
+    below.frame = NSMakeRect(0, 0, before + width, below.fittingSize.height);
+    alert.accessoryView = below;
+    return self;
+}
+
+- (NSBox *)groupOf:(NSView *)inside called:(NSString *)title {
+    NSBox *box = [NSBox new];
+    box.title = title;
+    NSView *content = [NSView new];
+    inside.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:inside];
+    box.contentView = content;
+    [NSLayoutConstraint activateConstraints:@[
+        [inside.topAnchor constraintEqualToAnchor:content.topAnchor constant:8],
+        [inside.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-8],
+        [inside.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:8],
+        [inside.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-8],
+        [box.widthAnchor constraintEqualToConstant:width],
+    ]];
+    return box;
+}
+
+- (NSStackView *)column {
     NSStackView *all = [NSStackView new];
     all.orientation = NSUserInterfaceLayoutOrientationVertical;
     all.alignment = NSLayoutAttributeLeading;
     all.spacing = 4;
-    [all addArrangedSubview:box];
-    [all setCustomSpacing:10 afterView:box];
-    for (int i = 0; i < 2 && d->names[i]; i++) {
-        uint64_t will;
-        const bool fits = downloadFits(d, i, &will);
-        NSTextField *name = smallText(@(d->names[i]), NSColor.labelColor);
-        NSTextField *text = smallText(downloadText(d, i), fits ? NSColor.secondaryLabelColor : NSColor.systemRedColor);
-        FCDiskBar *bar = [FCDiskBar new];
-        bar.used = d->total ? 1 - (double)d->free / d->total : 1;
-        bar.download = d->total ? MIN(1, (double)d->bytes[i] / d->total) : 0;
-        // What is too much reaches the end of the disk.
-        if (!fits) bar.download = MIN(bar.download, MAX(0, 1 - bar.used));
-        bar.color = fits ? NSColor.controlAccentColor : NSColor.systemRedColor;
-        bar.accessibilityElement = YES;
-        bar.accessibilityRole = NSAccessibilityImageRole;
-        bar.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", name.stringValue, text.stringValue];
-        for (NSView *v in @[ name, bar, text ]) {
-            [all addArrangedSubview:v];
-            [v.widthAnchor constraintEqualToConstant:alert_width].active = YES;
-        }
-        [bar.heightAnchor constraintEqualToConstant:12].active = YES;
-        [all setCustomSpacing:10 afterView:text];
-    }
-    [all addArrangedSubview:smallText([NSString stringWithFormat:@"Disk: %@, of which %@ used", sizeText(d->total), sizeText(d->total - d->free)], NSColor.tertiaryLabelColor)];
-    all.frame = NSMakeRect(0, 0, alert_width, all.fittingSize.height);
     return all;
 }
 
-void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value) {
-    fc_choose_download(title, message, command, first, first_value, second, second_value, NULL);
+- (void)addDownloads:(NSString *)title {
+    download = [NSButton checkboxWithTitle:title target:nil action:nil];
+    NSStackView *inside = [self column];
+    [inside addArrangedSubview:download];
+    [inside setCustomSpacing:10 afterView:download];
+    const double room = width - 2 * 16; // in the box
+    for (int i = 0; i < 2 && names[i]; i++) {
+        bars[i] = [FCDiskBar new];
+        bars[i].accessibilityElement = YES;
+        bars[i].accessibilityRole = NSAccessibilityImageRole;
+        texts[i] = smallText(@"", NSColor.secondaryLabelColor, room);
+        headings[i] = smallText(names[i], NSColor.labelColor, room);
+        for (NSView *v in @[ headings[i], bars[i], texts[i] ]) {
+            [inside addArrangedSubview:v];
+            [v.widthAnchor constraintEqualToConstant:room].active = YES;
+        }
+        double high = 0;
+        for (int k = 0; k < 4; k++) {
+            texts[i].stringValue = downloadText(&q, q.numbers[k].bytes[i]);
+            high = MAX(high, texts[i].intrinsicContentSize.height);
+        }
+        [texts[i].heightAnchor constraintEqualToConstant:high].active = YES;
+        [bars[i].heightAnchor constraintEqualToConstant:12].active = YES;
+        [inside setCustomSpacing:10 afterView:texts[i]];
+    }
+    [inside addArrangedSubview:smallText([NSString stringWithFormat:@"Disk: %@, of which %@ used", sizeText(q.total), sizeText(q.total - q.free)], NSColor.tertiaryLabelColor, room)];
+    [below addArrangedSubview:[self groupOf:inside called:@"Cloud"]];
 }
 
-void fc_choose_download(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value, const FcDownloads *d) {
+// Only changes what is in `below`, and not its size, so that the alert stays as it is.
+- (void)changed {
+    const int k = (parts[0].state == NSControlStateValueOn) | (!parts[1] || parts[1].state == NSControlStateValueOn) << 1;
+    const FcImportNumbers *n = &q.numbers[k];
+    message.stringValue = messages[k];
+    const bool any = n->bytes[0] > 0 || n->bytes[1] > 0;
+    download.enabled = any;
+    if (!any) download.state = NSControlStateValueOff;
+    for (int i = 0; i < 2 && bars[i]; i++) {
+        uint64_t will;
+        const bool fits = downloadFits(&q, n->bytes[i], &will);
+        FCDiskBar *bar = bars[i];
+        bar.used = q.total ? 1 - (double)q.free / q.total : 1;
+        bar.download = q.total ? MIN(1, (double)n->bytes[i] / q.total) : 0;
+        // What is too much reaches the end of the disk.
+        if (!fits) bar.download = MIN(bar.download, MAX(0, 1 - bar.used));
+        bar.color = fits ? NSColor.controlAccentColor : NSColor.systemRedColor;
+        bar.alphaValue = any ? 1 : 0.4;
+        bar.needsDisplay = YES;
+        headings[i].textColor = any ? NSColor.labelColor : NSColor.tertiaryLabelColor;
+        texts[i].stringValue = downloadText(&q, n->bytes[i]);
+        texts[i].textColor = !any ? NSColor.tertiaryLabelColor : fits ? NSColor.secondaryLabelColor : NSColor.systemRedColor;
+        bar.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", names[i], texts[i].stringValue];
+    }
+}
+
+- (void)askFor:(int)command values:(NSArray<NSString *> *)values {
+    // Keeps this until there is an answer.
+    [alert beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
+        const NSInteger i = r - NSAlertFirstButtonReturn;
+        if (i >= 0 && i < (NSInteger)values.count) {
+            NSString *value = values[i];
+            for (int k = 0; k < 2; k++) if (self->parts[k].state == NSControlStateValueOn) value = [value stringByAppendingString:self->parts_added[k]];
+            if (self->download.state == NSControlStateValueOn) value = [value stringByAppendingString:self->download_added];
+            fc_app_menu(command, value.UTF8String);
+        }
+        view.dirty = YES;
+    }];
+}
+@end
+
+void fc_choose_import(const char *title, int command, const char *first_value, const char *second_value, const FcImportQuestion *q) {
+    if ((!view && asks) || fc_assistant_is_acting()) {
+        fprintf(stderr, "Asks: %s\n%s\n", title, q->message);
+        for (int k = 3; k >= (q->parts[1] ? 0 : 2); k--) {
+            const FcImportNumbers *n = &q->numbers[k];
+            char added[64] = "";
+            for (int i = 0; i < 2 && q->parts[i]; i++) {
+                fprintf(stderr, "%s \"%s\"%s", k >> i & 1 ? "With" : "Without", q->parts[i], i == 0 && q->parts[1] ? ", " : ":\n");
+                if (k >> i & 1) strlcat(added, q->parts_added[i], sizeof added);
+            }
+            fprintf(stderr, "%s\n", n->message);
+            fprintf(stderr, "  menu:%d,%s%s  %s\n", command, first_value, added, q->answers[0]);
+            if (q->answers[1]) fprintf(stderr, "  menu:%d,%s%s  %s\n", command, second_value, added, q->answers[1]);
+            for (int i = 0; i < 2 && q->names[i]; i++) fprintf(stderr, "    %s: %s\n", q->names[i], downloadText(q, n->bytes[i]).UTF8String);
+        }
+        if (q->numbers[3].bytes[0] > 0 || q->numbers[3].bytes[1] > 0) fprintf(stderr, "  with %s after it: %s\n", q->download_added, q->download);
+        return;
+    }
+    if (!view) return fc_app_menu(command, [NSString stringWithFormat:@"%s%s%s", first_value, q->parts_added[0], q->parts[1] ? q->parts_added[1] : ""].UTF8String);
+    FCImportQuestion *question = [[FCImportQuestion alloc] initWithTitle:title question:q];
+    NSArray *values = second_value ? @[ @(first_value), @(second_value) ] : @[ @(first_value) ];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [question askFor:command values:values];
+    });
+}
+
+void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value) {
     if ((!view && asks) || fc_assistant_is_acting()) {
         fprintf(stderr, "Asks: %s\n%s\n  menu:%d,%s  %s\n", title, message, command, first_value, first);
         if (second) fprintf(stderr, "  menu:%d,%s  %s\n", command, second_value, second);
-        if (d) fprintf(stderr, "  with %s after it: %s\n", d->added, d->box);
-        for (int i = 0; d && i < 2 && d->names[i]; i++) fprintf(stderr, "    %s: %s\n", d->names[i], downloadText(d, i).UTF8String);
         return;
     }
     if (!view) return fc_app_menu(command, first_value);
     NSString *what = @(title), *why = @(message), *one = @(first), *other = second ? @(second) : nil;
     NSString *one_value = @(first_value), *other_value = second ? @(second_value) : nil;
-    NSString *more = d ? @(d->added) : @"";
-    // Drawn here, as what it is made from doesn't last.
-    NSButton *box = d ? [NSButton checkboxWithTitle:@(d->box) target:nil action:nil] : nil;
-    NSView *below = d ? downloadView(d, box) : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
         NSAlert *alert = [NSAlert new];
         alert.messageText = what;
@@ -251,11 +391,9 @@ void fc_choose_download(const char *title, const char *message, int command, con
         [alert addButtonWithTitle:one];
         if (other) [alert addButtonWithTitle:other];
         [alert addButtonWithTitle:@"Cancel"];
-        if (below) alert.accessoryView = below;
         [alert beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
-            NSString *with = box.state == NSControlStateValueOn ? more : @"";
-            if (r == NSAlertFirstButtonReturn) fc_app_menu(command, [one_value stringByAppendingString:with].UTF8String);
-            else if (other && r == NSAlertSecondButtonReturn) fc_app_menu(command, [other_value stringByAppendingString:with].UTF8String);
+            if (r == NSAlertFirstButtonReturn) fc_app_menu(command, one_value.UTF8String);
+            else if (other && r == NSAlertSecondButtonReturn) fc_app_menu(command, other_value.UTF8String);
             view.dirty = YES;
         }];
     });

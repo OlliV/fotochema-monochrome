@@ -72,9 +72,19 @@ pub const Rendering = struct {
     tones: Curve,
     /// -1 to 1.
     saturation: f32 = 0,
+    /// The same, but mostly of weak colors.
+    boost: f32 = 0,
     monochrome: bool = false,
     /// The user changed something, rather than that it is as the program shows any picture.
     changed: bool = false,
+};
+
+/// What the user can leave out.
+pub const Parts = struct {
+    /// How bright and colorful digital pictures are, roughly.
+    look: bool = true,
+    /// What was made with Negative Lab Pro.
+    negative_lab: bool = true,
 };
 
 /// What was done to a picture, or to a virtual copy of it.
@@ -99,10 +109,10 @@ pub const Look = struct {
     height: f64 = 0,
 
     /// Whether there is more to it than showing the file as it is.
-    pub fn isEdited(l: *const Look) bool {
+    pub fn isEdited(l: *const Look, parts: Parts) bool {
         const turned = if (l.orientation) |o| !std.meta.eql(o, Orientation{}) else false;
-        return l.crop != null or l.placement != null or l.light != null or l.gains != null or l.film != null or turned or
-            (l.rendering != null and l.rendering.?.changed);
+        return l.crop != null or l.placement != null or l.light != null or l.gains != null or (parts.negative_lab and l.film != null) or turned or
+            (parts.look and l.rendering != null and l.rendering.?.changed);
     }
 };
 
@@ -119,11 +129,11 @@ pub const Picture = struct {
     size: u64 = 0,
 
     /// Whether the RAW is needed to say the same in an edit.
-    pub fn needsRaw(p: *const Picture) bool {
-        return p.looks.len > 1 or p.looks[0].isEdited();
+    pub fn needsRaw(p: *const Picture, parts: Parts) bool {
+        return p.looks.len > 1 or p.looks[0].isEdited(parts);
     }
-    pub fn isEmpty(p: *const Picture) bool {
-        return p.rating == 0 and p.caption.len == 0 and !p.needsRaw();
+    pub fn isEmpty(p: *const Picture, parts: Parts) bool {
+        return p.rating == 0 and p.caption.len == 0 and !p.needsRaw(parts);
     }
 };
 

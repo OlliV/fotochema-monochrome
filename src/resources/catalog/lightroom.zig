@@ -310,7 +310,66 @@ const Curves = struct {
     }
 };
 
+/// What makes a digital picture roughly as bright as there.
+const Tones = struct {
+    profile: []const u8 = "",
+    curve: ?Points = null,
+    exposure: f32 = 0,
+    // The others as on the sliders, from -100 to 100.
+    contrast: f32 = 0,
+    highlights: f32 = 0,
+    shadows: f32 = 0,
+    whites: f32 = 0,
+    blacks: f32 = 0,
+    saturation: f32 = 0,
+    vibrance: f32 = 0,
+
+    /// From the light of the sensor to the power of 1 / 2.2, to the tone without any edits.
+    /// It depends on the camera profile. These and the sliders were fitted to 47 pictures, by
+    /// comparing the tones of its previews with those of the same RAW here.
+    const at = [_]f32{ 0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.36, 0.42, 0.5, 0.6, 0.75, 1 };
+    /// Of Hasselblad.
+    const camera_standard = [at.len]f32{ 0, 0.034, 0.096, 0.18, 0.28, 0.37, 0.464, 0.57, 0.654, 0.76, 0.87, 0.935, 1 };
+    /// Of Leaf.
+    const matrix = [at.len]f32{ 0, 0.033, 0.067, 0.12, 0.186, 0.256, 0.337, 0.438, 0.539, 0.655, 0.76, 0.866, 1 };
+    /// Of any camera.
+    const adobe = [at.len]f32{ 0, 0.055, 0.122, 0.213, 0.318, 0.412, 0.495, 0.588, 0.685, 0.79, 0.88, 0.938, 1 };
+
+    /// The medium contrast that it starts with in some cases.
+    const medium = [_][2]f32{ .{ 0, 0 }, .{ 22, 16 }, .{ 40, 35 }, .{ 127, 127 }, .{ 224, 230 }, .{ 240, 246 }, .{ 255, 255 } };
+
+    fn isDrawn(t: *const Tones) bool {
+        const p = &(t.curve orelse return false);
+        for ([_][]const [2]f32{ &.{ .{ 0, 0 }, .{ 255, 255 } }, &medium }) |usual| {
+            if (p.len != usual.len) continue;
+            for (p.at[0..p.len], usual) |a, b| {
+                if (@abs(a[0] * 255 - b[0]) > 0.01 or @abs(a[1] * 255 - b[1]) > 0.01) break;
+            } else return false;
+        }
+        return true;
+    }
+
+    fn rendering(t: *const Tones, grey: bool) types.Rendering {
+        const usual = if (std.mem.eql(u8, t.profile, "Camera Standard")) &camera_standard else if (std.mem.eql(u8, t.profile, "Matrix")) &matrix else &adobe;
+        var out: Curve = .{ .len = at.len };
+        var before: f32 = 0;
+        for (out.points[0..at.len], at, usual) |*p, x, y| {
+            const u = 1 - y;
+            var v = y + 4 * y * u * (0.18 * t.contrast * (y - 0.5) + 0.29 * t.highlights * y + 0.15 * t.shadows * u) / 100;
+            v += (0.23 * 8 * t.blacks * y * u * u * u * u + 0.185 * 2 * t.whites * y * y * y * @sqrt(u)) / 100;
+            v = std.math.clamp(v, 0, 1);
+            // It never makes what is brighter darker.
+            before = @max(before, if (t.curve) |*drawn| drawn.eval(v) else v);
+            p.* = .{ x, before };
+        }
+        var changed = grey or t.isDrawn();
+        for ([_]f32{ t.exposure, t.contrast, t.highlights, t.shadows, t.whites, t.blacks, t.saturation, t.vibrance }) |v| changed = changed or v != 0;
+        return .{ .exposure = t.exposure, .tones = out, .saturation = t.saturation / 100, .boost = t.vibrance / 100, .monochrome = grey, .changed = changed };
+    }
+};
+
 fn readSettings(text: []const u8, look: *Look) void {
+    var tones: Tones = .{};
     var crop: Crop = .{};
     var kelvin: ?f64 = null;
     var tint: f64 = 0;
@@ -321,7 +380,7 @@ fn readSettings(text: []const u8, look: *Look) void {
     var curves: Curves = .{};
     var fields: Fields = .{ .text = text };
     while (fields.next()) |f| {
-        const Name = enum { CropLeft, CropTop, CropRight, CropBottom, CropAngle, HasCrop, WhiteBalance, Temperature, Tint, PerspectiveVertical, PerspectiveHorizontal, PerspectiveRotate, PerspectiveAspect, PerspectiveX, PerspectiveY, PerspectiveScale, PerspectiveUpright, CameraProfile, ConvertToGrayscale, ToneCurvePV2012Red, ToneCurvePV2012Green, ToneCurvePV2012Blue, MaskGroupBasedCorrections };
+        const Name = enum { CropLeft, CropTop, CropRight, CropBottom, CropAngle, HasCrop, WhiteBalance, Temperature, Tint, PerspectiveVertical, PerspectiveHorizontal, PerspectiveRotate, PerspectiveAspect, PerspectiveX, PerspectiveY, PerspectiveScale, PerspectiveUpright, CameraProfile, ConvertToGrayscale, ToneCurvePV2012Red, ToneCurvePV2012Green, ToneCurvePV2012Blue, ToneCurvePV2012, MaskGroupBasedCorrections, Exposure2012, Contrast2012, Highlights2012, Shadows2012, Whites2012, Blacks2012, Saturation, Vibrance };
         const name = std.meta.stringToEnum(Name, f.name) orelse continue;
         switch (name) {
             .WhiteBalance => {
@@ -330,6 +389,7 @@ fn readSettings(text: []const u8, look: *Look) void {
             },
             .CameraProfile => {
                 by_profile = std.mem.startsWith(u8, f.value, "Negative Lab");
+                tones.profile = f.value;
                 continue;
             },
             .ConvertToGrayscale => {
@@ -339,6 +399,7 @@ fn readSettings(text: []const u8, look: *Look) void {
             .ToneCurvePV2012Red => curves.first[0] = .from(f.value),
             .ToneCurvePV2012Green => curves.first[1] = .from(f.value),
             .ToneCurvePV2012Blue => curves.first[2] = .from(f.value),
+            .ToneCurvePV2012 => tones.curve = .from(f.value),
             .MaskGroupBasedCorrections => curves.readMasks(f.value),
             .HasCrop => {
                 has_crop = !std.mem.eql(u8, f.value, "false");
@@ -348,7 +409,16 @@ fn readSettings(text: []const u8, look: *Look) void {
         }
         const v = std.fmt.parseFloat(f64, f.value) catch continue;
         if (!std.math.isFinite(v)) continue;
+        const slider: f32 = @floatCast(std.math.clamp(v, -100, 100));
         switch (name) {
+            .Exposure2012 => tones.exposure = slider,
+            .Contrast2012 => tones.contrast = slider,
+            .Highlights2012 => tones.highlights = slider,
+            .Shadows2012 => tones.shadows = slider,
+            .Whites2012 => tones.whites = slider,
+            .Blacks2012 => tones.blacks = slider,
+            .Saturation => tones.saturation = slider,
+            .Vibrance => tones.vibrance = slider,
             .CropLeft => crop.left = v,
             .CropTop => crop.top = v,
             .CropRight => crop.right = v,
@@ -358,7 +428,7 @@ fn readSettings(text: []const u8, look: *Look) void {
             .Tint => tint = v,
             .PerspectiveScale => look.transformed = look.transformed or v != 100,
             .WhiteBalance, .HasCrop, .CameraProfile, .ConvertToGrayscale => unreachable,
-            .ToneCurvePV2012Red, .ToneCurvePV2012Green, .ToneCurvePV2012Blue, .MaskGroupBasedCorrections => {},
+            .ToneCurvePV2012Red, .ToneCurvePV2012Green, .ToneCurvePV2012Blue, .ToneCurvePV2012, .MaskGroupBasedCorrections => {},
             else => look.transformed = look.transformed or v != 0,
         }
     }
@@ -368,6 +438,7 @@ fn readSettings(text: []const u8, look: *Look) void {
     if (!as_shot and !by_profile and look.film == null) if (kelvin) |k| if (k > 0) {
         look.light = .{ .kelvin = @floatCast(k), .tint = @floatCast(tint) };
     };
+    if (!by_profile and look.film == null) look.rendering = tones.rendering(grey);
 }
 
 // ---------------------------------------------------------------- tests
@@ -393,12 +464,36 @@ test "only the settings themselves count, not those of masks and looks inside th
     // What the camera chose is written there as well.
     var plain: Look = .{};
     readSettings("s = { Temperature = 5200, Tint = 3, WhiteBalance = \"As Shot\", PerspectiveUpright = 1 }", &plain);
-    try testing.expect(plain.light == null and plain.crop == null and plain.transformed and !plain.isEdited());
+    try testing.expect(plain.light == null and plain.crop == null and plain.transformed and !plain.isEdited(.{}));
 
     readSettings("s = { CameraProfile = \"Negative Lab v2.3\", Temperature = 3100, WhiteBalance = \"Custom\" }", &plain);
     try testing.expect(plain.light == null);
 
     for ([_][]const u8{ "", "s = {", "s = { CropLeft", "s = { CropLeft =", "s = { A = \"", "s = { A = \"\\", "}}}" }) |bad| readSettings(bad, &plain);
+}
+
+test "the look of a digital picture is that of its profile, sliders and curve" {
+    var l: Look = .{};
+    readSettings("s = { CameraProfile = \"Matrix\", ToneCurvePV2012 = { 0, 0, 22, 16, 40, 35, 127, 127, 224, 230, 240, 246, 255, 255 }, Exposure2012 = 0 }", &l);
+    // As any picture starts.
+    try testing.expect(!l.rendering.?.changed and !l.isEdited(.{}));
+    try testing.expectApproxEqAbs(0.655, l.rendering.?.tones.eval(0.5), 0.02);
+    readSettings("s = { CameraProfile = \"Camera Standard\", Exposure2012 = 0.65, Shadows2012 = 50, Vibrance = -16, ToneCurvePV2012 = { 0, 0, 255, 255 } }", &l);
+    const r = l.rendering.?;
+    try testing.expect(r.changed and l.isEdited(.{}) and r.exposure == 0.65 and r.boost == -0.16 and !r.monochrome);
+    try testing.expect(r.tones.eval(0.2) > 0.3 and r.tones.eval(0.75) < 0.95);
+    readSettings("s = { ConvertToGrayscale = true }", &l);
+    try testing.expect(l.rendering.?.monochrome and l.isEdited(.{}));
+    readSettings("s = { ToneCurvePV2012 = { 0, 0, 128, 64, 255, 255 } }", &l);
+    try testing.expect(l.rendering.?.changed and l.rendering.?.tones.eval(0.3) < 0.3);
+    // Whatever the sliders, brighter stays brighter, and the curve can be used.
+    for (0..32) |i| {
+        var t: Tones = .{};
+        inline for (.{ "contrast", "highlights", "shadows", "whites", "blacks" }, 0..) |name, k| @field(t, name) = if (i >> k & 1 == 1) 100 else -100;
+        const curve = t.rendering(false).tones;
+        try testing.expect(curve.usable());
+        for (curve.points[1..curve.len], curve.points[0 .. curve.len - 1]) |a, b| try testing.expect(a[1] >= b[1]);
+    }
 }
 
 test "film is known by its curves" {
@@ -408,7 +503,7 @@ test "film is known by its curves" {
         \\ToneCurvePV2012Blue = { 51, 255, 153, 0 }, ToneCurvePV2012Green = { 51, 255, 153, 0 }, ToneCurvePV2012Red = { 51, 255, 153, 0 } }
     , &grey);
     const g = grey.film.?;
-    try testing.expect(!g.color and g.negative and grey.isEdited() and grey.light == null);
+    try testing.expect(!g.color and g.negative and grey.isEdited(.{}) and grey.light == null);
     try testing.expectApproxEqAbs(0.6, g.thin[0], 1e-6);
     try testing.expectApproxEqAbs(0.5, g.tones[2].eval(0.4), 0.01);
     try testing.expectApproxEqAbs(1, g.tones[2].eval(0.1), 0.01);
@@ -515,7 +610,7 @@ test "a catalog tells where its pictures are, and what was done to them" {
     try testing.expectEqualStrings("Copy 1", one.looks[1].name);
     try testing.expectEqual(Crop{ .left = 0.5 }, one.looks[1].crop.?);
     try testing.expectEqual(Orientation{ .turns = 3, .mirror = true }, one.looks[1].orientation.?);
-    try testing.expect(one.needsRaw() and all.pictures[1].isEmpty());
+    try testing.expect(one.needsRaw(.{}) and all.pictures[1].isEmpty(.{}));
 
     // It is left alone while Lightroom may be writing to it, and nothing was left beside it.
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "A 100% #1?.lrcat-shm", .{}));

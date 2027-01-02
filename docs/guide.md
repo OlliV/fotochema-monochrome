@@ -1038,22 +1038,32 @@ The pictures are laid on each other first, as focusing changes how large things 
 
 *File › Import from Lightroom Classic…* takes over some of what you did there. Quit Lightroom first, then choose its catalog, the file that ends in `.lrcat`. The app asks whether to import the pictures of the folder you are in, with the folders inside it, or all of the catalog, and shows the grid while it works. The catalog and your pictures are not changed.
 
+The question has boxes for what can be left out, and its numbers follow them:
+
+- **Match the look** makes digital pictures roughly as bright and colorful as they were there. Without it you get the crop, white balance, and so on, with the tones to start from yourself.
+- **Plugins › Negative Lab Pro** turns film that was converted with it into a picture here as well. Without it, scans of film come in as they are, cropped and turned. It is only there if the catalog has such pictures.
+
+Decide before importing: a picture that has been imported isn’t changed by importing again. To choose differently, take the import back first.
+
 | From Lightroom | What it becomes |
 |---|---|
 | Stars | The rating, unless you have rated the picture here |
 | Crop, angle, rotation, and flips | *Frame*, in a version called *Lightroom* |
 | White balance, if you changed it | *White balance*, in the same version, for RAWs that are digital and in color |
+| Exposure, contrast, highlights, shadows, whites, blacks, and the curve, together with what the camera profile does to any picture | *Exposure* and a *Curve*, in the same version |
+| Saturation and vibrance | *Saturation* and *Color boost*, in the same version |
+| Black and white | Monochrome |
 | Film converted with Negative Lab Pro | *Film*, as a negative or a slide, in color or monochrome, with the tones as a *Curve*, in the same version |
 | Virtual copies | A version each, called *Lightroom* and the name of the copy |
 | Captions | The caption in the metadata, where there is none |
 
-Other tone and color, black and white of digital pictures, masks, repairs, keywords, flags, and color labels are not imported. The white balance has the same temperature and tint as in Lightroom, but may look a little different, as each app describes cameras in its own way. For DNGs from Leaf backs it is the other way around: they look alike, and the numbers differ.
+The look is roughly as it was, not exactly, and the curve can be edited like any other. Lightroom adapts *Highlights* and *Shadows* to each picture, which one curve can’t do, so strong settings of them differ the most. The camera profiles of Hasselblad and Leaf were matched, and all others are taken to be like Adobe Standard. Clarity, texture, dehaze, the color mixer and color grading, masks, repairs, keywords, flags, and color labels are not imported. Pictures without edits in Lightroom look as they always do here. The white balance has the same temperature and tint as in Lightroom, but may look a little different, as each app describes cameras in its own way. For DNGs from Leaf backs it is the other way around: they look alike, and the numbers differ.
 
 Film from Negative Lab Pro looks roughly as it did, not exactly. The app measures the film itself, and then follows the curves that the conversion left in the catalog, so you can go on with all tools from there. Looks such as *Frontier* are left out. Scans that don't use the camera profile of Negative Lab can come out darker. *Auto* in *Film* measures anew, but keeps the curves.
 
 Nothing that you did here is replaced. If a picture has edits, what comes from Lightroom is added as another version, and the one you were using stays in use. Importing again only adds what is new: a picture that has a version called *Lightroom* keeps it as it is, and gets stars if it has none.
 
-If some pictures are only in the cloud, the question has a box for downloading them. Bars below it show how much of the disk is used, how much there is to download, and what is left afterwards. A bar is red if it doesn’t all fit: downloading stops when 5 GB are left on the disk. The files stay on the Mac afterwards; to get the room back, use the command of your cloud service for that. Pictures that were imported before are not downloaded again.
+If some pictures are only in the cloud, tick *Download RAWs that are only in the cloud* to have them downloaded as they are needed. Otherwise that part is grey. Bars below it show how much of the disk is used, how much there is to download, and what is left afterwards. A bar is red if it doesn’t all fit: downloading stops when 5 GB are left on the disk. The files stay on the Mac afterwards; to get the room back, use the command of your cloud service for that. Pictures that were imported before are not downloaded again.
 
 **Pictures that were moved** to other folders since are found by their name and size, and the question says how many. The app looks in the folder that holds nearly all pictures of the catalog, and beside it if some are still missing, but never through a whole disk or your whole home folder. The size has to be the same, as cameras use the same names again. So a DNG that was moved and has had its metadata changed isn't found: move it with Lightroom, or put it back, and import again.
 
@@ -1082,7 +1092,7 @@ In the grid, <kbd>Cmd</kbd>+<kbd>Z</kbd> takes back the whole import. *Stop* at 
 | Other variants | A version each, called *Capture One 2* and so on |
 | Descriptions | The caption in the metadata, where there is none |
 
-The look is roughly as it was, not exactly, and the curve can be edited like any other. It was matched with pictures from a Sony FX30, so those of other cameras can differ more, and black and white pictures can come out flatter. *Highlight*, *White*, *Black*, *Brightness*, the color tools, layers, keywords, and color tags are not imported. Pictures without edits there look as they always do here. Crops of pictures with corrected keystone or that were flipped are left out as well, as are JPEGs and what is in the trash of Capture One. All else is as with Lightroom: nothing you did here is replaced, pictures that were moved are found, those in the cloud can be downloaded, and <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
+The look is roughly as it was, not exactly, and the curve can be edited like any other. It was matched with pictures from a Sony FX30, so those of other cameras can differ more, and black and white pictures can come out flatter. *Highlight*, *White*, *Black*, *Brightness*, the color tools, layers, keywords, and color tags are not imported. Pictures without edits there look as they always do here. Crops of pictures with corrected keystone or that were flipped are left out as well, as are JPEGs and what is in the trash of Capture One. *Match the look* can be turned off here too. All else is as with Lightroom: nothing you did here is replaced, pictures that were moved are found, those in the cloud can be downloaded, and <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
 
 ## Proofing for paper
 

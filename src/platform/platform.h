@@ -358,18 +358,27 @@ void fc_inform(const char *title, const char *message);
 // with the value of the one chosen. Without a window, the first is chosen.
 // The second and its value may be null, for a question to answer with yes or Cancel.
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value);
-// What an answer would download, drawn as a part of the disk.
+// What importing pictures asks, leading to fc_app_menu(command, value) as well. Each tick
+// adds something to the value. Without a window the boxes stay as they are at first.
 typedef struct {
-    const char *box;   // to tick for downloading, which isn't at first,
-    const char *added; // and what then follows the value
+    const char *message; // comes after that of the question
+    uint64_t bytes[2];   // how much to download for each answer, drawn as a part of the disk
+} FcImportNumbers;
+typedef struct {
+    const char *message;
+    const char *answers[2]; // the second may be null
+    // The boxes, which are ticked at first, and what each adds. The second is in a group of
+    // its own with a heading, and may be null.
+    const char *parts[2], *parts_added[2];
+    const char *group;
+    FcImportNumbers numbers[4];    // 1 more with the first, and 2 more with the second
+    // The same for downloading, which isn't at first, and can't be if there is nothing to download.
+    const char *download, *download_added;
     uint64_t total, free; // of the disk, in bytes
     uint64_t reserve;     // what downloading leaves free
-    // For each answer: what to call it, and how much there is to download.
-    const char *names[2];
-    uint64_t bytes[2];
-} FcDownloads;
-// The same as fc_choose, with that below the message.
-void fc_choose_download(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value, const FcDownloads *downloads);
+    const char *names[2]; // of the answers, beside the disk
+} FcImportQuestion;
+void fc_choose_import(const char *title, int command, const char *first_value, const char *second_value, const FcImportQuestion *question);
 // Moves a file to the Trash. If that fails, `why` (may be null) says so in
 // words, and the file is still there.
 bool fc_trash(const char *path, char *why, size_t size);
@@ -597,7 +606,7 @@ enum {
     FC_CMD_PROCESS_MATRIX_FILE, // the same, but import the file first; empty to ask for one
     FC_CMD_LIGHTROOM,        // import from a catalog of Lightroom; the value is its path, or empty to ask for one
     FC_CMD_CAPTURE_ONE,      // the same from one of Capture One
-    FC_CMD_CATALOG_IMPORT,   // the answer to what: "folder" or "all", and ",download" after it
+    FC_CMD_CATALOG_IMPORT,   // the answer to what: "folder" or "all", then ",look", ",negative_lab" and ",download" if ticked
 };
 
 // A text field over the interface, for as long as it is asked for: the first

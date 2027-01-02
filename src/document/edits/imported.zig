@@ -47,7 +47,7 @@ pub fn added(arena: std.mem.Allocator, d: *Document, before: *const sidecar.Save
         // First, as film may start the other way round.
         const as_film = if (look.film) |*f| setFilm(&e, d, f) else true;
         if (!apply(&e, &d.source.info, look)) out.partly = true;
-        if (look.rendering) |*r| if (look.isEdited() or p.looks.len > 1) render(&e, d, r);
+        if (look.rendering) |*r| if (look.isEdited(.{}) or p.looks.len > 1) render(&e, d, r);
         // Last, as it is measured inside the crop.
         if (!as_film) out.partly = true else if (look.film) |*f| if (!develop(&e, d, f)) {
             out.partly = true;
@@ -130,7 +130,9 @@ fn render(e: *Edit, d: *Document, r: *const catalog.Rendering) void {
     if (r.monochrome) d.setMedium(e, .digital);
     e.tone.exposure = std.math.clamp(r.exposure, -3, 3);
     e.tone.curve = renderingCurve(&e.tone, &r.tones);
-    if (e.medium == .color_digital) e.chroma.saturation = std.math.clamp(r.saturation, -1, 1);
+    if (e.medium != .color_digital) return;
+    e.chroma.saturation = std.math.clamp(r.saturation, -1, 1);
+    e.chroma.boost = std.math.clamp(r.boost, -1, 1);
 }
 
 /// The tones of the app, which have soft ends, to those of the other program.
