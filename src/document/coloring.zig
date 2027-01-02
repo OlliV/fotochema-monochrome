@@ -26,12 +26,20 @@ const Model = @import("../noise/model.zig").Model;
 const Raster = @import("../masks/raster.zig").Raster;
 const Document = @import("document.zig").Document;
 
-/// Bring `colors` up to date for an edit of such a mode. `quick` is for while a
-/// control is dragged: then another white balance only scales the scan.
+/// What may wait when the scan in color is brought up to date.
+pub const Waits = struct {
+    /// For while a control is dragged: another white balance only scales the scan.
+    quick: bool = false,
+    /// Repairs that take long are left to somebody else, along with those after them;
+    /// see `waiting` in `InColors` of `src/repair/heal.zig`.
+    apart: bool = false,
+};
+
+/// Bring `colors` up to date for an edit of such a mode.
 /// Thumbnails need sRGB, and the scopes what exports are in.
-pub fn drawColors(d: *Document, edit: *const Edit, quick: bool, gamut: fwg.Gamut) !void {
+pub fn drawColors(d: *Document, edit: *const Edit, waits: Waits, gamut: fwg.Gamut) !void {
     const e = &edit.drawn();
-    const s = try d.scanColors(e, quick);
+    const s = try d.scanColors(e, waits);
     const key = s.keyOf(e);
     if (s.drawn) |now| if (s.drawn_in == gamut and std.meta.eql(now, key)) return;
     var in: [3][]const f32 = undefined;
@@ -206,14 +214,14 @@ pub fn setFound(d: *Document, target: smart.Target, where: crowd.Place) void {
 }
 
 /// The scan in color with its repairs, unless it is there.
-pub fn scanColors(d: *Document, e: *const Edit, quick: bool) !*Colors {
+pub fn scanColors(d: *Document, e: *const Edit, waits: Waits) !*Colors {
     const w = d.source.info.width;
     const h = d.source.info.height;
     if (d.colors == null) d.colors = try .init(d.gpa, w, h);
     const s = &d.colors.?;
     var want: color.Scan = .of(e);
     want.noise = removable(d, want.noise);
-    const there = if (s.held) |*now| std.meta.eql(now.*, want) or quick and now.isNear(&want) else false;
+    const there = if (s.held) |*now| std.meta.eql(now.*, want) or waits.quick and now.isNear(&want) else false;
     if (!there) {
         d.scanWithout(e, &want.noise, s.planes);
         s.held = want;
@@ -227,7 +235,7 @@ pub fn scanColors(d: *Document, e: *const Edit, quick: bool) !*Colors {
         for (&s.small, s.planes) |*p, plane| p.update(plane, w, r.for_small.y0, r.for_small.y1);
         r.for_small = .{};
     };
-    try r.bring(d.gpa, s.planes, w, e.rendered().heal);
+    try r.bring(d.gpa, s.planes, w, e.rendered().heal, waits.apart);
     return s;
 }
 
@@ -295,6 +303,7 @@ pub fn showsColors(d: *const Document, edit: *const Edit) bool {
     const e = &edit.drawn();
     const s = if (d.colors) |*s| s else return false;
     const held = s.held orelse return false;
+    if (s.repairs.waiting != null) return false;
     // Noise can't be seen from afar, and may still have to be found.
     var want: color.Scan = .of(e);
     want.noise = held.noise;
@@ -355,7 +364,7 @@ pub fn retryNoise(d: *Document) void {
 /// Null if it can't be measured.
 pub fn measureNoise(d: *Document, e: *const Edit) !?noise.Settings {
     const model = if (d.noise) |*f| f.model else try Model.measure(d.gpa, &d.source) orelse return null;
-    const s = try d.scanColors(e, false);
+    const s = try d.scanColors(e, .{});
     const finish: Finish = .from(&d.source, e, s.held.?.wb);
     var out: noise.Settings = .suited(color.visibleNoise(&finish, &model, &d.source, &s.small));
     out.detail = e.noise.detail;
@@ -386,7 +395,7 @@ pub fn measureColors(d: *Document, e: *Edit) !void {
         }
     }
     const frame = try filmFrame(d, e) orelse return;
-    const s = try d.scanColors(e, false);
+    const s = try d.scanColors(e, .{});
     e.colors = try color.measure(d.gpa, &d.source, &s.small, e.view(), frame, .{ e.source.wb_r, e.source.wb_b }, e.tone.invert) orelse return;
 }
 
@@ -406,6 +415,6 @@ pub fn measureFilmColors(d: *Document, sample: [][3]f32, n: usize) !?Measured {
     if (!e.colors.measured) return null;
     const frame = try filmFrame(d, &e) orelse return null;
     // Without the edges, as when measuring.
-    color.sampleFilm(&d.source, &(try d.scanColors(&e, false)).small, e.view(), frame, sample, n, 0.05);
+    color.sampleFilm(&d.source, &(try d.scanColors(&e, .{})).small, e.view(), frame, sample, n, 0.05);
     return e.colors;
 }

@@ -92,6 +92,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
     - [Make your own process](#make-your-own-process)
   - [Noise reduction](#noise-reduction)
   - [HDR for digital color](#hdr-for-digital-color)
+  - [Moiré](#moiré)
   - [Healing with AI](#healing-with-ai)
 
 **Working with your pictures**
@@ -279,7 +280,7 @@ Each picture is either film or digital, and either monochrome or color. The two 
 | [*Color head*](#color-head) | | ✓ | | |
 | [*White balance*](#white-balance) and [*Process*](#process-and-camera-profiles) | | | | ✓ |
 | [*Noise reduction*](#noise-reduction) | | | | ✓ |
-| [*AI*](#healing-with-ai) in *Heal* | | | | ✓ |
+| [*Moiré*](#moiré) and [*AI*](#healing-with-ai) in *Heal* | | | | ✓ |
 
 ### Switching between kinds
 
@@ -439,7 +440,7 @@ HDR is saved with each version, and can be copied and put in presets like the re
 
 Click a speck, or paint along a hair or scratch, and it is replaced with film from nearby that has similar surroundings and no dust of its own. The copy keeps its own grain and only its density is shifted to fit. In color, the app looks for a place with the same colors around it, and shifts red, green, and blue each. Click a repair to select it, then drag the dashed outline to copy from elsewhere, or press <kbd>N</kbd> to let the app try other film. With the outlines hidden, clicking always makes a new repair. *Find* (<kbd>A</kbd>) looks for specks, hairs, scratches, and pinholes by itself and outlines them in red. Click one to leave it alone, move *Sensitivity* to see fewer or more, and press <kbd>Enter</kbd> to repair the rest in one undoable step. Long scratches along the film are followed from end to end, even where they are fainter than the grain. Rails, rows of lights, and other long lines in the picture can be taken for such scratches too; if *Settings* says which way the film runs in your holder, only lines that way are followed, and those across it are left alone. It compares every small mark with the grain and with what surrounds it, so leaves and grass are mostly left alone, but look through the outlines: a lone highlight looks just like dust. Broad faint shadows may be missed. Repairs are saved as edits, so the scan is not touched.
 
-This is *Dust*, the first tool of *Heal*. Beside it is [*Patches*](#lighter-and-darker-patches) for every picture, [*Drying marks*](#drying-marks) and [*Spills*](#spills) for monochrome film, and [*AI*](#healing-with-ai) for digital color.
+This is *Dust*, the first tool of *Heal*. Beside it is [*Patches*](#lighter-and-darker-patches) for every picture, [*Drying marks*](#drying-marks) and [*Spills*](#spills) for monochrome film, and [*Moiré*](#moiré) and [*AI*](#healing-with-ai) for digital color.
 
 | Before | After |
 |---|---|
@@ -923,9 +924,27 @@ Here [HDR](#hdr) goes by your grade instead of the density of film. What the gra
 
 There has to be something above white for this: raise *Exposure* or *Gain* until the rest of the picture looks right. If there is nothing, it says so below the sliders.
 
+### Moiré
+
+Cloth, roofs, and other patterns about as fine as the photosites can get colored bands that aren't there in life. Cameras without a low-pass filter in front of the sensor, such as many of medium format, show this the most. *Moiré*, the third tool of [*Heal*](#healing-dust-and-scratches), takes the false color away.
+
+- Paint over the bands, in one or several strokes. The brush can be much larger than for dust, and the edge of a stroke fades out.
+- *Amount* is how much of the color goes away. After painting it changes that stroke, and the next one starts with the same. Click the outline of an earlier one to change it again.
+- Large strokes take a second or so. The line above the status bar shows how far it has got, and you can go on meanwhile.
+
+| Before | After |
+|---|---|
+| ![A dark robe up close, with curved blue and brown bands across its fine weave](images/moire-before.jpg) | ![The same cloth in an even dark color, with its weave still sharp](images/moire-after.jpg) |
+
+A black robe from a Hasselblad X1D II, which has no low-pass filter, at 1:1. The colors are made three times as strong here, to show the bands better.
+
+Light and dark stay as they are, so the weave keeps its detail. But if the pattern also made false stripes of light and dark, those stay too: they can't be told from real ones.
+
+Paint only where the bands are. Thin colored threads and other small things may lose some of their own color; lower *Amount* there, or leave them out. Repairs are made in the order you add them, so take the moiré away first and do the dust after that.
+
 ### Healing with AI
 
-*AI*, the third tool of [*Heal*](#healing-dust-and-scratches), fills what you paint over with a neural network, which makes up what could be there by what is around it: lines, edges, railings, and bricks go on behind what you take away. Use it where there is nothing alike nearby to copy, and for small objects. For specks, and in skies and other even areas, *Dust* does as well.
+*AI*, the last tool of [*Heal*](#healing-dust-and-scratches), fills what you paint over with a neural network, which makes up what could be there by what is around it: lines, edges, railings, and bricks go on behind what you take away. Use it where there is nothing alike nearby to copy, and for small objects. For specks, and in skies and other even areas, *Dust* does as well.
 
 It needs a model, which the app downloads once, 208 MB, when you press *Download* under the tool or in *Settings › AI Models*. After that it works without a connection: pictures are never sent anywhere.
 
@@ -1212,7 +1231,7 @@ If the app isn't open, it opens when the assistant first needs it.
 | <kbd>H</kbd> | Heal dust and scratches (<kbd>Enter</kbd> when done) |
 | <kbd>N</kbd>, <kbd>Delete</kbd> (repair selected) | Copy from other film, remove the repair |
 | <kbd>A</kbd> (healing) | Find dust, drying marks, or spills (<kbd>Enter</kbd> to repair them, <kbd>Esc</kbd> to drop them) |
-| <kbd>L</kbd> (healing) | Switch between dust, drying marks, spills, patches, and AI |
+| <kbd>L</kbd> (healing) | Switch between dust, drying marks, spills, patches, moiré, and AI |
 | <kbd>O</kbd> (healing) | Show or hide the outlines of repairs |
 | <kbd>M</kbd>, <kbd>Shift</kbd>+<kbd>M</kbd>, <kbd>K</kbd> | New gradient, radial, or brush mask |
 | <kbd>O</kbd> | Show the selected mask in red |

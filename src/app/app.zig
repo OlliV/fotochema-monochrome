@@ -115,6 +115,7 @@ const MaskHandle = @import("../tools/mask_shapes.zig").MaskHandle;
 const Brush = @import("../tools/masks.zig").Brush;
 const ShownTone = @import("refresh.zig").ShownTone;
 const Denoising = @import("searches.zig").Denoising;
+const Demoireing = @import("searches.zig").Demoireing;
 const LookSearch = @import("searches.zig").LookSearch;
 const Finding = @import("searches.zig").Finding;
 const FogSearch = @import("searches.zig").FogSearch;
@@ -189,6 +190,7 @@ const drying_usual = 5.8;
 const spill_usual = 6.6;
 /// Wider too, as it is for things rather than specks.
 const ai_usual = 6.6;
+const moire_usual = heal_tool.moire_usual;
 
 /// Marks to go through before they are repaired, from dust or from drying.
 pub const Dust = struct {
@@ -342,6 +344,11 @@ pub const App = struct {
     /// Whether it fills with AI instead of copying, for `.film` in digital color; see `healsWithAi`.
     heal_ai: bool = false,
     ai_size: f32 = ai_usual,
+    moire_size: f32 = moire_usual,
+    /// For the next stroke over moiré, 0 to 1.
+    moire_amount: f32 = 1,
+    /// For the selected one, while a drag goes on that is too slow to follow.
+    moire_ahead: ?f32 = null,
     /// What the brush repairs. Those for drying marks, spills and edges have sizes of
     /// their own, and patches need none.
     healing: heal.Spot.Kind = .film,
@@ -362,6 +369,7 @@ pub const App = struct {
     finding: ?*Finding = null,
     fogging: ?*FogSearch = null,
     denoising: ?*Denoising = null,
+    demoireing: ?*Demoireing = null,
     look_search: ?*LookSearch = null,
     /// What came of it in the open picture.
     seen_parts: std.EnumArray(smart.Target, ?finder.Answer) = .initFill(null),
@@ -872,6 +880,9 @@ pub const App = struct {
     pub const seekNoise = searches.seekNoise;
     pub const stopNoise = searches.stopNoise;
     pub const pollNoise = searches.pollNoise;
+    pub const seekMoire = searches.seekMoire;
+    pub const stopMoire = searches.stopMoire;
+    pub const pollMoire = searches.pollMoire;
     pub const seekParts = searches.seekParts;
     pub const forgetParts = searches.forgetParts;
     pub const forgetMisses = searches.forgetMisses;
@@ -1113,6 +1124,7 @@ pub const App = struct {
         if (a.reading) |r| if (r.done.load(.acquire)) a.finishReading(r);
         a.pollFog();
         a.pollNoise();
+        a.pollMoire();
         a.pollParts();
         a.pollPrint();
         // An export reads from the open document, so let it finish first.
@@ -1129,6 +1141,7 @@ pub const App = struct {
             a.save();
             a.storeThumb();
             a.stopNoise();
+            a.stopMoire();
             a.forgetParts();
             if (a.doc) |old| old.close();
             a.doc = doc;
@@ -1314,6 +1327,7 @@ pub const App = struct {
         a.stroke.deinit(a.gpa);
         a.stroke_levels.deinit(a.gpa);
         a.stopNoise();
+        a.stopMoire();
         a.forgetParts();
         if (a.doc) |d| d.close();
         profiles.close();
@@ -1840,7 +1854,7 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.reading != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.reading != null or a.batch != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.demoireing != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
     }
 
     pub fn reveal(a: *App, s: Section) void {

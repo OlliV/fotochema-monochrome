@@ -329,6 +329,7 @@ test {
     _ = @import("raw/linear.zig");
     _ = @import("raw/scanned.zig");
     _ = @import("raw/together.zig");
+    _ = @import("repair/demoire.zig");
     _ = @import("repair/drying.zig");
     _ = @import("repair/dust.zig");
     _ = @import("repair/edge.zig");

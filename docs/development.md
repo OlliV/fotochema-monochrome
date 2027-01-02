@@ -93,6 +93,7 @@ The app is signed for the Mac that built it. To give it to others, build with `z
 | `src/repair/patch.zig`, `patch_film.zig`, `patch_rim.zig` | Finding the edge of a round or rectangular patch, and evening out the density inside |
 | `src/repair/mottle.zig` | Evening out mottle, for *Film defects* |
 | `src/repair/inpaint.zig`, `src/platform/inpaint.m` | Repairs with AI: what goes into the network and comes back, and running it on the GPU; see [the pipeline](pipeline_color.md#repairs-with-ai) |
+| `src/repair/demoire.zig` | Taking the false color of moiré away; see [the pipeline](pipeline_color.md#moiré) |
 | `src/models.zig`, `src/platform/weights.m`, `src/platform/model.m` | The models for AI: which ones are there, the list of them and reading their files, and downloading them |
 | `src/masks/masks.zig` | Masks: shapes, brush strokes, and what they change; drawn in `raster.zig`, and their tone curves in `curves.zig` |
 | `src/masks/hues.zig` | Keeping masks to some hues and saturations |

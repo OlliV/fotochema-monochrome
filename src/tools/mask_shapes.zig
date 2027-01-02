@@ -7,6 +7,7 @@ const masks = @import("../masks/masks.zig");
 const App = @import("../app/app.zig").App;
 const app_mod = @import("../app/app.zig");
 const draw = @import("../app/drawing.zig");
+const heal_tool = @import("heal.zig");
 const theme = ui_mod.theme;
 const rect = ui_mod.rect;
 const grey = ui_mod.grey;
@@ -21,7 +22,7 @@ pub fn resizeBrush(a: *App, by: f32) void {
     if (a.tool == .heal) {
         if (a.healing.isPatch()) return;
         const size = a.healSize();
-        size.* = std.math.clamp(size.* + by, heal_min, heal_max);
+        size.* = std.math.clamp(size.* + by, heal_min, if (a.healing == .moire) heal_tool.moire_max else @as(f32, heal_max));
         return;
     }
     a.brush.size = std.math.clamp(a.brush.size + by, 3, 11.5);

@@ -43,7 +43,7 @@ pub fn statusBar(a: *App, opening: ?browser.Browser.Opening) void {
     u.box(rect(left, bar.y0, bar.width(), 1), theme.line, 0);
     var progress: [1200]u8 = undefined;
     const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
-    const searched: ?f32 = if (a.finding) |f| f.progress.share() else if (a.fogging) |f| f.progress.share() else if (a.denoising) |j| j.progress.share() else null;
+    const searched: ?f32 = if (a.finding) |f| f.progress.share() else if (a.fogging) |f| f.progress.share() else if (a.denoising) |j| j.progress.share() else if (a.demoireing) |j| j.progress.share() else null;
     if (searched != null) c.fc_request_redraw_in(0.1);
     const repaired: ?f32 = if (a.mend) |m| m.job.share() else a.remade;
     const switched: ?f32 = if (a.switching) |t| if (t.prepared orelse false) 0.6 else 0.15 else null;
@@ -220,8 +220,10 @@ fn toolHint(a: *const App, d: *const Document) []const u8 {
             "Drag from the middle of a round patch to its edge · " ++ cap(.drying) ++ " rectangles · " ++ finish ++ " · click an outline to select it"
         else if (a.healsWithAi() and a.selectedHeal() == null)
             "Paint over all of what should go, and a little around it · " ++ sizes ++ cap(.drying) ++ " dust · " ++ finish ++ " · click a repair to select it"
+        else if (a.healing == .moire and a.selectedHeal() == null)
+            "Paint over colored bands in cloth and other fine patterns · " ++ sizes ++ cap(.drying) ++ " AI · " ++ finish ++ " · click an outline to select it"
         else if (a.healing == .rectangle and a.selectedHeal() == null and d.edit.medium == .color_digital)
-            "Drag along one side of a rectangular patch, from corner to corner · " ++ cap(.drying) ++ " AI · " ++ finish ++ " · click an outline to select it"
+            "Drag along one side of a rectangular patch, from corner to corner · " ++ cap(.drying) ++ " moiré · " ++ finish ++ " · click an outline to select it"
         else if (a.healing == .rectangle and a.selectedHeal() == null)
             "Drag along one side of a rectangular patch, from corner to corner · " ++ cap(.drying) ++ " dust · " ++ finish ++ " · click an outline to select it"
         else if (a.healing == .drying and a.selectedHeal() == null)

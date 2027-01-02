@@ -201,10 +201,11 @@ fn refreshColors(a: *App, d: *Document) bool {
     a.seekNoise(d, dragging);
     const look = a.finishedLook(d);
     // While a slider moves, the scan can wait. Somebody who holds an eye is looking at it.
-    d.drawColors(&look, dragging and a.held_eye == null, a.measured_colors) catch {
+    d.drawColors(&look, .{ .quick = dragging and a.held_eye == null, .apart = a.gradual }, a.measured_colors) catch {
         a.notify("Not enough memory for color", .{});
         return false;
     };
+    a.seekMoire(d);
     const s = &d.colors.?;
     var changed = false;
     const part = s.repairs.for_gpu;

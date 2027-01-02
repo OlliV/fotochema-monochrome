@@ -173,6 +173,11 @@ pub fn addEdge(d: *Document, radius: f32, points: []const [2]i32) !bool {
     return try d.addHeals(&.{.{ .kind = .edge, .radius = radius, .points = .{ .xy = points } }}) == 1;
 }
 
+/// Take false color away under a stroke.
+pub fn addMoire(d: *Document, radius: f32, points: []const [2]i32, amount: f32) !void {
+    _ = try d.addHeals(&.{.{ .kind = .moire, .radius = radius, .amount = amount, .points = .{ .xy = points } }});
+}
+
 /// Take away a round patch near a circle, from its middle and radius. Returns
 /// what was found there.
 pub fn addPatch(d: *Document, middle: geo.Vec, radius: f32) !std.meta.Tag(patching.Found) {
@@ -296,6 +301,14 @@ pub fn setHealSource(d: *Document, index: usize, from: [2]i32) !void {
     d.edit.heal = list;
 }
 
+/// How much of the false color a repair takes away.
+pub fn setHealAmount(d: *Document, index: usize, amount: f32) !void {
+    if (d.edit.heal[index].amount == amount) return;
+    const list = try d.arena.allocator().dupe(heal.Spot, d.edit.heal);
+    list[index].amount = amount;
+    d.edit.heal = list;
+}
+
 /// Have all repairs with AI made with this model.
 pub fn changeHealModels(d: *Document, model: models.Name) !void {
     const list = try d.arena.allocator().dupe(heal.Spot, d.edit.heal);
@@ -320,7 +333,7 @@ fn sourceFor(d: *Document, spot: heal.Spot, before: heal.List, tried: []const [2
     if (modes.of(d.edit.medium).channels == .one) return heal.findSource(d.gpa, &.{d.pixels}, w, spot, tried);
     var e = d.edit;
     e.heal = before;
-    const planes = (try d.scanColors(&e, true)).planes;
+    const planes = (try d.scanColors(&e, .{ .quick = true })).planes;
     return heal.findSource(d.gpa, &.{ planes[0], planes[1], planes[2] }, w, spot, tried);
 }
 

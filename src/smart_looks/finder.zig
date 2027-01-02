@@ -69,7 +69,7 @@ pub fn settle(gpa: std.mem.Allocator, d: *Document) !void {
         if (model(target)) |m| if (models.path(m).len == 0) continue;
         if (ask == null) {
             d.renderSource();
-            if (mode.channels == .three) try d.drawColors(&d.edit, false, .srgb);
+            if (mode.channels == .three) try d.drawColors(&d.edit, .{}, .srgb);
             var fine = false;
             for (Target.all) |t| fine = fine or t.isFeature() and d.edit.smart.lacks(t);
             ask = try askOf(gpa, d, fine);

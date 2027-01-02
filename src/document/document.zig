@@ -206,6 +206,8 @@ pub const Document = struct {
     pub const addDrying = repairs.addDrying;
     pub const addSpill = repairs.addSpill;
     pub const addEdge = repairs.addEdge;
+    pub const addMoire = repairs.addMoire;
+    pub const setHealAmount = repairs.setHealAmount;
     pub const addPatch = repairs.addPatch;
     pub const addBox = repairs.addBox;
     pub const addHeals = repairs.addHeals;
@@ -358,7 +360,7 @@ pub const Document = struct {
                 p.done.store(1000 + @as(u32, @intFromFloat(1000 * d.repairedShare(d.edit.heal))), .monotonic);
             }
             // Here rather than in the window, which would stand still.
-            if (modes.of(d.edit.medium).channels == .three) d.drawColors(&d.edit, false, .srgb) catch {};
+            if (modes.of(d.edit.medium).channels == .three) d.drawColors(&d.edit, .{}, .srgb) catch {};
         } else if (draw) d.renderSource();
         return d;
     }

@@ -65,7 +65,7 @@ pub fn setInvert(d: *Document, invert: bool) !void {
 pub fn pickEnd(d: *Document, end: Measured.End, x: f32, y: f32) !bool {
     const e = &d.edit;
     if (!e.colors.measured) return false;
-    const s = try d.scanColors(e, false);
+    const s = try d.scanColors(e, .{});
     const i = s.small[0].index(x, y) orelse return false;
     const f: Finish = .from(&d.source, e, s.held.?.wb);
     e.colors.pick(end, f.scanned(e, .{ s.small[0].data[i], s.small[1].data[i], s.small[2].data[i] }));

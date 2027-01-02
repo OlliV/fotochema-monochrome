@@ -269,6 +269,7 @@ fn dropDocument(a: *App) void {
     a.finishMend();
     const d = a.doc orelse return;
     a.stopNoise();
+    a.stopMoire();
     a.forgetParts();
     a.doc = null;
     a.showAll();

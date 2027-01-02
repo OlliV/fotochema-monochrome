@@ -577,7 +577,7 @@ pub const Browser = struct {
         const stamp = b.cacheStamp(j.stamp);
         const d = Document.open(b.gpa, b.io, j.path, b.first, &err) catch return .failed;
         defer d.close();
-        if (modes.of(d.edit.medium).channels == .three) d.drawColors(&d.edit, false, .srgb) catch return .failed;
+        if (modes.of(d.edit.medium).channels == .three) d.drawColors(&d.edit, .{}, .srgb) catch return .failed;
         thumbnail.fromDocument(b.gpa, j.thumb, d, null) catch return .failed;
         thumbnail.store(b.gpa, b.io, b.cache, j.path, stamp, j.thumb) catch {}; // only a cache
         return .ready;

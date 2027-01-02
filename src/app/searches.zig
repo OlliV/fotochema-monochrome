@@ -1,5 +1,5 @@
 //! What is looked for in the background while the picture is open: noise, dust, fog and
-//! what Smart looks are for. And making repairs of what was found.
+//! what Smart looks are for. Also taking moiré away where that takes long. And making repairs of what was found.
 const std = @import("std");
 const c = @import("c");
 const sensor = @import("../sensor/source.zig");
@@ -12,6 +12,7 @@ const tone = @import("../tone/tone.zig");
 const document = @import("../document/document.zig");
 const masks = @import("../masks/masks.zig");
 const heal = @import("../repair/heal.zig");
+const demoire = @import("../repair/demoire.zig");
 const dust = @import("../repair/dust.zig");
 const residue = @import("../repair/residue.zig");
 const stains = @import("../repair/stains.zig");
@@ -38,6 +39,22 @@ pub const Denoising = struct {
 
     fn run(j: *Denoising, gpa: std.mem.Allocator) void {
         j.found = denoiser.find(gpa, j.source, j.want, &j.progress);
+        j.done.store(true, .release);
+        c.fc_wake();
+    }
+};
+
+/// Taking moiré away for a large repair, in the background, in a copy of that part.
+pub const Demoireing = struct {
+    /// Null if it was waited for.
+    thread: ?std.Thread = null,
+    region: demoire.Region,
+    progress: Progress = .{},
+    solved: error{ OutOfMemory, Stopped }!demoire.Solved = error.Stopped,
+    done: std.atomic.Value(bool) = .init(false),
+
+    fn run(j: *Demoireing, gpa: std.mem.Allocator) void {
+        j.solved = j.region.solve(gpa, &j.progress);
         j.done.store(true, .release);
         c.fc_wake();
     }
@@ -326,6 +343,50 @@ pub fn pollNoise(a: *App) void {
     j.found = null; // the document has it now
     d.setNoise(found);
     if (found == null) a.notify("The noise of this picture can’t be measured", .{});
+}
+
+/// Starts what the repairs wait for, and stops what they no longer do.
+pub fn seekMoire(a: *App, d: *Document) void {
+    const colors = if (d.colors) |*s| s else return a.stopMoire();
+    const waiting = if (colors.repairs.waiting) |*w| w else return a.stopMoire();
+    if (a.demoireing) |j| {
+        if (j.region.key == waiting.key) return;
+        a.stopMoire();
+    }
+    const region = waiting.region orelse return;
+    const j = a.gpa.create(Demoireing) catch return;
+    j.* = .{ .region = region };
+    waiting.region = null;
+    a.demoireing = j;
+    j.thread = std.Thread.spawn(.{}, Demoireing.run, .{ j, a.gpa }) catch null;
+    if (j.thread == null) j.run(a.gpa);
+}
+
+/// Waits for it to end, which it soon does once stopped.
+pub fn stopMoire(a: *App) void {
+    const j = a.demoireing orelse return;
+    j.progress.stop();
+    if (j.thread) |t| t.join();
+    if (j.solved) |s| s.deinit(a.gpa) else |_| {}
+    j.region.deinit(a.gpa);
+    a.gpa.destroy(j);
+    a.demoireing = null;
+}
+
+/// Gives the repairs what they wait for. The picture is drawn with it next.
+pub fn pollMoire(a: *App) void {
+    const j = a.demoireing orelse return;
+    if (!j.done.load(.acquire)) return;
+    defer a.stopMoire();
+    const d = a.doc orelse return;
+    const colors = if (d.colors) |*s| s else return;
+    const solved = j.solved catch blk: {
+        a.notify("Not enough memory to take moiré away", .{});
+        break :blk demoire.Solved{ .key = j.region.key }; // or it would try again at once
+    };
+    j.solved = error.Stopped; // the document has it now
+    colors.repairs.take(d.gpa, solved) catch {};
+    c.fc_request_redraw();
 }
 
 /// Finds what the looks lack, one after the other, unless that was done. What is needed of

@@ -61,7 +61,7 @@ pub fn storeThumb(a: *App) void {
     // Hidden tools are missing from the pixels, but not from the thumbnail.
     if (a.thumb_stale) {
         d.renderSource();
-        if (App.inColor(d)) d.drawColors(&d.edit, false, .srgb) catch {};
+        if (App.inColor(d)) d.drawColors(&d.edit, .{}, .srgb) catch {};
     }
     a.updateThumb();
     // Edits that could not be saved would be filed under the wrong ones.
@@ -76,7 +76,7 @@ pub fn updateThumb(a: *App) void {
     if (App.inColor(d)) {
         if (!d.showsColors(&d.edit)) return;
         // Not in what the scopes measure; `refresh` draws it in that again.
-        d.drawColors(&d.edit, false, .srgb) catch return;
+        d.drawColors(&d.edit, .{}, .srgb) catch return;
     }
     thumbnail.fromDocument(a.gpa, &a.thumb, d, if (a.raster.shows(&d.edit.drawn().masks, d.edit.tone)) &a.raster else null) catch return;
     a.browser.update(d.path, &a.thumb);

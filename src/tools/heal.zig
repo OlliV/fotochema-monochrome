@@ -27,6 +27,9 @@ const spill_usual = 6.6;
 const ai_usual = 6.6;
 
 pub const edge_usual = 6;
+/// Cloth may fill much of the picture.
+pub const moire_usual: f32 = 8;
+pub const moire_max: f32 = 11;
 
 pub const dust_usual = 75;
 
@@ -35,6 +38,7 @@ fn healRadius(a: *const App) f32 {
         .drying => a.drying_size,
         .spill => a.spill_size,
         .edge => a.edge_size,
+        .moire => a.moire_size,
         else => if (a.healsWithAi()) a.ai_size else a.heal_size,
     });
 }
@@ -44,13 +48,14 @@ pub fn healSize(a: *App) *f32 {
         .drying => &a.drying_size,
         .spill => &a.spill_size,
         .edge => &a.edge_size,
+        .moire => &a.moire_size,
         else => if (a.healsWithAi()) &a.ai_size else &a.heal_size,
     };
 }
 
 /// Whether there is a search for what is being repaired.
 pub fn canFind(a: *const App) bool {
-    return !a.healing.isPatch() and !a.healsWithAi();
+    return !a.healing.isPatch() and a.healing != .moire and !a.healsWithAi();
 }
 
 pub fn setHealing(a: *App, kind: heal.Spot.Kind) void {
@@ -143,6 +148,7 @@ fn healModels(a: *App, col: *Column, d: *Document) void {
 
 pub fn selectHeal(a: *App, i: ?usize) void {
     a.healed = i;
+    a.moire_ahead = null;
     a.heal_tries = 0;
     a.heal_side = null;
 }
@@ -215,8 +221,8 @@ fn healAt(a: *const App, p: Vec) ?usize {
     while (i > 0) {
         i -= 1;
         const off = list[i].distance(p, false) - healReach(a, list[i]);
-        // Those of spills may cover much of the picture, with more to repair in it.
-        if (if (list[i].kind.isSpill()) @abs(off) <= 6 * a.scale / a.zoom else off <= 0) return i;
+        // Broad ones are selected by their outline, so that there can be others in them.
+        if (if (list[i].kind.isBroad()) @abs(off) <= 6 * a.scale / a.zoom else off <= 0) return i;
     }
     return null;
 }
@@ -327,6 +333,9 @@ pub fn healPane(a: *App, v: Rect, who: ui_mod.Id) void {
                     } else if (a.healing == .edge) {
                         const found = d.addEdge(healRadius(a), a.stroke.items) catch false;
                         if (!found) a.notify("No edge stands out there; paint along more of it, and keep it well inside the brush", .{});
+                    } else if (a.healing == .moire) {
+                        // Selected, as its amount is likely the next thing to change.
+                        if (d.addMoire(healRadius(a), a.stroke.items, a.moire_amount)) a.selectHeal(d.edit.heal.len - 1) else |_| a.notify("Not enough memory", .{});
                     } else if (a.healModel()) |model| {
                         const found = d.addHeal(healRadius(a), a.stroke.items, model) catch false;
                         if (!found) a.notify("No film nearby to repair this with; try a smaller brush", .{});
@@ -427,11 +436,11 @@ pub fn healSection(a: *App, col: *Column, d: *Document) void {
     if (u.button(b[1], "Show repairs", .{ .on = on and a.heal_outlines, .enabled = on })) a.heal_outlines = !a.heal_outlines;
     col.y += 4;
     const mode = modes.of(d.edit.medium);
-    var names: [5][]const u8 = undefined;
-    var kinds: [4]heal.Spot.Kind = undefined;
+    var names: [6][]const u8 = undefined;
+    var kinds: [5]heal.Spot.Kind = undefined;
     var many: usize = 0;
     var chosen: usize = 0;
-    for ([_][]const u8{ "Dust", "Drying marks", "Spills", "Patches" }, [_]heal.Spot.Kind{ .film, .drying, .spill, .patch }) |name, kind| {
+    for ([_][]const u8{ "Dust", "Drying marks", "Spills", "Patches", "Moiré" }, [_]heal.Spot.Kind{ .film, .drying, .spill, .patch, .moire }) |name, kind| {
         if (!mode.repairs.get(kind)) continue;
         if (a.healing == kind or a.healing.isSpill() and kind.isSpill() or a.healing.isPatch() and kind.isPatch()) chosen = many;
         names[many] = name;
@@ -461,12 +470,14 @@ pub fn healSection(a: *App, col: *Column, d: *Document) void {
     }
     var buf: [64]u8 = undefined;
     // The outline of a patch is drawn, not painted.
-    if (!a.healing.isPatch()) _ = u.slider(col.row(24), "Size", a.healSize(), .{ .min = heal_min, .max = heal_max, .default = switch (a.healing) {
+    if (!a.healing.isPatch()) _ = u.slider(col.row(24), "Size", a.healSize(), .{ .min = heal_min, .max = if (a.healing == .moire) moire_max else @as(f32, heal_max), .default = switch (a.healing) {
         .drying => drying_usual,
         .spill => spill_usual,
         .edge => edge_usual,
+        .moire => moire_usual,
         else => if (ai) ai_usual else heal_usual,
     }, .text = std.fmt.bufPrint(&buf, "{d:.0} px", .{2 * healRadius(a)}) catch "" });
+    moireAmount(a, col, d);
     const picked = on and a.selectedHeal() != null;
     const e = Column.cells(col.row(24), 3);
     if (u.button(e[0], if (mode.film) "Other film" else "Other place", .{ .enabled = on and a.selectedCopy() != null })) a.healAgain();
@@ -490,10 +501,31 @@ pub fn healSection(a: *App, col: *Column, d: *Document) void {
         .spill => "Paint over spills, with some film around them",
         .edge => "Paint along the edge",
         .patch => "Drag from the middle to the edge",
+        .moire => "Paint over colored bands in cloth",
         .rectangle => "Drag along one side, then click the opposite one",
     } else std.fmt.bufPrint(&buf, "{d} {s}", .{ count, if (count == 1) "repair" else "repairs" }) catch "";
     u.label(col.row(20), text, .body, theme.dim, .left);
     if (App.inColor(d)) healModels(a, col, d);
+}
+
+/// Of the selected repair, and of the next.
+fn moireAmount(a: *App, col: *Column, d: *Document) void {
+    const u = &a.ui;
+    const selected: ?usize = if (a.selectedHeal()) |i| if (d.edit.heal[i].kind == .moire) i else null else null;
+    if (selected == null and a.healing != .moire) return;
+    var amount = a.moire_ahead orelse if (selected) |i| d.edit.heal[i].amount else a.moire_amount;
+    const moved = u.slider(col.row(24), "Amount", &amount, .{ .min = 0, .max = 1, .default = 1, .scale = 100, .decimals = 0, .unit = "%" });
+    if (moved) a.moire_amount = amount;
+    const i = selected orelse return;
+    // Whatever was repaired later is made again on top, which takes a while with AI.
+    var slow = false;
+    for (d.edit.heal[i + 1 ..]) |*s| slow = slow or s.isAi();
+    if (moved and slow and a.gradual and u.down) {
+        a.moire_ahead = amount;
+    } else if (moved or a.moire_ahead != null and !u.down) {
+        a.moire_ahead = null;
+        d.setHealAmount(i, amount) catch a.notify("Not enough memory", .{});
+    }
 }
 
 fn findingRows(a: *App, col: *Column, finding: bool, found: usize) void {

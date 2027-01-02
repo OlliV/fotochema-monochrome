@@ -5,7 +5,8 @@
 //! repair. Repairs are made one after the other, so a later one may copy from
 //! an earlier one. Drying marks, spills, edges and patches are repaired in
 //! other ways, in `drying.zig`, `spill.zig`, `edge.zig` and `patch.zig`. In color, a neural
-//! network can fill a repair instead, in `inpaint.zig`.
+//! network can fill a repair instead, in `inpaint.zig`, and false color can be taken away,
+//! in `demoire.zig`.
 const std = @import("std");
 const drying = @import("drying.zig");
 const masks = @import("../masks/masks.zig");
@@ -13,6 +14,7 @@ const patching = @import("patch.zig");
 const spill = @import("spill.zig");
 const edging = @import("edge.zig");
 const inpaint = @import("inpaint.zig");
+const demoire = @import("demoire.zig");
 const ModelName = @import("../models.zig").Name;
 const Vec = @import("../geometry/geometry.zig").Vec;
 
@@ -20,7 +22,8 @@ pub const Spot = struct {
     /// Copy film from elsewhere, or only take away what drying left along a line,
     /// see `drying.zig`, or what changed all of a disc or a rectangle, see
     /// `patch.zig`, or areas of any shape under the brush, see `spill.zig`,
-    /// or the edge of something larger, see `edge.zig`. Only the first needs a `from`.
+    /// or the edge of something larger, see `edge.zig`, or false color, see `demoire.zig`,
+    /// which does nothing in monochrome. Only the first needs a `from`.
     kind: Kind = .film,
     /// Of the brush. For a patch, how soft its edge is.
     radius: f32 = 20,
@@ -30,6 +33,8 @@ pub const Spot = struct {
     /// src/platform/weights.m; see `inpaint.zig`. Only for the first kind, and in color. What
     /// `from` says is done without the model, and in monochrome. Empty to copy.
     model: ModelName = .{},
+    /// How much of the false color to take away, 0 to 1. Only for that kind.
+    amount: f32 = 1,
     /// One for a speck, several along a hair. For a patch, its middle and then its
     /// outline, evenly by angle; for a rectangle, as many along each side, starting
     /// at a corner. Never changed once made.
@@ -42,10 +47,15 @@ pub const Spot = struct {
         rectangle,
         spill,
         edge,
+        moire,
 
         /// What a chemical did, painted over or along its edge.
         pub fn isSpill(k: Kind) bool {
             return k == .spill or k == .edge;
+        }
+        /// May cover much of the picture, with more to repair in it.
+        pub fn isBroad(k: Kind) bool {
+            return k.isSpill() or k == .moire;
         }
         /// Evens out all that is inside an outline.
         pub fn isPatch(k: Kind) bool {
@@ -223,6 +233,7 @@ pub fn toSegment(p: Vec, a: Vec, b: Vec) f32 {
 
 /// Make one repair.
 pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
+    if (s.kind == .moire) return .{ .spot = s, .area = .{}, .before = &.{} };
     const h = pixels.len / w;
     const scan: Scan = .{ .pixels = pixels, .w = w, .h = h };
     const radius = s.size();
@@ -239,6 +250,7 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
     for (area.y0..area.y1, 0..) |y, i| @memcpy(before[i * n ..][0..n], pixels[y * w + area.x0 ..][0..n]);
     switch (s.kind) {
         .film => {},
+        .moire => unreachable, // done above
         .drying => return .{ .spot = s, .area = area, .before = before, .found = try drying.apply(gpa, pixels, w, s, area, before) },
         .spill => return .{ .spot = s, .area = area, .before = before, .found = try spill.apply(gpa, pixels, w, s, area, before) },
         .edge => return .{ .spot = s, .area = area, .before = before, .found = try edging.apply(gpa, pixels, w, s, area) },
@@ -273,6 +285,7 @@ pub fn apply(gpa: std.mem.Allocator, pixels: []f16, w: usize, s: Spot) !Patch {
 /// outline by themselves, which three times might leave colored edges, so
 /// green says what to do.
 pub fn applyColors(gpa: std.mem.Allocator, planes: [3][]f16, w: usize, s: Spot) ![3]Patch {
+    if (s.kind == .moire) return demoire.apply(gpa, planes, w, s);
     if (s.isAi()) if (try inpaint.apply(gpa, planes, w, s)) |patches| return patches;
     var out: [3]Patch = undefined;
     var made: [3]bool = @splat(false);
@@ -311,9 +324,29 @@ pub const InColors = struct {
     /// What changed since each of these was last brought up to date.
     for_small: Area = .{},
     for_gpu: Area = .{},
+    /// Results of `demoire`, the newest last. They are found again by what they were made
+    /// of, so changing an amount, or a repair elsewhere, leaves them as they are.
+    solved: std.ArrayList(demoire.Solved) = .empty,
+    /// The repair that `bring` stopped at, until its result is given to `take`.
+    waiting: ?Waiting = null,
+
+    pub const Waiting = struct {
+        spot: Spot,
+        key: u64,
+        /// Null once somebody has taken it to work on.
+        region: ?demoire.Region,
+
+        fn isFor(x: *const Waiting, s: Spot) bool {
+            return s.kind == x.spot.kind and s.radius == x.spot.radius and std.meta.eql(s.points, x.spot.points);
+        }
+    };
+    /// Results are large. Beyond this only the newest stays.
+    const most_solved = 400 << 20;
 
     pub fn deinit(r: *InColors, gpa: std.mem.Allocator) void {
         r.forget(gpa);
+        for (r.solved.items) |*s| s.deinit(gpa);
+        r.solved.deinit(gpa);
         r.made.deinit(gpa);
         r.undone.deinit(gpa);
     }
@@ -321,30 +354,73 @@ pub const InColors = struct {
     /// The planes hold a new scan, of this size.
     pub fn restart(r: *InColors, gpa: std.mem.Allocator, w: usize, h: usize) void {
         r.forget(gpa);
-        r.changed(.{ .x1 = w, .y1 = h });
+        r.changed(gpa, .{ .x1 = w, .y1 = h });
     }
 
-    /// Take back repairs up to where the lists differ, and go on from there.
-    pub fn bring(r: *InColors, gpa: std.mem.Allocator, planes: [3][]f16, w: usize, list: List) !void {
+    /// Take back repairs up to where the lists differ, and go on from there. With `apart` it
+    /// stops before one that takes long and can be worked out elsewhere, see `waiting`.
+    pub fn bring(r: *InColors, gpa: std.mem.Allocator, planes: [3][]f16, w: usize, list: List, apart: bool) !void {
         var keep: usize = 0;
         while (keep < @min(list.len, r.made.items.len) and std.meta.eql(list[keep], r.made.items[keep][0].spot)) keep += 1;
         while (r.made.items.len > keep) {
             try r.undone.ensureUnusedCapacity(gpa, 1);
-            r.undone.appendAssumeCapacity(r.swapped(planes, w, r.made.pop().?));
+            r.undone.appendAssumeCapacity(r.swapped(gpa, planes, w, r.made.pop().?));
         }
         for (list[keep..]) |spot| {
             try r.made.ensureUnusedCapacity(gpa, 1);
             if (r.undone.getLastOrNull()) |next| if (std.meta.eql(next[0].spot, spot)) {
-                r.made.appendAssumeCapacity(r.swapped(planes, w, next));
+                r.made.appendAssumeCapacity(r.swapped(gpa, planes, w, next));
                 _ = r.undone.pop();
                 continue;
             };
             // The others were made on top of another one.
             drop(gpa, &r.undone);
-            const patches = try applyColors(gpa, planes, w, spot);
+            const patches = if (spot.kind == .moire) try r.withoutMoire(gpa, planes, w, spot, apart) orelse return else try applyColors(gpa, planes, w, spot);
             r.made.appendAssumeCapacity(patches);
-            r.changed(patches[0].area);
+            r.changed(gpa, patches[0].area);
         }
+        // Whatever it was for is no longer wanted.
+        r.forgetWaiting(gpa);
+    }
+
+    /// Null if it has to be waited for.
+    fn withoutMoire(r: *InColors, gpa: std.mem.Allocator, planes: [3][]f16, w: usize, spot: Spot, apart: bool) !?[3]Patch {
+        if (r.waiting) |*x| if (x.isFor(spot)) {
+            if (r.solvedAs(x.key)) |s| return try s.blend(gpa, planes, w, spot);
+            if (apart) return null;
+        };
+        r.forgetWaiting(gpa);
+        const region: demoire.Region = try .take(gpa, .{ planes[0], planes[1], planes[2] }, w, spot);
+        if (r.solvedAs(region.key) == null and apart and !region.isSmall()) {
+            r.waiting = .{ .spot = spot, .key = region.key, .region = region };
+            return null;
+        }
+        defer region.deinit(gpa);
+        if (r.solvedAs(region.key) == null) try r.take(gpa, try demoire.solveNow(gpa, &region));
+        return try r.solvedAs(region.key).?.blend(gpa, planes, w, spot);
+    }
+
+    fn solvedAs(r: *const InColors, key: u64) ?*const demoire.Solved {
+        for (r.solved.items) |*s| if (s.key == key) return s;
+        return null;
+    }
+
+    /// Takes a result over, in any case.
+    pub fn take(r: *InColors, gpa: std.mem.Allocator, s: demoire.Solved) !void {
+        errdefer s.deinit(gpa);
+        try r.solved.append(gpa, s);
+        var sum: usize = 0;
+        for (r.solved.items) |*o| sum += o.size();
+        while (sum > most_solved and r.solved.items.len > 1) {
+            const old = r.solved.orderedRemove(0);
+            sum -= old.size();
+            old.deinit(gpa);
+        }
+    }
+
+    fn forgetWaiting(r: *InColors, gpa: std.mem.Allocator) void {
+        if (r.waiting) |*x| if (x.region) |*region| region.deinit(gpa);
+        r.waiting = null;
     }
 
     /// Into `out`, what `planes` were before any repair.
@@ -357,12 +433,14 @@ pub const InColors = struct {
         }
     }
 
-    fn swapped(r: *InColors, planes: [3][]f16, w: usize, patches: [3]Patch) [3]Patch {
+    fn swapped(r: *InColors, gpa: std.mem.Allocator, planes: [3][]f16, w: usize, patches: [3]Patch) [3]Patch {
         for (patches, planes) |p, plane| p.swap(plane, w);
-        r.changed(patches[0].area);
+        r.changed(gpa, patches[0].area);
         return patches;
     }
-    fn changed(r: *InColors, area: Area) void {
+    fn changed(r: *InColors, gpa: std.mem.Allocator, area: Area) void {
+        // It was made of what was there before.
+        r.forgetWaiting(gpa);
         r.for_small = r.for_small.join(area);
         r.for_gpu = r.for_gpu.join(area);
     }
@@ -802,7 +880,7 @@ test "repairs in color are taken back and made again exactly" {
     };
     var r: InColors = .{};
     defer r.deinit(gpa);
-    try r.bring(gpa, planes, TestFilm.w, &list);
+    try r.bring(gpa, planes, TestFilm.w, &list, false);
     try std.testing.expect(r.made.items[0][1].found);
     // Alike in all colors, or it would have a colored edge.
     const done = r.made.items[0];
@@ -820,12 +898,56 @@ test "repairs in color are taken back and made again exactly" {
     defer gpa.free(repaired);
     const kept = r.made.items[2][0].before.ptr;
     r.for_gpu = .{};
-    try r.bring(gpa, planes, TestFilm.w, none);
+    try r.bring(gpa, planes, TestFilm.w, none, false);
     try std.testing.expectEqualSlices(f16, scan, all);
     try std.testing.expect(!r.for_gpu.isEmpty());
-    try r.bring(gpa, planes, TestFilm.w, &list);
+    try r.bring(gpa, planes, TestFilm.w, &list, false);
     try std.testing.expectEqualSlices(f16, repaired, all);
     try std.testing.expectEqual(kept, r.made.items[2][0].before.ptr); // not made anew
+}
+
+test "false color is waited for, and its result used again" {
+    const gpa = std.testing.allocator;
+    const w = 1200;
+    const n = w * 1000;
+    const all = try gpa.alloc(f16, 3 * n);
+    defer gpa.free(all);
+    const planes: [3][]f16 = .{ all[0..n], all[n..][0..n], all[2 * n ..] };
+    // Waves in red alone.
+    for (0..n) |i| for (planes, 0..) |plane, k| {
+        plane[i] = @floatCast(if (k == 0) 0.2 + 0.03 * @sin(@as(f32, @floatFromInt(i % w)) / 3) else 0.2);
+    };
+    const scan = try gpa.dupe(f16, all);
+    defer gpa.free(scan);
+    var list = [_]Spot{
+        .{ .radius = 8, .from = .{ 40, 30 }, .points = .{ .xy = &.{.{ 80, 80 }} } },
+        .{ .radius = 600, .kind = .moire, .points = .{ .xy = &.{.{ 600, 500 }} } },
+        .{ .radius = 8, .from = .{ 40, 30 }, .points = .{ .xy = &.{.{ 600, 500 }} } },
+    };
+    var r: InColors = .{};
+    defer r.deinit(gpa);
+    for (0..2) |_| {
+        try r.bring(gpa, planes, w, &list, true);
+        try std.testing.expectEqual(1, r.made.items.len);
+        try std.testing.expect(r.waiting.?.region != null);
+    }
+    const region = r.waiting.?.region.?;
+    r.waiting.?.region = null;
+    defer region.deinit(gpa);
+    // Another amount is no reason to start again.
+    list[1].amount = 0.5;
+    try r.bring(gpa, planes, w, &list, true);
+    try std.testing.expectEqual(region.key, r.waiting.?.key);
+    try r.take(gpa, try demoire.solveNow(gpa, &region));
+    try r.bring(gpa, planes, w, &list, true);
+    try std.testing.expect(r.waiting == null and r.made.items.len == 3);
+    list[1].amount = 1;
+    try r.bring(gpa, planes, w, &list, true);
+    try std.testing.expect(r.waiting == null and r.solved.items.len == 1);
+    // As an export makes it.
+    const exported: [3][]f16 = .{ scan[0..n], scan[n..][0..n], scan[2 * n ..] };
+    for (list) |s| for (try applyColors(gpa, exported, w, s)) |p| p.deinit(gpa);
+    try std.testing.expectEqualSlices(f16, scan, all);
 }
 
 test "long strokes are split" {

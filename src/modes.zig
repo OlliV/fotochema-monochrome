@@ -75,7 +75,7 @@ pub const Mode = struct {
     /// The next kind of repair there is, around and around.
     pub fn repairAfter(m: *const Mode, kind: Repair) Repair {
         const all = std.enums.values(Repair);
-        const order = [_]Repair{ .film, .drying, .spill, .edge, .patch, .rectangle };
+        const order = [_]Repair{ .film, .drying, .spill, .edge, .patch, .rectangle, .moire };
         comptime std.debug.assert(order.len == all.len);
         var i = std.mem.findScalar(Repair, &order, kind).?;
         for (order) |_| {
@@ -107,7 +107,8 @@ pub const Mode = struct {
     }
 };
 
-const all_repairs: std.EnumArray(Repair, bool) = .initFill(true);
+/// False color is something the photosites of a color sensor make of the picture itself.
+const film_repairs: std.EnumArray(Repair, bool) = .init(.{ .film = true, .drying = true, .spill = true, .edge = true, .patch = true, .rectangle = true, .moire = false });
 
 const table: std.EnumArray(Medium, Mode) = .init(.{
     .film = .{
@@ -120,7 +121,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
             all.set(.noise, .none);
             break :blk all;
         },
-        .repairs = all_repairs,
+        .repairs = film_repairs,
         .polarity = true,
         .monochrome = true,
         .light = .strengths,
@@ -158,7 +159,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
             .info = .usual,
         }),
         // Dust sits on sensors as well.
-        .repairs = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = true, .rectangle = true }),
+        .repairs = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = true, .rectangle = true, .moire = false }),
         .polarity = false,
         .monochrome = false,
         .light = .strengths,
@@ -186,7 +187,7 @@ const table: std.EnumArray(Medium, Mode) = .init(.{
         .channels = .three,
         .pictures = "digital pictures in color",
         .tools = colorTools("White balance", .{ .named = "White point" }, .{ .named = "Taking lens" }, .none, .usual, .usual),
-        .repairs = color_repairs,
+        .repairs = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = true, .rectangle = true, .moire = true }),
         .polarity = false,
         .monochrome = false,
         .light = .kelvin,
@@ -227,7 +228,7 @@ fn colorTools(source: []const u8, film: Tool, lens: Tool, original: Tool, hdr: T
 }
 
 /// Film in color has drying marks and spills as well, but they can't be repaired there yet.
-const color_repairs: std.EnumArray(Repair, bool) = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = true, .rectangle = true });
+const color_repairs: std.EnumArray(Repair, bool) = .init(.{ .film = true, .drying = false, .spill = false, .edge = false, .patch = true, .rectangle = true, .moire = false });
 
 const parts_of: std.EnumArray(Medium, settings.Set) = blk: {
     @setEvalBranchQuota(100_000);
@@ -300,7 +301,10 @@ test "a mode without a tool has none of its settings, and its repairs go around"
         try t.expect(parts(m).contains(.heal));
         try t.expect(of(m).repairs.get(.patch) and !of(m).repairs.get(.drying) and !of(m).repairs.get(.spill));
     }
+    try t.expectEqual(.moire, of(.color_digital).repairAfter(.rectangle));
+    try t.expectEqual(.film, of(.film).repairAfter(.rectangle));
     for (std.enums.values(Medium)) |m| {
+        try t.expectEqual(m == .color_digital, of(m).repairs.get(.moire));
         // The app falls back on it.
         try t.expect(of(m).repairs.get(.film));
         // No two tools may share a name, as scripts find them by it.

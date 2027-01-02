@@ -208,6 +208,8 @@ pub fn of(s: Section, medium: Medium) []const Tip {
             .{ .name = "Done", .text = done, .keys = cap(.done) },
             .{ .name = "Dust", .text = "The brush replaces the shadows of dust on the sensor, and other specks and hairs, with what is nearby.", .keys = cap(.drying) },
             .{ .name = "Patches", .text = "For whole areas that came out lighter or darker. Only the light that was added or taken is evened out, so what is in the picture stays.", .keys = cap(.drying) },
+            .{ .name = "Moiré", .text = "Takes away the colored bands that cloth and other fine patterns may get in a digital picture. Paint over them. Light and dark stay as they are.", .keys = cap(.drying) },
+            .{ .name = "Amount", .text = "How much of the colored bands goes away, in the selected place or the next one you paint. Lower it if something small loses its own color." },
             .{ .name = "AI", .text = "Fills what you paint over with a neural network, which carries on lines, edges, and patterns. For small objects, and where there is nothing alike to copy. Needs a model that is downloaded once.", .keys = cap(.drying) },
             .{ .name = "Round", .text = "Drag from the middle of the patch to its edge. It needn’t be exact.", .keys = cap(.drying) },
             .{ .name = "Rectangle", .text = "Drag along one side, from corner to corner, at any angle. Then move to the opposite side and click. Hold Shift for a square.", .keys = cap(.drying) },

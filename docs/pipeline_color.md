@@ -84,6 +84,16 @@ In digital color, a repair can be filled by a neural network instead of a copy (
 
 *Find* always repairs with copies, as hundreds of fillings would take a minute each time the scan is made again.
 
+## Moiré
+
+False color is taken away as a repair too, in `src/repair/demoire.zig`, by `applyColors` and with the others, in their order. It comes after the demosaic and before any grading, which would strengthen it.
+
+- **What changes.** Only red and blue. Their ratios to green, in stops, are averaged over about 64 pixels each way in a copy a quarter as wide, which is a few waves of moiré. Green is never written, so the detail stays, and moiré in light and dark as well.
+- **Where it stops.** Places of another color or light count less. The waves themselves are still in the color the first time, so the limits are wide; a second average goes by the result of the first, with narrow ones. A pixel whose color is far from the average is taken for a real one and kept, and so is one that is nearly full.
+- **The same everywhere.** The copy is counted from the corner of the scan, and what is read goes as far around the stroke as anything can matter. So a place comes out the same whatever stroke it is in, on the screen and in exports.
+- **In the background.** The whole frame of 50 megapixels takes about a second. For the window, `InColors.bring` stops before a large one and leaves a copy of that part in `waiting`; `App.seekMoire` has it worked out in another thread, and `App.pollMoire` hands the result to `InColors.take`. Repairs that come later wait with it. Everything else, such as exports and thumbnails, works it out on the spot.
+- **Results are kept**, by a hash of the pixels and the stroke they were made of, up to 400 MB. *Amount* only blends between before and after, so it can follow the slider, and nothing is worked out again for it. If there are repairs with AI on top, they would have to be made again each time, so then it waits for the release.
+
 *Auto* (`Document.measureNoise`) works out how strong the noise is in finished tones, by the measured line and by how steeply the finish turns light into tones, on the small copy. `Settings.suited` has what follows from that.
 
 ### Film
@@ -333,6 +343,8 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | *Luminance* and *Color* of *Noise reduction*, on release | The scan with all repairs, and all that is made from it, but not the monochrome copy | Everything |
 | *Noise reduction* turned on, its *Detail*, or *Standard* or *AI* | The noise, in the background, and then the same | Everything |
 | Repair | The film around it in each plane and in the monochrome copy, layers in use, the finish | That part of the scan, and the layers |
+| Repair of moiré | Its part of the scan, in the background if it is large, and then as for any repair | The same |
+| *Amount* of moiré | A blend in that part, the repairs made after it, layers in use, the finish | The same |
 | Mask: its grade | The finish | Tables and a few numbers |
 | One of the *Smart looks* | As for a mask | The same |
 | Mask: its shape, strokes, tones, or colors | That mask, the finish | That mask, and the tables |
@@ -349,6 +361,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | The scan | `Source.flatten` and `Source.renderColors` in `src/sensor/source.zig`, called by `scan` in `src/color_pipeline/color.zig`; kept in `Document.colors`, by `Document.scanColors` |
 | Noise | `src/noise/denoiser.zig`: `find`, which uses `src/noise/noise.zig`: `find`, and `Found.without`, called by `Document.scanWithout`; in the background by `App.seekNoise` |
 | Repairs | `applyColors` in `src/repair/heal.zig` |
+| Moiré | `Region.solve` and `Solved.blend` in `src/repair/demoire.zig`; in the background by `App.seekMoire` |
 | Presence and detail | `applyDetail` in `src/color_pipeline/contrast.zig`, `InColors` in `src/detail/in_colors.zig`, `color_detail` in the shader |
 | White balance as kelvin and tint | `src/color_science/white_balance.zig` |
 | Matrix, table, or profile of the process | `matrixFor` and `lookFor` in `src/camera_profile/camera_profile.zig`, `Table` in `src/camera_profile/table.zig`, `Profile` in `src/camera_profile/dcp.zig`; `color_look` and `color_profile` in the shader |
