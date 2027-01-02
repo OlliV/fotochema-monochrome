@@ -123,6 +123,7 @@ fn render(gpa: std.mem.Allocator, io: std.Io, first: ?*Start, w: *const Work) !R
     defer d.close();
     // Better to leave it out than to show it without its edits.
     if (d.foreign_sidecar) return error.UnreadableSidecar;
+    d.dropDrawing();
     const edit = if (w.look == .straight) settings.proof(&d.edit, d.origin()) else d.edit;
     if (modes.of(edit.medium).channels == .three) return renderColors(gpa, d, edit, w);
     var image = try exporter.render(gpa, &d.source, edit);

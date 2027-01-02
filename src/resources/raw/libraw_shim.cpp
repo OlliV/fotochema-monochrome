@@ -1,5 +1,6 @@
 #include "libraw_shim.h"
 #include "jxl_tile.h"
+#include "pages.h"
 #include "shrink.h"
 #include "tiff.h"
 #include <time.h>
@@ -123,18 +124,18 @@ struct Free {
 typedef std::unique_ptr<void, Free> Bytes;
 
 // Null if it can't be read.
-static Bytes read_whole(const char *path, size_t *size, uint32_t *done) {
+static Pages<char> read_whole(const char *path, size_t *size, uint32_t *done) {
     FILE *f = fopen(path, "rb");
     if (!f) return nullptr;
-    Bytes data;
+    Pages<char> data;
     struct stat s;
     if (fstat(fileno(f), &s) == 0 && S_ISREG(s.st_mode)) {
         const size_t n = size_t(s.st_size);
-        data.reset(malloc(n ? n : 1));
+        data = pages<char>(n);
         size_t got = 0;
         while (data && got < n) {
             const size_t want = n - got < (4u << 20) ? n - got : 4u << 20;
-            const size_t now = fread(static_cast<char *>(data.get()) + got, 1, want, f);
+            const size_t now = fread(data.get() + got, 1, want, f);
             got += now;
             if (now < want) {
                 if (ferror(f)) data.reset();
@@ -202,9 +203,9 @@ struct FcRaw {
     std::atomic<bool> damaged{false};
     // Red, green and blue of a file that has all three at every pixel, such
     // as a film scanner's, averaged into one plane.
-    std::unique_ptr<uint16_t[]> folded;
+    Pages<uint16_t> folded;
     // The three as they were, for pictures in color.
-    std::unique_ptr<uint16_t[]> colors;
+    Pages<uint16_t> colors;
     // What an ordinary TIFF holds, in color or not.
     std::unique_ptr<uint16_t, Free> finished;
 };
@@ -218,9 +219,9 @@ static bool fold(FcRaw *raw, FcRawInfo *info) {
     const uint16_t(*three)[3] = d.rawdata.color3_image;
     const size_t w = d.sizes.width, h = d.sizes.height;
     const size_t pitch = d.sizes.raw_pitch / (four ? sizeof *four : sizeof *three);
-    raw->folded.reset(new (std::nothrow) uint16_t[w * h]);
+    raw->folded = pages<uint16_t>(size_t(w) * h);
     if (!raw->folded) return false;
-    raw->colors.reset(new (std::nothrow) uint16_t[w * h * 3]);
+    raw->colors = pages<uint16_t>(size_t(w) * h * 3);
     if (!raw->colors) return false;
     for (size_t y = 0; y < h; y++) {
         const size_t row = (y + d.sizes.top_margin) * pitch + d.sizes.left_margin;
@@ -308,8 +309,8 @@ static const char *read_jxl(FcRaw *raw, const uint8_t *bytes, size_t size, FcRaw
     Polynomial curves[3];
     if (!polynomials(c.dng_levels.rawopcodes[1], uint32_t(raw_w), uint32_t(raw_h), curves)) return "This DNG has a tone curve of a kind that is not supported";
     std::unique_ptr<uint16_t[]> tables(new (std::nothrow) uint16_t[3 * 65536]);
-    raw->folded.reset(new (std::nothrow) uint16_t[w * h]);
-    raw->colors.reset(new (std::nothrow) uint16_t[w * h * 3]);
+    raw->folded = pages<uint16_t>(size_t(w) * h);
+    raw->colors = pages<uint16_t>(size_t(w) * h * 3);
     if (!tables || !raw->folded || !raw->colors) return "Out of memory";
     const auto light = [&](int i, int v) {
         const double black = double(c.black) + c.cblack[i], white = c.dng_levels.dng_whitelevel[i] ? c.dng_levels.dng_whitelevel[i] : c.maximum;
@@ -701,7 +702,7 @@ static bool read_finished(FcRaw *raw, const void *bytes, size_t size, FcRawInfo 
     info->data = raw->finished.get();
     info->stride = info->width;
     if (!info->rgb) return true;
-    raw->folded.reset(new (std::nothrow) uint16_t[n]);
+    raw->folded = pages<uint16_t>(n);
     if (!raw->folded) return false;
     const uint16_t *p = raw->finished.get();
     for (size_t i = 0; i < n; i++, p += 3) raw->folded[i] = uint16_t((p[0] * 3u + p[1] * 5u + p[2] * 2u + 5) / 10);
@@ -722,11 +723,11 @@ static bool fit(FcRaw *raw, FcRawInfo *info) {
     const double scale = double(FC_MOST_SIDE) / std::max(w, h);
     const uint32_t to_w = std::max(1u, uint32_t(lround(w * scale))), to_h = std::max(1u, uint32_t(lround(h * scale)));
     // One after the other, and without what it is made from, as they are large.
-    std::unique_ptr<uint16_t[]> one = shrink(info->data, info->stride, w, h, 1, to_w, to_h);
+    Pages<uint16_t> one = shrink(info->data, info->stride, w, h, 1, to_w, to_h);
     if (!one) return false;
     raw->folded = std::move(one);
     if (info->colors) {
-        std::unique_ptr<uint16_t[]> three = shrink(info->colors, size_t(w) * 3, w, h, 3, to_w, to_h);
+        Pages<uint16_t> three = shrink(info->colors, size_t(w) * 3, w, h, 3, to_w, to_h);
         if (!three) return false;
         raw->colors = std::move(three);
         info->colors = raw->colors.get();
@@ -753,7 +754,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     lib.set_dataerror_handler(on_data_error, raw);
 
     size_t size = 0;
-    Bytes bytes = read_whole(path, &size, done);
+    Pages<char> bytes = read_whole(path, &size, done);
     if (!bytes) return fail(raw, err, n, libraw_strerror(LIBRAW_IO_ERROR));
     if (is_finished(path, nullptr)) {
         if (!read_finished(raw, bytes.get(), size, info)) return fail(raw, err, n, "This TIFF is damaged, or of a kind that can't be read");
@@ -773,7 +774,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
         if (lib.imgdata.idata.filters != 0 || lib.imgdata.idata.colors != 3)
             return fail(raw, err, n, "DNGs compressed as JPEG XL are only supported with red, green and blue at every pixel so far");
         *info = {};
-        const char *wrong = read_jxl(raw, static_cast<const uint8_t *>(bytes.get()), size, info, done);
+        const char *wrong = read_jxl(raw, reinterpret_cast<const uint8_t *>(bytes.get()), size, info, done);
         if (wrong) return fail(raw, err, n, wrong);
     } else {
         raw->file->unpacking = true;

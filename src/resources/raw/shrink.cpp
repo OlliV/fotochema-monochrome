@@ -71,9 +71,9 @@ template <typename In> void mix(const Taps &t, In in, size_t n, float *out, floa
 
 } // namespace
 
-std::unique_ptr<uint16_t[]> shrink(const uint16_t *from, size_t stride, uint32_t w, uint32_t h, uint32_t channels, uint32_t to_w, uint32_t to_h) try {
+Pages<uint16_t> shrink(const uint16_t *from, size_t stride, uint32_t w, uint32_t h, uint32_t channels, uint32_t to_w, uint32_t to_h) try {
     const size_t n = size_t(to_w) * channels;
-    std::unique_ptr<uint16_t[]> out(new (std::nothrow) uint16_t[n * to_h]);
+    Pages<uint16_t> out = pages<uint16_t>(n * to_h);
     if (!out) return nullptr;
     const std::vector<Taps> across = along(w, to_w), down = along(h, to_h);
     size_t most = 0;

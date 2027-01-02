@@ -45,7 +45,7 @@ bool fc_load_preview(const char *path, float *pixels, uint32_t max, uint32_t *wi
 }
 
 uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t w, uint32_t h, int channels, int format, float quality,
-                         const uint8_t *icc, size_t icc_len, size_t *out_len) {
+                         const uint8_t *icc, size_t icc_len, size_t *out_len, void **owner) {
     @autoreleasepool {
         const size_t count = (size_t)w * h * channels;
         const bool jpeg = format == FC_FORMAT_JPEG;
@@ -76,10 +76,19 @@ uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t w, uint32_t h, int cha
         CGImageRelease(image);
         CGDataProviderRelease(provider);
         CGColorSpaceRelease(space);
+        if (ok && owner) {
+            *out_len = out.length;
+            *owner = (void *)CFBridgingRetain(out);
+            return out.mutableBytes;
+        }
         uint8_t *result = ok ? malloc(out.length) : NULL;
         if (!result) return NULL;
         memcpy(result, out.bytes, out.length);
         *out_len = out.length;
         return result;
     }
+}
+
+void fc_encoded_free(void *owner) {
+    if (owner) CFRelease(owner);
 }

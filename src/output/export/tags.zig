@@ -156,8 +156,9 @@ pub fn exifBlock(arena: Allocator, m: *const Metadata, size: Size) ![]u8 {
 }
 
 /// Add metadata to a finished TIFF file: a new first directory at the end, with
-/// all that was in the old one.
-pub fn addToTiff(arena: Allocator, file: []const u8, m: *const Metadata, size: Size) ![]u8 {
+/// all that was in the old one. Returns what comes after the file, which only has where
+/// that is changed: it is as large as the picture, and copying it would take as much again.
+pub fn addToTiff(arena: Allocator, file: []u8, m: *const Metadata, size: Size) ![]const u8 {
     if (file.len < 8) return error.BadTiff;
     const endian: std.builtin.Endian = if (std.mem.eql(u8, file[0..2], "II")) .little else if (std.mem.eql(u8, file[0..2], "MM")) .big else return error.BadTiff;
     if (std.mem.readInt(u16, file[2..4], endian) != 42) return error.BadTiff;
@@ -181,9 +182,8 @@ pub fn addToTiff(arena: Allocator, file: []const u8, m: *const Metadata, size: S
         } else try root.items.append(arena, .{ .tag = tag, .type = std.mem.readInt(u16, e[2..4], endian), .count = std.mem.readInt(u32, e[4..8], endian), .data = e[8..12], .placed = true });
     }
     const first = try w.directory(root.items.items);
-    const out = try std.mem.concat(arena, u8, &.{ file, w.out.items });
-    std.mem.writeInt(u32, out[4..8], first, endian);
-    return out;
+    std.mem.writeInt(u32, file[4..8], first, endian);
+    return w.out.items;
 }
 
 const exif_mark = "Exif\x00\x00";
@@ -374,7 +374,8 @@ test "metadata is added to a TIFF without losing what it had" {
         try old.text(0x10f, "Not this");
         const at = try w.directory(old.items.items);
         std.mem.writeInt(u32, w.out.items[4..8], at, endian);
-        const out = try addToTiff(arena, w.out.items, &m, .{ .w = 77, .h = 5 });
+        const more = try addToTiff(arena, w.out.items, &m, .{ .w = 77, .h = 5 });
+        const out = try std.mem.concat(arena, u8, &.{ w.out.items, more });
         const first = std.mem.readInt(u32, out[4..8], endian);
         try std.testing.expectEqual(@as(u32, 77), std.mem.readInt(u32, (try find(out, first, 0x100, endian)).?[0..4], endian));
         try std.testing.expectEqualStrings("Some encoder\x00", (try find(out, first, 0x131, endian)).?);
@@ -386,7 +387,8 @@ test "metadata is added to a TIFF without losing what it had" {
         const gps = std.mem.readInt(u32, (try find(out, first, 0x8825, endian)).?[0..4], endian);
         try std.testing.expectEqualStrings("S\x00", (try find(out, gps, 1, endian)).?);
     }
-    try std.testing.expectError(error.BadTiff, addToTiff(arena, "II*\x00\xff\xff\xff\x00", &m, .{ .w = 1, .h = 1 }));
+    var bad = "II*\x00\xff\xff\xff\x00".*;
+    try std.testing.expectError(error.BadTiff, addToTiff(arena, &bad, &m, .{ .w = 1, .h = 1 }));
 }
 
 test "metadata is added to a JPEG in place of older EXIF" {

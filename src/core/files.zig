@@ -2,9 +2,14 @@
 const std = @import("std");
 
 pub fn writeAtomic(io: std.Io, path: []const u8, bytes: []const u8) !void {
+    return writeAllAtomic(io, path, &.{bytes});
+}
+
+/// The same for a file in parts, one after the other.
+pub fn writeAllAtomic(io: std.Io, path: []const u8, parts: []const []const u8) !void {
     var f = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true });
     defer f.deinit(io);
-    try f.file.writeStreamingAll(io, bytes);
+    for (parts) |bytes| try f.file.writeStreamingAll(io, bytes);
     try f.replace(io);
 }
 

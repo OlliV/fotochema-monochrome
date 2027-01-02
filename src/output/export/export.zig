@@ -273,32 +273,34 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const sensor.Source, given:
     const h: usize = source.info.height;
     const area = try reframing.reach(gpa, w, h, edit);
     const n = area.w * area.h;
-    const toned = try pages.alloc(f32, 3 * n);
-    defer pages.free(toned);
-    const parts: [3][]f32 = .{ toned[0..n], toned[n..][0..n], toned[2 * n ..] };
+    // Each is freed as soon as it isn't needed for the rest, as they are large.
+    var parts: [3][]f32 = @splat(&.{});
+    defer for (parts) |part| pages.free(part);
+    for (&parts) |*part| part.* = try pages.alloc(f32, n);
     var out: BothColors = .{ .rgb = undefined };
     {
-        const pixels = try pages.alloc(f16, 3 * w * h);
-        var held = true;
-        defer if (held) pages.free(pixels);
+        var planes: colors.Planes = @splat(&.{});
+        defer for (planes) |plane| pages.free(plane);
+        for (&planes) |*plane| plane.* = try pages.alloc(f16, w * h);
         var raster: Raster = .init(gpa, w, h, Raster.detail);
         defer raster.deinit();
-        const planes: colors.Planes = .{ pixels[0 .. w * h], pixels[w * h ..][0 .. w * h], pixels[2 * w * h ..] };
-        const even = try source.flatten(gpa, edit.flat.use());
-        defer if (even) |f| f.deinit();
-        const lit = if (even) |*f| &f.source else source;
-        if (edit.masks.readsTones()) {
-            // Masks go by the tones in monochrome, as on the screen.
-            try lit.render(gpa, edit.rendered().source, edit.optics(), planes[0]);
-            for (edit.rendered().heal) |spot| (try heal.apply(gpa, planes[0], w, spot)).deinit(gpa);
-            raster.reading = .{ .guide = try .of(gpa, planes[0], w), .tone = edit.tone };
+        {
+            const even = try source.flatten(gpa, edit.flat.use());
+            defer if (even) |f| f.deinit();
+            const lit = if (even) |*f| &f.source else source;
+            if (edit.masks.readsTones()) {
+                // Masks go by the tones in monochrome, as on the screen.
+                try lit.render(gpa, edit.rendered().source, edit.optics(), planes[0]);
+                for (edit.rendered().heal) |spot| (try heal.apply(gpa, planes[0], w, spot)).deinit(gpa);
+                raster.reading = .{ .guide = try .of(gpa, planes[0], w), .tone = edit.tone };
+            }
+            if (try withoutNoise(gpa, source, &edit)) |clean| {
+                defer clean.deinit();
+                const clean_even = try clean.source.flatten(gpa, edit.flat.use());
+                defer if (clean_even) |f| f.deinit();
+                colors.scan(gpa, if (clean_even) |*f| &f.source else &clean.source, &edit, planes);
+            } else colors.scan(gpa, lit, &edit, planes);
         }
-        if (try withoutNoise(gpa, source, &edit)) |clean| {
-            defer clean.deinit();
-            const clean_even = try clean.source.flatten(gpa, edit.flat.use());
-            defer if (clean_even) |f| f.deinit();
-            colors.scan(gpa, if (clean_even) |*f| &f.source else &clean.source, &edit, planes);
-        } else colors.scan(gpa, lit, &edit, planes);
         for (edit.rendered().heal) |spot| for (try heal.applyColors(gpa, planes, w, spot)) |p| p.deinit(gpa);
         var last: Finish = .of(source, &edit);
         last.gamut = gamut;
@@ -310,30 +312,32 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const sensor.Source, given:
         const calms = shines and last.shine != null and edit.hdr.smooth > 0;
         var calm: calming.Calm = if (calms) try .of(gpa, .{ planes[0], planes[1], planes[2] }, w, edit.tone.invert) else .{};
         defer calm.deinit(gpa);
-        const as_scanned: []f16 = if (calms and contrast.layersFor(&edit).any) try pages.dupe(f16, pixels) else &.{};
-        defer pages.free(as_scanned);
+        var as_scanned: colors.Planes = @splat(&.{});
+        defer for (as_scanned) |plane| pages.free(plane);
+        if (calms and contrast.layersFor(&edit).any) for (&as_scanned, planes) |*copy, plane| {
+            copy.* = try pages.dupe(f16, plane);
+        };
         // From the same small copy as on the screen, so that both glow alike.
         var glows = try glowsOf(gpa, planes, w, &last, &edit, &raster);
         defer if (glows) |*g| g.deinit(gpa);
         if (glows) |*g| last.glows = g;
         try contrast.applyDetail(gpa, planes, w, &last, &edit, &raster, .{ .x0 = area.x0, .y0 = area.y0, .x1 = area.x0 + area.w, .y1 = area.y0 + area.h });
-        try last.run(gpa, f16, f32, planes, w, area.x0, area.y0, parts, area.w, .{ .raster = &raster });
-        if (!shines) {
-            pages.free(pixels); // not needed for the rest, and large
-            held = false;
-        }
-        out.rgb = try reframeAll(gpa, parts, w, h, area, edit);
+        const cover: Cover = .{ .raster = &raster };
+        if (shines) try last.run(gpa, f16, f32, planes, w, area.x0, area.y0, parts, area.w, cover) else try finishAll(gpa, &last, &planes, w, area, parts, cover);
+        out.rgb = try reframeAll(gpa, &parts, w, h, area, edit, !shines);
         errdefer for (out.rgb) |image| gpa.free(image.data);
         if (shines) {
-            const scan = if (as_scanned.len > 0) as_scanned else pixels;
-            const grain: Finish.Grain = .{ .calm = &calm, .planes = .{ scan[0 .. w * h], scan[w * h ..][0 .. w * h], scan[2 * w * h ..] }, .smooth = edit.hdr.smooth };
-            try last.runAbove(gpa, f16, planes, w, area.x0, area.y0, parts, area.w, .{ .raster = &raster }, if (calms) grain else null);
-            pages.free(pixels);
-            held = false;
+            const before = if (as_scanned[0].len > 0) as_scanned else planes;
+            const grain: Finish.Grain = .{ .calm = &calm, .planes = .{ before[0], before[1], before[2] }, .smooth = edit.hdr.smooth };
+            try last.runAbove(gpa, f16, planes, w, area.x0, area.y0, parts, area.w, cover, if (calms) grain else null);
+            for ([_]*colors.Planes{ &planes, &as_scanned }) |all| for (all) |*plane| {
+                pages.free(plane.*);
+                plane.* = &.{};
+            };
             // The vignette knows nothing above white, so it comes afterwards.
             var bare = edit;
             bare.vignette.edges = 0;
-            const bright = try reframeAll(gpa, parts, w, h, area, bare);
+            const bright = try reframeAll(gpa, &parts, w, h, area, bare, true);
             const job: Compare = .{ .r = .of(edit, &.{}, w, h, area, &.{}), .rgb = out.rgb, .bright = bright, .dim = dim, .stops = last.hdr_stops };
             parallel.balanced(bright[0].h, job, Compare.run);
             out.gains = .{ .planes = bright, .stops = last.hdr_stops };
@@ -377,13 +381,47 @@ fn withoutNoise(gpa: std.mem.Allocator, source: *const sensor.Source, edit: *con
     return try found.without(source, use);
 }
 
-fn reframeAll(gpa: std.mem.Allocator, toned: [3][]const f32, w: usize, h: usize, area: Area, edit: Edit) ![3]Image {
+/// Finishes `area` of the scan from the bottom up, and frees what is done with of it on the
+/// way, so that it and the larger result are never there as a whole.
+fn finishAll(gpa: std.mem.Allocator, f: *const Finish, planes: *colors.Planes, w: usize, area: Area, out: [3][]f32, cover: Cover) !void {
+    const curves = try gpa.alloc(ColorCurves, 1 + f.masks.len);
+    defer gpa.free(curves);
+    ColorCurves.bakeAll(curves, f);
+    const pages = std.heap.page_allocator;
+    const step = @max(64, area.h / 8 + 1);
+    var end = area.h;
+    while (end > 0) {
+        const from = end -| step;
+        var part = out;
+        for (&part) |*o| o.* = o.*[from * area.w .. end * area.w];
+        f.runWith(curves, f16, f32, .{ planes[0], planes[1], planes[2] }, w, area.x0, area.y0 + from, part, area.w, cover);
+        end = from;
+        const left = (area.y0 + from) * w;
+        for (planes) |*plane| if (left == 0) {
+            pages.free(plane.*);
+            plane.* = &.{};
+        } else if (pages.resize(plane.*, left)) {
+            plane.* = plane.*[0..left];
+        };
+    }
+    for (planes) |*plane| {
+        pages.free(plane.*);
+        plane.* = &.{};
+    }
+}
+
+/// With `free` each of `toned` is freed once it was used.
+fn reframeAll(gpa: std.mem.Allocator, toned: *[3][]f32, w: usize, h: usize, area: Area, edit: Edit, free: bool) ![3]Image {
     var out: [3]Image = undefined;
     var made: usize = 0;
     errdefer for (out[0..made]) |image| gpa.free(image.data);
-    for (&out, toned) |*image, plane| {
-        image.* = try reframing.reframe(gpa, plane, w, h, area, edit);
+    for (&out, toned) |*image, *plane| {
+        image.* = try reframing.reframe(gpa, plane.*, w, h, area, edit);
         made += 1;
+        if (free) {
+            std.heap.page_allocator.free(plane.*);
+            plane.* = &.{};
+        }
     }
     return out;
 }
@@ -477,9 +515,15 @@ const Tone = struct {
 /// Three samples per pixel, of an image for each color.
 pub fn interleaved(gpa: std.mem.Allocator, rgb: *const [3]Image) ![]u16 {
     const out = try gpa.alloc(u16, 3 * rgb[0].data.len);
-    for (rgb, 0..) |image, channel| for (image.data, 0..) |v, i| {
-        out[i * 3 + channel] = v;
+    const Work = struct {
+        rgb: *const [3]Image,
+        out: []u16,
+        fn run(j: @This(), y0: usize, y1: usize) void {
+            const w: usize = j.rgb[0].w;
+            for (y0 * w..y1 * w) |i| j.out[i * 3 ..][0..3].* = .{ j.rgb[0].data[i], j.rgb[1].data[i], j.rgb[2].data[i] };
+        }
     };
+    parallel.balanced(rgb[0].h, Work{ .rgb = rgb, .out = out }, Work.run);
     return out;
 }
 
@@ -504,10 +548,14 @@ fn runColors(gpa: std.mem.Allocator, io: std.Io, source: *const sensor.Source, e
     const pages = std.heap.page_allocator;
     var samples = try interleaved(pages, &rgb);
     defer pages.free(samples);
+    const size: tags.Size = .{ .w = rgb[0].w, .h = rgb[0].h };
+    for (&rgb) |*image| {
+        gpa.free(image.data);
+        image.data = &.{};
+    }
     var arena: std.heap.ArenaAllocator = .init(pages);
     defer arena.deinit();
     const info = edit.info.only(options.include);
-    const size: tags.Size = .{ .w = rgb[0].w, .h = rgb[0].h };
     var peak: f32 = 0;
     if (map) |m| if (options.hdrOnly()) {
         const bright = try m.apply(pages, samples);
@@ -516,12 +564,30 @@ fn runColors(gpa: std.mem.Allocator, io: std.Io, source: *const sensor.Source, e
         peak = m.peak();
     };
     const file = try encodeWith(arena.allocator(), samples, size, .{ .rgb = options.gamut }, peak, map, &info, options);
-    try files.writeAtomic(io, path, file);
-    return file.len;
+    defer file.deinit();
+    return file.write(io, path);
 }
 
+/// A file as it is written. It is as large as the picture if it is a TIFF, so it isn't copied.
+const File = struct {
+    parts: [2][]const u8,
+    /// The encoder's own memory, and that from malloc.
+    owner: ?*anyopaque = null,
+    bytes: ?[*]u8 = null,
+
+    fn deinit(f: File) void {
+        c.fc_encoded_free(f.owner);
+        std.c.free(f.bytes);
+    }
+
+    fn write(f: File, io: std.Io, path: []const u8) !usize {
+        try files.writeAllAtomic(io, path, &f.parts);
+        return f.parts[0].len + f.parts[1].len;
+    }
+};
+
 /// `encode`, with the map unless the picture itself is in HDR.
-fn encodeWith(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind: Samples, peak: f32, map: ?gain.Map, info: *const Metadata, options: Options) ![]const u8 {
+fn encodeWith(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind: Samples, peak: f32, map: ?gain.Map, info: *const Metadata, options: Options) !File {
     const m = map orelse return encode(arena, samples, size, kind, peak, "", info, options);
     if (options.hdrOnly()) return encode(arena, samples, size, kind, peak, "", info, options);
     const channels: c_int = @intCast(m.channels);
@@ -529,13 +595,15 @@ fn encodeWith(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, k
     var len: usize = 0;
     const encoded = switch (options.format) {
         .jxl => c.fc_jxl_encode_map(m.image.data.ptr, m.image.w, m.image.h, channels, @min(options.quality, 99), options.lossless, &len),
-        .jpeg => c.fc_encode_image(m.image.data.ptr, m.image.w, m.image.h, channels, @backingInt(options.format), options.quality, profile.ptr, profile.len, &len),
+        .jpeg => c.fc_encode_image(m.image.data.ptr, m.image.w, m.image.h, channels, @backingInt(options.format), options.quality, profile.ptr, profile.len, &len, null),
         .tiff => unreachable, // has no HDR
     };
     if (encoded == null) return error.EncodingFailed;
     defer std.c.free(encoded);
     if (options.format == .jxl) return encode(arena, samples, size, kind, 0, try gain.bundle(arena, encoded[0..len], m), info, options);
-    return gain.join(arena, try encode(arena, samples, size, kind, 0, "", info, options), encoded[0..len], m);
+    const picture = try encode(arena, samples, size, kind, 0, "", info, options);
+    defer picture.deinit();
+    return .{ .parts = .{ try gain.join(arena, picture.parts[0], encoded[0..len], m), "" } };
 }
 
 /// Render, encode and write. Returns the size of the file.
@@ -577,15 +645,15 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, source: *const sensor.Source, edi
         peak = m.peak();
     };
     const file = try encodeWith(arena, rgb orelse image.data, size, if (rgb != null) .{ .rgb = .srgb } else .grey, peak, map, &info, options);
-    try files.writeAtomic(io, path, file);
-    return file.len;
+    defer file.deinit();
+    return file.write(io, path);
 }
 
 const Samples = union(enum) { grey, rgb: fwg.Gamut };
 
 /// A file with its metadata, of grey or of red, green and blue. `peak` and `box`
 /// are for HDR in JPEG XL.
-fn encode(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind: Samples, peak: f32, box: []const u8, info: *const Metadata, options: Options) ![]const u8 {
+fn encode(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind: Samples, peak: f32, box: []const u8, info: *const Metadata, options: Options) !File {
     var exif: []const u8 = "";
     var xmp: []const u8 = "";
     if (options.format == .jxl and !info.isEmpty()) {
@@ -602,19 +670,21 @@ fn encode(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind:
         },
     };
     const p3 = std.meta.eql(kind, .{ .rgb = .display_p3 });
+    var owner: ?*anyopaque = null;
     const encoded = switch (options.format) {
         .jxl => c.fc_jxl_encode(samples.ptr, size.w, size.h, channels, p3, peak, if (options.lossless) 100 else @min(options.quality, 99), options.lossless, exif.ptr, exif.len, xmp.ptr, xmp.len, box.ptr, box.len, &len),
-        .tiff, .jpeg => c.fc_encode_image(samples.ptr, size.w, size.h, channels, @backingInt(options.format), options.quality, profile.ptr, profile.len, &len),
+        .tiff, .jpeg => c.fc_encode_image(samples.ptr, size.w, size.h, channels, @backingInt(options.format), options.quality, profile.ptr, profile.len, &len, &owner),
     };
     if (encoded == null) return error.EncodingFailed;
-    defer std.c.free(encoded);
-    const file: []const u8 = encoded[0..len];
+    const bytes: []u8 = encoded[0..len];
+    var file: File = .{ .parts = .{ bytes, "" }, .owner = owner, .bytes = if (owner == null) encoded else null };
+    errdefer file.deinit();
     if (!info.isEmpty()) switch (options.format) {
         .jxl => {}, // has it already
-        .tiff => return tags.addToTiff(arena, file, info, size),
-        .jpeg => return tags.addToJpeg(arena, file, info, size),
+        .tiff => file.parts[1] = try tags.addToTiff(arena, bytes, info, size),
+        .jpeg => file.parts[0] = try tags.addToJpeg(arena, bytes, info, size),
     };
-    return arena.dupe(u8, file);
+    return file;
 }
 
 // ---------------------------------------------------------------- tests

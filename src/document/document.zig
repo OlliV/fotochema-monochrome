@@ -492,6 +492,19 @@ pub const Document = struct {
         gpa.destroy(d);
     }
 
+    /// Frees what is only there to be shown, for exports and prints: they go by `source` and
+    /// `edit`. Nothing can be drawn or measured after this.
+    pub fn dropDrawing(d: *Document) void {
+        if (d.colors) |*s| s.deinit(d.gpa);
+        d.colors = null;
+        d.dropPatches(0);
+        d.forgetUndone();
+        d.forgetMottle();
+        d.gpa.free(d.pixels);
+        d.pixels = &.{};
+        d.drawn = false;
+    }
+
     pub fn renderSource(d: *Document) void {
         d.renderAs(d.edit.rendered());
     }

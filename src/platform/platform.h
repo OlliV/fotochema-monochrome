@@ -372,9 +372,11 @@ void fc_load_fonts(float scale, const uint32_t *codepoints, size_t count, FcGlyp
 
 enum { FC_FORMAT_TIFF, FC_FORMAT_JXL, FC_FORMAT_JPEG };
 // Encodes 16-bit grey (1 channel) or RGB (3) as TIFF (16-bit) or JPEG (8-bit) with the given ICC
-// profile. Any thread. Returns a malloc'd buffer, or null.
+// profile. Any thread. Returns a malloc'd buffer, or null. With `owner` it is the encoder's own
+// instead of a copy, as it is large, until `fc_encoded_free` of what is put there.
 uint8_t *fc_encode_image(const uint16_t *pixels, uint32_t width, uint32_t height, int channels, int format, float quality,
-                         const uint8_t *icc, size_t icc_len, size_t *out_len);
+                         const uint8_t *icc, size_t icc_len, size_t *out_len, void **owner);
+void fc_encoded_free(void *owner);
 
 // Lets the window show colors that sRGB doesn't have, which are below 0 or above 1
 // there. macOS converts them for the screen, and cuts off what that doesn't have.

@@ -34,7 +34,7 @@ test "an ordinary TIFF is light by its color profile, in color and in grey" {
             samples[(y * w + x) * case.channels + k] = tone(x, y, k);
         };
         var len: usize = 0;
-        const bytes = c.fc_encode_image(&samples, w, h, @intCast(case.channels), c.FC_FORMAT_TIFF, 0, case.profile.ptr, case.profile.len, &len);
+        const bytes = c.fc_encode_image(&samples, w, h, @intCast(case.channels), c.FC_FORMAT_TIFF, 0, case.profile.ptr, case.profile.len, &len, null);
         defer std.c.free(bytes);
         try tmp.dir.writeFile(io, .{ .sub_path = "a.tif", .data = bytes[0..len] });
         const path = try tmp.dir.realPathFileAlloc(io, "a.tif", gpa);
@@ -135,7 +135,7 @@ test "a picture larger than the app has room for is made smaller, without rims a
         for (samples, 0..) |*v, i| v.* = at(if (upright) i / channels / short else i / channels % long, i % channels);
         const profile: []const u8 = if (channels == 3) &icc.srgb else &icc.grey_srgb;
         var len: usize = 0;
-        const bytes = c.fc_encode_image(samples.ptr, w_, h_, @intCast(channels), c.FC_FORMAT_TIFF, 0, profile.ptr, profile.len, &len);
+        const bytes = c.fc_encode_image(samples.ptr, w_, h_, @intCast(channels), c.FC_FORMAT_TIFF, 0, profile.ptr, profile.len, &len, null);
         defer std.c.free(bytes);
         try tmp.dir.writeFile(io, .{ .sub_path = "a.tif", .data = bytes[0..len] });
         const path = try tmp.dir.realPathFileAlloc(io, "a.tif", gpa);

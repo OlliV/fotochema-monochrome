@@ -124,6 +124,7 @@ pub const Batch = struct {
         };
         const to = found orelse return .skipped;
         try finder.settle(b.gpa, d);
+        d.dropDrawing();
         _ = try exporter.run(b.gpa, b.io, &d.source, d.edit, to, b.options);
         if (b.first_written[0] == 0) _ = std.fmt.bufPrintSentinel(&b.first_written, "{s}", .{to}, 0) catch {};
         return .written;

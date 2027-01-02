@@ -1,6 +1,7 @@
 //! Entry point and the C callbacks the platform layer drives us with.
 const std = @import("std");
 const c = @import("c");
+const Split = @import("core/memory.zig").Split;
 const App = @import("app/app.zig").App;
 const settings = @import("document/settings.zig");
 const models = @import("platform/models.zig");
@@ -167,10 +168,13 @@ fn usePreferences() void {
     if (live) |*l| l.set(preferences.letsAssistants());
 }
 
+var memory: Split = undefined;
+
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len > 1 and std.mem.eql(u8, args[1], "--mcp")) return relay.run(init.gpa, init.io);
-    app = .init(init.gpa, init.io);
+    memory = .{ .small = init.gpa };
+    app = .init(memory.allocator(), init.io);
     app.begin();
     defer app.deinit();
     var model_folder: [4096]u8 = @splat(0);
@@ -256,6 +260,7 @@ test {
     _ = @import("core/files.zig");
     _ = @import("core/geometry/geometry.zig");
     _ = @import("core/geometry/perspective.zig");
+    _ = @import("core/memory.zig");
     _ = @import("core/natural.zig");
     _ = @import("core/parallel.zig");
     _ = @import("core/simd.zig");
