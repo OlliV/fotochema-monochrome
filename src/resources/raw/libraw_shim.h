@@ -11,10 +11,17 @@ extern "C" {
 
 typedef struct FcRaw FcRaw;
 
+// The most pixels a picture is wide or high in the app. That is the size of the largest
+// texture of the GPUs of M1 to M4 (Apple7 to Apple9 in Apple's Metal Feature Set Tables). M5
+// and newer (Apple10) have room for 32768, which isn't used: see "Large pictures" in
+// docs/development.md before changing it.
+enum { FC_MOST_SIDE = 16384 };
+
 enum { FC_POLARITY_UNKNOWN, FC_NEGATIVE, FC_POSITIVE };
 
 typedef struct {
-    uint32_t width, height;  // active area, in photosites
+    uint32_t width, height;  // active area, in photosites; at most FC_MOST_SIDE
+    uint32_t file_width, file_height; // the same as in the file, which is more if it was made smaller to fit
     uint32_t stride;         // in uint16_t elements
     const uint16_t *data;    // first active photosite, black NOT subtracted
     bool mono;               // the sensor has no color filters; cfa is all green

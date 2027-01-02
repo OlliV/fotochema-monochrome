@@ -85,6 +85,12 @@ pub const Source = struct {
         return if (s.info.finished) .finished else if (s.info.scanner) .scan else if (s.hasColors()) .color else .mono;
     }
 
+    /// The width and height in the file, if the picture was made smaller to fit into the app.
+    pub fn shrunk(s: *const Source) ?[2]u32 {
+        if (s.info.file_width <= s.info.width and s.info.file_height <= s.info.height) return null;
+        return .{ s.info.file_width, s.info.file_height };
+    }
+
     /// Whether there is anything for the modes in color: color filters, or a file with
     /// all three colors at every pixel.
     pub fn hasColors(s: *const Source) bool {

@@ -148,7 +148,7 @@ Raise it when an older app would *misread* the file. Don't when it would only *m
 
 **Better algorithms.** If an improvement would visibly change pictures that are already edited, keep the old way, and add an enum to the settings of that step with the old way as its default. New pictures start with the new one. The format version can't do this job: a file is written anew at every save, so the number says nothing about how the picture was meant to look. `source.demosaic` is such an enum: `linear` if it is missing, and `lmmse` for new pictures.
 
-**The size of the RAW.** `src_w` and `src_h` come from LibRaw. If an update of LibRaw crops some camera's files differently, all sidecars for that camera are refused. Check this when updating it.
+**The size of the RAW.** `src_w` and `src_h` come from LibRaw. If an update of LibRaw crops some camera's files differently, all sidecars for that camera are refused. Check this when updating it. For pictures more than 16384 pixels wide or high they are the size it was made smaller to, so raising that limit would have the same effect; see *Large pictures* in [development.md](development.md#how-some-of-it-works).
 
 ## How to raise it
 

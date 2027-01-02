@@ -1,5 +1,6 @@
 #include "libraw_shim.h"
 #include "jxl_tile.h"
+#include "shrink.h"
 #include "tiff.h"
 #include <time.h>
 #define LIBRAW_LIBRARY_BUILD // for the decoders' own functions, see Cosines
@@ -709,6 +710,35 @@ static bool read_finished(FcRaw *raw, const void *bytes, size_t size, FcRawInfo 
     return true;
 }
 
+static bool too_large(uint32_t w, uint32_t h) { return w > FC_MOST_SIDE || h > FC_MOST_SIDE; }
+
+// Makes a picture smaller that the app has no room for. Only for those without color
+// filters. False if there isn't enough memory.
+static bool fit(FcRaw *raw, FcRawInfo *info) {
+    const uint32_t w = info->width, h = info->height;
+    info->file_width = w;
+    info->file_height = h;
+    if (!too_large(w, h)) return true;
+    const double scale = double(FC_MOST_SIDE) / std::max(w, h);
+    const uint32_t to_w = std::max(1u, uint32_t(lround(w * scale))), to_h = std::max(1u, uint32_t(lround(h * scale)));
+    // One after the other, and without what it is made from, as they are large.
+    std::unique_ptr<uint16_t[]> one = shrink(info->data, info->stride, w, h, 1, to_w, to_h);
+    if (!one) return false;
+    raw->folded = std::move(one);
+    if (info->colors) {
+        std::unique_ptr<uint16_t[]> three = shrink(info->colors, size_t(w) * 3, w, h, 3, to_w, to_h);
+        if (!three) return false;
+        raw->colors = std::move(three);
+        info->colors = raw->colors.get();
+    }
+    raw->finished.reset();
+    raw->lib.recycle();
+    info->data = raw->folded.get();
+    info->stride = info->width = to_w;
+    info->height = to_h;
+    return true;
+}
+
 static int fail(FcRaw *raw, char *err, size_t n, const char *msg) {
     snprintf(err, n, "%s", msg);
     delete raw;
@@ -727,8 +757,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     if (!bytes) return fail(raw, err, n, libraw_strerror(LIBRAW_IO_ERROR));
     if (is_finished(path, nullptr)) {
         if (!read_finished(raw, bytes.get(), size, info)) return fail(raw, err, n, "This TIFF is damaged, or of a kind that can't be read");
-        // More than a texture can hold.
-        if (info->width > 16384 || info->height > 16384) return fail(raw, err, n, "TIFFs more than 16384 pixels wide or high are not supported");
+        if (!fit(raw, info)) return fail(raw, err, n, "Out of memory");
         *out = raw;
         return 0;
     }
@@ -736,8 +765,9 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     if (!raw->file) return fail(raw, err, n, "Out of memory");
     int rc = lib.open_datastream(raw->file.get());
     if (rc != LIBRAW_SUCCESS) return fail(raw, err, n, libraw_strerror(rc));
-    // More than a texture can hold.
-    if (lib.imgdata.sizes.width > 16384 || lib.imgdata.sizes.height > 16384) return fail(raw, err, n, "Pictures more than 16384 pixels wide or high are not supported");
+    // Each photosite has only one color, so these can't be made smaller before demosaicing.
+    if (lib.imgdata.idata.filters != 0 && too_large(lib.imgdata.sizes.width, lib.imgdata.sizes.height))
+        return fail(raw, err, n, "RAW files more than 16384 pixels wide or high are only supported once demosaiced");
     const bool jxl = lib.in_jxl();
     if (jxl) {
         if (lib.imgdata.idata.filters != 0 || lib.imgdata.idata.colors != 3)
@@ -856,6 +886,7 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     // Everything needed is copied, and LibRaw's own copy of a scan has room
     // for four colors.
     if (rgb) lib.recycle();
+    if (!fit(raw, info)) return fail(raw, err, n, "Out of memory");
     *out = raw;
     return 0;
 }

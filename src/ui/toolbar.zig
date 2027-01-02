@@ -39,9 +39,14 @@ pub fn toolbar(a: *App) void {
     if (i.shutter > 0 and i.shutter < 0.6) out.print("   1/{d:.0} s", .{1 / i.shutter}) catch {} else if (i.shutter > 0) out.print("   {d:.1} s", .{i.shutter}) catch {};
     if (i.aperture > 0) out.print("   f/{d:.1}", .{i.aperture}) catch {};
     if (i.iso > 0) out.print("   ISO {d:.0}", .{i.iso}) catch {};
-    const meta = std.mem.trimStart(u8, out.buffered(), " ");
+    const before = out.end;
+    if (d.source.shrunk()) |was| out.print("   Shrunk from {d} × {d}", .{ was[0], was[1] }) catch {};
+    const all = std.mem.trimStart(u8, out.buffered(), " ");
+    const shrunk = std.mem.trimStart(u8, out.buffered()[before..], " ");
     const meta_x = 128 + u.textWidth(.strong, name) + 18;
     const end = a.size.x - app_mod.inspector_w;
+    // Without the rest if there is only room for that.
+    const meta = if (shrunk.len > 0 and meta_x + u.textWidth(.body, all) >= end - 438) shrunk else all;
     // It stays, unlike the notice on opening.
     if (i.incomplete) {
         u.text(.body, meta_x, 24, "Incomplete file", theme.accent);

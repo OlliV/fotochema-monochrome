@@ -132,6 +132,8 @@ Other files may be decoded meanwhile: for thumbnails, exports, prints, pasting, 
 
 LibRaw knows DNGs compressed as JPEG XL but leaves decoding them to others. Those with red, green, and blue at every pixel, such as the panoramas of Lightroom, are decoded by `read_jxl` with libjxl, a tile on each thread. They were compressed with a curve, which the file has as a `MapPolynomial` in `OpcodeList2`. That is undone at once, so everything after it sees light at 16 bits. The transparency mask, which says what part of a panorama has a picture, is not read.
 
+Pictures more than 16384 pixels wide or high are made smaller at the end of `fc_raw_open`, before anything else sees them; see [Large pictures](development.md#how-some-of-it-works).
+
 An ordinary TIFF is read by ImageIO instead and converted by its color profile to linear light in Rec. 2020 at 16 bits, or to one channel if it is grey. `fc_tiff_kind` tells it from a camera's RAW in a `.tif` by the directories in the file, as LibRaw would take some finished pictures for RAWs. In monochrome its colors are mixed when it is opened.
 
 Repairs that take longer than a tenth of a second are made between redraws, with their progress at the bottom of the window: `Document.renderSome` when they are made again, `mendSome` when what was found is repaired. Until the last one is made, the screen keeps the picture from before.
@@ -164,7 +166,7 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 
 | Step | Code |
 |---|---|
-| Decode | `src/resources/raw/libraw_shim.cpp`, with `src/resources/raw/jxl_tile.cpp` for DNGs in JPEG XL, and `src/resources/raw/tiff.m` for ordinary TIFFs |
+| Decode | `src/resources/raw/libraw_shim.cpp`, with `src/resources/raw/jxl_tile.cpp` for DNGs in JPEG XL, `src/resources/raw/shrink.cpp` for large pictures, and `src/resources/raw/tiff.m` for ordinary TIFFs |
 | Light through the film | `Source.render` and `Source.flatten` in `src/resources/sensor/source.zig`, called by `Document.renderAs` |
 | Evening out mottle | `find` and `apply` in `src/pipeline/monochrome/mottle.zig`, called by `Document.evenOut` and by `render` in `src/output/export/export.zig` |
 | Repairs | `apply` in `src/pipeline/repair/heal.zig`, in `src/pipeline/repair/drying.zig` for drying marks, `src/pipeline/repair/spill.zig` and `src/pipeline/repair/edge.zig` for spills, and `src/pipeline/repair/patch.zig` for patches |

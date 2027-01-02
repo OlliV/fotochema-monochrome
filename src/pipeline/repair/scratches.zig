@@ -24,7 +24,7 @@ pub const scratches = struct {
     /// What each strip has to stand out by, for there is always some way through
     /// the grain that does a little.
     const toll = 2.4;
-    const most_rows = 16384;
+    const most_rows = @import("c").FC_MOST_SIDE;
     const least_strips = 5;
     const least_sum = 11;
 

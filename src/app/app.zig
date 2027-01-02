@@ -1136,7 +1136,7 @@ pub const App = struct {
         c.fc_follow_download(null);
         if (a.load_result) |doc| {
             a.notice[0] = 0;
-            if (doc.foreign_sidecar) a.notify("The saved edits could not be read, so this starts fresh. The old file will be kept as .bak", .{}) else if (doc.source.info.incomplete) a.notify("This file is incomplete: part of the picture is missing. The rest can be edited as usual", .{});
+            if (doc.foreign_sidecar) a.notify("The saved edits could not be read, so this starts fresh. The old file will be kept as .bak", .{}) else if (doc.source.info.incomplete) a.notify("This file is incomplete: part of the picture is missing. The rest can be edited as usual", .{}) else if (doc.source.shrunk()) |was| a.notify("This picture is {d} × {d} pixels, more than there is room for. It is shown, edited and exported at {d} × {d}", .{ was[0], was[1], doc.source.info.width, doc.source.info.height });
             a.finishMend();
             a.save();
             a.storeThumb();

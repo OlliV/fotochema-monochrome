@@ -152,6 +152,7 @@ fn buildLibRaw(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.
     mod.addIncludePath(dep.path(""));
     mod.addCSourceFiles(.{ .root = dep.path(""), .files = &libraw_sources, .flags = flags });
     mod.addCSourceFile(.{ .file = b.path("src/resources/raw/libraw_shim.cpp"), .flags = flags });
+    mod.addCSourceFile(.{ .file = b.path("src/resources/raw/shrink.cpp"), .flags = flags });
     return b.addLibrary(.{ .name = "raw", .linkage = .static, .root_module = mod });
 }
 

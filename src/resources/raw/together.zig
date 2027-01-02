@@ -113,3 +113,22 @@ test "files decoded at the same time come out as they do alone" {
     try std.testing.expectEqual(readers.len, started);
     for (readers) |r| try std.testing.expectEqual(0, r.wrong);
 }
+
+test "a RAW with color filters that is too large says so" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const made: Made = .{ .seed = 1 };
+    const data = try made.file(gpa);
+    defer gpa.free(data);
+    std.mem.writeInt(u32, data[10 + 12 + 8 ..][0..4], c.FC_MOST_SIDE + 2, .little); // its width
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.dng", .data = data });
+    const path = try tmp.dir.realPathFileAlloc(io, "a.dng", gpa);
+    defer gpa.free(path);
+    var raw: ?*c.FcRaw = null;
+    var info: c.FcRawInfo = undefined;
+    var err: [256]u8 = @splat(0);
+    try std.testing.expect(c.fc_raw_open(path.ptr, &raw, &info, &err, err.len, null) != 0);
+    try std.testing.expect(std.mem.indexOf(u8, &err, "demosaiced") != null);
+}

@@ -139,6 +139,7 @@ Raw files from film scanners open too: the DNGs that VueScan and SilverFast writ
 - Noise reduction works, but only the standard way, as the AI needs a file that wasn't demosaiced.
 - Where the file says that the lens was corrected already, as in a panorama, no lens profile is used unless you turn it on.
 - The parts of a panorama that no picture covered are black.
+- A very large one is made smaller, as described below.
 
 **TIFF files** open as well, whether another program, a scanner, or this app wrote them, in color or greyscale. They are finished pictures, so they differ a little from RAW files:
 
@@ -159,9 +160,11 @@ Not supported for now:
 - Reduced-size RAWs such as Canon's sRAW.
 - JPEG files.
 - DNGs compressed as JPEG XL that haven't been demosaiced, and those compressed as ordinary JPEG with some loss, as older versions of Lightroom wrote.
-- Pictures more than 16384 pixels wide or high.
+- RAW files more than 16384 pixels wide or high that haven't been demosaiced. Other pictures of that size are made smaller, see below.
 
 RAW files of those kinds are listed in the browser, but say why when you open them.
+
+**Very large pictures**, such as panoramas, are made smaller when they open if they are more than 16384 pixels wide or high: the longer side becomes 16384 pixels, and the shape stays the same. The app says so, and shows the size in the file at the top. Exports and prints are made from the smaller picture. The file itself isn't changed. This is the same on every Mac, so that edits fit wherever the picture is opened.
 
 A file that was cut short, such as by a copy or download that didn't finish, often still opens. The app then says that it is incomplete, and what there is of the picture can be edited and exported. The missing part shows as if no light had come through the film, and *Auto* takes no notice of it. Now and then too little is left for a file to open at all. If you can, copy it again from where it came from.
 

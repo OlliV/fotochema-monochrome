@@ -108,3 +108,62 @@ test "a TIFF that was cut short opens all the same, and says so" {
         try std.testing.expectEqual(len < file.len, info.incomplete);
     }
 }
+
+test "a picture larger than the app has room for is made smaller, without rims at hard edges" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const long = 20000;
+    const short = 50;
+    const most = c.FC_MOST_SIDE;
+    const step = @as(f64, long) / most;
+    // Along the long side it gets lighter, and then it is black with a stripe of white.
+    const edge = 15000;
+    const stripe = 16000;
+    const at = struct {
+        fn at(i: usize, channel: usize) u16 {
+            if (i >= edge) return if (i >= stripe and i < stripe + 500) 65535 else 2000;
+            return @intCast(20000 + i * 2 + channel * 3000);
+        }
+    }.at;
+    for ([_]usize{ 3, 1 }) |channels| for ([_]bool{ false, true }) |upright| {
+        const w_: u32 = if (upright) short else long;
+        const h_: u32 = if (upright) long else short;
+        const samples = try gpa.alloc(u16, long * short * channels);
+        defer gpa.free(samples);
+        for (samples, 0..) |*v, i| v.* = at(if (upright) i / channels / short else i / channels % long, i % channels);
+        const profile: []const u8 = if (channels == 3) &icc.srgb else &icc.grey_srgb;
+        var len: usize = 0;
+        const bytes = c.fc_encode_image(samples.ptr, w_, h_, @intCast(channels), c.FC_FORMAT_TIFF, 0, profile.ptr, profile.len, &len);
+        defer std.c.free(bytes);
+        try tmp.dir.writeFile(io, .{ .sub_path = "a.tif", .data = bytes[0..len] });
+        const path = try tmp.dir.realPathFileAlloc(io, "a.tif", gpa);
+        defer gpa.free(path);
+        var raw: ?*c.FcRaw = null;
+        var info: c.FcRawInfo = undefined;
+        var err: [256]u8 = @splat(0);
+        try std.testing.expectEqual(0, c.fc_raw_open(path.ptr, &raw, &info, &err, err.len, null));
+        defer c.fc_raw_close(raw);
+        try std.testing.expectEqual([4]u32{ w_, h_, if (upright) 41 else most, if (upright) most else 41 }, [4]u32{ info.file_width, info.file_height, info.width, info.height });
+        try std.testing.expect(info.stride == info.width and (info.colors != null) == (channels == 3));
+
+        const darkest: f64 = light(2000);
+        for (0..most) |i| {
+            const place = if (upright) i * info.width + 20 else 20 * info.width + i;
+            const from = (@as(f64, @floatFromInt(i)) + 0.5) * step - 0.5;
+            const grey = @as(f64, @floatFromInt(info.data[place])) / 65535;
+            // Neither darker than black nor lighter than white next to where they meet.
+            if (from > edge + 2) try std.testing.expect(grey > darkest - 3e-4);
+            if (from > stripe + 2 and from < stripe + 498) try std.testing.expect(grey > 0.999);
+            if (from > edge - 3) continue;
+            const near: usize = @intFromFloat(@round(from));
+            if (channels == 1) try std.testing.expectApproxEqAbs(light(at(near, 0)), grey, 1e-3) else {
+                // Mixed the same way as the three colors are.
+                const v = info.colors[place * 3 ..][0..3];
+                const mixed = (@as(f64, @floatFromInt(v[0])) * 3 + @as(f64, @floatFromInt(v[1])) * 5 + @as(f64, @floatFromInt(v[2])) * 2) / 10 / 65535;
+                try std.testing.expectApproxEqAbs(mixed, grey, 1e-4);
+            }
+        }
+    };
+}
