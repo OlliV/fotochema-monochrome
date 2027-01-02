@@ -106,7 +106,7 @@ To show pictures on a video monitor through a Blackmagic UltraStudio or DeckLink
 
 ## Licence
 
-Copyright (C) 2026 Olli Vanhoja
+Copyright (C) 2026-2027 Olli Vanhoja
 
 GNU General Public License, version 3; see [LICENSE.txt](LICENSE.txt).
 
