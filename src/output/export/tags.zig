@@ -6,6 +6,9 @@ const meta = @import("../../resources/metadata/metadata.zig");
 const Metadata = meta.Metadata;
 const Allocator = std.mem.Allocator;
 
+/// What made the file, as it says itself.
+const software = "Fotochema Monochrome " ++ @import("about").version;
+
 pub const Size = struct { w: u32, h: u32 };
 
 pub const Type = enum(u16) { byte = 1, ascii = 2, short = 3, long = 4, rational = 5, undefined = 7, signed_rational = 10 };
@@ -123,6 +126,7 @@ pub fn rootEntries(arena: Allocator, w: *Writer, m: *const Metadata, size: Size)
     try root.text(0x010e, if (m.caption.len > 0) m.caption.slice() else m.title.slice());
     try root.text(0x010f, m.camera_make.slice());
     try root.text(0x0110, m.camera.slice());
+    try root.text(0x0131, software);
     try root.text(0x013b, m.creator.slice());
     try root.text(0x8298, m.copyright.slice());
     try root.ints(0x8769, u32, .long, 1, &.{try w.directory(exif.items.items)});
@@ -149,7 +153,10 @@ fn sexagesimal(degrees: f64) [6]u32 {
 pub fn exifBlock(arena: Allocator, m: *const Metadata, size: Size) ![]u8 {
     var w: Writer = .{ .arena = arena, .endian = .little, .base = 0 };
     try w.out.appendSlice(arena, "II\x2a\x00\x00\x00\x00\x00");
-    const root = try rootEntries(arena, &w, m, size);
+    var root = try rootEntries(arena, &w, m, size);
+    // Upright, as all exports are. In a JPEG macOS passes over a directory with little
+    // more than the software unless it has this.
+    try root.ints(0x0112, u16, .short, 1, &.{1});
     const at = try w.directory(root.items.items);
     std.mem.writeInt(u32, w.out.items[4..8], at, .little);
     return w.out.items;
@@ -233,6 +240,7 @@ pub fn xmp(arena: Allocator, m: *const Metadata) ![]u8 {
         \\<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
         \\<rdf:Description rdf:about=""
         \\ xmlns:dc="http://purl.org/dc/elements/1.1/"
+        \\ xmlns:xmp="http://ns.adobe.com/xap/1.0/"
         \\ xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/"
         \\ xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
         \\ xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
@@ -243,6 +251,7 @@ pub fn xmp(arena: Allocator, m: *const Metadata) ![]u8 {
         \\
     );
     var buf: [64]u8 = undefined;
+    try simple(w, "xmp:CreatorTool", software); // where XMP has what EXIF calls Software
     try simple(w, "tiff:Make", m.camera_make.slice());
     try simple(w, "tiff:Model", m.camera.slice());
     try simple(w, "exifEX:LensMake", m.lens_make.slice());
@@ -371,6 +380,7 @@ test "metadata is added to a TIFF without losing what it had" {
         var old: List = .{ .arena = arena, .endian = endian };
         try old.ints(0x100, u32, .long, 1, &.{77});
         try old.text(0x131, "Some encoder");
+        try old.text(0x13c, "Some computer");
         try old.text(0x10f, "Not this");
         const at = try w.directory(old.items.items);
         std.mem.writeInt(u32, w.out.items[4..8], at, endian);
@@ -378,7 +388,8 @@ test "metadata is added to a TIFF without losing what it had" {
         const out = try std.mem.concat(arena, u8, &.{ w.out.items, more });
         const first = std.mem.readInt(u32, out[4..8], endian);
         try std.testing.expectEqual(@as(u32, 77), std.mem.readInt(u32, (try find(out, first, 0x100, endian)).?[0..4], endian));
-        try std.testing.expectEqualStrings("Some encoder\x00", (try find(out, first, 0x131, endian)).?);
+        try std.testing.expectEqualStrings("Some computer\x00", (try find(out, first, 0x13c, endian)).?);
+        try std.testing.expectEqualStrings(software ++ "\x00", (try find(out, first, 0x131, endian)).?);
         try std.testing.expectEqualStrings("Rolleiflex\x00", (try find(out, first, 0x10f, endian)).?);
         const exif = std.mem.readInt(u32, (try find(out, first, 0x8769, endian)).?[0..4], endian);
         try std.testing.expectEqualStrings("1998:10:12 14:05:00\x00", (try find(out, exif, 0x9003, endian)).?);
@@ -399,6 +410,8 @@ test "metadata is added to a JPEG in place of older EXIF" {
     try std.testing.expect(std.mem.startsWith(u8, out, "\xff\xd8\xff\xe0\x00\x04JF\xff\xe1"));
     try std.testing.expect(std.mem.endsWith(u8, out, "?>\xff\xe2\x00\x04ic\xff\xda\x00\x02data\xff\xd9"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out, exif_mark));
+    try std.testing.expect(std.mem.find(u8, out, software ++ "\x00") != null);
+    try std.testing.expect(std.mem.find(u8, out, "<xmp:CreatorTool>" ++ software ++ "<") != null);
     try std.testing.expect(std.mem.find(u8, out, "A &amp; &lt;B&gt;") != null);
     try std.testing.expect(std.mem.find(u8, out, "<AnalogExif:ExposureNumber>12A</AnalogExif:ExposureNumber>") != null);
     try std.testing.expect(std.mem.find(u8, out, "<AnalogExif:Developer>Rodinal 1+50<") != null);

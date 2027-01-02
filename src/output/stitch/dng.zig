@@ -123,7 +123,6 @@ fn entries(arena: Allocator, w: *tags.Writer, p: *const Picture, starts: []const
     try root.ints(274, u16, .short, 1, &.{([4]u16{ 1, 6, 3, 8 })[@intCast(info.orientation & 3)]});
     try root.ints(277, u16, .short, 1, &.{@intCast(n)});
     try root.ints(284, u16, .short, 1, &.{1});
-    try root.text(305, "Fotochema Monochrome");
     if (three) {
         try root.ints(322, u32, .long, 1, &.{tile});
         try root.ints(323, u32, .long, 1, &.{tile});

@@ -35,6 +35,9 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "c", .module = headers.createModule() }},
     });
+    const about = b.addOptions();
+    about.addOption([]const u8, "version", version);
+    root.addOptions("about", about); // exported files say what made them
     // Assistants look things up in it.
     root.addAnonymousImport("guide", .{ .root_source_file = b.path("docs/guide.md") });
     root.addAnonymousImport("fwg_reference", .{ .root_source_file = b.path("docs/fwg/fwg_reference.json") }); // for tests

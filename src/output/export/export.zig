@@ -656,7 +656,7 @@ const Samples = union(enum) { grey, rgb: fwg.Gamut };
 fn encode(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind: Samples, peak: f32, box: []const u8, info: *const Metadata, options: Options) !File {
     var exif: []const u8 = "";
     var xmp: []const u8 = "";
-    if (options.format == .jxl and !info.isEmpty()) {
+    if (options.format == .jxl) {
         exif = try tags.exifBlock(arena, info, size);
         xmp = try tags.xmp(arena, info);
     }
@@ -679,11 +679,11 @@ fn encode(arena: std.mem.Allocator, samples: []const u16, size: tags.Size, kind:
     const bytes: []u8 = encoded[0..len];
     var file: File = .{ .parts = .{ bytes, "" }, .owner = owner, .bytes = if (owner == null) encoded else null };
     errdefer file.deinit();
-    if (!info.isEmpty()) switch (options.format) {
+    switch (options.format) {
         .jxl => {}, // has it already
         .tiff => file.parts[1] = try tags.addToTiff(arena, bytes, info, size),
         .jpeg => file.parts[0] = try tags.addToJpeg(arena, bytes, info, size),
-    };
+    }
     return file;
 }
 
