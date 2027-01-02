@@ -448,6 +448,13 @@ pub fn transfer(arena: std.mem.Allocator, e: *Edit, from: *const Edit, wanted: S
         .original_center => out.original.offset = from.original.offset,
         // Otherwise it was only measured, and is of no use.
         .white_balance => if (from.source.mode == .color) assign(&out, from, p),
+        // What a file knows of its own light is better than what another knows, or doesn't.
+        .flat => if (!e.flat.from_file or from.flat.light.text.len > 0 and !from.flat.from_file) {
+            out.flat = from.flat;
+            out.flat.from_file = false;
+        } else if (from.flat.from_file) {
+            out.flat.enabled = from.flat.enabled;
+        },
         else => assign(&out, from, p),
     };
     // The same numbers, though each picture was measured on its own.
@@ -824,4 +831,27 @@ test "which parts include a field" {
     const mine: Set = .initMany(&.{ .crop, .info_film });
     try std.testing.expect(includes(mine, "info", "film") and includes(mine, "info", "iso"));
     try std.testing.expect(!includes(mine, "info", "creator") and !includes(.empty, "info", "film"));
+}
+
+test "the light a file knows itself isn't pasted over, except by a picture of it" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const Light = @FieldType(@FieldType(Edit, "flat"), "light");
+    const own: Light = .{ .text = "own" };
+    const other: Light = .{ .text = "other" };
+    var from: Edit = .{};
+    var to: Edit = .{ .flat = .{ .enabled = true, .from_file = true, .light = own } };
+    try transfer(arena.allocator(), &to, &from, .initOne(.flat));
+    try std.testing.expect(to.flat.enabled and to.flat.light.text.ptr == own.text.ptr);
+    from.flat = .{ .enabled = false, .from_file = true, .light = other };
+    try transfer(arena.allocator(), &to, &from, .initOne(.flat));
+    try std.testing.expect(!to.flat.enabled and to.flat.light.text.ptr == own.text.ptr);
+    from.flat = .{ .enabled = true, .light = other };
+    try transfer(arena.allocator(), &to, &from, .initOne(.flat));
+    try std.testing.expect(to.flat.enabled and !to.flat.from_file and to.flat.light.text.ptr == other.text.ptr);
+    // Good for others, but then it isn't their own.
+    from.flat = .{ .enabled = true, .from_file = true, .light = own };
+    to.flat = .{};
+    try transfer(arena.allocator(), &to, &from, .initOne(.flat));
+    try std.testing.expect(to.flat.enabled and !to.flat.from_file and to.flat.light.text.ptr == own.text.ptr);
 }

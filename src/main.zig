@@ -345,6 +345,7 @@ test {
     _ = @import("resources/camera_profile/process.zig");
     _ = @import("resources/camera_profile/xmp.zig");
     _ = @import("resources/flat_field/flat.zig");
+    _ = @import("resources/flat_field/gain_map.zig");
     _ = @import("resources/lens/bend.zig");
     _ = @import("resources/lens/correction.zig");
     _ = @import("resources/lens/lcp.zig");

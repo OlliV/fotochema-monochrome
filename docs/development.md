@@ -87,7 +87,7 @@ What is in them, by subject:
 | `src/resources/sensor/source.zig` | The scan as light: what the rest of the app gets |
 | `src/resources/sensor/demosaic.zig` | Picks how photosites become planes. The methods have a file each: `neutral.zig` (*Every photosite*), `malvar.zig`, and `lmmse.zig` |
 | `src/resources/sensor/lens_light.zig`, `flatten.zig`, `proxy.zig` | Undoing what lenses did to the light, using a flat field, and the small copy that measurements are made on |
-| `src/resources/flat_field/` | Flat field: measuring the light (`measure.zig`), evening it out (`flat.zig`), and the files (`flat_file.zig`) |
+| `src/resources/flat_field/` | Flat field: measuring the light (`measure.zig`), reading what Lightroom measured from a DNG (`gain_map.zig`), evening it out (`flat.zig`), and the files (`flat_file.zig`) |
 | `src/resources/lens/` | Lens profiles: reading them, the index, and matching; corrections, the lens that took the picture, and finding its distortion from the picture (`bend.zig`) |
 | `src/resources/camera_profile/camera_profile.zig` | The process: which of the ways below makes the colors of a camera into those of the wide space |
 | `src/resources/camera_profile/camera.zig`, `hasselblad.zig`, `leaf.zig` | What is known about cameras, with a file for each maker that needs something of its own |

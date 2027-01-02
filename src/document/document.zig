@@ -12,6 +12,7 @@ const mottle = @import("../pipeline/monochrome/mottle.zig");
 const noise = @import("../pipeline/color/noise/noise.zig");
 const modes = @import("modes.zig");
 const flat = @import("../resources/flat_field/flat.zig");
+const flat_file = @import("../resources/flat_field/flat_file.zig");
 const settings = @import("settings.zig");
 const Start = @import("edits/start.zig").Start;
 const Name = masks.Name;
@@ -298,6 +299,7 @@ pub const Document = struct {
             .geometry = geometry,
             .hdr = .starting,
             .lens = if (lenses) |l| l.settingsFor(&source.info, .film) else .{},
+            .flat = flat_file.own(gpa, path, &source.info),
         };
         editing.filmFromFile(&start, info.polarity);
         const d = try gpa.create(Document);
@@ -443,8 +445,8 @@ pub const Document = struct {
         const from_file = !modes.of(to).has(.original) and new.lens.path.len > 0;
         if (!lens_changed or from_file) settings.keep(e, new, .initOne(.lens_profile));
         if (as_it_was and from.geometry.mirror != new.geometry.mirror) e.geometry.flipHorizontal();
-        // The levels were measured without a flat field.
-        if (modes.of(to).film and e.isEven()) d.measureLevels(e) catch {};
+        // The levels were measured with the light as the file has it.
+        if (modes.of(to).film and !std.meta.eql(e.flat.use(), new.flat.use())) d.measureLevels(e) catch {};
     }
 
     /// The edit with one tool set back.

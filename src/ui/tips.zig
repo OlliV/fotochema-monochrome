@@ -20,7 +20,7 @@ pub fn about(s: Section, medium: Medium) []const u8 {
         .film => return "Says how light the picture has to be to become white.",
         .lens => return "Corrects the lens the picture was taken with.",
         .heal => return "Replaces dust with what is nearby, and evens out patches. The RAW itself is not touched.",
-        .flat => return "Evens out the falloff and color cast of the lens and shadows of dust, by a picture of an even white surface.",
+        .flat => return "Evens out the falloff and color cast of the lens and shadows of dust, by a picture of an even white surface, or as Lightroom measured them.",
         else => {},
     };
     return switch (s) {
@@ -242,7 +242,7 @@ pub fn of(s: Section, medium: Medium) []const Tip {
         },
         .flat => &.{
             .{ .name = "Even out the light", .text = "Corrects the scan by a picture of the empty film holder. Replaces the light falloff correction of the lens profile." },
-            .{ .name = "Picture", .text = "Choose a picture of the empty film holder, taken with the same lens, aperture, focus and distance as the scan. Bright, but not overexposed." },
+            .{ .name = "Picture", .text = "Choose a picture of the empty film holder, taken with the same lens, aperture, focus and distance as the scan. Bright, but not overexposed. A DNG that Lightroom has corrected brings its own." },
             .{ .name = "Remove shadows of dust", .text = "Also removes dust on the sensor or light panel that was there in both pictures. Turn it off if it leaves bright marks where the dust has moved." },
         },
         .film => &.{

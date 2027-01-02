@@ -61,6 +61,10 @@ typedef struct {
     char date[20];        // 2026-10-15 12:30:00, or empty
     bool has_gps;
     double latitude, longitude;
+    // What a DNG wants done to the picture after demosaicing, its tag OpcodeList3 as it is in
+    // the file; or null. There as long as the FcRaw is. See src/resources/flat_field/gain_map.zig.
+    const uint8_t *opcodes;
+    size_t opcodes_size;
 } FcRawInfo;
 
 // Returns 0 on success. On failure `err` holds a human-readable reason. `done`

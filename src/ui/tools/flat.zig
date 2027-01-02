@@ -10,12 +10,20 @@ const Document = document.Document;
 const theme = ui_mod.theme;
 const Rect = geo.Rect;
 
+/// What Lightroom has measured, see ../../resources/flat_field/gain_map.zig.
+const from_dng = "From the DNG";
+
 fn showFlatMenu(a: *App, d: *const Document, at: Rect) void {
-    if (a.flats.items.len == 0) return a.chooseFlat();
+    const own = d.initial.flat.from_file;
+    if (a.flats.items.len == 0 and !own) return a.chooseFlat();
     var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var items: std.ArrayList(c.FcMenuItem) = .empty;
+    if (own) {
+        items.append(arena, .{ .title = from_dng, .command = c.FC_CMD_FLAT_OWN, .checked = d.edit.flat.from_file }) catch return;
+        items.append(arena, std.mem.zeroes(c.FcMenuItem)) catch return;
+    }
     for (a.flats.items) |path| {
         // File names say little without the folder.
         const folder = std.fs.path.basename(std.fs.path.dirname(path) orelse "");
@@ -24,10 +32,10 @@ fn showFlatMenu(a: *App, d: *const Document, at: Rect) void {
             .title = (arena.dupeSentinel(u8, title, 0) catch return).ptr,
             .value = path.ptr,
             .command = c.FC_CMD_FLAT_FILE,
-            .checked = std.mem.eql(u8, path, d.edit.flat.path.slice()),
+            .checked = !d.edit.flat.from_file and std.mem.eql(u8, path, d.edit.flat.path.slice()),
         }) catch return;
     }
-    items.append(arena, std.mem.zeroes(c.FcMenuItem)) catch return;
+    if (a.flats.items.len > 0) items.append(arena, std.mem.zeroes(c.FcMenuItem)) catch return;
     items.append(arena, .{ .title = "Choose a Picture of the Light…", .command = c.FC_CMD_FLAT_FILE }) catch return;
     c.fc_popup_menu(items.items.ptr, items.items.len, at.x0, at.y1 + 4);
 }
@@ -43,9 +51,10 @@ pub fn flatSection(a: *App, col: *Column, d: *Document) void {
             var new = s;
             new.enabled = !s.enabled;
             a.useFlat(new);
-        } else showFlatMenu(a, d, chooser);
+        } else if (d.initial.flat.from_file) a.useFlat(d.initial.flat) else showFlatMenu(a, d, chooser);
     }
     const name = if (a.measuring != null) "Measuring the light…" //
+        else if (s.from_file) from_dng //
         else if (s.path.len > 0) std.fs.path.basename(s.path.slice()) //
         else "Choose a picture of the light";
     var short: [256]u8 = undefined;
@@ -54,7 +63,7 @@ pub fn flatSection(a: *App, col: *Column, d: *Document) void {
     u.explain(chooser, "Picture");
     if (u.button(chooser, title, .{ .enabled = a.measuring == null })) showFlatMenu(a, d, chooser);
     col.y += 2;
-    if (!s.enabled) return;
+    if (!s.enabled or s.from_file) return;
     const info = &d.source.info;
     const same_size = s.width == info.width and s.height == info.height;
     const other_opening = s.aperture > 0 and info.aperture > 0 and @abs(@log2(s.aperture / info.aperture)) > 0.1;
@@ -65,7 +74,7 @@ pub fn flatSection(a: *App, col: *Column, d: *Document) void {
         else "";
     if (note.len > 0) u.label(col.row(20), note, .body, theme.dim, .left);
     // Dust is elsewhere on another sensor.
-    if (same_size and u.checkbox(col.row(22), "Remove shadows of dust", s.spots)) {
+    if (same_size and s.light.hasSpots() and u.checkbox(col.row(22), "Remove shadows of dust", s.spots)) {
         var new = s;
         new.spots = !s.spots;
         a.useFlat(new);

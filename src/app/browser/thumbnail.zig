@@ -242,7 +242,8 @@ pub fn fromPreview(gpa: std.mem.Allocator, io: std.Io, path: [:0]const u8, first
         edit = color.plain(edit);
         edit.tone = .{ .invert = invert };
     }
-    flat.evenPreview(gpa, edit.flat.use(), data, w, h);
+    // Lightroom's previews are even already.
+    if (!edit.flat.from_file) flat.evenPreview(gpa, edit.flat.use(), data, w, h);
     const film = try analysis.measureFilm(gpa, &proxy, view);
     // The camera's preview has its own tone curve, so film values measured in
     // the RAW don't apply to it.
@@ -265,7 +266,7 @@ const Header = extern struct {
     toning: Toning,
 
     /// The version of a grey one. Always even.
-    const greys = 20;
+    const greys = 22;
 };
 
 fn cachePath(buf: []u8, dir: []const u8, path: []const u8) ![]const u8 {

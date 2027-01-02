@@ -4,6 +4,7 @@ const c = @import("c");
 const Document = @import("../../document/document.zig").Document;
 const Medium = @import("../../document/edits/edit.zig").Medium;
 const sidecar = @import("../../document/sidecar.zig");
+const Sample = @import("../flat_field/gain_map.zig").Sample;
 
 const w = 64;
 const h = 48;
@@ -16,10 +17,10 @@ fn light(x: usize, y: usize, channel: usize) u16 {
 }
 
 /// A DNG with red, green and blue at every pixel, and infrared if there are four
-/// channels, 16 bits each.
-fn file(gpa: std.mem.Allocator, from: []const u8, channels: u32) ![]u8 {
+/// channels, 16 bits each. `opcodes` is what is to be done after demosaicing, if anything.
+fn file(gpa: std.mem.Allocator, from: []const u8, channels: u32, opcodes: []const u8) ![]u8 {
     const entries = 17;
-    const extra = 8 + 2 + entries * 12 + 4;
+    const extra = 8 + 2 + (entries + 1) * 12 + 4;
     const bits = extra;
     const name = bits + 8;
     const blacks = name + 32;
@@ -27,7 +28,7 @@ fn file(gpa: std.mem.Allocator, from: []const u8, channels: u32) ![]u8 {
     const neutral = matrix + 12 * 8;
     const start = neutral + 4 * 8;
     const size = w * h * 2 * channels;
-    const out = try gpa.alloc(u8, start + size);
+    const out = try gpa.alloc(u8, start + size + opcodes.len);
     @memset(out, 0);
     @memcpy(out[0..4], "II\x2a\x00");
     std.mem.writeInt(u32, out[4..8], 8, .little);
@@ -59,6 +60,15 @@ fn file(gpa: std.mem.Allocator, from: []const u8, channels: u32) ![]u8 {
         std.mem.writeInt(u32, at[4..8], t[2], .little);
         std.mem.writeInt(u32, at[8..12], t[3], .little);
     }
+    if (opcodes.len > 0) {
+        std.mem.writeInt(u16, out[8..10], entries + 1, .little);
+        const at = out[10 + entries * 12 ..][0..12];
+        std.mem.writeInt(u16, at[0..2], 51022, .little);
+        std.mem.writeInt(u16, at[2..4], 7, .little);
+        std.mem.writeInt(u32, at[4..8], @intCast(opcodes.len), .little);
+        std.mem.writeInt(u32, at[8..12], start + size, .little);
+        @memcpy(out[start + size ..], opcodes);
+    }
     for (0..channels) |i| {
         std.mem.writeInt(u16, out[bits + i * 2 ..][0..2], 16, .little);
         std.mem.writeInt(u16, out[blacks + i * 2 ..][0..2], if (i < 3) black[i] else 0, .little);
@@ -86,7 +96,7 @@ test "a scanner's file has its three colors, and their average" {
     defer tmp.cleanup();
     var without: [9]f32 = undefined;
     for ([_][]const u8{ software, "Converter", software }, [_]u32{ 3, 3, 4 }) |from, channels| {
-        const data = try file(gpa, from, channels);
+        const data = try file(gpa, from, channels, "");
         defer gpa.free(data);
         try tmp.dir.writeFile(io, .{ .sub_path = "scan.dng", .data = data });
         const path = try tmp.dir.realPathFileAlloc(io, "scan.dng", gpa);
@@ -141,7 +151,7 @@ test "a file opens as what it was made to be, but old edits stay monochrome film
         // Only rated, so there is no edit that could look different.
         .{ .from = software, .saved = "{\"version\":1,\"rating\":3}", .medium = .color_film },
     }) |case| {
-        const data = try file(gpa, case.from, 3);
+        const data = try file(gpa, case.from, 3, "");
         defer gpa.free(data);
         try tmp.dir.writeFile(io, .{ .sub_path = "a.dng", .data = data });
         if (case.saved) |text| try tmp.dir.writeFile(io, .{ .sub_path = "a.dng" ++ sidecar.extension, .data = text });
@@ -162,4 +172,41 @@ test "a file opens as what it was made to be, but old edits stay monochrome film
         d.setMedium(&d.edit, .color_film);
         try std.testing.expectEqual(was, d.edit);
     }
+}
+
+test "a DNG that has its own light opens evened out, but saved edits stay as they were" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const list = try (Sample{ .w = w, .h = h }).bytes(gpa);
+    defer gpa.free(list);
+    const data = try file(gpa, "Converter", 3, list);
+    defer gpa.free(data);
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.dng", .data = data });
+    const path = try tmp.dir.realPathFileAlloc(io, "a.dng", gpa);
+    defer gpa.free(path);
+    var err: [256]u8 = undefined;
+    {
+        const d = try Document.open(gpa, io, path, null, &err);
+        defer d.close();
+        try std.testing.expect(d.edit.flat.enabled and d.edit.flat.from_file and !d.edit.flat.light.hasSpots());
+        try std.testing.expect(!d.needsSaving());
+        const even = d.evened(d.edit.flat.use());
+        for ([_][2]usize{ .{ 8, 8 }, .{ 32, 24 }, .{ 50, 30 } }) |p| for (0..3) |channel| {
+            const i = (p[1] * w + p[0]) * 3 + channel;
+            const dark: f32 = @floatFromInt(black[channel]);
+            const gain = Sample.gainAt(channel, (@as(f64, @floatFromInt(p[0])) + 0.5) / w, (@as(f64, @floatFromInt(p[1])) + 0.5) / h);
+            const want = dark + (@as(f64, @floatFromInt(light(p[0], p[1], channel))) - dark) * gain;
+            try std.testing.expectApproxEqRel(want, @as(f64, @floatFromInt(even.info.colors[i])), 0.01);
+        };
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.dng" ++ sidecar.extension, .data = std.fmt.comptimePrint(
+        \\{{"version":1,"edit":{{"medium":"color_digital","geometry":{{"src_w":{d},"src_h":{d},"crop":{{"x0":-5,"y0":-5,"x1":5,"y1":5}}}}}}}}
+    , .{ w, h }) });
+    const d = try Document.open(gpa, io, path, null, &err);
+    defer d.close();
+    try std.testing.expect(!d.foreign_sidecar and !d.edit.isEven());
+    // It is still there to be chosen.
+    try std.testing.expect(d.origin().flat.from_file);
 }

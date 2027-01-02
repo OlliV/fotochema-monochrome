@@ -208,6 +208,8 @@ struct FcRaw {
     Pages<uint16_t> colors;
     // What an ordinary TIFF holds, in color or not.
     std::unique_ptr<uint16_t, Free> finished;
+    // What `opcodes` in FcRawInfo points to.
+    std::unique_ptr<uint8_t[]> opcodes;
 };
 
 // Silver film has no color, so the three colors of a scan only differ by the
@@ -884,6 +886,14 @@ extern "C" int fc_raw_open(const char *path, FcRaw **out, FcRawInfo *info, char 
     info->has_gps = gps.gpsparsed && (gps.latref == 'N' || gps.latref == 'S') && (gps.longref == 'E' || gps.longref == 'W');
     info->latitude = (gps.latitude[0] + gps.latitude[1] / 60.0 + gps.latitude[2] / 3600.0) * (gps.latref == 'S' ? -1 : 1);
     info->longitude = (gps.longitude[0] + gps.longitude[1] / 60.0 + gps.longitude[2] / 3600.0) * (gps.longref == 'W' ? -1 : 1);
+    const libraw_dng_rawopcode_t &after = d.color.dng_levels.rawopcodes[2];
+    if (d.idata.dng_version && after.data && after.len > 0) {
+        raw->opcodes.reset(new (std::nothrow) uint8_t[after.len]);
+        if (!raw->opcodes) return fail(raw, err, n, "Out of memory");
+        memcpy(raw->opcodes.get(), after.data, after.len);
+        info->opcodes = raw->opcodes.get();
+        info->opcodes_size = after.len;
+    }
     // Everything needed is copied, and LibRaw's own copy of a scan has room
     // for four colors.
     if (rgb) lib.recycle();

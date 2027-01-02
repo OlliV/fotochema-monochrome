@@ -1224,6 +1224,7 @@ pub const App = struct {
             c.FC_CMD_LIBRARY_ADD => return if (value.len > 0) a.addToLibrary(value) else a.askLibrary(),
             c.FC_CMD_LIBRARY_REMOVE => return a.removeFromLibrary(value),
             c.FC_CMD_FLAT_FILE => if (value.len > 0) a.measureFlat(value) else a.chooseFlat(),
+            c.FC_CMD_FLAT_OWN => if (a.doc) |d| if (d.initial.flat.from_file) a.useFlat(d.initial.flat),
             c.FC_CMD_PAPER => a.usePaper(value),
             c.FC_CMD_SHEET_PAPER => {
                 var l = a.print.layout;

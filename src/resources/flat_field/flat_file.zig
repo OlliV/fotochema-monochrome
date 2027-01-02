@@ -1,10 +1,11 @@
-//! Measures the light in a picture of it, on a thread of its own.
+//! The light from files: measured in a picture of it, on a thread of its own, or as a DNG has it.
 const std = @import("std");
 const c = @import("c");
 const flat = @import("flat.zig");
 const sensor = @import("../sensor/source.zig");
 const Text = @import("../../core/text.zig").Text;
 const measuring = @import("measure.zig");
+const gain_map = @import("gain_map.zig");
 
 pub const Job = struct {
     gpa: std.mem.Allocator,
@@ -55,6 +56,24 @@ pub const Job = struct {
         c.fc_wake();
     }
 };
+
+/// The light that is kept in the picture itself. Nothing if there is none, or none that can be used.
+pub fn own(gpa: std.mem.Allocator, path: []const u8, info: *const c.FcRawInfo) flat.Settings {
+    if (info.opcodes == null) return .{};
+    const bytes = info.opcodes[0..info.opcodes_size];
+    var field = (gain_map.read(gpa, bytes, info.width, info.height, info.mono and info.colors == null) catch return .{}) orelse return .{};
+    defer field.deinit();
+    return .{
+        .enabled = true,
+        .path = Text(1024).from(path) orelse .{},
+        .aperture = info.aperture,
+        .lens = Text(128).from(std.mem.sliceTo(&info.lens, 0)) orelse .{},
+        .width = info.width,
+        .height = info.height,
+        .from_file = true,
+        .light = flat.Light.from(gpa, &field) catch return .{},
+    };
+}
 
 fn measure(gpa: std.mem.Allocator, path: [:0]const u8, problem: *[256]u8) !flat.Settings {
     var raw: ?*c.FcRaw = null;

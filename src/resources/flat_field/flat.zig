@@ -18,7 +18,7 @@ const measuring = @import("measure.zig");
 
 pub const Settings = struct {
     enabled: bool = false,
-    /// Where it was measured. Only to tell the user.
+    /// Where it was measured, or the DNG it is from. Only to tell the user.
     path: Text(1024) = .{},
     /// Lens opening it was taken at, 0 if unknown.
     aperture: f32 = 0,
@@ -28,6 +28,8 @@ pub const Settings = struct {
     height: u32 = 0,
     /// It was taken through clear film.
     film: bool = false,
+    /// The picture's own file had it, see gain_map.zig. Not if it was pasted from another one.
+    from_file: bool = false,
     /// Remove shadows of dust as well.
     spots: bool = true,
     /// Kept with the edit so that it looks the same even if the picture of the
@@ -66,6 +68,15 @@ pub const Light = struct {
         const text = try f.encode(gpa);
         defer gpa.free(text);
         return keep(text);
+    }
+
+    /// Whether there is more to it than what varies slowly.
+    pub fn hasSpots(l: Light) bool {
+        // The fourth number, see `Field.encode`.
+        var start: [9]u8 = undefined;
+        if (l.text.len < 12) return false;
+        std.base64.standard.Decoder.decode(&start, l.text[0..12]) catch return false;
+        return std.mem.readInt(u16, start[6..8], .little) > 0;
     }
 
     fn find(text: []const u8) ?Light {
@@ -126,7 +137,8 @@ pub const most_tiles = 2000;
 
 pub const Tile = struct { x: u16, y: u16, scale: f32, v: [block * block]i8 };
 
-/// How light varies, in stops, 0 on average. Negative is darker.
+/// How light varies, in stops. Negative is darker. 0 is the average where it was measured
+/// here, and about the brightest part where it is from a DNG.
 pub const Field = struct {
     arena: std.heap.ArenaAllocator,
     w: usize,
