@@ -1,133 +1,133 @@
 //! The editor: window layout, tools and keyboard commands.
 const std = @import("std");
 const c = @import("c");
-const models = @import("../models.zig");
-const finder = @import("../smart_looks/finder.zig");
-const smart = @import("../smart_looks/looks.zig");
-const tone = @import("../tone/tone.zig");
-const detail = @import("../detail/detail.zig");
-const calming = @import("../noise/calm.zig");
-const slices = @import("../color_pipeline/slices.zig");
-const geo = @import("../geometry/geometry.zig");
-const ui_mod = @import("ui.zig");
+const models = @import("../platform/models.zig");
+const finder = @import("../pipeline/smart_looks/finder.zig");
+const smart = @import("../pipeline/smart_looks/looks.zig");
+const tone = @import("../pipeline/tone/tone.zig");
+const detail = @import("../pipeline/detail/detail.zig");
+const calming = @import("../pipeline/color/noise/calm.zig");
+const slices = @import("../pipeline/color/slices.zig");
+const geo = @import("../core/geometry/geometry.zig");
+const ui_mod = @import("../ui/ui.zig");
 const document = @import("../document/document.zig");
 const Document = document.Document;
-const Edit = @import("../edits/edit.zig").Edit;
-const Rendered = @import("../edits/edit.zig").Rendered;
-const ExportPresets = @import("../export/presets.zig").ExportPresets;
-const library = @import("../lens/library.zig");
-const panels = @import("panels.zig");
-const bypass = @import("../bypass.zig");
-const masks = @import("../masks/masks.zig");
-const heal = @import("../repair/heal.zig");
-const dust = @import("../repair/dust.zig");
-const perspective = @import("../geometry/perspective.zig");
-const settings = @import("../settings.zig");
-const Format = @import("../lens/original.zig").Format;
-const metadata = @import("../metadata/metadata.zig");
-const inspect = @import("../raw/inspect.zig");
+const Edit = @import("../document/edits/edit.zig").Edit;
+const Rendered = @import("../document/edits/edit.zig").Rendered;
+const ExportPresets = @import("../output/export/presets.zig").ExportPresets;
+const library = @import("../resources/lens/library.zig");
+const panels = @import("../ui/panels.zig");
+const bypass = @import("../document/bypass.zig");
+const masks = @import("../pipeline/masks/masks.zig");
+const heal = @import("../pipeline/repair/heal.zig");
+const dust = @import("../pipeline/repair/dust.zig");
+const perspective = @import("../core/geometry/perspective.zig");
+const settings = @import("../document/settings.zig");
+const Format = @import("../resources/lens/original.zig").Format;
+const metadata = @import("../resources/metadata/metadata.zig");
+const inspect = @import("../resources/raw/inspect.zig");
 const Metadata = metadata.Metadata;
-const Recent = @import("../metadata/recent.zig").Recent;
-const strip_mod = @import("../tone/strip.zig");
+const Recent = @import("../resources/metadata/recent.zig").Recent;
+const strip_mod = @import("../pipeline/tone/strip.zig");
 const Strip = strip_mod.Strip;
-const keys = @import("keys.zig");
-const FlatJob = @import("../flat_field/flat_file.zig").Job;
+const keys = @import("../ui/keys.zig");
+const FlatJob = @import("../resources/flat_field/flat_file.zig").Job;
 const Section = settings.Section;
-const browser = @import("../browser/browser.zig");
-const printing = @import("../print/print.zig");
-const sheet = @import("../print/sheet.zig");
-const thumbnail = @import("../browser/thumbnail.zig");
-const toning = @import("../tone/toning.zig");
-const color_panel = @import("../color_panel/color_panel.zig");
-const proof = @import("../print/proof.zig");
-const fwg = @import("../color_science/fwg.zig");
-const color_scopes = @import("../analysis/color_scopes.zig");
-const batch = @import("../export/batch.zig");
-const naming = @import("../export/naming.zig");
+const browser = @import("../ui/browser/browser.zig");
+const printing = @import("../output/print/print.zig");
+const sheet = @import("../output/print/sheet.zig");
+const thumbnail = @import("browser/thumbnail.zig");
+const toning = @import("../pipeline/monochrome/toning.zig");
+const color_panel = @import("color_panel/color_panel.zig");
+const proof = @import("../output/print/proof.zig");
+const fwg = @import("../core/color_science/fwg.zig");
+const color_scopes = @import("../pipeline/analysis/color_scopes.zig");
+const batch = @import("../output/export/batch.zig");
+const naming = @import("../output/export/naming.zig");
 const Batch = batch.Batch;
-const clipboard = @import("../edits/clipboard.zig");
-const process_form = @import("process_form.zig");
-const modes = @import("../modes.zig");
-const chart = @import("../camera_profile/chart.zig");
-const color = @import("../color_pipeline/color.zig");
-const kelvins = @import("../color_science/white_balance.zig");
-const Paste = @import("../edits/paste.zig").Paste;
-const Presets = @import("../edits/presets.zig").Presets;
-const Start = @import("../edits/start.zig").Start;
-const profiles = @import("../camera_profile/library.zig");
-const Camera = @import("../camera_profile/camera.zig").Camera;
-const Choice = @import("../print/paper.zig").Choice;
-const Scopes = @import("../analysis/scopes.zig").Scopes;
-const editing = @import("../edits/edit.zig");
+const clipboard = @import("../ui/clipboard.zig");
+const process_form = @import("../ui/process_form.zig");
+const modes = @import("../document/modes.zig");
+const chart = @import("../resources/camera_profile/chart.zig");
+const color = @import("../pipeline/color/color.zig");
+const kelvins = @import("../core/color_science/white_balance.zig");
+const Paste = @import("../document/edits/paste.zig").Paste;
+const Presets = @import("../document/edits/presets.zig").Presets;
+const Start = @import("../document/edits/start.zig").Start;
+const profiles = @import("../resources/camera_profile/library.zig");
+const Camera = @import("../resources/camera_profile/camera.zig").Camera;
+const Choice = @import("../output/print/paper.zig").Choice;
+const Scopes = @import("../pipeline/analysis/scopes.zig").Scopes;
+const editing = @import("../document/edits/edit.zig");
 const lens_profiles = @import("lens_profiles.zig");
 const flat_fields = @import("flat_fields.zig");
-const paper_choice = @import("papers.zig");
+const paper_choice = @import("../ui/papers.zig");
 const processes = @import("processes.zig");
 const saving = @import("saving.zig");
 const culling = @import("culling.zig");
 const pasting = @import("pasting.zig");
 const versions = @import("versions.zig");
-const info_window = @import("info.zig");
-const raw_metadata = @import("raw_metadata.zig");
+const info_window = @import("../ui/info.zig");
+const raw_metadata = @import("../ui/raw_metadata.zig");
 const panel_input = @import("panel_input.zig");
 const browsing = @import("browsing.zig");
 const windows = @import("windows.zig");
-const viewing = @import("view.zig");
+const viewing = @import("../ui/view.zig");
 const refreshing = @import("refresh.zig");
 const before_after = @import("before_after.zig");
 const hiding = @import("hiding.zig");
 const pictures = @import("pictures.zig");
-const layouts = @import("layout.zig");
-const toolbars = @import("toolbar.zig");
-const status = @import("status_bar.zig");
-const viewers = @import("viewer.zig");
-const scope_panel = @import("scope_panel.zig");
+const layouts = @import("../ui/layout.zig");
+const toolbars = @import("../ui/toolbar.zig");
+const status = @import("../ui/status_bar.zig");
+const viewers = @import("../ui/viewer.zig");
+const scope_panel = @import("../ui/scope_panel.zig");
 const searches = @import("searches.zig");
 const model_offers = @import("model_offers.zig");
-const print_page = @import("print_page.zig");
-const inspecting = @import("inspector.zig");
-const source_tool = @import("../tools/source.zig");
-const flat_tool = @import("../tools/flat.zig");
-const lens_tool = @import("../tools/lens.zig");
-const original_tool = @import("../tools/original.zig");
-const frame_tool = @import("../tools/frame.zig");
-const strip_tool = @import("../tools/strip.zig");
-const heal_tool = @import("../tools/heal.zig");
-const noise_tool = @import("../tools/noise.zig");
-const masks_tool = @import("../tools/masks.zig");
-const mask_shapes_tool = @import("../tools/mask_shapes.zig");
-const smart_looks_tool = @import("../tools/smart_looks.zig");
-const vignette_tool = @import("../tools/vignette.zig");
-const hdr_tool = @import("../tools/hdr.zig");
-const film_tool = @import("../tools/film.zig");
-const grade_tool = @import("../tools/grade.zig");
-const toning_tool = @import("../tools/toning.zig");
-const film_look_tool = @import("../tools/film_look.zig");
-const detail_tool = @import("../tools/detail.zig");
-const curve_tool = @import("../tools/curve.zig");
-const slices_tool = @import("../tools/slices.zig");
+const print_page = @import("../ui/print_page.zig");
+const inspecting = @import("../ui/inspector.zig");
+const source_tool = @import("../ui/tools/source.zig");
+const flat_tool = @import("../ui/tools/flat.zig");
+const lens_tool = @import("../ui/tools/lens.zig");
+const original_tool = @import("../ui/tools/original.zig");
+const frame_tool = @import("../ui/tools/frame.zig");
+const strip_tool = @import("../ui/tools/strip.zig");
+const heal_tool = @import("../ui/tools/heal.zig");
+const noise_tool = @import("../ui/tools/noise.zig");
+const masks_tool = @import("../ui/tools/masks.zig");
+const mask_shapes_tool = @import("../ui/tools/mask_shapes.zig");
+const smart_looks_tool = @import("../ui/tools/smart_looks.zig");
+const vignette_tool = @import("../ui/tools/vignette.zig");
+const hdr_tool = @import("../ui/tools/hdr.zig");
+const film_tool = @import("../ui/tools/film.zig");
+const grade_tool = @import("../ui/tools/grade.zig");
+const toning_tool = @import("../ui/tools/toning.zig");
+const film_look_tool = @import("../ui/tools/film_look.zig");
+const detail_tool = @import("../ui/tools/detail.zig");
+const curve_tool = @import("../ui/tools/curve.zig");
+const slices_tool = @import("../ui/tools/slices.zig");
 const PanelTurn = @import("panel_input.zig").PanelTurn;
 const Surface = @import("windows.zig").Surface;
 const ShownFinish = @import("refresh.zig").ShownFinish;
 const BeforeFinish = @import("before_after.zig").BeforeFinish;
 const Marks = @import("before_after.zig").Marks;
-const MaskHandle = @import("../tools/mask_shapes.zig").MaskHandle;
-const Brush = @import("../tools/masks.zig").Brush;
+const MaskHandle = @import("../ui/tools/mask_shapes.zig").MaskHandle;
+const Brush = @import("../ui/tools/masks.zig").Brush;
 const ShownTone = @import("refresh.zig").ShownTone;
 const Denoising = @import("searches.zig").Denoising;
 const Demoireing = @import("searches.zig").Demoireing;
 const LookSearch = @import("searches.zig").LookSearch;
 const Finding = @import("searches.zig").Finding;
 const FogSearch = @import("searches.zig").FogSearch;
-const Handle = @import("../tools/frame.zig").Handle;
+const Handle = @import("../ui/tools/frame.zig").Handle;
 const OpenProfile = @import("lens_profiles.zig").OpenProfile;
 const Export = @import("saving.zig").Export;
 const Asked = @import("saving.zig").Asked;
-const Layers = @import("../detail/layers.zig").Layers;
-const InColors = @import("../detail/in_colors.zig").InColors;
-const Raster = @import("../masks/raster.zig").Raster;
-const Curves = @import("../masks/curves.zig").Curves;
-const View = @import("../geometry/warp.zig").View;
+const Layers = @import("../pipeline/detail/layers.zig").Layers;
+const InColors = @import("../pipeline/detail/in_colors.zig").InColors;
+const Raster = @import("../pipeline/masks/raster.zig").Raster;
+const Curves = @import("../pipeline/monochrome/curves.zig").Curves;
+const View = @import("../core/geometry/warp.zig").View;
 
 const Ui = ui_mod.Ui;
 const Rect = geo.Rect;
@@ -643,7 +643,7 @@ pub const App = struct {
     pub const loadFlats = flat_fields.loadFlats;
     pub const chooseFlat = flat_fields.chooseFlat;
 
-    // in papers.zig
+    // in ../ui/papers.zig
     pub const usePaper = paper_choice.usePaper;
     pub const addPaper = paper_choice.addPaper;
     pub const loadPapers = paper_choice.loadPapers;
@@ -726,7 +726,7 @@ pub const App = struct {
     pub const showPresetMenu = versions.showPresetMenu;
     pub const versionButtons = versions.versionButtons;
 
-    // in info.zig
+    // in ../ui/info.zig
     pub const openInfo = info_window.openInfo;
     pub const openInfoFor = info_window.openInfoFor;
     pub const fillsInSeveral = info_window.fillsInSeveral;
@@ -777,7 +777,7 @@ pub const App = struct {
     pub const fitBoth = windows.fitBoth;
     pub const setInvert = windows.setInvert;
 
-    // in view.zig
+    // in ../ui/view.zig
     pub const right = viewing.right;
     pub const viewer = viewing.viewer;
     pub const updateFit = viewing.updateFit;
@@ -831,23 +831,23 @@ pub const App = struct {
     pub const videoPicture = pictures.videoPicture;
     pub const copyPicture = pictures.copyPicture;
 
-    // in layout.zig
+    // in ../ui/layout.zig
     pub const layout = layouts.layout;
     pub const toggleKeys = layouts.toggleKeys;
 
-    // in toolbar.zig
+    // in ../ui/toolbar.zig
     pub const toolbar = toolbars.toolbar;
     pub const copyButtons = toolbars.copyButtons;
     pub const exportButton = toolbars.exportButton;
 
-    // in status_bar.zig
+    // in ../ui/status_bar.zig
     pub const currentRating = status.currentRating;
     pub const statusBar = status.statusBar;
 
-    // in viewer.zig
+    // in ../ui/viewer.zig
     pub const viewerPane = viewers.viewerPane;
 
-    // in scope_panel.zig
+    // in ../ui/scope_panel.zig
     pub const refreshTraces = scope_panel.refreshTraces;
     pub const measureIn = scope_panel.measureIn;
     pub const showScopes = scope_panel.showScopes;
@@ -896,7 +896,7 @@ pub const App = struct {
     pub const askForModel = model_offers.askForModel;
     pub const modelChanged = model_offers.modelChanged;
 
-    // in print_page.zig
+    // in ../ui/print_page.zig
     pub const pollPrint = print_page.pollPrint;
     pub const turnPage = print_page.turnPage;
     pub const askPdf = print_page.askPdf;
@@ -906,7 +906,7 @@ pub const App = struct {
     pub const printStatus = print_page.printStatus;
     pub const printPanel = print_page.printPanel;
 
-    // in inspector.zig
+    // in ../ui/inspector.zig
     pub const inspector = inspecting.inspector;
     pub const stepSwitch = inspecting.stepSwitch;
     pub const headingLook = inspecting.headingLook;
@@ -914,24 +914,24 @@ pub const App = struct {
     pub const resetTool = inspecting.resetTool;
     pub const savePanels = inspecting.savePanels;
 
-    // in ../tools/source.zig
+    // in ../ui/tools/source.zig
     pub const chartPane = source_tool.chartPane;
     pub const sourceSection = source_tool.sourceSection;
 
-    // in ../tools/flat.zig
+    // in ../ui/tools/flat.zig
     pub const flatSection = flat_tool.flatSection;
 
-    // in ../tools/lens.zig
+    // in ../ui/tools/lens.zig
     pub const showLensMenu = lens_tool.showLensMenu;
     pub const lensSection = lens_tool.lensSection;
     pub const centreSliders = lens_tool.centreSliders;
     pub const drawAxis = lens_tool.drawAxis;
 
-    // in ../tools/original.zig
+    // in ../ui/tools/original.zig
     pub const autoBend = original_tool.autoBend;
     pub const originalSection = original_tool.originalSection;
 
-    // in ../tools/frame.zig
+    // in ../ui/tools/frame.zig
     pub const cropOverlay = frame_tool.cropOverlay;
     pub const setTilt = frame_tool.setTilt;
     pub const followGuides = frame_tool.followGuides;
@@ -939,11 +939,11 @@ pub const App = struct {
     pub const frameSection = frame_tool.frameSection;
     pub const perspectiveSection = frame_tool.perspectiveSection;
 
-    // in ../tools/strip.zig
+    // in ../ui/tools/strip.zig
     pub const stripPane = strip_tool.stripPane;
     pub const cycleStrip = strip_tool.cycleStrip;
 
-    // in ../tools/heal.zig
+    // in ../ui/tools/heal.zig
     pub const healSize = heal_tool.healSize;
     pub const canFind = heal_tool.canFind;
     pub const setHealing = heal_tool.setHealing;
@@ -959,10 +959,10 @@ pub const App = struct {
     pub const defectsSection = heal_tool.defectsSection;
     pub const healSection = heal_tool.healSection;
 
-    // in ../tools/noise.zig
+    // in ../ui/tools/noise.zig
     pub const noiseSection = noise_tool.noiseSection;
 
-    // in ../tools/masks.zig
+    // in ../ui/tools/masks.zig
     pub const selectedMask = masks_tool.selectedMask;
     pub const followMask = masks_tool.followMask;
     pub const onMask = masks_tool.onMask;
@@ -976,48 +976,48 @@ pub const App = struct {
     pub const maskHint = masks_tool.maskHint;
     pub const masksSection = masks_tool.masksSection;
 
-    // in ../tools/mask_shapes.zig
+    // in ../ui/tools/mask_shapes.zig
     pub const resizeBrush = mask_shapes_tool.resizeBrush;
     pub const liveStroke = mask_shapes_tool.liveStroke;
     pub const stopPainting = mask_shapes_tool.stopPainting;
     pub const maskPane = mask_shapes_tool.maskPane;
     pub const strokeTo = mask_shapes_tool.strokeTo;
 
-    // in ../tools/smart_looks.zig
+    // in ../ui/tools/smart_looks.zig
     pub const addLook = smart_looks_tool.addLook;
     pub const peoplePane = smart_looks_tool.peoplePane;
     pub const flashLook = smart_looks_tool.flashLook;
     pub const smartSection = smart_looks_tool.smartSection;
 
-    // in ../tools/vignette.zig
+    // in ../ui/tools/vignette.zig
     pub const vignetteSection = vignette_tool.vignetteSection;
 
-    // in ../tools/hdr.zig
+    // in ../ui/tools/hdr.zig
     pub const hdrSection = hdr_tool.hdrSection;
 
-    // in ../tools/film.zig
+    // in ../ui/tools/film.zig
     pub const filmSection = film_tool.filmSection;
 
-    // in ../tools/grade.zig
+    // in ../ui/tools/grade.zig
     pub const gradeSection = grade_tool.gradeSection;
     pub const colorSliders = grade_tool.colorSliders;
     pub const wheelTitle = grade_tool.wheelTitle;
     pub const printingSliders = grade_tool.printingSliders;
 
-    // in ../tools/toning.zig
+    // in ../ui/tools/toning.zig
     pub const toningSection = toning_tool.toningSection;
 
-    // in ../tools/film_look.zig
+    // in ../ui/tools/film_look.zig
     pub const filmLookSection = film_look_tool.filmLookSection;
 
-    // in ../tools/detail.zig
+    // in ../ui/tools/detail.zig
     pub const presenceSection = detail_tool.presenceSection;
     pub const detailSection = detail_tool.detailSection;
 
-    // in ../tools/curve.zig
+    // in ../ui/tools/curve.zig
     pub const curveSection = curve_tool.curveSection;
 
-    // in ../tools/slices.zig
+    // in ../ui/tools/slices.zig
     pub const slicesSection = slices_tool.slicesSection;
     pub const sliceSliders = slices_tool.sliceSliders;
 

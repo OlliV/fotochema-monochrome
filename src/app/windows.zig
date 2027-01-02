@@ -2,8 +2,8 @@
 //! the program.
 const std = @import("std");
 const c = @import("c");
-const geo = @import("../geometry/geometry.zig");
-const modes = @import("../modes.zig");
+const geo = @import("../core/geometry/geometry.zig");
+const modes = @import("../document/modes.zig");
 const App = @import("app.zig").App;
 const Vec = geo.Vec;
 

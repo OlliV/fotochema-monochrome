@@ -542,7 +542,7 @@ static id<MTLTexture> passingTexture(id<MTLDevice> gpu, NSUInteger w, NSUInteger
     return [gpu newTextureWithDescriptor:d];
 }
 
-// Must do what Layers and InColors in src/detail/detail.zig do for exports.
+// Must do what Layers and InColors in src/pipeline/detail/detail.zig do for exports.
 static bool makeLayer(id<MTLCommandBuffer> commands, const LayerPipelines *with, const FcLayerRecipe *recipe, NSArray<id<MTLTexture>> *planes, id<MTLTexture> __strong *kept, id<MTLTexture> to) {
     id<MTLDevice> gpu = commands.device;
     const NSUInteger w = to.width, h = to.height;

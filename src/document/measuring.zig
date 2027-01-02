@@ -1,19 +1,19 @@
 //! What is measured in an open document when it is asked for: levels, the frame, and lines.
 const std = @import("std");
-const geo = @import("../geometry/geometry.zig");
-const analysis = @import("../analysis/film_range.zig");
-const modes = @import("../modes.zig");
-const flat = @import("../flat_field/flat.zig");
-const perspective = @import("../geometry/perspective.zig");
-const bend = @import("../lens/bend.zig");
-const lens_default = @import("../lens/default.zig");
-const Measured = @import("../color_pipeline/film_levels.zig").Measured;
-const Finish = @import("../color_pipeline/finish.zig").Finish;
-const holders = @import("../analysis/holder.zig");
-const Window = @import("../analysis/exposed_frame.zig").Window;
-const exposed = @import("../analysis/exposed_frame.zig");
-const Edit = @import("../edits/edit.zig").Edit;
-const ratios = @import("../geometry/aspects.zig");
+const geo = @import("../core/geometry/geometry.zig");
+const analysis = @import("../pipeline/analysis/film_range.zig");
+const modes = @import("modes.zig");
+const flat = @import("../resources/flat_field/flat.zig");
+const perspective = @import("../core/geometry/perspective.zig");
+const bend = @import("../resources/lens/bend.zig");
+const lens_default = @import("../resources/lens/default.zig");
+const Measured = @import("../pipeline/color/film_levels.zig").Measured;
+const Finish = @import("../pipeline/color/finish.zig").Finish;
+const holders = @import("../pipeline/analysis/holder.zig");
+const Window = @import("../pipeline/analysis/exposed_frame.zig").Window;
+const exposed = @import("../pipeline/analysis/exposed_frame.zig");
+const Edit = @import("edits/edit.zig").Edit;
+const ratios = @import("../core/geometry/aspects.zig");
 const Document = @import("document.zig").Document;
 
 pub fn autoLevels(d: *Document) !void {

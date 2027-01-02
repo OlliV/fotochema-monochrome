@@ -1,5 +1,5 @@
 // Finds people and faces with Vision, which is part of macOS, so there is nothing to
-// download. See src/smart_looks/people.zig.
+// download. See src/pipeline/smart_looks/people.zig.
 #import <Foundation/Foundation.h>
 #import <Vision/Vision.h>
 #import "network.h"

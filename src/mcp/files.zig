@@ -1,7 +1,7 @@
 //! The scratch folder of the MCP server, and copies of scans in it.
 const std = @import("std");
-const listing = @import("../browser/listing.zig");
-const sidecar = @import("../sidecar.zig");
+const listing = @import("../app/browser/listing.zig");
+const sidecar = @import("../document/sidecar.zig");
 
 extern "c" fn mkdtemp(template: [*:0]u8) ?[*:0]u8;
 extern "c" fn confstr(name: c_int, buf: [*]u8, len: usize) usize;

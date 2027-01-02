@@ -2,7 +2,7 @@
 const std = @import("std");
 const c = @import("c");
 const document = @import("../document/document.zig");
-const sidecar = @import("../sidecar.zig");
+const sidecar = @import("../document/sidecar.zig");
 const App = @import("app.zig").App;
 const Document = document.Document;
 

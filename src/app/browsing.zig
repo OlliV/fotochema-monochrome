@@ -1,11 +1,11 @@
 //! Folders and the pictures in them: opening and searching them, and their menus.
 const std = @import("std");
 const c = @import("c");
-const geo = @import("../geometry/geometry.zig");
-const ui_mod = @import("ui.zig");
+const geo = @import("../core/geometry/geometry.zig");
+const ui_mod = @import("../ui/ui.zig");
 const App = @import("app.zig").App;
 const app_mod = @import("app.zig");
-const Menu = @import("menu.zig").Menu;
+const Menu = @import("../ui/menu.zig").Menu;
 const theme = ui_mod.theme;
 const rect = ui_mod.rect;
 const Rect = geo.Rect;

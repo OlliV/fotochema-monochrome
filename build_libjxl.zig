@@ -58,8 +58,8 @@ pub fn build(b: *std.Build, app_target: std.Build.ResolvedTarget) *std.Build.Ste
         .flags = &.{ "-std=c++17", "-w", "-fno-sanitize=undefined", "-DSKCMS_DISABLE_HSW", "-DSKCMS_DISABLE_SKX" },
     });
     mod.addCSourceFiles(.{ .root = brotli.path(""), .files = &brotli_sources, .flags = &.{ "-w", "-fno-sanitize=undefined" } });
-    mod.addCSourceFile(.{ .file = b.path("src/export/jxl_shim.cpp"), .flags = cpp });
-    mod.addCSourceFile(.{ .file = b.path("src/raw/jxl_tile.cpp"), .flags = cpp });
+    mod.addCSourceFile(.{ .file = b.path("src/output/export/jxl_shim.cpp"), .flags = cpp });
+    mod.addCSourceFile(.{ .file = b.path("src/resources/raw/jxl_tile.cpp"), .flags = cpp });
     return b.addLibrary(.{ .name = "jxl", .linkage = .static, .root_module = mod });
 }
 

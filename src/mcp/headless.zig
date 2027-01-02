@@ -5,12 +5,12 @@ const std = @import("std");
 const c = @import("c");
 const App = @import("../app/app.zig").App;
 const main = @import("../main.zig");
-const camera_profile = @import("../camera_profile/camera_profile.zig");
+const camera_profile = @import("../resources/camera_profile/camera_profile.zig");
 const files = @import("files.zig");
 const protocol = @import("protocol.zig");
 const tools = @import("tools.zig");
-const profiles = @import("../camera_profile/library.zig");
-const scripts = @import("../script.zig");
+const profiles = @import("../resources/camera_profile/library.zig");
+const scripts = @import("../app/script.zig");
 
 const Value = std.json.Value;
 const Allocator = std.mem.Allocator;

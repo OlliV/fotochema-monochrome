@@ -1,18 +1,18 @@
 //! What an open picture in color has besides the monochrome one.
 const std = @import("std");
-const color = @import("../color_pipeline/color.zig");
-const masks = @import("../masks/masks.zig");
-const fwg = @import("../color_science/fwg.zig");
-const detail = @import("../detail/detail.zig");
-const heal = @import("../repair/heal.zig");
-const Proxy = @import("../sensor/proxy.zig").Proxy;
-const contrast = @import("../color_pipeline/contrast.zig");
-const Curves = @import("../color_pipeline/curves.zig").Curves;
-const Finish = @import("../color_pipeline/finish.zig").Finish;
-const Edit = @import("../edits/edit.zig").Edit;
-const Rendered = @import("../edits/edit.zig").Rendered;
-const InColors = @import("../detail/in_colors.zig").InColors;
-const Raster = @import("../masks/raster.zig").Raster;
+const color = @import("../pipeline/color/color.zig");
+const masks = @import("../pipeline/masks/masks.zig");
+const fwg = @import("../core/color_science/fwg.zig");
+const detail = @import("../pipeline/detail/detail.zig");
+const heal = @import("../pipeline/repair/heal.zig");
+const Proxy = @import("../resources/sensor/proxy.zig").Proxy;
+const contrast = @import("../pipeline/color/contrast.zig");
+const Curves = @import("../pipeline/color/curves.zig").Curves;
+const Finish = @import("../pipeline/color/finish.zig").Finish;
+const Edit = @import("edits/edit.zig").Edit;
+const Rendered = @import("edits/edit.zig").Rendered;
+const InColors = @import("../pipeline/detail/in_colors.zig").InColors;
+const Raster = @import("../pipeline/masks/raster.zig").Raster;
 
 /// The picture in color, next to `Document.pixels`, which stay monochrome for
 /// all that looks for film, lines and the like.

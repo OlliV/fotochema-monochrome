@@ -1,9 +1,9 @@
 //! The versions of an open document, saving them, and undo.
 const std = @import("std");
-const sidecar = @import("../sidecar.zig");
-const modes = @import("../modes.zig");
-const settings = @import("../settings.zig");
-const lens_default = @import("../lens/default.zig");
+const sidecar = @import("sidecar.zig");
+const modes = @import("modes.zig");
+const settings = @import("settings.zig");
+const lens_default = @import("../resources/lens/default.zig");
 const Document = @import("document.zig").Document;
 const Change = @import("document.zig").Change;
 const Version = @import("document.zig").Version;

@@ -90,7 +90,7 @@ Opening a file happens on a worker thread. While editing, the CPU steps run on t
 
 *Proof* replaces the toning table by one that has the paper in it too, made from the toning and the profile. With *Before and after* on as well, both sides are the edited picture, the left without the paper. Exports know nothing of it.
 
-*HDR* comes last and brightens what is denser than the light tones, by the density without grain. It is left out while proofing. Scopes know nothing of it. For JPEG exports, `Shine` in `src/export/develop.zig` works out the brightening by density for each place of the scan, and `Brighten` makes a second picture in HDR from the finished one after cropping. Both are resized, and their difference becomes the gain map. JPEG XL files have none of this unless asked for: either the gain map, or the finished picture with it applied (`Map.apply` in `src/export/gain.zig`), so that the file is in HDR itself.
+*HDR* comes last and brightens what is denser than the light tones, by the density without grain. It is left out while proofing. Scopes know nothing of it. For JPEG exports, `Shine` in `src/pipeline/monochrome/develop.zig` works out the brightening by density for each place of the scan, and `Brighten` in `src/output/export/reframe.zig` makes a second picture in HDR from the finished one after cropping. Both are resized, and their difference becomes the gain map. JPEG XL files have none of this unless asked for: either the gain map, or the finished picture with it applied (`Map.apply` in `src/output/export/gain.zig`), so that the file is in HDR itself.
 
 ## Exporting
 
@@ -164,26 +164,26 @@ Repairs that take longer than a tenth of a second are made between redraws, with
 
 | Step | Code |
 |---|---|
-| Decode | `src/raw/libraw_shim.cpp`, with `src/raw/jxl_tile.cpp` for DNGs in JPEG XL, and `src/raw/tiff.m` for ordinary TIFFs |
-| Light through the film | `Source.render` and `Source.flatten` in `src/sensor/source.zig`, called by `Document.renderAs` |
-| Evening out mottle | `find` and `apply` in `src/repair/mottle.zig`, called by `Document.evenOut` and by `render` in `src/export/export.zig` |
-| Repairs | `apply` in `src/repair/heal.zig`, in `src/repair/drying.zig` for drying marks, `src/repair/spill.zig` and `src/repair/edge.zig` for spills, and `src/repair/patch.zig` for patches |
-| Finding dust, drying marks, or spills | `find` in `src/repair/dust.zig`, `src/repair/residue.zig`, or `src/repair/stains.zig`, `Document.addHeals` to repair it |
-| Smart looks | `src/smart_looks/looks.zig`, `src/smart_looks/finder.zig`, `Edit.drawn` in `src/edits/edit.zig` |
-| Finding fog and bands, taking fog away | `find` and `clear` in `src/masks/fog.zig` |
-| Small copy | `Proxy` in `src/sensor/proxy.zig` |
-| Detail layers | `Layers` in `src/detail/layers.zig`; `fc_make_layer` in `src/platform/gpu.m` makes the full-size ones for the screen |
-| Tones without grain | `Guide` in `src/detail/detail.zig`, read by `Reading` in `src/masks/masks.zig` |
-| Tone tables, masks | `Curves` in `src/masks/curves.zig`, `Raster` in `src/masks/raster.zig`, `Lut` in `src/tone/tone.zig` |
-| Vignette | `Field` in `src/tone/vignette.zig` |
-| Toning | `Table` in `src/tone/toning.zig`, in the wide space of `src/color_science/fwg.zig` and fitted into sRGB |
-| Proofing | `Table` in `src/print/proof.zig`, `fc_proof` in `src/platform/papers.m` |
-| HDR | `src/tone/hdr.zig`, `brightened` in `src/platform/shaders.metal` |
+| Decode | `src/resources/raw/libraw_shim.cpp`, with `src/resources/raw/jxl_tile.cpp` for DNGs in JPEG XL, and `src/resources/raw/tiff.m` for ordinary TIFFs |
+| Light through the film | `Source.render` and `Source.flatten` in `src/resources/sensor/source.zig`, called by `Document.renderAs` |
+| Evening out mottle | `find` and `apply` in `src/pipeline/monochrome/mottle.zig`, called by `Document.evenOut` and by `render` in `src/output/export/export.zig` |
+| Repairs | `apply` in `src/pipeline/repair/heal.zig`, in `src/pipeline/repair/drying.zig` for drying marks, `src/pipeline/repair/spill.zig` and `src/pipeline/repair/edge.zig` for spills, and `src/pipeline/repair/patch.zig` for patches |
+| Finding dust, drying marks, or spills | `find` in `src/pipeline/repair/dust.zig`, `src/pipeline/repair/residue.zig`, or `src/pipeline/repair/stains.zig`, `Document.addHeals` to repair it |
+| Smart looks | `src/pipeline/smart_looks/looks.zig`, `src/pipeline/smart_looks/finder.zig`, `Edit.drawn` in `src/document/edits/edit.zig` |
+| Finding fog and bands, taking fog away | `find` and `clear` in `src/pipeline/monochrome/fog.zig` |
+| Small copy | `Proxy` in `src/resources/sensor/proxy.zig` |
+| Detail layers | `Layers` in `src/pipeline/detail/layers.zig`; `fc_make_layer` in `src/platform/gpu.m` makes the full-size ones for the screen |
+| Tones without grain | `Guide` in `src/pipeline/detail/detail.zig`, read by `Reading` in `src/pipeline/masks/masks.zig` |
+| Tone tables, masks | `Curves` in `src/pipeline/monochrome/curves.zig`, `Raster` in `src/pipeline/masks/raster.zig`, `Lut` in `src/pipeline/tone/tone.zig` |
+| Vignette | `Field` in `src/pipeline/tone/vignette.zig` |
+| Toning | `Table` in `src/pipeline/monochrome/toning.zig`, in the wide space of `src/core/color_science/fwg.zig` and fitted into sRGB |
+| Proofing | `Table` in `src/output/print/proof.zig`, `fc_proof` in `src/platform/papers.m` |
+| HDR | `src/pipeline/tone/hdr.zig`, `brightened` in `src/platform/shaders.metal` |
 | Deciding what to do again | `App.refresh` in `src/app/refresh.zig` |
 | Video monitor | `video_yuv` and `video_rgb` in `src/platform/shaders.metal`, `sendVideo` in `src/platform/gpu.m` |
 | GPU | `image_fragment` in `src/platform/shaders.metal`; uploads in `src/platform/gpu.m` |
-| Scopes | `Scopes` in `src/analysis/scopes.zig` |
-| Thumbnails | `src/browser/thumbnail.zig` |
-| Export | `run` in `src/export/export.zig` |
+| Scopes | `Scopes` in `src/pipeline/analysis/scopes.zig` |
+| Thumbnails | `src/app/browser/thumbnail.zig` |
+| Export | `run` in `src/output/export/export.zig` |
 
 Some steps exist twice, for the GPU and for the CPU, and have to agree; see [what has to stay in sync](development.md#what-has-to-stay-in-sync).

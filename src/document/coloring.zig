@@ -1,29 +1,29 @@
 //! The picture in color of an open document: its scan, its finish in small, and its noise.
 const std = @import("std");
-const color = @import("../color_pipeline/color.zig");
-const chart = @import("../camera_profile/chart.zig");
-const geo = @import("../geometry/geometry.zig");
-const analysis = @import("../analysis/film_range.zig");
-const masks = @import("../masks/masks.zig");
-const hues = @import("../masks/hues.zig");
-const fwg = @import("../color_science/fwg.zig");
-const srgb = @import("../color_science/srgb.zig");
-const noise = @import("../noise/noise.zig");
-const smart = @import("../smart_looks/looks.zig");
-const crowd = @import("../smart_looks/crowd.zig");
-const modes = @import("../modes.zig");
-const Proxy = @import("../sensor/proxy.zig").Proxy;
-const Measured = @import("../color_pipeline/film_levels.zig").Measured;
-const contrast = @import("../color_pipeline/contrast.zig");
-const Curves = @import("../color_pipeline/curves.zig").Curves;
-const Cover = @import("../color_pipeline/finish.zig").Cover;
-const Finish = @import("../color_pipeline/finish.zig").Finish;
-const exposed = @import("../analysis/exposed_frame.zig");
-const Edit = @import("../edits/edit.zig").Edit;
+const color = @import("../pipeline/color/color.zig");
+const chart = @import("../resources/camera_profile/chart.zig");
+const geo = @import("../core/geometry/geometry.zig");
+const analysis = @import("../pipeline/analysis/film_range.zig");
+const masks = @import("../pipeline/masks/masks.zig");
+const hues = @import("../pipeline/masks/hues.zig");
+const fwg = @import("../core/color_science/fwg.zig");
+const srgb = @import("../core/color_science/srgb.zig");
+const noise = @import("../pipeline/color/noise/noise.zig");
+const smart = @import("../pipeline/smart_looks/looks.zig");
+const crowd = @import("../pipeline/smart_looks/crowd.zig");
+const modes = @import("modes.zig");
+const Proxy = @import("../resources/sensor/proxy.zig").Proxy;
+const Measured = @import("../pipeline/color/film_levels.zig").Measured;
+const contrast = @import("../pipeline/color/contrast.zig");
+const Curves = @import("../pipeline/color/curves.zig").Curves;
+const Cover = @import("../pipeline/color/finish.zig").Cover;
+const Finish = @import("../pipeline/color/finish.zig").Finish;
+const exposed = @import("../pipeline/analysis/exposed_frame.zig");
+const Edit = @import("edits/edit.zig").Edit;
 const Colors = @import("colors.zig").Colors;
-const InColors = @import("../detail/in_colors.zig").InColors;
-const Model = @import("../noise/model.zig").Model;
-const Raster = @import("../masks/raster.zig").Raster;
+const InColors = @import("../pipeline/detail/in_colors.zig").InColors;
+const Model = @import("../pipeline/color/noise/model.zig").Model;
+const Raster = @import("../pipeline/masks/raster.zig").Raster;
 const Document = @import("document.zig").Document;
 
 /// What may wait when the scan in color is brought up to date.
@@ -31,7 +31,7 @@ pub const Waits = struct {
     /// For while a control is dragged: another white balance only scales the scan.
     quick: bool = false,
     /// Repairs that take long are left to somebody else, along with those after them;
-    /// see `waiting` in `InColors` of `src/repair/heal.zig`.
+    /// see `waiting` in `InColors` of `src/pipeline/repair/heal.zig`.
     apart: bool = false,
 };
 

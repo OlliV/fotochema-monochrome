@@ -4,19 +4,19 @@
 //! layers. The shader is compiled when the app starts, so nothing else would
 //! notice; the picture would just be wrong.
 const std = @import("std");
-const Curves = @import("../color_pipeline/curves.zig").Curves;
+const Curves = @import("../pipeline/color/curves.zig").Curves;
 
 pub const source = @embedFile("shaders.metal");
 
 // ---------------------------------------------------------------- tests
 
 const c = @import("c");
-const masks = @import("../masks/masks.zig");
-const strip = @import("../tone/strip.zig");
-const slices = @import("../color_pipeline/slices.zig");
-const tone = @import("../tone/tone.zig");
-const color = @import("../color_pipeline/color.zig");
-const proof = @import("../print/proof.zig");
+const masks = @import("../pipeline/masks/masks.zig");
+const strip = @import("../pipeline/tone/strip.zig");
+const slices = @import("../pipeline/color/slices.zig");
+const tone = @import("../pipeline/tone/tone.zig");
+const color = @import("../pipeline/color/color.zig");
+const proof = @import("../output/print/proof.zig");
 
 const Field = struct { name: []const u8, offset: usize, size: usize };
 
@@ -126,10 +126,10 @@ test "the shaders agree on the numbers they share" {
     try std.testing.expectEqual(@as(f64, tone.Lut.min_log2), try constant("lut_min"));
     try std.testing.expectEqual(@as(f64, tone.Lut.max_log2), try constant("lut_max"));
     try std.testing.expectEqual(@as(f64, Curves.size), try constant("color_size"));
-    try std.testing.expectEqual(@as(f64, @import("../camera_profile/table.zig").Table.steps), try constant("look_steps"));
+    try std.testing.expectEqual(@as(f64, @import("../resources/camera_profile/table.zig").Table.steps), try constant("look_steps"));
     try std.testing.expectEqual(@as(f64, proof.InColors.size), try constant("paper_size"));
     try std.testing.expectApproxEqAbs(@as(f64, proof.InColors.black), try constant("paper_black"), 1e-6);
-    try std.testing.expectEqual(@as(f64, @import("../camera_profile/dcp.zig").Profile.steps), try constant("look_steps"));
+    try std.testing.expectEqual(@as(f64, @import("../resources/camera_profile/dcp.zig").Profile.steps), try constant("look_steps"));
     try std.testing.expectEqual(@as(f64, c.FC_WHITE_NITS), try constant("white_nits"));
     const kinds = .{
         .{ "kind_box", c.FC_KIND_BOX },
@@ -180,7 +180,7 @@ test "the layers are the textures the shader reads them from" {
 test "threads that share pixels are as many as the shader expects" {
     try std.testing.expectEqual(c.FC_GROUP_ALONG, try constant("group_along"));
     try std.testing.expectEqual(c.FC_GROUP_ASIDE, try constant("group_aside"));
-    try std.testing.expectEqual(@import("../detail/filters.zig").Bell.most, try constant("most_reach"));
+    try std.testing.expectEqual(@import("../pipeline/detail/filters.zig").Bell.most, try constant("most_reach"));
 }
 
 test "a broken layout is noticed" {

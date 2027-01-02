@@ -16,7 +16,7 @@ sed -e "s/@VERSION@/$version/" -e "s/@MACOS@/$macos/" "$plist" > "$contents/Info
 plutil -lint -s "$contents/Info.plist"
 cp "$icon" "$contents/Resources/AppIcon.icns"
 cp "$credits" "$contents/Resources/Credits.html"
-# The tables of *Film look*, which src/film_look/stocks.zig reads.
+# The tables of *Film look*, which src/pipeline/color/film_look/stocks.zig reads.
 mkdir "$contents/Resources/Film Looks"
 cp "$film_looks"/*.cube "$contents/Resources/Film Looks/"
 # The help book: the pages tools/help.zig made, and an index for searching them.

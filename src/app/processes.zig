@@ -2,15 +2,15 @@
 //! finding it with a color chart.
 const std = @import("std");
 const c = @import("c");
-const geo = @import("../geometry/geometry.zig");
-const modes = @import("../modes.zig");
-const process_form = @import("process_form.zig");
-const Menu = @import("menu.zig").Menu;
-const Process = @import("../camera_profile/process.zig").Process;
+const geo = @import("../core/geometry/geometry.zig");
+const modes = @import("../document/modes.zig");
+const process_form = @import("../ui/process_form.zig");
+const Menu = @import("../ui/menu.zig").Menu;
+const Process = @import("../resources/camera_profile/process.zig").Process;
 const Document = @import("../document/document.zig").Document;
-const camera_profile = @import("../camera_profile/camera_profile.zig");
-const profiles = @import("../camera_profile/library.zig");
-const Text = @import("../text.zig").Text;
+const camera_profile = @import("../resources/camera_profile/camera_profile.zig");
+const profiles = @import("../resources/camera_profile/library.zig");
+const Text = @import("../core/text.zig").Text;
 const App = @import("app.zig").App;
 const Rect = geo.Rect;
 

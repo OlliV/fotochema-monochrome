@@ -57,7 +57,7 @@ typedef struct {
     float hdr_smooth[4];  // how far to go by the light without grain, 0 to 1, and how many stops to dim the shadows; from a position in the picture to one in that
 } FcImageView;
 
-// How the shader finishes a picture in color. Made by Finish.forShader in src/color_pipeline/color.zig.
+// How the shader finishes a picture in color. Made by Finish.forShader in src/pipeline/color/color.zig.
 typedef struct {
     float camera[3][4]; // from the colors of the camera to Fotochema Wide Gamut, by rows
     float screen[3][4]; // from there to sRGB or Display P3
@@ -72,14 +72,14 @@ typedef struct {
     float mask_chroma[FC_MASKS][4]; // what each mask adds to the first two, and to `turn`; 1 if it has slices
     float from_oklab[3][4]; // to the cube roots of the cones
     float turn[4];      // how far hues turn, in degrees; 1 if there are slices; how strong a color is, for how light it is, that gets half of their density; 1 if masks have some
-    float slices[FC_RINGS][4]; // slices.Ring in src/color_pipeline/slices.zig, of the picture and then of each mask: a hue, and for it a turn, both in radians, the saturation to add, and how many stops darker; the first again at the end
-    float tone_base[4]; // InColors.Tones in src/detail/detail.zig; the fourth is 1 for a negative
+    float slices[FC_RINGS][4]; // slices.Ring in src/pipeline/color/slices.zig, of the picture and then of each mask: a hue, and for it a turn, both in radians, the saturation to add, and how many stops darker; the first again at the end
+    float tone_base[4]; // InColors.Tones in src/pipeline/detail/detail.zig; the fourth is 1 for a negative
     float tone_range[4]; // the fourth is the gamut that `screen` goes to, an fwg.Gamut
     float profile[4];   // of a profile of Lightroom: how much of the cooler light there is, and 1 to use its tone curve
     float measured[3][4]; // from Fotochema Wide Gamut to where clipping is marked
     float above[4];     // HDR: how many stops above white it goes, 0 for none; from where to where a sensor that gets full loses its color; what is added to light before comparing it
     float shine[4];     // HDR of film in color: 1 if it is that, whose tables for HDR say how many stops brighter each color gets; `color` or `slide_color`, and `start` of hdr.Settings
-    float film_look[4]; // film_look.Effect in src/film_look/film_look.zig: the amount of the look, 0 for none, halation, 1 to use the layers with the glow, and grain
+    float film_look[4]; // film_look.Effect in src/pipeline/color/film_look/film_look.zig: the amount of the look, 0 for none, halation, 1 to use the layers with the glow, and grain
     float film_grain[4]; // how wide its two lattices are, and the place that it grows from, in pixels of the scan
     float film_silver[4]; // how much bleach bypass there is
     float film_style[4]; // of its grain: what each color has of its own, how much of that is coarse, and how much it is like sand
@@ -250,7 +250,7 @@ typedef struct {
     char folder[1024];      // for FC_PLACE_FOLDER
     bool in_subfolder;
     char subfolder[128];
-    char pattern[256];      // file name without extension, see src/export/naming.zig
+    char pattern[256];      // file name without extension, see src/output/export/naming.zig
     int existing;
 } FcExportOptions;
 typedef struct {
@@ -392,15 +392,15 @@ bool fc_upload_image(const void *half_floats, uint32_t width, uint32_t height);
 // what Detail and Presence do, the vignette, the room for HDR and how much to dim the shadows, the bands of the test strip, and which mask to show in red and
 // where masks are, and marks for pure black and white, apply to it.
 bool fc_upload_colors(const void *red, const void *green, const void *blue, uint32_t width, uint32_t height);
-// How to finish it. `tables` are color.Curves in src/color_pipeline/color.zig: that of the picture,
+// How to finish it. `tables` are color.Curves in src/pipeline/color/color.zig: that of the picture,
 // then of each mask, and all of these for each band of the test strip. If it has HDR,
 // as many for that follow. `count` floats. `video` and `hdr` are
 // the same for a video monitor.
 void fc_upload_color_finish(const FcColorFinish *finish, const FcColorFinish *video, const FcColorFinish *hdr, const float *tables, size_t count);
-// The table of a process, as Table.forShader in src/camera_profile/camera_profile.zig writes it, or
+// The table of a process, as Table.forShader in src/resources/camera_profile/camera_profile.zig writes it, or
 // Table.none. Must come before the first picture in color.
 void fc_upload_color_look(const float *values, size_t count);
-// The table of a film look, as Stock.forShader in src/film_look/stocks.zig writes it, or Stock.none.
+// The table of a film look, as Stock.forShader in src/pipeline/color/film_look/stocks.zig writes it, or Stock.none.
 // As the other, it must come before the first picture in color.
 void fc_upload_film_stock(const float *values, size_t count);
 // For tests: what the shader makes of `n` colors of the camera, four floats
@@ -428,7 +428,7 @@ bool fc_upload_before_colors(const void *red, const void *green, const void *blu
 void fc_upload_toning(const float *values, size_t count);
 // The same to show the picture as in print, toning included.
 void fc_upload_proof(const float *values, size_t count);
-// What paper makes of colors: InColors.grids in src/print/proof.zig.
+// What paper makes of colors: InColors.grids in src/output/print/proof.zig.
 void fc_upload_color_proof(const float *values, size_t count);
 // What local contrast (four 16-bit floats per sample), sharpening and blur
 // (one per pixel) are made of, mottle, and log2 of the light without grain.
@@ -436,7 +436,7 @@ void fc_upload_color_proof(const float *values, size_t count);
 // SOFT is for red, and the last two.
 enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYER_SOFT_GREEN, FC_LAYER_SOFT_BLUE, FC_LAYER_CALM, FC_LAYER_GLOW, FC_LAYER_GLOW_ABOVE, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
-// How to make FINE or one of the SOFT layers: what detail.recipe in src/detail/detail.zig
+// How to make FINE or one of the SOFT layers: what detail.recipe in src/pipeline/detail/detail.zig
 // says.
 typedef struct {
     float weights[4]; // how much each channel counts, in monochrome only the first, and 1 for a pixel less its surroundings, or -1 for the other way round
@@ -556,7 +556,7 @@ enum {
     FC_CMD_PRINT_PAGE,
     FC_CMD_PRINT,       // the contact sheet, from the Print page
     FC_CMD_SAVE_PDF,    // asks where; the value of the answer is the path
-    FC_CMD_SHEET_PAPER, // the value is a kind of paper, by its name in src/print/sheet.zig
+    FC_CMD_SHEET_PAPER, // the value is a kind of paper, by its name in src/output/print/sheet.zig
     FC_CMD_SEARCH,         // type what to search for in the library
     FC_CMD_LIBRARY_ADD,    // the value is a folder, or empty to ask for one
     FC_CMD_LIBRARY_REMOVE, // the value is one of its folders
@@ -564,11 +564,11 @@ enum {
     FC_CMD_MODEL,       // download an AI model; the value is its id, or empty for none
     FC_CMD_PROCESS_FILE,   // import one; the value is its path, or empty to ask for one
     FC_CMD_PROCESS_FOLDER, // show the imported ones in the Finder
-    FC_CMD_SMART_LOOK,     // add one; the value is its name in src/smart_looks/looks.zig
+    FC_CMD_SMART_LOOK,     // add one; the value is its name in src/pipeline/smart_looks/looks.zig
     FC_CMD_LENS_OWN,       // show the app's folder for lens profiles in the Finder
     FC_CMD_INSPECT,        // show what is written in the original file
     FC_CMD_PROCESS_NEW,    // make one, in a dialog
-    FC_CMD_PROCESS_MATRIX, // in that dialog: the value is one of Process.Colors in src/camera_profile/process.zig, or the name of a file
+    FC_CMD_PROCESS_MATRIX, // in that dialog: the value is one of Process.Colors in src/resources/camera_profile/process.zig, or the name of a file
     FC_CMD_PROCESS_MATRIX_FILE, // the same, but import the file first; empty to ask for one
 };
 
@@ -620,7 +620,7 @@ void fc_app_preferences_changed(void);  // something in the Settings window
 void fc_app_colors_chosen(void);         // something the scopes may go by: in the export window, or for the video monitor
 bool fc_monitor_hdr(void);               // the video monitor gets HDR, or would if it were there
 
-// Where the app looks for files, in that order (src/paths.zig), for the Settings window.
+// Where the app looks for files, in that order (src/app/paths.zig), for the Settings window.
 enum { FC_PATHS_LENS, FC_PATHS_CAMERA, FC_PATHS_KINDS };
 enum { FC_PATH_OWN, FC_PATH_EXTRA, FC_PATH_ADOBE };
 typedef struct {
@@ -632,7 +632,7 @@ size_t fc_app_paths(int kind, FcPath *out, size_t most);  // returns how many
 bool fc_app_add_path(int kind, const char *path);         // false if it is there already
 void fc_app_remove_path(int kind, const char *path);
 
-// The DaVinci Resolve Micro Color Panel (src/color_panel/color_panel.zig), for the Settings
+// The DaVinci Resolve Micro Color Panel (src/app/color_panel/color_panel.zig), for the Settings
 // window.
 typedef struct {
     bool on;            // switched on in the settings, connected or not

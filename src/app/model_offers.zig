@@ -2,11 +2,11 @@
 //! there.
 const std = @import("std");
 const c = @import("c");
-const denoiser = @import("../noise/denoiser.zig");
-const models = @import("../models.zig");
-const inpaint = @import("../repair/inpaint.zig");
-const finder = @import("../smart_looks/finder.zig");
-const smart = @import("../smart_looks/looks.zig");
+const denoiser = @import("../pipeline/color/noise/denoiser.zig");
+const models = @import("../platform/models.zig");
+const inpaint = @import("../pipeline/repair/inpaint.zig");
+const finder = @import("../pipeline/smart_looks/finder.zig");
+const smart = @import("../pipeline/smart_looks/looks.zig");
 const document = @import("../document/document.zig");
 const App = @import("app.zig").App;
 const Document = document.Document;

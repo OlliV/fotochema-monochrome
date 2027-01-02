@@ -2,8 +2,8 @@
 //! before.
 const std = @import("std");
 const c = @import("c");
-const flat = @import("../flat_field/flat.zig");
-const FlatJob = @import("../flat_field/flat_file.zig").Job;
+const flat = @import("../resources/flat_field/flat.zig");
+const FlatJob = @import("../resources/flat_field/flat_file.zig").Job;
 const App = @import("app.zig").App;
 
 pub fn measureFlat(a: *App, path: []const u8) void {

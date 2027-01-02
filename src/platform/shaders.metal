@@ -339,7 +339,7 @@ static float3 color_look(constant ColorFinish &f, device const float *data, floa
 static float3 by_rows(constant float4 *m, float3 v) { return float3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v)); }
 
 // What is done to a hue in radians: turning it, saturation, and stops. Must match
-// Ring.change in src/color_pipeline/slices.zig.
+// Ring.change in src/pipeline/color/slices.zig.
 static float3 color_slice(constant float4 *ring, float hue) {
     float h = hue < ring[0].x ? hue + 2 * M_PI_F : hue;
     int i = 0;
@@ -391,7 +391,7 @@ static float3 color_curves(constant float *curves, float3 at, int3 i) {
     return out;
 }
 
-// ---- Film look: src/film_look/, which all of this must match
+// ---- Film look: src/pipeline/color/film_look/, which all of this must match
 
 // Effect.bypassed in film_look.zig: bleach bypass.
 static float3 film_silver(constant ColorFinish &f, float3 light) {

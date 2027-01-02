@@ -1,14 +1,14 @@
 //! Changing several pictures at once: copying and pasting, rolls, and undoing that.
 const std = @import("std");
 const c = @import("c");
-const geo = @import("../geometry/geometry.zig");
-const settings = @import("../settings.zig");
-const sidecar = @import("../sidecar.zig");
-const clipboard = @import("../edits/clipboard.zig");
-const modes = @import("../modes.zig");
-const Paste = @import("../edits/paste.zig").Paste;
-const development = @import("../roll/development.zig");
-const preferences = @import("../preferences.zig");
+const geo = @import("../core/geometry/geometry.zig");
+const settings = @import("../document/settings.zig");
+const sidecar = @import("../document/sidecar.zig");
+const clipboard = @import("../ui/clipboard.zig");
+const modes = @import("../document/modes.zig");
+const Paste = @import("../document/edits/paste.zig").Paste;
+const development = @import("../document/roll/development.zig");
+const preferences = @import("preferences.zig");
 const Change = @import("../document/document.zig").Change;
 const App = @import("app.zig").App;
 

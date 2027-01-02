@@ -1,13 +1,13 @@
 //! Presets and the versions of a picture.
 const std = @import("std");
 const c = @import("c");
-const geo = @import("../geometry/geometry.zig");
-const masks = @import("../masks/masks.zig");
-const clipboard = @import("../edits/clipboard.zig");
-const Presets = @import("../edits/presets.zig").Presets;
+const geo = @import("../core/geometry/geometry.zig");
+const masks = @import("../pipeline/masks/masks.zig");
+const clipboard = @import("../ui/clipboard.zig");
+const Presets = @import("../document/edits/presets.zig").Presets;
 const App = @import("app.zig").App;
-const Column = @import("column.zig").Column;
-const Menu = @import("menu.zig").Menu;
+const Column = @import("../ui/column.zig").Column;
+const Menu = @import("../ui/menu.zig").Menu;
 const Rect = geo.Rect;
 
 pub fn savePreset(a: *App, clip: *clipboard.Clip, name: masks.Name) !void {

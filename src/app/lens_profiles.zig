@@ -3,10 +3,10 @@
 const std = @import("std");
 const c = @import("c");
 const document = @import("../document/document.zig");
-const lcp = @import("../lens/lcp.zig");
-const library = @import("../lens/library.zig");
-const lens_default = @import("../lens/default.zig");
-const Text = @import("../text.zig").Text;
+const lcp = @import("../resources/lens/lcp.zig");
+const library = @import("../resources/lens/library.zig");
+const lens_default = @import("../resources/lens/default.zig");
+const Text = @import("../core/text.zig").Text;
 const App = @import("app.zig").App;
 const Document = document.Document;
 

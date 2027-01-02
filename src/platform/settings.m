@@ -161,7 +161,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _roll.target = self;
     _roll.action = @selector(chooseRoll:);
 
-    // As in src/preferences.zig.
+    // As in src/app/preferences.zig.
     _film = [NSPopUpButton new];
     [_film addItemsWithTitles:@[ @"Either way", @"Along the long side of the scan", @"Along the short side of the scan" ]];
     _film.target = self;
@@ -172,7 +172,7 @@ static NSArray<NSNumber *> *monitorPeaks(void) { return @[ @400, @600, @1000, @2
     _screenColors.target = self;
     _screenColors.action = @selector(chooseScreenColors:);
 
-    // As in src/preferences.zig.
+    // As in src/app/preferences.zig.
     _measureColors = [NSPopUpButton new];
     [_measureColors addItemsWithTitles:@[ @"Export", @"Generic", @"Monitoring (UltraStudio)" ]];
     _measureColors.target = self;
