@@ -130,6 +130,7 @@ pub const Library = struct {
     /// is looked in first wins, and of several versions in it the last one.
     pub fn match(l: *const Library, make: []const u8, lens: []const u8) ?*const Item {
         if (l.matchExactly(make, lens)) |item| return item;
+        if (sameMake(make, "Nikon")) return l.matchSpec(make, lens);
         if (!sameMake(make, "Hasselblad")) return null;
         var buf: [128]u8 = undefined;
         return l.matchExactly(make, withoutPosition(&buf, lens));
@@ -148,6 +149,30 @@ pub const Library = struct {
         return best;
     }
 
+    /// For a Nikon lens that the file names by little more than what it is, as in "85mm f/1.4G",
+    /// which Adobe calls "Nikon AF-S NIKKOR 85mm f/1.4G". Null if it could be several lenses, such
+    /// as the two 35mm f/1.8G, as the wrong profile is worse than none.
+    fn matchSpec(l: *const Library, make: []const u8, lens: []const u8) ?*const Item {
+        const want = Spec.of(lens) orelse return null;
+        var best: ?*const Item = null;
+        var several = false;
+        for (l.items) |*item| {
+            if (!sameMake(item.header.make, make)) continue;
+            const name = item.lensName();
+            const spec = Spec.of(name) orelse continue;
+            if (!std.meta.eql(want.numbers, spec.numbers) or want.letter != spec.letter) continue;
+            // A converter changes the lens, so it has to be in both or in neither.
+            if ((std.mem.findScalar(u8, name, '+') == null) != (std.mem.findScalar(u8, lens, '+') == null)) continue;
+            if (!hasWords(name, want.before) or !hasWords(name, want.after)) continue;
+            if (best) |b| {
+                if (item.place > b.place) continue;
+                if (item.place < b.place) several = false else if (!std.ascii.eqlIgnoreCase(b.lensName(), name)) several = true;
+            }
+            best = item;
+        }
+        return if (several) null else best;
+    }
+
     fn names(item: *const Item, make: []const u8, want: []const u8) bool {
         var buf: [128]u8 = undefined;
         if (std.mem.eql(u8, want, key(&buf, make, item.header.lens))) return true;
@@ -164,6 +189,62 @@ pub const Library = struct {
         return s[0 .. std.mem.findScalar(u8, s, ' ') orelse s.len];
     }
 };
+
+/// What a lens is, from the middle of its name: "85mm f/1.4G". The letter is Nikon's for the
+/// generation, and often all that tells an old lens from a new one.
+const Spec = struct {
+    /// Shortest and longest focal length, and the largest aperture at each.
+    numbers: [4]f32,
+    letter: u8,
+    before: []const u8,
+    after: []const u8,
+
+    fn of(name: []const u8) ?Spec {
+        const mm = std.mem.find(u8, name, "mm") orelse return null;
+        const end = std.mem.trimEnd(u8, name[0..mm], " ").len;
+        var start = end;
+        while (start > 0 and inRange(name[start - 1])) start -= 1;
+        const focal = range(name[start..end]) orelse return null;
+
+        var i = mm + 2;
+        while (i < name.len and name[i] == ' ') i += 1;
+        if (i == name.len or std.ascii.toLower(name[i]) != 'f') return null;
+        i += 1;
+        if (i < name.len and name[i] == '/') i += 1;
+        const from = i;
+        while (i < name.len and inRange(name[i])) i += 1;
+        const stop = range(name[from..i]) orelse return null;
+        if (i == name.len or !std.ascii.isAlphabetic(name[i])) return null;
+        if (i + 1 < name.len and name[i + 1] != ' ') return null;
+        return .{
+            .numbers = focal ++ stop,
+            .letter = std.ascii.toUpper(name[i]),
+            .before = name[0..start],
+            .after = name[i + 1 ..],
+        };
+    }
+
+    fn inRange(ch: u8) bool {
+        return std.ascii.isDigit(ch) or ch == '.' or ch == '-';
+    }
+
+    fn range(s: []const u8) ?[2]f32 {
+        const dash = std.mem.findScalar(u8, s, '-') orelse s.len;
+        const a = std.fmt.parseFloat(f32, s[0..dash]) catch return null;
+        if (dash == s.len) return .{ a, a };
+        return .{ a, std.fmt.parseFloat(f32, s[dash + 1 ..]) catch return null };
+    }
+};
+
+fn hasWords(name: []const u8, words: []const u8) bool {
+    var it = std.mem.tokenizeScalar(u8, words, ' ');
+    next: while (it.next()) |word| {
+        var in = std.mem.tokenizeScalar(u8, name, ' ');
+        while (in.next()) |w| if (std.ascii.eqlIgnoreCase(w, word)) continue :next;
+        return false;
+    }
+    return true;
+}
 
 /// Hasselblad's zooms say where they stood, as in "HC 50-110@50", but have one
 /// profile for all of it. A converter after that stays, as it has profiles of
@@ -279,4 +360,45 @@ test "a zoom is found wherever it stood" {
     try std.testing.expectEqual(null, l.match("Hasselblad", "FE 60-120 @80"));
     try std.testing.expectEqual(null, l.match("Canon", "HC 50-110@50"));
     try std.testing.expectEqual(null, l.match("Hasselblad", "@50"));
+}
+
+test "a Nikon lens is found by what it is, if only one is that" {
+    const make = "NIKON CORPORATION";
+    const names = [_][2][]const u8{
+        .{ "85.0 mm f/1.4", "Nikon AF NIKKOR 85mm f/1.4D IF" },
+        .{ "85.0 mm f/1.4", "Nikon AF-S NIKKOR 85mm f/1.4G" },
+        .{ "35.0 mm f/1.8", "Nikon AF-S DX NIKKOR 35mm f/1.8G" },
+        .{ "35.0 mm f/1.8", "Nikon AF-S NIKKOR 35mm f/1.8G ED" },
+        .{ "400.0 mm f/2.8", "Nikon AF-S NIKKOR 400mm f2.8E FL ED VR" },
+        .{ "18.0-105.0 mm f/3.5-5.6", "Nikon AF-S DX NIKKOR 18-105mm f/3.5-5.6G ED VR" },
+        .{ "500.0 mm f/5.6", "Nikon AF-S NIKKOR 500mm f/5.6E PF ED VR" },
+        .{ "500.0 mm f/5.6", "Nikon AF-S NIKKOR 500mm f/5.6E PF ED VR + 1.4x" },
+        .{ "85.0 mm f/1.4", "Nikon AF-S NIKKOR 85mm f/1.4G" },
+    };
+    var items: [names.len]Item = undefined;
+    for (&items, names) |*item, n| item.* = .{ .path = n[1], .origin = .builtin, .header = .{ .make = make, .lens = n[0], .pretty = n[1] } };
+    var l: Library = .{ .arena = .init(std.testing.allocator), .items = &items };
+
+    const found = [_]struct { []const u8, ?usize }{
+        .{ "85mm f/1.4G", 8 }, // the newest of two versions
+        .{ "85mm f/1.4D", 0 },
+        .{ "85mm f/1.4E", null },
+        .{ "85mm f/1.8G", null },
+        .{ "35mm f/1.8G", null }, // two lenses
+        .{ "DX 35mm f/1.8G", 2 },
+        .{ "VR 400mm f/2.8E", 4 },
+        .{ "VR 85mm f/1.4G", null },
+        .{ "18-105mm f/3.5-5.6G", 5 },
+        .{ "500mm f/5.6E", 6 },
+        .{ "85mm", null },
+        .{ "mm f/", null },
+        .{ "-mm f/-G", null },
+    };
+    for (found) |f| try std.testing.expectEqual(if (f[1]) |i| &items[i] else null, l.match(make, f[0]));
+    try std.testing.expectEqual(null, l.match("Canon", "85mm f/1.4G"));
+
+    // What is in a folder that is looked in first wins, also over several behind it.
+    for (items[0..8]) |*item| item.place = 1;
+    items[8].header.pretty = "Nikon 35mm f/1.8G";
+    try std.testing.expectEqual(&items[8], l.match(make, "35mm f/1.8G"));
 }
