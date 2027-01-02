@@ -68,6 +68,7 @@ const processes = @import("processes.zig");
 const saving = @import("saving.zig");
 const culling = @import("culling.zig");
 const pasting = @import("pasting.zig");
+const lightroom = @import("lightroom.zig");
 const versions = @import("versions.zig");
 const info_window = @import("../ui/info.zig");
 const raw_metadata = @import("../ui/raw_metadata.zig");
@@ -599,6 +600,9 @@ pub const App = struct {
     recent: Recent,
     /// A picture of the light being measured.
     measuring: ?*FlatJob = null,
+    /// Of Lightroom, and whether it was read and the user asked what to import.
+    catalog: ?*lightroom.Job = null,
+    catalog_asked: bool = false,
     /// Those used before, the latest first.
     flats: std.ArrayList([:0]u8) = .empty,
     /// What the metadata window says while it is open. Until then the picture
@@ -719,6 +723,10 @@ pub const App = struct {
     pub const changeThese = pasting.changeThese;
     pub const advancePaste = pasting.advancePaste;
     pub const undoPaste = pasting.undoPaste;
+
+    // in lightroom.zig
+    pub const importCatalog = lightroom.importCatalog;
+    pub const importPictures = lightroom.importPictures;
 
     // in versions.zig
     pub const savePreset = versions.savePreset;
@@ -1128,6 +1136,7 @@ pub const App = struct {
         if (a.scanner != null and a.scanned.load(.acquire)) a.finishScan();
         if (a.exporting) |e| if (e.done.load(.acquire)) a.finishExport();
         if (a.measuring) |j| if (j.done.load(.acquire)) a.finishFlat(j);
+        if (a.catalog) |j| if (!a.catalog_asked and j.done.load(.acquire)) lightroom.finishCatalog(a);
         if (a.finding) |f| if (f.done.load(.acquire)) a.finishFinding(f);
         if (a.reading) |r| if (r.done.load(.acquire)) a.finishReading(r);
         a.pollFog();
@@ -1240,6 +1249,8 @@ pub const App = struct {
                 return a.print.setLayout(l);
             },
             c.FC_CMD_SAVE_PDF => return if (value.len > 0) a.output(.{ .pdf = a.gpa.dupeSentinel(u8, value, 0) catch return }) else a.askPdf(),
+            c.FC_CMD_LIGHTROOM => return a.importCatalog(value),
+            c.FC_CMD_LIGHTROOM_IMPORT => return a.importPictures(value),
             c.FC_CMD_ROLL_SHARE => return a.measureRoll(std.mem.eql(u8, value, "both")),
             c.FC_CMD_STITCH_KEEP => return a.stitch(std.mem.eql(u8, value, "everything")),
             c.FC_CMD_PAPER_FILE => if (value.len > 0) a.addPaper(value) else c.fc_choose_paper(c.FC_CMD_PAPER_FILE, "Choose the profile for a printer and paper."),
@@ -1312,6 +1323,7 @@ pub const App = struct {
         a.stopFog();
         a.forgetDust();
         if (a.measuring) |j| j.destroy();
+        if (a.catalog) |j| j.destroy();
         for (a.papers.items) |p| a.gpa.free(p);
         a.papers.deinit(a.gpa);
         for (a.flats.items) |f| a.gpa.free(f);
@@ -1588,6 +1600,7 @@ pub const App = struct {
         if (a.renaming != null or a.typing_search or a.asking() or a.waitsForInfo(cmd)) return false;
         switch (cmd) {
             c.FC_CMD_PATHS, c.FC_CMD_FOLDER, c.FC_CMD_KEYS, c.FC_CMD_SEARCH, c.FC_CMD_LIBRARY_ADD => return true,
+            c.FC_CMD_LIGHTROOM => return a.pasting == null and a.batch == null and a.stitching == null and a.exporting == null and !lightroom.readsCatalog(a),
             c.FC_CMD_RESET_PANELS, c.FC_CMD_BROWSER => return !a.solo,
             c.FC_CMD_NEXT, c.FC_CMD_PREVIOUS => return a.browser.selected.len > 0,
             c.FC_CMD_GRID, c.FC_CMD_LOUPE, c.FC_CMD_EDIT, c.FC_CMD_PRINT_PAGE, c.FC_CMD_CONFIRMED => return true,
@@ -1640,6 +1653,7 @@ pub const App = struct {
             c.FC_CMD_FOLDER => return a.chooseFolder(),
             c.FC_CMD_SEARCH => return a.startSearch(),
             c.FC_CMD_LIBRARY_ADD => return a.askLibrary(),
+            c.FC_CMD_LIGHTROOM => return a.importCatalog(""),
             c.FC_CMD_BROWSER => return a.toggleBrowser(),
             c.FC_CMD_NEXT => return a.step(1),
             c.FC_CMD_PREVIOUS => return a.step(-1),
@@ -1868,7 +1882,7 @@ pub const App = struct {
 
     /// Whether something is still being worked on in the background.
     pub fn isBusy(a: *const App) bool {
-        return a.browser.busy() or a.loader != null or a.reading != null or a.batch != null or a.stitching != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.demoireing != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
+        return a.browser.busy() or a.loader != null or a.reading != null or a.batch != null or a.stitching != null or a.pasting != null or a.exporting != null or a.asked != null or a.measuring != null or lightroom.readsCatalog(a) or a.scanner != null or a.finding != null or a.fogging != null or a.denoising != null or a.demoireing != null or a.look_search != null or a.mend != null or a.remade != null or a.switching != null or a.print.busy();
     }
 
     pub fn reveal(a: *App, s: Section) void {

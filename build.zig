@@ -59,6 +59,8 @@ pub fn build(b: *std.Build) void {
         root.linkFramework(name, .{});
     }
 
+    root.linkSystemLibrary("sqlite3", .{}); // for the catalogs of Lightroom
+
     const exe = b.addExecutable(.{ .name = "fotochema-monochrome", .root_module = root });
     const help_tool = b.createModule(.{ .root_source_file = b.path("tools/help.zig"), .target = b.graph.host });
     const app = bundle(b, exe, helpPages(b, help_tool), identity, decklink != null);

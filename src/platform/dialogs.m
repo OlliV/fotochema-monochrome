@@ -54,6 +54,30 @@ static void choose_file(int command, const char *message, NSArray<NSString *> *e
 void fc_choose_paper(int command, const char *message) { choose_file(command, message, @[ @"icc", @"icm" ]); }
 void fc_choose_process(int command, const char *message) { choose_file(command, message, @[ @"dcp", @"cube", @"xmp", @"fcchart", @"fcprocess" ]); }
 
+void fc_choose_catalog(int command, const char *message) {
+    if (!view) return;
+    NSString *text = @(message);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.allowedContentTypes = @[ [UTType typeWithFilenameExtension:@"lrcat"] ];
+        panel.message = text;
+        // Where the last one was, or where Lightroom puts them.
+        NSString *last = [NSUserDefaults.standardUserDefaults stringForKey:@"catalogFolder"];
+        NSString *usual = [NSHomeDirectory() stringByAppendingPathComponent:@"Pictures/Lightroom"];
+        for (NSString *folder in @[ last ?: @"", usual ]) {
+            if (!folder.length || ![NSFileManager.defaultManager fileExistsAtPath:folder]) continue;
+            panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
+            break;
+        }
+        [panel beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
+            if (r != NSModalResponseOK) return;
+            [NSUserDefaults.standardUserDefaults setObject:panel.URL.path.stringByDeletingLastPathComponent forKey:@"catalogFolder"];
+            fc_app_menu(command, panel.URL.fileSystemRepresentation);
+            view.dirty = YES;
+        }];
+    });
+}
+
 void fc_choose_raw(int command, const char *message, const char *start) {
     if (!view) return;
     NSString *text = @(message), *from = @(start);
@@ -108,22 +132,23 @@ bool asks; // headless, but with somebody to answer
 
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value) {
     if ((!view && asks) || fc_assistant_is_acting()) {
-        fprintf(stderr, "Asks: %s\n%s\n  menu:%d,%s  %s\n  menu:%d,%s  %s\n", title, message, command, first_value, first, command, second_value, second);
+        fprintf(stderr, "Asks: %s\n%s\n  menu:%d,%s  %s\n", title, message, command, first_value, first);
+        if (second) fprintf(stderr, "  menu:%d,%s  %s\n", command, second_value, second);
         return;
     }
     if (!view) return fc_app_menu(command, first_value);
-    NSString *what = @(title), *why = @(message), *one = @(first), *other = @(second);
-    NSString *one_value = @(first_value), *other_value = @(second_value);
+    NSString *what = @(title), *why = @(message), *one = @(first), *other = second ? @(second) : nil;
+    NSString *one_value = @(first_value), *other_value = second ? @(second_value) : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
         NSAlert *alert = [NSAlert new];
         alert.messageText = what;
         alert.informativeText = why;
         [alert addButtonWithTitle:one];
-        [alert addButtonWithTitle:other];
+        if (other) [alert addButtonWithTitle:other];
         [alert addButtonWithTitle:@"Cancel"];
         [alert beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r == NSAlertFirstButtonReturn) fc_app_menu(command, one_value.UTF8String);
-            else if (r == NSAlertSecondButtonReturn) fc_app_menu(command, other_value.UTF8String);
+            else if (other && r == NSAlertSecondButtonReturn) fc_app_menu(command, other_value.UTF8String);
             view.dirty = YES;
         }];
     });

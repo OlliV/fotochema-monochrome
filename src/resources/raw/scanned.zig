@@ -18,7 +18,7 @@ fn light(x: usize, y: usize, channel: usize) u16 {
 
 /// A DNG with red, green and blue at every pixel, and infrared if there are four
 /// channels, 16 bits each. `opcodes` is what is to be done after demosaicing, if anything.
-fn file(gpa: std.mem.Allocator, from: []const u8, channels: u32, opcodes: []const u8) ![]u8 {
+pub fn file(gpa: std.mem.Allocator, from: []const u8, channels: u32, opcodes: []const u8) ![]u8 {
     const entries = 17;
     const extra = 8 + 2 + (entries + 1) * 12 + 4;
     const bits = extra;

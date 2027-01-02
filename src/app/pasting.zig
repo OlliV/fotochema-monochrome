@@ -10,6 +10,7 @@ const Paste = @import("../document/edits/paste.zig").Paste;
 const development = @import("../document/roll/development.zig");
 const preferences = @import("preferences.zig");
 const Change = @import("../document/document.zig").Change;
+const lightroom = @import("lightroom.zig");
 const App = @import("app.zig").App;
 
 /// Choose which settings of the open picture, or the current one in the grid,
@@ -230,6 +231,10 @@ pub fn advancePaste(a: *App) void {
     if (!finished) return;
     a.pasting = null;
     const undo = if (a.inGrid()) "Cmd Z to undo" else "Cmd Z in the grid to undo";
+    if (p.importing != null) {
+        lightroom.tell(a, p, undo);
+        return keepPasted(a, p);
+    }
     if (p.rolling) |r| if (r.judging) |frames| return showJudgement(a, p, frames);
     if (p.rolling) |r| if (r.bending != null) {
         const f = r.bend orelse {

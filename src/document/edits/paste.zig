@@ -2,7 +2,8 @@
 //! applying a preset, starting a new version with one, or measuring them as
 //! one roll and giving each the film base, and maybe the range, of the roll, with
 //! its balance for color negatives, or
-//! the distortion of the lens they were taken with.
+//! the distortion of the lens they were taken with, or what a catalog of Lightroom says
+//! was done to each.
 //!
 //! One after the other: a worker thread reads the RAW, because what is not
 //! replaced may have to be measured first, and the main thread writes the
@@ -22,6 +23,8 @@ const roll = @import("../roll/roll.zig");
 const colors = @import("../roll/colors.zig");
 const development = @import("../roll/development.zig");
 const bend = @import("../../resources/lens/bend.zig");
+const lightroom = @import("lightroom.zig");
+const catalog = @import("../../resources/lightroom/catalog.zig");
 
 /// Measuring pictures as one roll: first all are measured, then each is given
 /// its share.
@@ -90,10 +93,28 @@ pub const Rolling = struct {
     }
 };
 
+/// Taking over what was done in Lightroom. Stars and captions only go where there are none,
+/// and edits into versions of their own.
+pub const Importing = struct {
+    /// By the order of `paths`.
+    pictures: []const catalog.Picture,
+    /// Pictures whose edits wait until the file was downloaded,
+    waiting: usize = 0,
+    /// that were imported before, or had nothing new,
+    left: usize = 0,
+    /// and those without their crop or white balance.
+    incomplete: usize = 0,
+    // Of the picture whose turn it is, from the worker.
+    partly: bool = false,
+    offline: bool = false,
+};
+
 /// What a picture was like before, to be able to undo it.
 const Done = struct {
     path: [:0]const u8,
     before: sidecar.Saved,
+    /// It had no stars, and got these.
+    rated: u8 = 0,
     /// Identifies the versions that were written.
     after: u64,
 };
@@ -110,6 +131,7 @@ pub const Paste = struct {
     name: []const u8,
     pasted: bool,
     rolling: ?Rolling = null,
+    importing: ?Importing = null,
 
     at: usize = 0,
     cancel: bool = false,
@@ -183,6 +205,26 @@ pub const Paste = struct {
         return p;
     }
 
+    /// Give `pictures` what a catalog says about them, which is copied.
+    pub fn createImport(gpa: std.mem.Allocator, io: std.Io, pictures: []const catalog.Picture, start: ?*Start) !*Paste {
+        const p = try create(gpa, io, .{}, "", false, &.{}, start);
+        errdefer p.destroy();
+        const arena = p.arena.allocator();
+        const list = try arena.dupe(catalog.Picture, pictures);
+        const paths = try arena.alloc([:0]const u8, list.len);
+        for (list, paths) |*it, *path| {
+            it.path = try arena.dupeSentinel(u8, it.path, 0);
+            path.* = it.path;
+            it.caption = try arena.dupe(u8, it.caption);
+            const looks = try arena.dupe(catalog.Look, it.looks);
+            for (looks) |*l| l.name = try arena.dupe(u8, l.name);
+            it.looks = looks;
+        }
+        p.paths = paths;
+        p.importing = .{ .pictures = list };
+        return p;
+    }
+
     fn measuring(p: *const Paste) bool {
         return if (p.rolling) |r| r.measuring else false;
     }
@@ -207,6 +249,7 @@ pub const Paste = struct {
             std.fmt.bufPrint(buf, "Measuring as one roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else
             std.fmt.bufPrint(buf, "Giving the film base of the roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })) catch "Working…";
+        if (p.importing != null) return std.fmt.bufPrint(buf, "Importing from Lightroom {d} of {d} · {s}", .{ i + 1, p.paths.len, file }) catch "Working…";
         return (if (p.change.add)
             std.fmt.bufPrint(buf, "Starting new versions {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else if (p.pasted)
@@ -376,6 +419,7 @@ pub const Paste = struct {
         const path = p.paths[p.at];
         const arena = p.arena.allocator();
         p.stamp = sidecar.summary(p.gpa, p.io, path).all;
+        if (p.importing != null) return p.readImport(arena, path, null);
         if (p.rolling == null) if (try p.withoutRaw(arena, path)) |after| return after;
         var err: [256]u8 = undefined;
         const d = try Document.open(p.gpa, p.io, path, p.start, &err);
@@ -386,6 +430,63 @@ pub const Paste = struct {
         try d.apply(p.io, p.changeHere(&filled));
         if (p.rolling) |*r| r.give(p.io, d, p.at);
         return settings.dupe(arena, try d.snapshot(arena));
+    }
+
+    /// Saved edits with what the catalog says. Reads the RAW only if it has to, and not if
+    /// it is open as `live`.
+    fn readImport(p: *Paste, arena: std.mem.Allocator, path: []const u8, live: ?*Document) !sidecar.Saved {
+        const m = &p.importing.?;
+        const pic = &m.pictures[p.at];
+        m.partly = false;
+        m.offline = false;
+        const before = sidecar.peek(arena, p.io, path) orelse if (sidecar.summary(p.gpa, p.io, path).exists) return error.UnreadableSidecar else sidecar.Saved{};
+        p.before = before;
+        if (lightroom.isImported(&before)) return before;
+        const edits = pic.needsRaw() or pic.caption.len > 0 and before.versions.len == 0;
+        if (!edits) return try lightroom.captioned(arena, &before, pic.caption) orelse before;
+        // It may have been downloaded since the catalog was read, or be gone from this Mac.
+        var modified: i64 = 0;
+        var size: u64 = 0;
+        if (c.fc_file_info(pic.path.ptr, &modified, &size, &m.offline) and m.offline) return before;
+        var err: [256]u8 = undefined;
+        const d = live orelse try Document.openToRender(p.gpa, p.io, path, p.start, &err);
+        defer if (live == null) d.close();
+        if (d.foreign_sidecar) return error.UnreadableSidecar;
+        const got = try lightroom.added(arena, d, &before, pic) orelse return before;
+        m.partly = got.partly;
+        return got.saved;
+    }
+
+    fn countImport(p: *Paste, changed: bool) void {
+        const m = &p.importing.?;
+        m.incomplete += @intFromBool(m.partly);
+        m.waiting += @intFromBool(m.offline);
+        m.left += @intFromBool(!changed and !m.offline);
+    }
+
+    /// Save `after` and the stars, if there is anything new. `live` is the picture if it is open.
+    fn writeImport(p: *Paste, after: sidecar.Saved, live: ?*Document) !void {
+        const path = p.paths[p.at];
+        const new = after.versions.ptr != p.before.versions.ptr;
+        const stars = p.importing.?.pictures[p.at].rating;
+        // The user may have rated it meanwhile.
+        const rated = if (sidecar.summary(p.gpa, p.io, path).rating == 0) stars else 0;
+        try p.done.ensureUnusedCapacity(p.arena.allocator(), 1);
+        if (new) {
+            try sidecar.setVersions(p.gpa, p.io, path, after);
+            if (live) |d| {
+                try d.restore(after);
+                d.markSaved(true);
+            }
+        }
+        // To be undone even if the stars fail.
+        if (new or rated > 0) p.done.appendAssumeCapacity(.{ .path = path, .before = p.before, .after = sidecar.summary(p.gpa, p.io, path).all });
+        if (rated > 0) {
+            try sidecar.setMark(p.gpa, p.io, path, .{ .rating = rated });
+            p.done.items[p.done.items.len - 1].rated = rated;
+            if (live) |d| d.rating = rated;
+        }
+        p.countImport(new or rated > 0);
     }
 
     /// The metadata for the picture whose turn it is: frames are numbered.
@@ -433,6 +534,7 @@ pub const Paste = struct {
     fn write(p: *Paste) !void {
         const path = p.paths[p.at];
         const after = try p.after;
+        if (p.importing != null) return p.writeImport(after, null);
         try p.done.ensureUnusedCapacity(p.arena.allocator(), 1);
         try sidecar.setVersions(p.gpa, p.io, path, after);
         p.done.appendAssumeCapacity(.{ .path = path, .before = p.before, .after = sidecar.summary(p.gpa, p.io, path).all });
@@ -443,6 +545,7 @@ pub const Paste = struct {
         if (d.foreign_sidecar) return error.UnreadableSidecar;
         const arena = p.arena.allocator();
         try d.save(p.io);
+        if (p.importing != null) return p.writeImport(try p.readImport(arena, d.path, d), d);
         const before: sidecar.Saved = if (d.has_edits) try settings.dupe(arena, try d.snapshot(arena)) else .{};
         try p.done.ensureUnusedCapacity(arena, 1);
         const filled = p.filledHere();
@@ -469,11 +572,16 @@ pub const Paste = struct {
     fn restore(p: *Paste, it: Done, live: ?*Document) !void {
         const doc: ?*Document = if (live) |d| if (std.mem.eql(u8, d.path, it.path)) d else null else null;
         if (doc) |d| if (d.needsSaving()) return error.Changed;
-        if (sidecar.summary(p.gpa, p.io, it.path).all != it.after) return error.Changed;
+        const now = sidecar.summary(p.gpa, p.io, it.path);
+        if (now.all != it.after or it.rated > 0 and now.rating != it.rated) return error.Changed;
         if (doc) |d| try d.restore(it.before);
         errdefer if (doc) |d| {
             d.versions_changed = true; // saves what is on the screen later
         };
+        if (it.rated > 0) {
+            try sidecar.setMark(p.gpa, p.io, it.path, .{ .rating = 0 });
+            if (doc) |d| d.rating = 0;
+        }
         try sidecar.setVersions(p.gpa, p.io, it.path, it.before);
         if (doc) |d| d.markSaved(it.before.versions.len > 0);
     }
@@ -542,4 +650,59 @@ test "metadata of several pictures changes without their RAWs, and can be undone
     try testing.expectEqual(1, p.undo(null));
     try testing.expectEqual(before[0].all, sidecar.summary(gpa, io, paths[0]).all);
     try testing.expectEqual(-0.3, sidecar.peek(arena, io, paths[1]).?.edit().?.tone.shadows);
+}
+
+test "importing from Lightroom adds versions and stars, once, and can be undone" {
+    const gpa = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const data = try @import("../../resources/raw/scanned.zig").file(arena, "Converter", 3, "");
+    for ([_][]const u8{ "new.dng", "rated.dng", "old.dng", "starred.dng" }) |name| try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
+    var paths: [4][:0]const u8 = undefined;
+    for (&paths, [_][]const u8{ "new.dng", "rated.dng", "old.dng", "starred.dng" }) |*path, name| path.* = try tmp.dir.realPathFileAlloc(io, name, arena);
+    // Edits the user has, and stars.
+    var own: @import("edit.zig").Edit = .{ .medium = .color_digital, .geometry = .init(64, 48, 0) };
+    own.tone.shadows = -0.3;
+    try sidecar.save(gpa, io, paths[2], .{ .versions = &.{.{ .number = 4, .edit = own }}, .current = 4 });
+    try sidecar.save(gpa, io, paths[3], .{ .rating = 2 });
+
+    const warm: catalog.Look = .{ .light = .{ .kelvin = 3000, .tint = 10 } };
+    const pictures = [_]catalog.Picture{
+        .{ .path = paths[0], .rating = 5, .caption = "Hello", .looks = &.{ warm, .{ .name = "Copy 1" } } },
+        .{ .path = paths[1], .rating = 3, .looks = &.{.{}} },
+        .{ .path = paths[2], .looks = &.{warm} },
+        .{ .path = paths[3], .rating = 4, .looks = &.{.{}} },
+    };
+    const p: *Paste = try .createImport(gpa, io, &pictures, null);
+    defer p.destroy();
+    try finish(p);
+    try testing.expectEqual(0, p.failed);
+    try testing.expectEqual(3, p.done.items.len);
+    try testing.expectEqual(1, p.importing.?.left);
+
+    const new = sidecar.peek(arena, io, paths[0]).?;
+    try testing.expect(new.rating == 5 and new.versions.len == 2 and new.current == 1);
+    try testing.expectEqualStrings("Lightroom", new.versions[0].name.slice());
+    try testing.expectEqualStrings("Lightroom Copy 1", new.versions[1].name.slice());
+    try testing.expectEqualStrings("Hello", new.versions[1].edit.info.caption.slice());
+    try testing.expect(new.versions[0].edit.source.wb_r != new.versions[1].edit.source.wb_r);
+    const rated = sidecar.peek(arena, io, paths[1]).?;
+    try testing.expect(rated.rating == 3 and rated.versions.len == 0);
+    // What the user had stays as it was, and in use.
+    const old = sidecar.peek(arena, io, paths[2]).?;
+    try testing.expect(old.versions.len == 2 and old.current == 4 and old.edit().?.tone.shadows == -0.3);
+    try testing.expectEqual(2, sidecar.peek(arena, io, paths[3]).?.rating);
+
+    const again: *Paste = try .createImport(gpa, io, &pictures, null);
+    defer again.destroy();
+    try finish(again);
+    try testing.expect(again.failed == 0 and again.done.items.len == 0 and again.importing.?.left == 4);
+
+    try testing.expectEqual(0, p.undo(null));
+    for (paths[0..2]) |path| try testing.expect(!sidecar.summary(gpa, io, path).exists);
+    try testing.expectEqual(1, sidecar.peek(arena, io, paths[2]).?.versions.len);
 }

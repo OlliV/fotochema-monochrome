@@ -104,6 +104,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
   - [Presets](#presets)
   - [Versions](#versions)
   - [Stitching panoramas](#stitching-panoramas)
+  - [Importing from Lightroom Classic](#importing-from-lightroom-classic)
 - [Proofing for paper](#proofing-for-paper)
 - [Metadata and export](#metadata-and-export)
   - [Metadata](#metadata)
@@ -1017,6 +1018,32 @@ The app finds where each picture belongs, hides the seams where the pictures agr
 - **Things that moved**, such as clouds, branches, and people, are taken from one picture each where possible. Look along the edges of them at 1:1.
 - **Exposure** may differ a little between the pictures. It is best to keep it, and the focus and aperture, the same.
 - **How well they fit** is said in pixels when it is done, and how the app thinks they were taken. Around one or less is good; a few are usual where something close was photographed with a turned camera. Pictures taken while walking along something don't fit, and the app refuses those that it finds no place for.
+
+### Importing from Lightroom Classic
+
+*File › Import from Lightroom Classic…* takes over some of what you did there. Quit Lightroom first, then choose its catalog, the file that ends in `.lrcat`. The app asks whether to import the pictures of the folder you are in, with the folders inside it, or all of the catalog, and shows the grid while it works. The catalog and your pictures are not changed.
+
+| From Lightroom | What it becomes |
+|---|---|
+| Stars | The rating, unless you have rated the picture here |
+| Crop, angle, rotation, and flips | *Frame*, in a version called *Lightroom* |
+| White balance, if you changed it | *White balance*, in the same version, for RAWs that are digital and in color |
+| Virtual copies | A version each, called *Lightroom* and the name of the copy |
+| Captions | The caption in the metadata, where there is none |
+
+Tone, color, black and white, masks, repairs, keywords, flags, and color labels are not imported. The white balance has the same temperature and tint as in Lightroom, but may look a little different, as each app describes cameras in its own way. For DNGs from Leaf backs it is the other way around: they look alike, and the numbers differ.
+
+Nothing that you did here is replaced. If a picture has edits, what comes from Lightroom is added as another version, and the one you were using stays in use. Importing again only adds what is new: a picture that has a version called *Lightroom* keeps it as it is, and gets stars if it has none.
+
+Some things are left out, and the status bar says how many:
+
+- **Pictures that are only in the cloud** are not downloaded. They get their stars, and the rest when you import again after downloading them.
+- **Crops of pictures with corrected perspective** in Lightroom, as they would show another part of the picture.
+- **White balance of MOS files from Leaf backs**, as Lightroom counts it in a way that isn't in the file. DNGs of them are fine.
+- **Pictures that were moved** since Lightroom last saw them.
+- **White balance of pictures converted with Negative Lab Pro**, as it belongs to that conversion.
+
+In the grid, <kbd>Cmd</kbd>+<kbd>Z</kbd> takes back the whole import. *Stop* at the top ends it early, and keeps what was done so far.
 
 ## Proofing for paper
 

@@ -147,6 +147,8 @@ bool fc_set_fullscreen(bool on);
 void fc_choose_folder(int command, const char *message, const char *start);
 // The same for a RAW file.
 void fc_choose_raw(int command, const char *message, const char *start);
+// The same for a catalog of Lightroom Classic.
+void fc_choose_catalog(int command, const char *message);
 // Small strings remembered between launches. "" if never set.
 void fc_get_setting(const char *key, char *out, size_t size);
 // Nothing is saved until this is called, so that scripts leave no trace.
@@ -353,6 +355,7 @@ void fc_confirm(const char *title, const char *message, const char *action);
 void fc_inform(const char *title, const char *message);
 // Asks to choose between two answers; leads to fc_app_menu(command, value)
 // with the value of the one chosen. Without a window, the first is chosen.
+// The second and its value may be null, for a question to answer with yes or Cancel.
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value);
 // Moves a file to the Trash. If that fails, `why` (may be null) says so in
 // words, and the file is still there.
@@ -575,6 +578,8 @@ enum {
     FC_CMD_PROCESS_NEW,    // make one, in a dialog
     FC_CMD_PROCESS_MATRIX, // in that dialog: the value is one of Process.Colors in src/resources/camera_profile/process.zig, or the name of a file
     FC_CMD_PROCESS_MATRIX_FILE, // the same, but import the file first; empty to ask for one
+    FC_CMD_LIGHTROOM,        // import from a catalog; the value is its path, or empty to ask for one
+    FC_CMD_LIGHTROOM_IMPORT, // the answer to what: "folder" or "all"
 };
 
 // A text field over the interface, for as long as it is asked for: the first

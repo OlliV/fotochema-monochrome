@@ -1,0 +1,179 @@
+//! *Import from Lightroom Classic*: reads a catalog in the background, asks which of its
+//! pictures to go through, and hands them to the batch in src/document/edits/paste.zig.
+const std = @import("std");
+const c = @import("c");
+const catalog = @import("../resources/lightroom/catalog.zig");
+const listing = @import("browser/listing.zig");
+const Paste = @import("../document/edits/paste.zig").Paste;
+const App = @import("app.zig").App;
+
+/// A catalog, while it is read and until the user has said what to do with it.
+pub const Job = struct {
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    arena: std.heap.ArenaAllocator,
+    path: []const u8 = "",
+    thread: ?std.Thread = null,
+    done: std.atomic.Value(bool) = .init(false),
+    result: catalog.Error!catalog.Catalog = error.Unreadable,
+
+    fn start(gpa: std.mem.Allocator, io: std.Io, path: []const u8) !*Job {
+        const j = try gpa.create(Job);
+        j.* = .{ .gpa = gpa, .io = io, .arena = .init(gpa) };
+        errdefer j.destroy();
+        j.path = try j.arena.allocator().dupe(u8, path);
+        j.thread = try std.Thread.spawn(.{}, run, .{j});
+        return j;
+    }
+
+    /// Waits for it if need be.
+    pub fn destroy(j: *Job) void {
+        if (j.thread) |t| t.join();
+        j.arena.deinit();
+        j.gpa.destroy(j);
+    }
+
+    fn run(j: *Job) void {
+        j.result = catalog.read(j.arena.allocator(), j.io, j.path, listing.isRaw);
+        j.done.store(true, .release);
+        c.fc_wake();
+    }
+};
+
+const Scope = enum { folder, all };
+
+fn isBusy(a: *const App) bool {
+    return a.pasting != null or a.batch != null or a.stitching != null or a.exporting != null;
+}
+
+/// Once without a path to ask for one, then with the answer.
+pub fn importCatalog(a: *App, path: []const u8) void {
+    if (isBusy(a)) return a.notify("Wait until the files have been read or written", .{});
+    if (a.catalog) |j| {
+        if (!j.done.load(.acquire)) return a.notify("Wait until the catalog has been read", .{});
+        j.destroy();
+        a.catalog = null;
+    }
+    if (path.len == 0) return c.fc_choose_catalog(c.FC_CMD_LIGHTROOM, "Choose a catalog of Lightroom Classic (.lrcat). Quit Lightroom first. The catalog isn’t changed.");
+    // Where progress, Stop and the outcome are seen without a picture being open, and where
+    // it can be undone.
+    a.setPage(.grid);
+    a.catalog = Job.start(a.gpa, a.io, path) catch return a.notify("Not enough memory", .{});
+    a.catalog_asked = false;
+    a.notify("Reading the catalog…", .{});
+}
+
+/// Whether it still has to be read.
+pub fn readsCatalog(a: *const App) bool {
+    return if (a.catalog) |_| !a.catalog_asked else false;
+}
+
+/// It has been read: ask what to do with it.
+pub fn finishCatalog(a: *App) void {
+    const j = a.catalog.?;
+    a.catalog_asked = true;
+    a.notice[0] = 0;
+    const found = j.result catch |e| {
+        switch (e) {
+            error.InUse => a.notify("Lightroom has this catalog open. Quit Lightroom, then try again", .{}),
+            error.Unreadable => a.notify("{s} is not a catalog of Lightroom Classic that can be read", .{std.fs.path.basename(j.path)}),
+            error.OutOfMemory => a.notify("Not enough memory", .{}),
+        }
+        return forget(a);
+    };
+    const all = count(a, found.pictures, .all);
+    const here = count(a, found.pictures, .folder);
+    if (all.pictures == 0) {
+        if (found.missing > 0) a.notify("None of the pictures in this catalog are where Lightroom last saw them", .{}) //
+        else a.notify("There is nothing to import in this catalog", .{});
+        return forget(a);
+    }
+    var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+    defer arena_state.deinit();
+    ask(arena_state.allocator(), all, here, found.missing) catch {
+        a.notify("Not enough memory", .{});
+        forget(a);
+    };
+}
+
+const Count = struct { pictures: usize = 0, offline: usize = 0, raws: usize = 0 };
+
+fn count(a: *const App, pictures: []const catalog.Picture, scope: Scope) Count {
+    var out: Count = .{};
+    for (pictures) |*p| if (isMeant(a, p, scope)) {
+        out.pictures += 1;
+        out.raws += @intFromBool(p.needsRaw());
+        out.offline += @intFromBool(p.offline and p.needsRaw());
+    };
+    return out;
+}
+
+fn isMeant(a: *const App, p: *const catalog.Picture, scope: Scope) bool {
+    return !p.isEmpty() and (scope == .all or isIn(a.browser.folder, p.path));
+}
+
+/// Also in folders inside it.
+fn isIn(folder: []const u8, path: []const u8) bool {
+    const f = std.mem.trimEnd(u8, folder, "/");
+    return f.len > 0 and std.mem.startsWith(u8, path, f) and path.len > f.len and path[f.len] == '/';
+}
+
+fn ask(arena: std.mem.Allocator, all: Count, here: Count, missing: usize) !void {
+    const some = here.pictures > 0 and here.pictures < all.pictures;
+    var text: std.Io.Writer.Allocating = .init(arena);
+    const w = &text.writer;
+    w.writeAll("Stars, captions, crops, white balance and virtual copies are imported, but not tone and color. Edits go into new versions named Lightroom, and nothing you did here is replaced.") catch return error.OutOfMemory;
+    if (all.raws > all.offline) w.print("\n\n{s}{d} {s} to be read, which takes a while. You can stop at any time.", .{ if (some) "For the whole catalog, " else "", all.raws - all.offline, if (all.raws - all.offline == 1) "RAW has" else "RAWs have" }) catch return error.OutOfMemory;
+    if (all.offline > 0) w.print("\n\n{d} are only in the cloud and get just their stars for now. Import again once they are downloaded.", .{all.offline}) catch return error.OutOfMemory;
+    if (missing > 0) w.print("\n\n{d} are no longer where Lightroom last saw them, and are left out.", .{missing}) catch return error.OutOfMemory;
+    const title = if (some) "Import from Lightroom?" else try std.fmt.allocPrintSentinel(arena, "Import {d} {s} from Lightroom?", .{ all.pictures, if (all.pictures == 1) "picture" else "pictures" }, 0);
+    const first = if (some) try std.fmt.allocPrintSentinel(arena, "Only This Folder ({d})", .{here.pictures}, 0) else "Import";
+    c.fc_choose(title.ptr, (try arena.dupeSentinel(u8, text.written(), 0)).ptr, c.FC_CMD_LIGHTROOM_IMPORT, first.ptr, if (some) "folder" else "all", if (some) try std.fmt.allocPrintSentinel(arena, "Whole Catalog ({d})", .{all.pictures}, 0) else null, if (some) "all" else null);
+}
+
+/// The answer.
+pub fn importPictures(a: *App, value: []const u8) void {
+    const j = a.catalog orelse return;
+    if (!a.catalog_asked) return;
+    if (isBusy(a)) return a.notify("Wait until the files have been read or written", .{});
+    defer forget(a);
+    const scope = std.meta.stringToEnum(Scope, value) orelse return;
+    const found = j.result catch return;
+    var list: std.ArrayList(catalog.Picture) = .empty;
+    defer list.deinit(a.gpa);
+    for (found.pictures) |*p| if (isMeant(a, p, scope)) list.append(a.gpa, p.*) catch return a.notify("Not enough memory", .{});
+    if (list.items.len == 0) return a.notify("None of the pictures in this folder are in the catalog", .{});
+    a.pasting = Paste.createImport(a.gpa, a.io, list.items, &a.start) catch return a.notify("Not enough memory", .{});
+    a.notice[0] = 0;
+    a.advancePaste();
+}
+
+fn forget(a: *App) void {
+    if (a.catalog) |j| j.destroy();
+    a.catalog = null;
+    a.catalog_asked = false;
+}
+
+/// What came of it, for the status bar.
+pub fn tell(a: *App, p: *const Paste, undo: []const u8) void {
+    const m = &p.importing.?;
+    var arena_state: std.heap.ArenaAllocator = .init(a.gpa);
+    defer arena_state.deinit();
+    var text: std.Io.Writer.Allocating = .init(arena_state.allocator());
+    const w = &text.writer;
+    (told: {
+        const n = p.done.items.len;
+        w.print("{s} {d} {s} from Lightroom", .{ if (p.at < p.paths.len) "Stopped after importing" else "Imported", n, if (n == 1) "picture" else "pictures" }) catch |e| break :told e;
+        if (m.waiting > 0) w.print(" · {d} in the cloud wait for their edits", .{m.waiting}) catch |e| break :told e;
+        if (m.incomplete > 0) w.print(" · {d} without their crop or white balance", .{m.incomplete}) catch |e| break :told e;
+        if (m.left > 0) w.print(" · {d} had nothing new", .{m.left}) catch |e| break :told e;
+        if (p.failed > 0) w.print(" · {d} failed, the first was {s}", .{ p.failed, std.fs.path.basename(p.paths[p.first_failed]) }) catch |e| break :told e;
+        if (n > 0) w.print(" · {s}", .{undo}) catch |e| break :told e;
+    }) catch {};
+    a.notify("{s}", .{text.written()});
+}
+
+test "a folder holds what is in it, and not what only starts alike" {
+    try std.testing.expect(isIn("/a/b", "/a/b/c.dng") and isIn("/a/b/", "/a/b/x/c.dng"));
+    try std.testing.expect(!isIn("/a/b", "/a/bc/c.dng") and !isIn("", "/a/b/c.dng") and !isIn("/a/b", "/a/b"));
+}
