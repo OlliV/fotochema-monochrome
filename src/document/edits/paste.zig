@@ -2,7 +2,7 @@
 //! applying a preset, starting a new version with one, or measuring them as
 //! one roll and giving each the film base, and maybe the range, of the roll, with
 //! its balance for color negatives, or
-//! the distortion of the lens they were taken with, or what a catalog of Lightroom says
+//! the distortion of the lens they were taken with, or what a catalog of another program says
 //! was done to each.
 //!
 //! One after the other: a worker thread reads the RAW, because what is not
@@ -23,8 +23,8 @@ const roll = @import("../roll/roll.zig");
 const colors = @import("../roll/colors.zig");
 const development = @import("../roll/development.zig");
 const bend = @import("../../resources/lens/bend.zig");
-const lightroom = @import("lightroom.zig");
-const catalog = @import("../../resources/lightroom/catalog.zig");
+const imported = @import("imported.zig");
+const catalog = @import("../../resources/catalog/catalog.zig");
 
 /// Measuring pictures as one roll: first all are measured, then each is given
 /// its share.
@@ -93,9 +93,10 @@ pub const Rolling = struct {
     }
 };
 
-/// Taking over what was done in Lightroom. Stars and captions only go where there are none,
+/// Taking over what was done in another program. Stars and captions only go where there are none,
 /// and edits into versions of their own.
 pub const Importing = struct {
+    program: catalog.Program,
     /// By the order of `paths`.
     pictures: []const catalog.Picture,
     /// Download those that are only in the cloud, as long as there is room.
@@ -219,7 +220,7 @@ pub const Paste = struct {
     }
 
     /// Give `pictures` what a catalog says about them, which is copied.
-    pub fn createImport(gpa: std.mem.Allocator, io: std.Io, pictures: []const catalog.Picture, download: bool, start: ?*Start) !*Paste {
+    pub fn createImport(gpa: std.mem.Allocator, io: std.Io, program: catalog.Program, pictures: []const catalog.Picture, download: bool, start: ?*Start) !*Paste {
         const p = try create(gpa, io, .{}, "", false, &.{}, start);
         errdefer p.destroy();
         const arena = p.arena.allocator();
@@ -234,7 +235,7 @@ pub const Paste = struct {
             it.looks = looks;
         }
         p.paths = paths;
-        p.importing = .{ .pictures = list, .download = download };
+        p.importing = .{ .program = program, .pictures = list, .download = download };
         return p;
     }
 
@@ -262,7 +263,7 @@ pub const Paste = struct {
             std.fmt.bufPrint(buf, "Measuring as one roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else
             std.fmt.bufPrint(buf, "Giving the film base of the roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })) catch "Working…";
-        if (p.importing) |*m| return std.fmt.bufPrint(buf, "{s} from Lightroom {d} of {d} · {s}", .{ if (m.downloading.load(.acquire)) "Downloading and importing" else "Importing", i + 1, p.paths.len, file }) catch "Working…";
+        if (p.importing) |*m| return std.fmt.bufPrint(buf, "{s} from {s} {d} of {d} · {s}", .{ if (m.downloading.load(.acquire)) "Downloading and importing" else "Importing", m.program.name(), i + 1, p.paths.len, file }) catch "Working…";
         return (if (p.change.add)
             std.fmt.bufPrint(buf, "Starting new versions {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else if (p.pasted)
@@ -454,9 +455,9 @@ pub const Paste = struct {
         m.offline = false;
         const before = sidecar.peek(arena, p.io, path) orelse if (sidecar.summary(p.gpa, p.io, path).exists) return error.UnreadableSidecar else sidecar.Saved{};
         p.before = before;
-        if (lightroom.isImported(&before)) return before;
+        if (imported.isImported(&before, m.program)) return before;
         const edits = pic.needsRaw() or pic.caption.len > 0 and before.versions.len == 0;
-        if (!edits) return try lightroom.captioned(arena, &before, pic.caption) orelse before;
+        if (!edits) return try imported.captioned(arena, &before, pic.caption) orelse before;
         // It may have been downloaded since the catalog was read, or be gone from this Mac.
         var modified: i64 = 0;
         var size: u64 = 0;
@@ -478,7 +479,7 @@ pub const Paste = struct {
         const d = live orelse try Document.openToRender(p.gpa, p.io, path, p.start, &err);
         defer if (live == null) d.close();
         if (d.foreign_sidecar) return error.UnreadableSidecar;
-        const got = try lightroom.added(arena, d, &before, pic) orelse return before;
+        const got = try imported.added(arena, d, &before, pic, m.program) orelse return before;
         m.partly = got.partly;
         return got.saved;
     }
@@ -708,7 +709,7 @@ test "importing from Lightroom adds versions and stars, once, and can be undone"
         .{ .path = paths[2], .looks = &.{warm} },
         .{ .path = paths[3], .rating = 4, .looks = &.{.{}} },
     };
-    const p: *Paste = try .createImport(gpa, io, &pictures, false, null);
+    const p: *Paste = try .createImport(gpa, io, .lightroom, &pictures, false, null);
     defer p.destroy();
     try finish(p);
     try testing.expectEqual(0, p.failed);
@@ -728,7 +729,7 @@ test "importing from Lightroom adds versions and stars, once, and can be undone"
     try testing.expect(old.versions.len == 2 and old.current == 4 and old.edit().?.tone.shadows == -0.3);
     try testing.expectEqual(2, sidecar.peek(arena, io, paths[3]).?.rating);
 
-    const again: *Paste = try .createImport(gpa, io, &pictures, false, null);
+    const again: *Paste = try .createImport(gpa, io, .lightroom, &pictures, false, null);
     defer again.destroy();
     try finish(again);
     try testing.expect(again.failed == 0 and again.done.items.len == 0 and again.importing.?.left == 4);

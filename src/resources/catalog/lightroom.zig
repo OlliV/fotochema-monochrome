@@ -7,106 +7,28 @@ const std = @import("std");
 const c = @import("c");
 const Curve = @import("../../pipeline/tone/curve.zig").Curve;
 const Database = @import("sqlite.zig").Database;
+const types = @import("catalog.zig");
+const Catalog = types.Catalog;
+const Conversion = types.Conversion;
+const Crop = types.Crop;
+const Error = types.Error;
+const Finder = @import("moved.zig").Finder;
+const Light = types.Light;
+const Look = types.Look;
+const Orientation = types.Orientation;
+const Picture = types.Picture;
 
-/// Part of a picture, as Lightroom counts it: from 0 to 1 across and down the picture as it
-/// is in the file, whichever way it is turned. The corners are those of the upright
-/// rectangle once the picture was turned by `angle`.
-pub const Crop = struct {
-    left: f64 = 0,
-    top: f64 = 0,
-    right: f64 = 1,
-    bottom: f64 = 1,
-    /// In degrees. Positive turns the picture counterclockwise.
-    angle: f64 = 0,
-};
-
-/// How a picture is turned, clockwise first and then mirrored from left to right.
-pub const Orientation = struct {
-    turns: u2 = 0,
-    mirror: bool = false,
-
-    /// Lightroom has two letters for each. Which is which was found with pictures in a
-    /// catalog: its own previews are as in the file, so they show what each has to do.
-    fn from(text: []const u8) ?Orientation {
-        const names = [_][]const u8{ "AB", "BC", "CD", "DA", "BA", "CB", "DC", "AD" };
-        for (names, 0..) |name, i| if (std.mem.eql(u8, text, name)) return .{ .turns = @intCast(i & 3), .mirror = i >= 4 };
-        return null;
-    }
-};
-
-pub const Light = struct { kelvin: f32, tint: f32 };
-
-/// How film was made a picture with Negative Lab Pro. All of it ends up in tone curves, so
-/// those are all that is needed, whatever it was told.
-pub const Conversion = struct {
-    color: bool,
-    negative: bool,
-    /// Of red, green and blue: from the tone of the scan to that of the picture.
-    tones: [3]Curve,
-    /// The tone that the thinnest film has in the scan.
-    thin: [3]f32,
-};
-
-/// What was done to a picture, or to a virtual copy of it.
-pub const Look = struct {
-    /// Of a virtual copy. Empty for the picture itself.
-    name: []const u8 = "",
-    crop: ?Crop = null,
-    /// The perspective was corrected, so the crop is of a picture of another shape.
-    transformed: bool = false,
-    orientation: ?Orientation = null,
-    /// Null if it is as the camera had it.
-    light: ?Light = null,
-    film: ?Conversion = null,
-    /// Of the picture, as the file has it. 0 if unknown.
-    width: f64 = 0,
-    height: f64 = 0,
-
-    /// Whether there is more to it than showing the file as it is.
-    pub fn isEdited(l: *const Look) bool {
-        const turned = if (l.orientation) |o| !std.meta.eql(o, Orientation{}) else false;
-        return l.crop != null or l.light != null or l.film != null or turned;
-    }
-};
-
-pub const Picture = struct {
-    path: [:0]const u8,
-    /// 0 to 5.
-    rating: u8 = 0,
-    caption: []const u8 = "",
-    /// The picture itself, then its virtual copies.
-    looks: []const Look,
-    /// It is only in the cloud: reading it would download it.
-    offline: bool = false,
-    /// Of the file, in bytes.
-    size: u64 = 0,
-
-    /// Whether the RAW is needed to say the same in an edit.
-    pub fn needsRaw(p: *const Picture) bool {
-        return p.looks.len > 1 or p.looks[0].isEdited();
-    }
-    pub fn isEmpty(p: *const Picture) bool {
-        return p.rating == 0 and p.caption.len == 0 and !p.needsRaw();
-    }
-};
-
-pub const Catalog = struct {
-    pictures: []const Picture,
-    /// Files that are no longer where Lightroom last saw them.
-    missing: usize = 0,
-};
-
-pub const Error = error{
-    OutOfMemory,
-    /// Lightroom has it open, or didn't close it properly.
-    InUse,
-    /// Not a catalog, or damaged, or of a version that is too different.
-    Unreadable,
-};
+/// Lightroom has two letters for each. Which is which was found with pictures in a catalog:
+/// its own previews are as in the file, so they show what each has to do.
+fn orientationOf(text: []const u8) ?Orientation {
+    const names = [_][]const u8{ "AB", "BC", "CD", "DA", "BA", "CB", "DC", "AD" };
+    for (names, 0..) |name, i| if (std.mem.eql(u8, text, name)) return .{ .turns = @intCast(i & 3), .mirror = i >= 4 };
+    return null;
+}
 
 const question =
     \\select coalesce(i.masterImage, i.id_local), r.absolutePath, r.relativePathFromCatalog, d.pathFromRoot,
-    \\  f.baseName, f.extension, i.rating, i.orientation, i.copyName, s.fileWidth, s.fileHeight, s.text, t.caption
+    \\  f.baseName, f.extension, i.rating, i.orientation, i.copyName, s.fileWidth, s.fileHeight, s.text, t.caption, f.importHash
     \\from Adobe_images i
     \\join AgLibraryFile f on f.id_local = i.rootFile
     \\join AgLibraryFolder d on d.id_local = f.folder
@@ -116,8 +38,9 @@ const question =
     \\order by 1, i.masterImage is not null, i.id_local
 ;
 
-/// Everything in the result is in `arena`. `wanted` says which files matter, by name.
-pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8, wanted: *const fn ([]const u8) bool) Error!Catalog {
+/// Everything in the result is in `arena`. `wanted` says which files matter, by name. `home`
+/// is never searched as a whole for pictures that were moved.
+pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8, wanted: *const fn ([]const u8) bool, home: []const u8) Error!Catalog {
     if (isOpen(arena, io, path) catch return error.OutOfMemory) return error.InUse;
     const db: Database = try .open(arena, path);
     defer db.close();
@@ -128,7 +51,7 @@ pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8, wanted: *con
     defer scratch.deinit();
     var pictures: std.ArrayList(Picture) = .empty;
     var looks: std.ArrayList(Look) = .empty;
-    var out: Catalog = .{ .pictures = &.{} };
+    var finder: Finder = .{};
     var last: ?i64 = null;
     var skipping = false;
     while (try rows.next()) {
@@ -142,11 +65,11 @@ pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8, wanted: *con
             if (skipping) continue;
             var offline = false;
             var size: u64 = 0;
-            const file = try find(arena, path, rows.bytes(1), rows.bytes(2), rows.bytes(3), name, &offline, &size) orelse {
-                skipping = true;
-                out.missing += 1;
-                continue;
+            const file = try find(arena, path, rows.bytes(1), rows.bytes(2), rows.bytes(3), name, &offline, &size) orelse gone: {
+                try finder.lost(arena, pictures.items.len, sizeOf(rows.bytes(13)));
+                break :gone try std.mem.concatWithSentinel(arena, u8, &.{ rows.bytes(1), rows.bytes(3), name }, 0);
             };
+            try finder.folders.append(arena, std.fs.path.dirname(file) orelse "/");
             const stars = rows.number(6) orelse 0;
             try pictures.append(arena, .{
                 .path = file,
@@ -157,7 +80,7 @@ pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8, wanted: *con
                 .looks = &.{},
             });
         } else if (skipping) continue;
-        var look: Look = .{ .width = rows.number(9) orelse 0, .height = rows.number(10) orelse 0, .orientation = .from(rows.bytes(7)) };
+        var look: Look = .{ .width = rows.number(9) orelse 0, .height = rows.number(10) orelse 0, .orientation = orientationOf(rows.bytes(7)) };
         // The first is the picture itself.
         if (looks.items.len > 0) look.name = try arena.dupe(u8, rows.bytes(8));
         // One that can't be read is as good as none.
@@ -165,8 +88,13 @@ pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8, wanted: *con
         try looks.append(arena, look);
     }
     if (last != null and !skipping) try finish(arena, &pictures, &looks);
-    out.pictures = pictures.items;
-    return out;
+    return finder.finish(arena, io, &pictures, home);
+}
+
+/// Of a file when it was imported: it is told as its time, name and size. 0 if it isn't.
+fn sizeOf(hash: []const u8) u64 {
+    const at = std.mem.findScalarLast(u8, hash, ':') orelse return 0;
+    return std.fmt.parseInt(u64, hash[at + 1 ..], 10) catch 0;
 }
 
 fn finish(arena: std.mem.Allocator, pictures: *std.ArrayList(Picture), looks: *std.ArrayList(Look)) !void {
@@ -521,7 +449,7 @@ test "film is known by its curves" {
 /// As much of a catalog as is read.
 pub const test_tables =
     \\create table Adobe_images (id_local integer primary key, masterImage, rootFile, rating, orientation, copyName, developSettingsIDCache);
-    \\create table AgLibraryFile (id_local integer primary key, baseName, extension, folder);
+    \\create table AgLibraryFile (id_local integer primary key, baseName, extension, folder, importHash);
     \\create table AgLibraryFolder (id_local integer primary key, pathFromRoot, rootFolder);
     \\create table AgLibraryRootFolder (id_local integer primary key, absolutePath, relativePathFromCatalog);
     \\create table Adobe_imageDevelopSettings (id_local integer primary key, fileWidth, fileHeight, text);
@@ -533,6 +461,11 @@ fn anyDng(name: []const u8) bool {
     return std.ascii.endsWithIgnoreCase(name, ".dng");
 }
 
+test "the size of a file is known from when it was imported" {
+    try testing.expectEqual(107577856, sizeOf("782947142:B0000573.3FR:107577856"));
+    for ([_][]const u8{ "", "abc", "1:a.dng:", "1:a.dng:-5" }) |none| try testing.expectEqual(0, sizeOf(none));
+}
+
 test "a catalog tells where its pictures are, and what was done to them" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
@@ -540,8 +473,10 @@ test "a catalog tells where its pictures are, and what was done to them" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const folder = try std.fmt.allocPrint(arena, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-    for ([_][]const u8{ "1.dng", "2.DNG" }) |name| try tmp.dir.writeFile(io, .{ .sub_path = name, .data = "" });
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const folder = buf[0..try tmp.dir.realPath(io, &buf)];
+    try tmp.dir.createDirPath(io, "new");
+    for ([_][]const u8{ "1.dng", "2.DNG", "new/4.dng", "new/3.dng" }, [_][]const u8{ "12345", "", "12345", "123456" }) |name, data| try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
     // A name that means something in an address.
     const path = try std.fmt.allocPrintSentinel(arena, "{s}/A 100% #1?.lrcat", .{folder}, 0);
 
@@ -554,17 +489,22 @@ test "a catalog tells where its pictures are, and what was done to them" {
     try packer.finish();
 
     try Database.make(path, try std.fmt.allocPrintSentinel(arena, test_tables ++
-        \\insert into AgLibraryRootFolder values (1, '/gone/', './');
-        \\insert into AgLibraryFolder values (1, '', 1);
-        \\insert into AgLibraryFile values (1, '1', 'dng', 1), (2, '2', 'DNG', 1), (3, '3', 'dng', 1), (4, '1', 'jpg', 1);
+        \\insert into AgLibraryRootFolder values (1, '/gone/', './'), (2, '{s}/', null);
+        \\insert into AgLibraryFolder values (1, '', 1), (2, 'old/', 2);
+        \\insert into AgLibraryFile values (1, '1', 'dng', 1, null), (2, '2', 'DNG', 1, '1:2.DNG:0'), (3, '3', 'dng', 2, '1:3.dng:5'), (4, '1', 'jpg', 1, null),
+        \\  (5, '4', 'dng', 2, '7:4.dng:5'), (6, '1', 'dng', 2, '7:1.dng:5');
         \\insert into Adobe_imageDevelopSettings values (1, 800, 600, x'{x}'), (2, 800, 600, 's = {{ CropLeft = 0.5 }}');
         \\insert into Adobe_images values (1, null, 1, 4.0, 'BC', null, 1), (2, null, 2, null, 'AB', null, null),
-        \\  (3, null, 3, 5.0, 'AB', null, null), (4, null, 4, 5.0, 'AB', null, null), (5, 1, 1, null, 'AD', 'Copy 1', 2);
+        \\  (3, null, 3, 5.0, 'AB', null, null), (4, null, 4, 5.0, 'AB', null, null), (5, 1, 1, null, 'AD', 'Copy 1', 2),
+        \\  (6, null, 5, 2.0, 'AB', null, null), (7, null, 6, 1.0, 'AB', null, null);
         \\insert into AgLibraryIPTC values (1, 1, 'Jyväskylä');
-    , .{squeezed.written()}, 0));
-    const all = try read(arena, io, path, anyDng);
-    try testing.expectEqual(1, all.missing);
-    try testing.expectEqual(2, all.pictures.len);
+    , .{ folder, squeezed.written() }, 0));
+    const all = try read(arena, io, path, anyDng, "");
+    // 4.dng is elsewhere now. There is another 3.dng, and the 1.dng there is one of its own.
+    try testing.expectEqual(2, all.missing);
+    try testing.expectEqual(1, all.moved);
+    try testing.expectEqual(3, all.pictures.len);
+    try testing.expect(std.mem.endsWith(u8, all.pictures[2].path, "/new/4.dng") and all.pictures[2].rating == 2);
     const one = all.pictures[0];
     try testing.expectEqualStrings("1.dng", std.fs.path.basename(one.path));
     try testing.expectEqual(4, one.rating);
@@ -580,6 +520,6 @@ test "a catalog tells where its pictures are, and what was done to them" {
     // It is left alone while Lightroom may be writing to it, and nothing was left beside it.
     try testing.expectError(error.FileNotFound, tmp.dir.access(io, "A 100% #1?.lrcat-shm", .{}));
     try tmp.dir.writeFile(io, .{ .sub_path = "A 100% #1?.lrcat.lock", .data = "" });
-    try testing.expectError(error.InUse, read(arena, io, path, anyDng));
-    try testing.expectError(error.Unreadable, read(arena, io, one.path, anyDng));
+    try testing.expectError(error.InUse, read(arena, io, path, anyDng, ""));
+    try testing.expectError(error.Unreadable, read(arena, io, one.path, anyDng, ""));
 }

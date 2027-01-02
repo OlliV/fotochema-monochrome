@@ -106,6 +106,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
   - [Stitching panoramas](#stitching-panoramas)
   - [Focus stacking](#focus-stacking)
   - [Importing from Lightroom Classic](#importing-from-lightroom-classic)
+  - [Importing from Capture One](#importing-from-capture-one)
 - [Proofing for paper](#proofing-for-paper)
 - [Metadata and export](#metadata-and-export)
   - [Metadata](#metadata)
@@ -1054,15 +1055,34 @@ Nothing that you did here is replaced. If a picture has edits, what comes from L
 
 If some pictures are only in the cloud, the question has a box for downloading them. Bars below it show how much of the disk is used, how much there is to download, and what is left afterwards. A bar is red if it doesn’t all fit: downloading stops when 5 GB are left on the disk. The files stay on the Mac afterwards; to get the room back, use the command of your cloud service for that. Pictures that were imported before are not downloaded again.
 
-Some things are left out, and the status bar says how many:
+**Pictures that were moved** to other folders since are found by their name and size, and the question says how many. The app looks in the folder that holds nearly all pictures of the catalog, and beside it if some are still missing, but never through a whole disk or your whole home folder. The size has to be the same, as cameras use the same names again. So a DNG that was moved and has had its metadata changed isn't found: move it with Lightroom, or put it back, and import again.
+
+Some things are left out:
 
 - **Pictures that are only in the cloud**, unless you tick *Download RAWs that are only in the cloud*. They get their stars, and the rest when you import again with that, or after downloading them yourself.
 - **Crops of pictures with corrected perspective** in Lightroom, as they would show another part of the picture.
 - **White balance of MOS files from Leaf backs**, as Lightroom counts it in a way that isn't in the file. DNGs of them are fine.
-- **Pictures that were moved** since Lightroom last saw them.
+- **Pictures that are gone**, or that were both moved and changed.
 - **White balance of pictures converted with Negative Lab Pro**, as it belongs to that conversion. It is in the curves already.
 
 In the grid, <kbd>Cmd</kbd>+<kbd>Z</kbd> takes back the whole import. *Stop* at the top ends it early, and keeps what was done so far.
+
+### Importing from Capture One
+
+*File › Import from Capture One…* does the same with a catalog or a session. Quit Capture One first, then choose the file that ends in `.cocatalogdb` or `.cosessiondb`. That of a catalog is inside the folder that ends in `.cocatalog`; where Capture One is installed, that folder looks like a file, and you can choose it itself.
+
+| From Capture One | What it becomes |
+|---|---|
+| Stars | The rating, unless you have rated the picture here. If variants have different ones, the most |
+| Crop and rotation | *Frame*, in a version called *Capture One* |
+| White balance, if you changed it | *White balance*, in the same version, for RAWs that are digital and in color |
+| Exposure, contrast, shadows, levels, and the curve, together with how bright Capture One shows any picture | *Exposure* and a *Curve*, in the same version |
+| Saturation | *Saturation*, in the same version |
+| Black and white | Monochrome |
+| Other variants | A version each, called *Capture One 2* and so on |
+| Descriptions | The caption in the metadata, where there is none |
+
+The look is roughly as it was, not exactly, and the curve can be edited like any other. It was matched with pictures from a Sony FX30, so those of other cameras can differ more, and black and white pictures can come out flatter. *Highlight*, *White*, *Black*, *Brightness*, the color tools, layers, keywords, and color tags are not imported. Pictures without edits there look as they always do here. Crops of pictures with corrected keystone or that were flipped are left out as well, as are JPEGs and what is in the trash of Capture One. All else is as with Lightroom: nothing you did here is replaced, pictures that were moved are found, those in the cloud can be downloaded, and <kbd>Cmd</kbd>+<kbd>Z</kbd> in the grid takes it back.
 
 ## Proofing for paper
 

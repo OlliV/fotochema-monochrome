@@ -251,7 +251,7 @@ test {
     _ = @import("app/by_name.zig");
     _ = @import("app/color_panel/color_panel.zig");
     _ = @import("app/color_panel/dials.zig");
-    _ = @import("app/lightroom.zig");
+    _ = @import("app/catalogs.zig");
     _ = @import("app/paths.zig");
     _ = @import("app/preferences.zig");
     _ = @import("core/color_science/fwg.zig");
@@ -269,7 +269,7 @@ test {
     _ = @import("document/bypass.zig");
     _ = @import("document/document.zig");
     _ = @import("document/edits/edit.zig");
-    _ = @import("document/edits/lightroom.zig");
+    _ = @import("document/edits/imported.zig");
     _ = @import("document/edits/paste.zig");
     _ = @import("document/edits/presets.zig");
     _ = @import("document/modes.zig");
@@ -365,7 +365,9 @@ test {
     _ = @import("resources/lens/lcp.zig");
     _ = @import("resources/lens/library.zig");
     _ = @import("resources/lens/original.zig");
-    _ = @import("resources/lightroom/catalog.zig");
+    _ = @import("resources/catalog/capture_one.zig");
+    _ = @import("resources/catalog/lightroom.zig");
+    _ = @import("resources/catalog/moved.zig");
     _ = @import("resources/metadata/camera_names.zig");
     _ = @import("resources/metadata/metadata.zig");
     _ = @import("resources/metadata/recent.zig");

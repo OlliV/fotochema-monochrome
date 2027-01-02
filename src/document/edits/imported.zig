@@ -1,5 +1,5 @@
-//! Makes edits of what a catalog of Lightroom Classic says was done to a picture: how it
-//! is framed, its white balance, its caption, and how film was made a picture of it.
+//! Makes edits of what a catalog of another program says was done to a picture: how it is
+//! framed, its white balance, its caption, and how film was made a picture of it.
 const std = @import("std");
 const c = @import("c");
 const geo = @import("../../core/geometry/geometry.zig");
@@ -8,7 +8,7 @@ const srgb = @import("../../core/color_science/srgb.zig");
 const film = @import("../../pipeline/color/film.zig");
 const tone = @import("../../pipeline/tone/tone.zig");
 const Curve = @import("../../pipeline/tone/curve.zig").Curve;
-const catalog = @import("../../resources/lightroom/catalog.zig");
+const catalog = @import("../../resources/catalog/catalog.zig");
 const Camera = @import("../../resources/camera_profile/camera.zig").Camera;
 const leaf = @import("../../resources/camera_profile/leaf.zig");
 const Document = @import("../document.zig").Document;
@@ -17,11 +17,10 @@ const settings = @import("../settings.zig");
 const sidecar = @import("../sidecar.zig");
 const Name = @import("../../pipeline/masks/masks.zig").Name;
 
-/// What versions that were imported are called, which also tells that it was done already.
-pub const version_name = "Lightroom";
-
-pub fn isImported(saved: *const sidecar.Saved) bool {
-    for (saved.versions) |*v| if (std.mem.startsWith(u8, v.name.slice(), version_name)) return true;
+/// Versions that were imported are called like the program, which also tells that it was
+/// done already.
+pub fn isImported(saved: *const sidecar.Saved, by: catalog.Program) bool {
+    for (saved.versions) |*v| if (std.mem.startsWith(u8, v.name.slice(), by.name())) return true;
     return false;
 }
 
@@ -33,7 +32,7 @@ pub const Result = struct {
 
 /// The versions of a picture with those of the catalog, in `arena`. Null if the picture
 /// looks the same without. What is there already stays as it is, and in use.
-pub fn added(arena: std.mem.Allocator, d: *Document, before: *const sidecar.Saved, p: *const catalog.Picture) !?Result {
+pub fn added(arena: std.mem.Allocator, d: *Document, before: *const sidecar.Saved, p: *const catalog.Picture, by: catalog.Program) !?Result {
     var list: std.ArrayList(sidecar.Version) = .empty;
     try list.appendSlice(arena, before.versions);
     var number: u32 = 0;
@@ -48,6 +47,7 @@ pub fn added(arena: std.mem.Allocator, d: *Document, before: *const sidecar.Save
         // First, as film may start the other way round.
         const as_film = if (look.film) |*f| setFilm(&e, d, f) else true;
         if (!apply(&e, &d.source.info, look)) out.partly = true;
+        if (look.rendering) |*r| if (look.isEdited() or p.looks.len > 1) render(&e, d, r);
         // Last, as it is measured inside the crop.
         if (!as_film) out.partly = true else if (look.film) |*f| if (!develop(&e, d, f)) {
             out.partly = true;
@@ -58,7 +58,7 @@ pub fn added(arena: std.mem.Allocator, d: *Document, before: *const sidecar.Save
         caption(&e, p.caption);
         number += 1;
         var buf: [256]u8 = undefined;
-        const name = if (look.name.len == 0) version_name else std.fmt.bufPrint(&buf, version_name ++ " {s}", .{look.name}) catch version_name;
+        const name = if (look.name.len == 0) by.name() else std.fmt.bufPrint(&buf, "{s} {s}", .{ by.name(), look.name }) catch by.name();
         try list.append(arena, .{ .number = number, .name = .of(name), .edit = try settings.dupe(arena, e) });
     }
     if (!differs and (before.versions.len > 0 or p.caption.len == 0)) return if (out.partly) .{ .saved = before.*, .partly = true } else null;
@@ -98,6 +98,19 @@ fn apply(e: *Edit, info: *const c.FcRawInfo, look: *const catalog.Look) bool {
         // Only turned as it is anyway.
         if (sameView(was, e.geometry)) e.geometry = was;
     }
+    if (look.placement) |*placement| {
+        const was = e.geometry;
+        if (look.transformed or !place(&e.geometry, look, placement, info)) all = false;
+        if (sameView(was, e.geometry)) e.geometry = was;
+    }
+    if (look.gains) |gains| if (e.medium == .color_digital and !info.finished) {
+        // What the camera chose may be told in another way there, so only the change counts.
+        const known = info.as_shot[0] != 1 or info.as_shot[2] != 1;
+        if (known) {
+            e.source.wb_r = info.as_shot[0] * gains[0];
+            e.source.wb_b = info.as_shot[2] * gains[1];
+        } else all = false;
+    };
     // A negative is balanced in other ways, and a TIFF was before.
     if (look.light) |light| if (e.medium == .color_digital and !info.finished) {
         // Lightroom counts by what a DNG says of its camera, which for Leaf is far from what
@@ -109,6 +122,26 @@ fn apply(e: *Edit, info: *const c.FcRawInfo, look: *const catalog.Look) bool {
         } else all = false;
     };
     return all;
+}
+
+/// Only of digital pictures, as others are measured.
+fn render(e: *Edit, d: *Document, r: *const catalog.Rendering) void {
+    if ((e.medium != .digital and e.medium != .color_digital) or d.source.info.finished) return;
+    if (r.monochrome) d.setMedium(e, .digital);
+    e.tone.exposure = std.math.clamp(r.exposure, -3, 3);
+    e.tone.curve = renderingCurve(&e.tone, &r.tones);
+    if (e.medium == .color_digital) e.chroma.saturation = std.math.clamp(r.saturation, -1, 1);
+}
+
+/// The tones of the app, which have soft ends, to those of the other program.
+fn renderingCurve(start: *const tone.Params, tones: *const Curve) Curve {
+    var before = start.*;
+    before.curve = .{};
+    before.exposure = 0;
+    before.base = 0;
+    var out: Curve = .{};
+    for (tones.slice()) |p| append(&out, .{ tone.apply(before, std.math.pow(f32, p[0], 2.2)), p[1] });
+    return out;
 }
 
 /// Returns whether the picture can be of such film.
@@ -214,6 +247,31 @@ fn frame(g: *geo.Geometry, look: *const catalog.Look, crop: catalog.Crop, info: 
     return true;
 }
 
+/// Turned and cropped as Capture One does. Returns whether it could be done.
+fn place(g: *geo.Geometry, look: *const catalog.Look, p: *const catalog.Placement, info: *const c.FcRawInfo) bool {
+    if (look.width <= 0 or look.height <= 0 or g.mirror or !(@abs(p.rotation) <= 720)) return false;
+    const scale = @as(f64, g.src_w) / @as(f64, @floatFromInt(@max(1, info.file_width)));
+    const w = look.width * scale;
+    const h = look.height * scale;
+    if (@abs(g.src_w - w) > 0.04 * w or @abs(g.src_h - h) > 0.04 * h) return false;
+    const quarters = @round(p.rotation / 90);
+    var new: geo.Geometry = .init(g.src_w, g.src_h, @intFromFloat(@mod(quarters, 4)));
+    new.angle = @floatCast(p.rotation - 90 * quarters);
+    const size = new.orientedSize();
+    var r: geo.Rect = .centered(size.x, size.y);
+    if (p.area) |a| {
+        const middle = new.toFrame(.{ .x = @floatCast(g.src_w / 2 + a.x * scale - w / 2), .y = @floatCast(g.src_h / 2 + a.y * scale - h / 2) });
+        r = geo.Rect.centered(@floatCast(a.width * scale), @floatCast(a.height * scale)).at(middle);
+        // It corrects the lens first, which can make the picture a little larger.
+        r = r.overlap(.centered(size.x, size.y)) orelse return false;
+    }
+    if (!(r.width() >= geo.Geometry.least_crop and r.height() >= geo.Geometry.least_crop)) return false;
+    new.straighten(new.angle, r);
+    if (!(new.crop.width() >= geo.Geometry.least_crop and new.crop.height() >= geo.Geometry.least_crop)) return false;
+    g.* = new;
+    return true;
+}
+
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
@@ -280,6 +338,18 @@ fn testFilm(color: bool, negative: bool) catalog.Conversion {
     return .{ .color = color, .negative = negative, .tones = @splat(line), .thin = @splat(0.4) };
 }
 
+test "a digital picture gets the tones it has in Capture One" {
+    var want: Curve = .{ .len = 4 };
+    want.points[0..4].* = .{ .{ 0, 0 }, .{ 0.2, 0.25 }, .{ 0.5, 0.75 }, .{ 1, 1 } };
+    for ([_]f32{ 0, 0.1 }) |soft| {
+        var p: tone.Params = .{ .invert = false, .exposure = 1, .toe = soft, .shoulder = soft };
+        p.curve = renderingCurve(&p, &want);
+        try testing.expect(p.curve.usable());
+        // Half the light, a stop brighter.
+        for ([_]f32{ 0.2, 0.5 }) |x| try testing.expectApproxEqAbs(want.eval(x), tone.apply(p, std.math.pow(f32, x, 2.2) / 2), 0.01);
+    }
+}
+
 test "film gets the tones it has in Lightroom" {
     for ([_]bool{ true, false }) |negative| {
         const grey = testFilm(false, negative);
@@ -318,4 +388,48 @@ test "captions go where there are none" {
     try testing.expectEqualStrings("Mine", new.versions[0].edit.info.caption.slice());
     try testing.expectEqualStrings("Theirs", new.versions[1].edit.info.caption.slice());
     try testing.expectEqual(null, try captioned(arena_state.allocator(), &new, "Theirs"));
+}
+
+test "a picture is turned and cropped as in Capture One" {
+    var info = std.mem.zeroes(c.FcRawInfo);
+    info.file_width = 6192;
+    // Of a page in a catalog, photographed lying on its side.
+    const look: catalog.Look = .{ .width = 6192, .height = 4128 };
+    var g: geo.Geometry = .init(6192, 4128, 0);
+    try testing.expect(place(&g, &look, &.{ .rotation = 87.6, .area = .{ .x = 3307, .y = 2380, .width = 2599, .height = 4817 } }, &info));
+    try testing.expectEqual(1, g.turns);
+    try testing.expectApproxEqAbs(-2.4, g.angle, 1e-3);
+    try testing.expectApproxEqAbs(2599, g.crop.width(), 1);
+    try testing.expectApproxEqAbs(4817, g.crop.height(), 1);
+    const at = g.toSource(g.crop.center());
+    try testing.expectApproxEqAbs(3307, at.x, 1);
+    try testing.expectApproxEqAbs(2380, at.y, 1);
+
+    // Turned clockwise, what was up is to the right.
+    g = .init(6192, 4128, 0);
+    try testing.expect(place(&g, &look, &.{ .rotation = -270 }, &info));
+    try testing.expect(g.turns == 1 and g.angle == 0 and g.crop.width() == 4128);
+    const top = g.toFrame(.{ .x = 3096, .y = 0 });
+    try testing.expect(top.x > 2000 and @abs(top.y) < 1);
+
+    // Without a crop, one that shows nothing beside the picture; at half the size, and of
+    // something else.
+    g = .init(3096, 2064, 0);
+    try testing.expect(place(&g, &look, &.{ .rotation = 1.5 }, &info));
+    try testing.expect(g.cropFits(g.crop) and g.crop.width() > 2850 and g.crop.width() < 3096);
+    const before = g;
+    try testing.expect(!place(&g, &.{ .width = 4128, .height = 4128 }, &.{}, &info));
+    try testing.expect(!place(&g, &look, &.{ .rotation = std.math.nan(f64) }, &info));
+    try testing.expect(std.meta.eql(before, g));
+}
+
+test "white balance from Capture One counts from what the camera chose" {
+    var info = std.mem.zeroes(c.FcRawInfo);
+    info.as_shot = .{ 2, 1, 1.5 };
+    var e: Edit = .{ .medium = .color_digital };
+    try testing.expect(apply(&e, &info, &.{ .gains = .{ 1.1, 0.8 } }));
+    try testing.expectApproxEqAbs(2.2, e.source.wb_r, 1e-5);
+    try testing.expectApproxEqAbs(1.2, e.source.wb_b, 1e-5);
+    info.as_shot = .{ 1, 1, 1 };
+    try testing.expect(!apply(&e, &info, &.{ .gains = .{ 1.1, 0.8 } }));
 }

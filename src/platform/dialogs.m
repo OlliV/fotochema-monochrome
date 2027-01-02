@@ -54,24 +54,33 @@ static void choose_file(int command, const char *message, NSArray<NSString *> *e
 void fc_choose_paper(int command, const char *message) { choose_file(command, message, @[ @"icc", @"icm" ]); }
 void fc_choose_process(int command, const char *message) { choose_file(command, message, @[ @"dcp", @"cube", @"xmp", @"fcchart", @"fcprocess" ]); }
 
-void fc_choose_catalog(int command, const char *message) {
+void fc_choose_catalog(int command, const char *message, const char *types, const char *usual) {
     if (!view) return;
-    NSString *text = @(message);
+    NSString *text = @(message), *place = [[NSHomeDirectory() stringByAppendingPathComponent:@"Pictures"] stringByAppendingPathComponent:@(usual)];
+    NSArray<NSString *> *endings = [@(types) componentsSeparatedByString:@" "];
+    NSString *key = [@"catalogFolder." stringByAppendingString:endings[0]];
     dispatch_async(dispatch_get_main_queue(), ^{
         NSOpenPanel *panel = [NSOpenPanel openPanel];
-        panel.allowedContentTypes = @[ [UTType typeWithFilenameExtension:@"lrcat"] ];
+        NSMutableArray<UTType *> *allowed = [NSMutableArray new];
+        for (NSString *ending in endings) {
+            UTType *file = [UTType typeWithFilenameExtension:ending];
+            // A folder that is shown as a file, if the program is there to say so.
+            UTType *package = [UTType typeWithFilenameExtension:ending conformingToType:UTTypePackage];
+            if (file) [allowed addObject:file];
+            if (package) [allowed addObject:package];
+        }
+        panel.allowedContentTypes = allowed;
         panel.message = text;
-        // Where the last one was, or where Lightroom puts them.
-        NSString *last = [NSUserDefaults.standardUserDefaults stringForKey:@"catalogFolder"];
-        NSString *usual = [NSHomeDirectory() stringByAppendingPathComponent:@"Pictures/Lightroom"];
-        for (NSString *folder in @[ last ?: @"", usual ]) {
+        // Where the last one was, or where the program puts them.
+        NSString *last = [NSUserDefaults.standardUserDefaults stringForKey:key];
+        for (NSString *folder in @[ last ?: @"", place ]) {
             if (!folder.length || ![NSFileManager.defaultManager fileExistsAtPath:folder]) continue;
             panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
             break;
         }
         [panel beginSheetModalForWindow:front() completionHandler:^(NSModalResponse r) {
             if (r != NSModalResponseOK) return;
-            [NSUserDefaults.standardUserDefaults setObject:panel.URL.path.stringByDeletingLastPathComponent forKey:@"catalogFolder"];
+            [NSUserDefaults.standardUserDefaults setObject:panel.URL.path.stringByDeletingLastPathComponent forKey:key];
             fc_app_menu(command, panel.URL.fileSystemRepresentation);
             view.dirty = YES;
         }];

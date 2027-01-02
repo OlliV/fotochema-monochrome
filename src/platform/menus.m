@@ -81,6 +81,7 @@ void buildMenus(void) {
     NSMenu *file = addMenu(bar, @"File");
     [file addItemWithTitle:@"Open…" action:@selector(open:) keyEquivalent:@"o"];
     addCommand(file, @"Import from Lightroom Classic…", FC_CMD_LIGHTROOM, @"", 0);
+    addCommand(file, @"Import from Capture One…", FC_CMD_CAPTURE_ONE, @"", 0);
     addCommand(file, @"Export…", FC_CMD_EXPORT, @"e", cmd);
     addCommand(file, @"Save Print as PDF…", FC_CMD_SAVE_PDF, @"", 0);
     addCommand(file, @"Print…", FC_CMD_PRINT, @"p", cmd);
