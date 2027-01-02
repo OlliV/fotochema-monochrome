@@ -103,7 +103,7 @@ pub fn askRoll(a: *App) void {
 }
 
 pub fn measureRoll(a: *App, range: bool) void {
-    if (a.pasting != null or a.batch != null or a.stitching != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+    if (a.pasting != null or a.batch != null or a.merging != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
     // What is measured is what was saved.
     a.save();
     const paths = a.targets() catch return;
@@ -117,7 +117,7 @@ pub fn measureRoll(a: *App, range: bool) void {
 /// Judge how the selected pictures, or the open one, were exposed and
 /// developed, changing nothing.
 pub fn judgeDevelopment(a: *App) void {
-    if (a.pasting != null or a.batch != null or a.stitching != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+    if (a.pasting != null or a.batch != null or a.merging != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
     // What is measured is what was saved.
     a.save();
     const paths = a.targets() catch return;
@@ -131,7 +131,7 @@ pub fn judgeDevelopment(a: *App) void {
 /// Find the distortion of the lens that took the selected pictures from all
 /// of them together, and correct it in each.
 pub fn bendAll(a: *App) void {
-    if (a.pasting != null or a.batch != null or a.stitching != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+    if (a.pasting != null or a.batch != null or a.merging != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
     // What is measured is what was saved.
     a.save();
     const paths = a.targets() catch return;
@@ -208,7 +208,7 @@ pub fn afterReplacing(a: *App, before: geo.Geometry) void {
 }
 
 pub fn changeAll(a: *App, what: Change, name: []const u8, pasted: bool) void {
-    if (a.pasting != null or a.batch != null or a.stitching != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
+    if (a.pasting != null or a.batch != null or a.merging != null or a.exporting != null) return a.notify("Wait until the files have been read or written", .{});
     const paths = a.targets() catch return;
     defer a.freePaths(paths);
     a.changeThese(paths, what, name, pasted);

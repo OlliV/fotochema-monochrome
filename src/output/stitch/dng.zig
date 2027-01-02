@@ -24,6 +24,8 @@ pub const Picture = struct {
     camera: *const c.FcRawInfo,
     /// Names of the files it was made of.
     sources: []const []const u8,
+    /// Made of pictures beside each other, so that its middle isn't that of the lens.
+    panorama: bool = true,
 };
 
 /// Across and down.
@@ -132,7 +134,7 @@ fn entries(arena: Allocator, w: *tags.Writer, p: *const Picture, starts: []const
         try root.ints(278, u32, .long, 1, &.{p.h});
         try root.ints(279, u32, .long, 1, sizes);
     }
-    const packet = try xmp(arena, &m, p.sources);
+    const packet = try xmp(arena, &m, p.sources, p.panorama);
     try root.add(700, .byte, packet.len, packet);
     try root.add(50706, .byte, 4, if (three) "\x01\x07\x00\x00" else "\x01\x04\x00\x00");
     try root.add(50707, .byte, 4, if (three) "\x01\x07\x00\x00" else "\x01\x04\x00\x00");
@@ -179,13 +181,14 @@ fn illuminant(kelvin: f32) u16 {
 
 /// With what Adobe's programs write into panoramas. The distortion of the lens isn't to be
 /// corrected in them, as its middle isn't theirs.
-fn xmp(arena: Allocator, m: *const Metadata, sources: []const []const u8) ![]const u8 {
+fn xmp(arena: Allocator, m: *const Metadata, sources: []const []const u8, panorama: bool) ![]const u8 {
     const packet = try tags.xmp(arena, m);
     const end = std.mem.find(u8, packet, "</rdf:Description>").?;
     var a: std.Io.Writer.Allocating = .init(arena);
     const w = &a.writer;
     try w.writeAll(packet[0..end]);
-    try w.writeAll("<aux:IsMergedPanorama>True</aux:IsMergedPanorama>\n<dc:source>");
+    if (panorama) try w.writeAll("<aux:IsMergedPanorama>True</aux:IsMergedPanorama>\n");
+    try w.writeAll("<dc:source>");
     for (sources, 0..) |s, i| {
         if (i > 0) try w.writeAll(", ");
         for (s) |ch| switch (ch) {
@@ -229,7 +232,7 @@ test "what is written is read again as it was" {
         const data = try arena.alloc(u16, w * h * channels);
         for (data, 0..) |*v, i| v.* = @intCast((i * 7919) % 65000);
         var progress: Progress = .{};
-        const p: Picture = .{ .data = data, .w = w, .h = h, .channels = channels, .black = 512, .white = 65535, .camera = &camera, .sources = &.{ "a.3FR", "b & c.3FR" } };
+        const p: Picture = .{ .data = data, .w = w, .h = h, .channels = channels, .black = 512, .white = 65535, .camera = &camera, .sources = &.{ "a.3FR", "b & c.3FR" }, .panorama = channels == 1 };
         const path = try write(arena, io, folder, "whole", &p, &progress, 1000);
         // Another never takes its place.
         if (channels == 3) try testing.expectEqualStrings("whole-2.dng", std.fs.path.basename(path));
@@ -240,7 +243,7 @@ test "what is written is read again as it was" {
         defer c.fc_raw_close(raw);
         try testing.expectEqual(w, info.width);
         try testing.expectEqual(h, info.height);
-        try testing.expect(info.mono and info.corrected and !info.scanner and !info.finished);
+        try testing.expect(info.mono and info.corrected == p.panorama and !info.scanner and !info.finished);
         try testing.expectEqual(1, info.orientation);
         try testing.expectEqual(100, info.iso);
         try testing.expectEqualStrings("2026-01-27 12:30:00", std.mem.sliceTo(&info.date, 0));

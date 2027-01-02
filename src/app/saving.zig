@@ -280,7 +280,7 @@ fn say(out: []u8, text: []const u8, ok: bool) bool {
 }
 
 pub fn showBatch(a: *App) void {
-    if (a.batch != null or a.stitching != null or a.exporting != null or a.asked != null or a.pasting != null) return;
+    if (a.batch != null or a.merging != null or a.exporting != null or a.asked != null or a.pasting != null) return;
     const paths = a.targets() catch return;
     const n = paths.len;
     a.freePaths(a.to_export);
@@ -303,7 +303,7 @@ pub fn showBatch(a: *App) void {
 }
 
 pub fn exportAll(a: *App, folder: []const u8, options: exporter.Options) void {
-    if (a.batch != null or a.stitching != null or a.exporting != null or a.pasting != null) return;
+    if (a.batch != null or a.merging != null or a.exporting != null or a.pasting != null) return;
     a.save();
     const paths = if (a.to_export.len > 0) a.to_export else a.targets() catch return;
     a.to_export = &.{};

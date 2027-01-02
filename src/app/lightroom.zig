@@ -44,7 +44,7 @@ pub const Job = struct {
 const Scope = enum { folder, all };
 
 fn isBusy(a: *const App) bool {
-    return a.pasting != null or a.batch != null or a.stitching != null or a.exporting != null;
+    return a.pasting != null or a.batch != null or a.merging != null or a.exporting != null;
 }
 
 /// Once without a path to ask for one, then with the answer.

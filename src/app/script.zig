@@ -61,7 +61,7 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
     const verb = step_text[0..colon];
     const arg = step_text[colon + 1 ..];
     var n: [7]f32 = @splat(0);
-    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.startsWith(u8, verb, "model") and !std.mem.startsWith(u8, verb, "process") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.startsWith(u8, verb, "inspect") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "stitch") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
+    if (!std.mem.startsWith(u8, verb, "open") and !std.mem.eql(u8, verb, "panel") and !std.mem.eql(u8, verb, "window") and !std.mem.eql(u8, verb, "shot") and !std.mem.eql(u8, verb, "video") and !std.mem.eql(u8, verb, "clip") and !std.mem.eql(u8, verb, "key") and !std.mem.eql(u8, verb, "text") and !std.mem.eql(u8, verb, "save") and !std.mem.startsWith(u8, verb, "lens") and !std.mem.eql(u8, verb, "panels") and !std.mem.eql(u8, verb, "browse") and !std.mem.eql(u8, verb, "library") and !std.mem.eql(u8, verb, "search") and !std.mem.eql(u8, verb, "cache") and !std.mem.eql(u8, verb, "presets") and !std.mem.startsWith(u8, verb, "model") and !std.mem.startsWith(u8, verb, "process") and !std.mem.eql(u8, verb, "menu") and !std.mem.eql(u8, verb, "trash") and !std.mem.startsWith(u8, verb, "export") and !std.mem.startsWith(u8, verb, "info") and !std.mem.startsWith(u8, verb, "inspect") and !std.mem.eql(u8, verb, "settingsshot") and !std.mem.eql(u8, verb, "setting") and !std.mem.startsWith(u8, verb, "sheet") and !std.mem.eql(u8, verb, "stitch") and !std.mem.eql(u8, verb, "stack") and !std.mem.eql(u8, verb, "cmd") and !std.mem.eql(u8, verb, "controls") and !std.mem.eql(u8, verb, "press") and !std.mem.eql(u8, verb, "slide")) {
         var it = std.mem.splitScalar(u8, arg, ',');
         for (&n) |*v| v.* = try std.fmt.parseFloat(f32, it.next() orelse break);
     }
@@ -129,7 +129,11 @@ pub fn step(io: std.Io, size: *[3]f32, step_text: [:0]const u8) !void {
         std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
     } else if (std.mem.eql(u8, verb, "stitch")) { // stitch:rectangle or stitch:everything makes one picture of those selected in the grid
         app.stitch(std.mem.eql(u8, arg, "everything"));
-        while (app.stitching != null) if (!try wait(io)) return;
+        while (app.merging != null) if (!try wait(io)) return;
+        std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
+    } else if (std.mem.eql(u8, verb, "stack")) { // stack:0 makes one picture that is sharp throughout of those selected in the grid
+        app.stackFocus();
+        while (app.merging != null) if (!try wait(io)) return;
         std.debug.print("{s}\n", .{std.mem.sliceTo(&app.notice, 0)});
     } else if (std.mem.eql(u8, verb, "exportto")) { // exportto:folder[,preset name] the open picture, named as the preset says
         const comma = std.mem.findScalar(u8, arg, ',') orelse arg.len;

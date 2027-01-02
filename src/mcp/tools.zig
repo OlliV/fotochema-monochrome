@@ -363,7 +363,7 @@ pub const Call = struct {
             try call.s.claim(path, if (edited == 0) item.version else try nextVersion(call, path));
         }
         if (edited == 0) return false;
-        if (app.pasting != null or app.batch != null or app.stitching != null or app.exporting != null) return call.told("The app is still reading or writing files. Call run without steps to wait", .{});
+        if (app.pasting != null or app.batch != null or app.merging != null or app.exporting != null) return call.told("The app is still reading or writing files. Call run without steps to wait", .{});
         app.changeAll(.{ .add = true, .name = .of(own_version) }, own_version, false);
         try call.say("{d} of these had edits already, so all of them were given a new version for this. The user's own versions are as they were", .{edited});
         return true;

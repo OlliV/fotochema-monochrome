@@ -42,13 +42,13 @@ pub fn statusBar(a: *App, opening: ?browser.Browser.Opening) void {
     u.box(bar, theme.panel, 0);
     u.box(rect(left, bar.y0, bar.width(), 1), theme.line, 0);
     var progress: [1200]u8 = undefined;
-    const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.stitching) |j| j.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
-    const searched: ?f32 = if (a.stitching) |j| j.progress.share() else if (a.finding) |f| f.progress.share() else if (a.fogging) |f| f.progress.share() else if (a.denoising) |j| j.progress.share() else if (a.demoireing) |j| j.progress.share() else null;
+    const exporting: ?[]const u8 = if (a.batch) |b| b.status(&progress) else if (a.merging) |j| j.status(&progress) else if (a.pasting) |p| p.status(&progress) else null;
+    const searched: ?f32 = if (a.merging) |j| j.progress.share() else if (a.finding) |f| f.progress.share() else if (a.fogging) |f| f.progress.share() else if (a.denoising) |j| j.progress.share() else if (a.demoireing) |j| j.progress.share() else null;
     if (searched != null) c.fc_request_redraw_in(0.1);
     const repaired: ?f32 = if (a.mend) |m| m.job.share() else a.remade;
     const switched: ?f32 = if (a.switching) |t| if (t.prepared orelse false) 0.6 else 0.15 else null;
     const finished: ?[2]usize = if (a.batch) |b| .{ b.at.load(.acquire), b.paths.len } else if (a.pasting) |p| .{ p.at, p.paths.len } else null;
-    if (if (finished) |f| @as(f32, @floatFromInt(@min(f[0], f[1]))) / @as(f32, @floatFromInt(@max(1, f[1]))) else (if (a.stitching != null) searched else null) orelse switched orelse repaired orelse searched) |part| {
+    if (if (finished) |f| @as(f32, @floatFromInt(@min(f[0], f[1]))) / @as(f32, @floatFromInt(@max(1, f[1]))) else (if (a.merging != null) searched else null) orelse switched orelse repaired orelse searched) |part| {
         u.box(rect(left, bar.y0, bar.width(), 2), theme.control, 0);
         if (part > 0) u.box(rect(left, bar.y0, bar.width() * part, 2), theme.accent, 0);
     } else if (opening) |o| u.progress(rect(left, bar.y0, bar.width(), 2), o.share, o.phase);

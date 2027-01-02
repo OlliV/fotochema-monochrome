@@ -291,6 +291,7 @@ test {
     _ = @import("output/print/print.zig");
     _ = @import("output/print/proof.zig");
     _ = @import("output/print/sheet.zig");
+    _ = @import("output/stack/stack.zig");
     _ = @import("output/stitch/dng.zig");
     _ = @import("output/stitch/stitch.zig");
     _ = @import("pipeline/analysis/color_scopes.zig");
@@ -332,6 +333,8 @@ test {
     _ = @import("pipeline/smart_looks/looks.zig");
     _ = @import("pipeline/smart_looks/people.zig");
     _ = @import("pipeline/smart_looks/sky.zig");
+    _ = @import("pipeline/stack/align.zig");
+    _ = @import("pipeline/stack/fuse.zig");
     _ = @import("pipeline/stitch/blend.zig");
     _ = @import("pipeline/stitch/layout.zig");
     _ = @import("pipeline/stitch/match.zig");

@@ -200,7 +200,7 @@ fn buildItemMenu(a: *App, arena: std.mem.Allocator, i: usize, at: Vec) !void {
         rejected = rejected and other.rejected;
         saved = saved or other.sidecar;
     };
-    const busy = a.batch != null or a.stitching != null or a.exporting != null or a.pasting != null;
+    const busy = a.batch != null or a.merging != null or a.exporting != null or a.pasting != null;
 
     if (a.inGrid()) {
         try m.add("Edit", c.FC_CMD_EDIT, path, null, false);
@@ -224,6 +224,8 @@ fn buildItemMenu(a: *App, arena: std.mem.Allocator, i: usize, at: Vec) !void {
         try m.add(try std.fmt.allocPrint(arena, "Measure {d} Pictures as One Roll…", .{many}), c.FC_CMD_ROLL, path, null, false);
         m.disable(busy);
         try m.add(try std.fmt.allocPrint(arena, "Stitch {d} Pictures…", .{many}), c.FC_CMD_STITCH, path, null, false);
+        m.disable(busy);
+        try m.add(try std.fmt.allocPrint(arena, "Focus Stack {d} Pictures", .{many}), c.FC_CMD_STACK, path, null, false);
         m.disable(busy);
         try m.add(try std.fmt.allocPrint(arena, "Find Distortion from {d} Pictures", .{many}), c.FC_CMD_BEND, path, null, false);
         m.disable(busy);

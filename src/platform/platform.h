@@ -573,6 +573,7 @@ enum {
     FC_CMD_ROLL,        // measure what is selected as one roll, asking first if need be
     FC_CMD_ROLL_SHARE,  // the value is what the frames share: "both" or "base"
     FC_CMD_STITCH,      // make one picture of what is selected, asking first
+    FC_CMD_STACK,       // make one picture that is sharp throughout of what is selected
     FC_CMD_STITCH_KEEP, // the value is how much of it to keep: "rectangle" or "everything"
     FC_CMD_DEVELOPMENT, // judge how what is selected was exposed and developed
     FC_CMD_BEND,        // find the distortion of the taking lens from what is selected

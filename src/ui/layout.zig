@@ -33,7 +33,7 @@ pub fn layout(a: *App, in: ui_mod.Input) void {
     const opening = a.openingNow();
     a.browser.tick();
     // A second way to spend every core would only slow opening down.
-    a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.stitching == null and a.exporting == null and a.pasting == null and !a.print.busy();
+    a.browser.refine = a.page != .edit and a.loader == null and a.batch == null and a.merging == null and a.exporting == null and a.pasting == null and !a.print.busy();
     var action: ?browser.Action = null;
     if (a.page == .print) {
         a.printPane();

@@ -104,6 +104,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
   - [Presets](#presets)
   - [Versions](#versions)
   - [Stitching panoramas](#stitching-panoramas)
+  - [Focus stacking](#focus-stacking)
   - [Importing from Lightroom Classic](#importing-from-lightroom-classic)
 - [Proofing for paper](#proofing-for-paper)
 - [Metadata and export](#metadata-and-export)
@@ -1018,6 +1019,19 @@ The app finds where each picture belongs, hides the seams where the pictures agr
 - **Things that moved**, such as clouds, branches, and people, are taken from one picture each where possible. Look along the edges of them at 1:1.
 - **Exposure** may differ a little between the pictures. It is best to keep it, and the focus and aperture, the same.
 - **How well they fit** is said in pixels when it is done, and how the app thinks they were taken. Around one or less is good; a few are usual where something close was photographed with a turned camera. Pictures taken while walking along something don't fit, and the app refuses those that it finds no place for.
+
+### Focus stacking
+
+Close up, no single picture is sharp from front to back. Take several, each focused a little further away, and the app makes one of them that is sharp wherever any of them is. Select them in the grid, and choose *Image › Focus Stack Pictures* or *Focus Stack* in the right-click menu. The order doesn't matter, and there is nothing to set.
+
+The pictures are laid on each other first, as focusing changes how large things are and the camera may have moved a little. Then each detail is taken from the picture that shows it best. The result is a new DNG next to the pictures, named after the first one with *-Stacked* at the end. It is edited like a RAW: white balance, highlights, and the range of the sensor are all there. The pictures themselves aren't changed. *Stop* in the toolbar ends it without writing anything.
+
+- **Taking them.** Use a tripod, and keep the aperture, the exposure, and the light the same. Take steps small enough that what is sharp in one picture overlaps with what is sharp in the next: nothing can make sharp what no picture shows sharp. A moving subject appears in several places.
+- **Framing.** The result shows what the picture with the narrowest view shows. It is as large as one picture.
+- **Edits.** Of the edits of the pictures only the color fringes of the [lens profile](#lens-profiles) are corrected before stacking, if they have one, as that can't be done afterwards. Distortion and *Vignetting* are corrected in the result, like in any RAW. A [*Flat field*](#flat-field) goes over to the result. Everything else, such as exposure, crop, and repairs, is left out, so do that on the result.
+- **Pictures that don't fit** to the others are left out, and named when it is done. It also says how closely the others fit, in pixels: around one or less is good.
+- **Kinds of pictures.** All have to be from the same camera, and all in color or all monochrome. Finished pictures, such as JPEG and ordinary TIFF files, can't be stacked.
+- **Glass and contours.** Where something sharp is seen through or right next to something that is out of focus, both can show up on top of each other. Look at such places at 1:1.
 
 ### Importing from Lightroom Classic
 

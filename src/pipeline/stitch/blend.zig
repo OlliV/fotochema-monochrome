@@ -10,6 +10,7 @@ const layout = @import("layout.zig");
 const match = @import("match.zig");
 const parallel = @import("../../core/parallel.zig");
 const seams = @import("seams.zig");
+const Taps = @import("taps.zig").Taps;
 const Box = layout.Box;
 const Canvas = layout.Canvas;
 const Grid = layout.Grid;
@@ -163,50 +164,6 @@ pub fn addNowhere(whole: *const Whole, g: Grid, labels: []const u16) void {
     parallel.balanced(whole.canvas.h, Adding{ .whole = whole, .g = g, .labels = labels, .k = seams.nowhere, .p = undefined, .taps = undefined }, Adding.rows);
 }
 
-/// Catmull and Rom's, made wider where the picture becomes smaller.
-const Taps = struct {
-    /// Rounded up to whole `lanes`; the ones beyond are 0.
-    n: usize,
-    /// From the one before the place to the first.
-    back: isize,
-    table: []f32,
-
-    const lanes = 8;
-    const phases = 256;
-
-    fn init(gpa: Allocator, step_: f64) !Taps {
-        const step = @max(1, step_);
-        const reach: usize = @intFromFloat(@ceil(2 * step));
-        const n = std.mem.alignForward(usize, 2 * reach, lanes);
-        const table = try gpa.alloc(f32, n * (phases + 1));
-        for (0..phases + 1) |phase| {
-            const at = @as(f64, @floatFromInt(phase)) / phases;
-            var sum: f64 = 0;
-            for (0..n) |i| sum += kernel((@as(f64, @floatFromInt(i)) - @as(f64, @floatFromInt(reach - 1)) - at) / step);
-            for (table[phase * n ..][0..n], 0..) |*t, i| {
-                t.* = @floatCast(kernel((@as(f64, @floatFromInt(i)) - @as(f64, @floatFromInt(reach - 1)) - at) / step) / sum);
-            }
-        }
-        return .{ .n = n, .back = @intCast(reach - 1), .table = table };
-    }
-    fn deinit(t: Taps, gpa: Allocator) void {
-        gpa.free(t.table);
-    }
-
-    fn kernel(x_: f64) f64 {
-        const x = @abs(x_);
-        if (x >= 2) return 0;
-        return if (x < 1) (1.5 * x - 2.5) * x * x + 1 else ((-0.5 * x + 2.5) * x - 4) * x + 2;
-    }
-
-    const At = struct { from: isize, weights: []const f32 };
-    fn of(t: *const Taps, v: f64) At {
-        const whole = @floor(v);
-        const phase: usize = @intFromFloat(@round((v - whole) * phases));
-        return .{ .from = @as(isize, @intFromFloat(whole)) - t.back, .weights = t.table[phase * t.n ..][0..t.n] };
-    }
-};
-
 const Adding = struct {
     whole: *const Whole,
     g: Grid,
@@ -214,8 +171,6 @@ const Adding = struct {
     k: u16,
     p: *const Picture,
     taps: *const Taps,
-
-    const V = @Vector(Taps.lanes, f32);
 
     fn rows(j: Adding, y0: usize, y1: usize) void {
         for (y0..y1) |y| j.row(y);
@@ -266,7 +221,7 @@ const Adding = struct {
         const tx = j.taps.of(at[0] + @as(f64, @floatFromInt(p.w)) / 2 - 0.5);
         const ty = j.taps.of(at[1] + @as(f64, @floatFromInt(p.h)) / 2 - 0.5);
         var light: [3]f32 = undefined;
-        for (light[0..to.len], p.planes) |*l, plane| l.* = j.sample(plane, tx, ty);
+        for (light[0..to.len], p.planes) |*l, plane| l.* = j.taps.sample(plane, p.w, p.h, tx, ty);
         const stops = j.correction(wx, wy);
         // What has no more to give stays white.
         var peak: f32 = 0;
@@ -278,37 +233,6 @@ const Adding = struct {
             const whole = std.math.clamp(Whole.black + v * (Whole.white - Whole.black), 0, Whole.white);
             o.* +|= @intFromFloat(@round(weight * whole));
         }
-    }
-
-    fn sample(j: *const Adding, plane: []const f16, tx: Taps.At, ty: Taps.At) f32 {
-        const p = j.p;
-        const n = j.taps.n;
-        const inside = tx.from >= 0 and @as(usize, @intCast(tx.from)) + n <= p.w;
-        var sum: V = @splat(0);
-        var low: V = @splat(std.math.inf(f32));
-        var high: V = @splat(-std.math.inf(f32));
-        for (ty.weights, 0..) |wy, i| {
-            if (wy == 0) continue;
-            const y: usize = @intCast(std.math.clamp(ty.from + @as(isize, @intCast(i)), 0, @as(isize, @intCast(p.h - 1))));
-            const line = plane[y * p.w ..][0..p.w];
-            var k: usize = 0;
-            while (k < n) : (k += Taps.lanes) {
-                const wx: V = tx.weights[k..][0..Taps.lanes].*;
-                var v: @Vector(Taps.lanes, f16) = undefined;
-                if (inside) {
-                    v = line[@as(usize, @intCast(tx.from)) + k ..][0..Taps.lanes].*;
-                } else inline for (0..Taps.lanes) |lane| {
-                    v[lane] = line[@intCast(std.math.clamp(tx.from + @as(isize, @intCast(k + lane)), 0, @as(isize, @intCast(p.w - 1))))];
-                }
-                const f: V = @floatCast(v);
-                sum = @mulAdd(V, wx * @as(V, @splat(wy)), f, sum);
-                const used = wx != @as(V, @splat(0));
-                low = @select(f32, used, @min(low, f), low);
-                high = @select(f32, used, @max(high, f), high);
-            }
-        }
-        // No halos around what is very light, where light rings more than the eye forgives.
-        return std.math.clamp(@reduce(.Add, sum), @reduce(.Min, low), @reduce(.Max, high));
     }
 
     fn correction(j: *const Adding, wx: f64, wy: f64) [3]f32 {

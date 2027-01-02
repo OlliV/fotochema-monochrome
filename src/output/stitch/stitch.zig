@@ -61,7 +61,7 @@ pub const Reason = struct {
     buf: [400]u8 = undefined,
     text: []const u8 = "",
 
-    fn say(r: *Reason, comptime format: []const u8, args: anytype) error{Impossible} {
+    pub fn say(r: *Reason, comptime format: []const u8, args: anytype) error{Impossible} {
         r.text = std.fmt.bufPrint(&r.buf, format, args) catch "The pictures can't be stitched";
         return error.Impossible;
     }
@@ -262,11 +262,11 @@ pub fn run(arena: Allocator, gpa: Allocator, io: std.Io, paths: []const [:0]cons
     return out;
 }
 
-const Dividing = struct {
+pub const Dividing = struct {
     plane: []f16,
     w: usize,
     by: f32,
-    fn run(j: Dividing, y0: usize, y1: usize) void {
+    pub fn run(j: Dividing, y0: usize, y1: usize) void {
         for (j.plane[y0 * j.w .. y1 * j.w]) |*v| v.* = @floatCast(@as(f32, v.*) / j.by);
     }
 };
@@ -569,7 +569,7 @@ fn expose(gpa: Allocator, parts: []const Part, views: []seams.View, out: *Result
 }
 
 /// How much light there is at most.
-fn fullness(s: *const sensor.Source) struct { peak: f32, clipped: bool } {
+pub fn fullness(s: *const sensor.Source) struct { peak: f32, clipped: bool } {
     const scale = s.scale();
     var levels: [1024]usize = @splat(0);
     var full: usize = 0;
