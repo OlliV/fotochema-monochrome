@@ -1038,9 +1038,11 @@ Film from Negative Lab Pro looks roughly as it did, not exactly. The app measure
 
 Nothing that you did here is replaced. If a picture has edits, what comes from Lightroom is added as another version, and the one you were using stays in use. Importing again only adds what is new: a picture that has a version called *Lightroom* keeps it as it is, and gets stars if it has none.
 
+If some pictures are only in the cloud, the question has a box for downloading them. Bars below it show how much of the disk is used, how much there is to download, and what is left afterwards. A bar is red if it doesn’t all fit: downloading stops when 5 GB are left on the disk. The files stay on the Mac afterwards; to get the room back, use the command of your cloud service for that. Pictures that were imported before are not downloaded again.
+
 Some things are left out, and the status bar says how many:
 
-- **Pictures that are only in the cloud** are not downloaded. They get their stars, and the rest when you import again after downloading them.
+- **Pictures that are only in the cloud**, unless you tick *Download RAWs that are only in the cloud*. They get their stars, and the rest when you import again with that, or after downloading them yourself.
 - **Crops of pictures with corrected perspective** in Lightroom, as they would show another part of the picture.
 - **White balance of MOS files from Leaf backs**, as Lightroom counts it in a way that isn't in the file. DNGs of them are fine.
 - **Pictures that were moved** since Lightroom last saw them.

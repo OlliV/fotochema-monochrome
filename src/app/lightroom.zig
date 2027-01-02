@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("c");
 const catalog = @import("../resources/lightroom/catalog.zig");
 const listing = @import("browser/listing.zig");
+const Importing = @import("../document/edits/paste.zig").Importing;
 const Paste = @import("../document/edits/paste.zig").Paste;
 const App = @import("app.zig").App;
 
@@ -96,14 +97,26 @@ pub fn finishCatalog(a: *App) void {
     };
 }
 
-const Count = struct { pictures: usize = 0, offline: usize = 0, raws: usize = 0 };
+const Count = struct {
+    pictures: usize = 0,
+    raws: usize = 0,
+    /// Of those, only in the cloud, and their size.
+    offline: usize = 0,
+    bytes: u64 = 0,
+    /// The disk of the first of them, and what is left on it.
+    disk: u64 = 0,
+    free: u64 = 0,
+};
 
 fn count(a: *const App, pictures: []const catalog.Picture, scope: Scope) Count {
     var out: Count = .{};
     for (pictures) |*p| if (isMeant(a, p, scope)) {
         out.pictures += 1;
         out.raws += @intFromBool(p.needsRaw());
-        out.offline += @intFromBool(p.offline and p.needsRaw());
+        if (!p.offline or !p.needsRaw()) continue;
+        if (out.offline == 0) c.fc_disk_space(p.path.ptr, &out.disk, &out.free);
+        out.offline += 1;
+        out.bytes += p.size;
     };
     return out;
 }
@@ -122,14 +135,28 @@ fn ask(arena: std.mem.Allocator, all: Count, here: Count, missing: usize) !void 
     const some = here.pictures > 0 and here.pictures < all.pictures;
     var text: std.Io.Writer.Allocating = .init(arena);
     const w = &text.writer;
-    w.writeAll("Stars, captions, crops, white balance and virtual copies are imported, but not tone and color. Edits go into new versions named Lightroom, and nothing you did here is replaced.") catch return error.OutOfMemory;
+    w.writeAll("Stars, captions, crops, white balance and virtual copies are imported, and film converted with Negative Lab Pro, but no other tone and color. Edits go into new versions named Lightroom, and nothing you did here is replaced.") catch return error.OutOfMemory;
     if (all.raws > all.offline) w.print("\n\n{s}{d} {s} to be read, which takes a while. You can stop at any time.", .{ if (some) "For the whole catalog, " else "", all.raws - all.offline, if (all.raws - all.offline == 1) "RAW has" else "RAWs have" }) catch return error.OutOfMemory;
-    if (all.offline > 0) w.print("\n\n{d} are only in the cloud and get just their stars for now. Import again once they are downloaded.", .{all.offline}) catch return error.OutOfMemory;
+    if (all.offline > 0) w.print("\n\n{d} {s} only in the cloud. Without being downloaded they get just their stars for now.", .{ all.offline, if (all.offline == 1) "RAW is" else "RAWs are" }) catch return error.OutOfMemory;
     if (missing > 0) w.print("\n\n{d} are no longer where Lightroom last saw them, and are left out.", .{missing}) catch return error.OutOfMemory;
     const title = if (some) "Import from Lightroom?" else try std.fmt.allocPrintSentinel(arena, "Import {d} {s} from Lightroom?", .{ all.pictures, if (all.pictures == 1) "picture" else "pictures" }, 0);
     const first = if (some) try std.fmt.allocPrintSentinel(arena, "Only This Folder ({d})", .{here.pictures}, 0) else "Import";
-    c.fc_choose(title.ptr, (try arena.dupeSentinel(u8, text.written(), 0)).ptr, c.FC_CMD_LIGHTROOM_IMPORT, first.ptr, if (some) "folder" else "all", if (some) try std.fmt.allocPrintSentinel(arena, "Whole Catalog ({d})", .{all.pictures}, 0) else null, if (some) "all" else null);
+    const downloads: c.FcDownloads = .{
+        .box = "Download RAWs that are only in the cloud",
+        .added = download_too,
+        .total = all.disk,
+        .free = all.free,
+        .reserve = Importing.reserve,
+        .names = if (some) .{ "This folder", "Whole catalog" } else .{ "These pictures", null },
+        .bytes = if (some) .{ here.bytes, all.bytes } else .{ all.bytes, 0 },
+    };
+    const message = try arena.dupeSentinel(u8, text.written(), 0);
+    const second = if (some) try std.fmt.allocPrintSentinel(arena, "Whole Catalog ({d})", .{all.pictures}, 0) else null;
+    c.fc_choose_download(title.ptr, message.ptr, c.FC_CMD_LIGHTROOM_IMPORT, first.ptr, if (some) "folder" else "all", if (second) |x| x.ptr else null, if (some) "all" else null, if (all.offline > 0) &downloads else null);
 }
+
+/// After the scope in an answer.
+const download_too = ",download";
 
 /// The answer.
 pub fn importPictures(a: *App, value: []const u8) void {
@@ -137,13 +164,14 @@ pub fn importPictures(a: *App, value: []const u8) void {
     if (!a.catalog_asked) return;
     if (isBusy(a)) return a.notify("Wait until the files have been read or written", .{});
     defer forget(a);
-    const scope = std.meta.stringToEnum(Scope, value) orelse return;
+    const download = std.mem.endsWith(u8, value, download_too);
+    const scope = std.meta.stringToEnum(Scope, if (download) value[0 .. value.len - download_too.len] else value) orelse return;
     const found = j.result catch return;
     var list: std.ArrayList(catalog.Picture) = .empty;
     defer list.deinit(a.gpa);
     for (found.pictures) |*p| if (isMeant(a, p, scope)) list.append(a.gpa, p.*) catch return a.notify("Not enough memory", .{});
     if (list.items.len == 0) return a.notify("None of the pictures in this folder are in the catalog", .{});
-    a.pasting = Paste.createImport(a.gpa, a.io, list.items, &a.start) catch return a.notify("Not enough memory", .{});
+    a.pasting = Paste.createImport(a.gpa, a.io, list.items, download, &a.start) catch return a.notify("Not enough memory", .{});
     a.notice[0] = 0;
     a.advancePaste();
 }
@@ -164,7 +192,7 @@ pub fn tell(a: *App, p: *const Paste, undo: []const u8) void {
     (told: {
         const n = p.done.items.len;
         w.print("{s} {d} {s} from Lightroom", .{ if (p.at < p.paths.len) "Stopped after importing" else "Imported", n, if (n == 1) "picture" else "pictures" }) catch |e| break :told e;
-        if (m.waiting > 0) w.print(" · {d} in the cloud wait for their edits", .{m.waiting}) catch |e| break :told e;
+        if (m.waiting > 0) w.print(" · {d} in the cloud wait for their edits{s}", .{ m.waiting, if (m.full) ", as the disk is nearly full" else "" }) catch |e| break :told e;
         if (m.incomplete > 0) w.print(" · {d} without all of their edits", .{m.incomplete}) catch |e| break :told e;
         if (m.left > 0) w.print(" · {d} had nothing new", .{m.left}) catch |e| break :told e;
         if (p.failed > 0) w.print(" · {d} failed, the first was {s}", .{ p.failed, std.fs.path.basename(p.paths[p.first_failed]) }) catch |e| break :told e;

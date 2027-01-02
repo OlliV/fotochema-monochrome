@@ -78,6 +78,8 @@ pub const Picture = struct {
     looks: []const Look,
     /// It is only in the cloud: reading it would download it.
     offline: bool = false,
+    /// Of the file, in bytes.
+    size: u64 = 0,
 
     /// Whether the RAW is needed to say the same in an edit.
     pub fn needsRaw(p: *const Picture) bool {
@@ -139,7 +141,8 @@ pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8, wanted: *con
             skipping = !wanted(name);
             if (skipping) continue;
             var offline = false;
-            const file = try find(arena, path, rows.bytes(1), rows.bytes(2), rows.bytes(3), name, &offline) orelse {
+            var size: u64 = 0;
+            const file = try find(arena, path, rows.bytes(1), rows.bytes(2), rows.bytes(3), name, &offline, &size) orelse {
                 skipping = true;
                 out.missing += 1;
                 continue;
@@ -148,6 +151,7 @@ pub fn read(arena: std.mem.Allocator, io: std.Io, path: []const u8, wanted: *con
             try pictures.append(arena, .{
                 .path = file,
                 .offline = offline,
+                .size = size,
                 .rating = @intFromFloat(std.math.clamp(if (std.math.isFinite(stars)) stars else 0, 0, 5)),
                 .caption = try arena.dupe(u8, rows.bytes(12)),
                 .looks = &.{},
@@ -180,15 +184,14 @@ fn isOpen(arena: std.mem.Allocator, io: std.Io, path: []const u8) !bool {
 }
 
 /// Where the file is. A catalog that was moved along with its pictures still finds them.
-fn find(arena: std.mem.Allocator, catalog: []const u8, root: []const u8, relative: []const u8, folder: []const u8, name: []const u8, offline: *bool) !?[:0]const u8 {
+fn find(arena: std.mem.Allocator, catalog: []const u8, root: []const u8, relative: []const u8, folder: []const u8, name: []const u8, offline: *bool, size: *u64) !?[:0]const u8 {
     var modified: i64 = 0;
-    var size: u64 = 0;
     const there = try std.mem.concatWithSentinel(arena, u8, &.{ root, folder, name }, 0);
-    if (c.fc_file_info(there.ptr, &modified, &size, offline)) return there;
+    if (c.fc_file_info(there.ptr, &modified, size, offline)) return there;
     if (relative.len == 0) return null;
     const near = try std.fs.path.resolve(arena, &.{ std.fs.path.dirname(catalog) orelse ".", relative, folder, name });
     const other = try arena.dupeSentinel(u8, near, 0);
-    return if (c.fc_file_info(other.ptr, &modified, &size, offline)) other else null;
+    return if (c.fc_file_info(other.ptr, &modified, size, offline)) other else null;
 }
 
 /// Masks and long lists of spots take room, but not this much.

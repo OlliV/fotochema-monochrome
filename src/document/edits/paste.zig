@@ -98,6 +98,8 @@ pub const Rolling = struct {
 pub const Importing = struct {
     /// By the order of `paths`.
     pictures: []const catalog.Picture,
+    /// Download those that are only in the cloud, as long as there is room.
+    download: bool = false,
     /// Pictures whose edits wait until the file was downloaded,
     waiting: usize = 0,
     /// that were imported before, or had nothing new,
@@ -107,6 +109,17 @@ pub const Importing = struct {
     // Of the picture whose turn it is, from the worker.
     partly: bool = false,
     offline: bool = false,
+    /// There was no room for a download. Also of an earlier picture.
+    full: bool = false,
+    /// To say so meanwhile.
+    downloading: std.atomic.Value(bool) = .init(false),
+
+    /// What downloads leave free on a disk, for everything else that needs some.
+    pub const reserve = 5_000_000_000;
+
+    pub fn fits(size: u64, free: u64) bool {
+        return free >= reserve and size <= free - reserve;
+    }
 };
 
 /// What a picture was like before, to be able to undo it.
@@ -206,7 +219,7 @@ pub const Paste = struct {
     }
 
     /// Give `pictures` what a catalog says about them, which is copied.
-    pub fn createImport(gpa: std.mem.Allocator, io: std.Io, pictures: []const catalog.Picture, start: ?*Start) !*Paste {
+    pub fn createImport(gpa: std.mem.Allocator, io: std.Io, pictures: []const catalog.Picture, download: bool, start: ?*Start) !*Paste {
         const p = try create(gpa, io, .{}, "", false, &.{}, start);
         errdefer p.destroy();
         const arena = p.arena.allocator();
@@ -221,7 +234,7 @@ pub const Paste = struct {
             it.looks = looks;
         }
         p.paths = paths;
-        p.importing = .{ .pictures = list };
+        p.importing = .{ .pictures = list, .download = download };
         return p;
     }
 
@@ -249,7 +262,7 @@ pub const Paste = struct {
             std.fmt.bufPrint(buf, "Measuring as one roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else
             std.fmt.bufPrint(buf, "Giving the film base of the roll {d} of {d} · {s}", .{ i + 1, p.paths.len, file })) catch "Working…";
-        if (p.importing != null) return std.fmt.bufPrint(buf, "Importing from Lightroom {d} of {d} · {s}", .{ i + 1, p.paths.len, file }) catch "Working…";
+        if (p.importing) |*m| return std.fmt.bufPrint(buf, "{s} from Lightroom {d} of {d} · {s}", .{ if (m.downloading.load(.acquire)) "Downloading and importing" else "Importing", i + 1, p.paths.len, file }) catch "Working…";
         return (if (p.change.add)
             std.fmt.bufPrint(buf, "Starting new versions {d} of {d} · {s}", .{ i + 1, p.paths.len, file })
         else if (p.pasted)
@@ -447,7 +460,20 @@ pub const Paste = struct {
         // It may have been downloaded since the catalog was read, or be gone from this Mac.
         var modified: i64 = 0;
         var size: u64 = 0;
-        if (c.fc_file_info(pic.path.ptr, &modified, &size, &m.offline) and m.offline) return before;
+        if (c.fc_file_info(pic.path.ptr, &modified, &size, &m.offline) and m.offline) {
+            if (!m.download) return before;
+            var total: u64 = 0;
+            var left: u64 = 0;
+            c.fc_disk_space(pic.path.ptr, &total, &left);
+            if (!Importing.fits(size, left)) {
+                m.full = true;
+                return before;
+            }
+            // Reading it does the rest.
+            m.offline = false;
+            m.downloading.store(true, .release);
+        }
+        defer m.downloading.store(false, .release);
         var err: [256]u8 = undefined;
         const d = live orelse try Document.openToRender(p.gpa, p.io, path, p.start, &err);
         defer if (live == null) d.close();
@@ -652,6 +678,11 @@ test "metadata of several pictures changes without their RAWs, and can be undone
     try testing.expectEqual(-0.3, sidecar.peek(arena, io, paths[1]).?.edit().?.tone.shadows);
 }
 
+test "downloads leave room on the disk" {
+    try testing.expect(Importing.fits(100, Importing.reserve + 100));
+    try testing.expect(!Importing.fits(101, Importing.reserve + 100) and !Importing.fits(0, 0));
+}
+
 test "importing from Lightroom adds versions and stars, once, and can be undone" {
     const gpa = testing.allocator;
     const io = testing.io;
@@ -677,7 +708,7 @@ test "importing from Lightroom adds versions and stars, once, and can be undone"
         .{ .path = paths[2], .looks = &.{warm} },
         .{ .path = paths[3], .rating = 4, .looks = &.{.{}} },
     };
-    const p: *Paste = try .createImport(gpa, io, &pictures, null);
+    const p: *Paste = try .createImport(gpa, io, &pictures, false, null);
     defer p.destroy();
     try finish(p);
     try testing.expectEqual(0, p.failed);
@@ -697,7 +728,7 @@ test "importing from Lightroom adds versions and stars, once, and can be undone"
     try testing.expect(old.versions.len == 2 and old.current == 4 and old.edit().?.tone.shadows == -0.3);
     try testing.expectEqual(2, sidecar.peek(arena, io, paths[3]).?.rating);
 
-    const again: *Paste = try .createImport(gpa, io, &pictures, null);
+    const again: *Paste = try .createImport(gpa, io, &pictures, false, null);
     defer again.destroy();
     try finish(again);
     try testing.expect(again.failed == 0 and again.done.items.len == 0 and again.importing.?.left == 4);

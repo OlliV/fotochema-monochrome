@@ -1,6 +1,7 @@
 // Files and folders: watching them, those in the cloud, and the Trash.
 #import <AppKit/AppKit.h>
 #import <fcntl.h>
+#import <sys/mount.h>
 #import <sys/stat.h>
 #import "platform.h"
 #import "view.h"
@@ -12,6 +13,13 @@ bool fc_file_info(const char *path, int64_t *modified, uint64_t *size, bool *off
     *size = (uint64_t)s.st_size;
     if (offline) *offline = (s.st_flags & SF_DATALESS) != 0;
     return true;
+}
+
+void fc_disk_space(const char *path, uint64_t *total, uint64_t *left) {
+    struct statfs s;
+    const bool known = statfs(path, &s) == 0;
+    *total = known ? (uint64_t)s.f_blocks * s.f_bsize : 0;
+    *left = known ? (uint64_t)s.f_bavail * s.f_bsize : 0;
 }
 
 bool fc_same_file(const char *a, const char *b) {

@@ -357,6 +357,18 @@ void fc_inform(const char *title, const char *message);
 // with the value of the one chosen. Without a window, the first is chosen.
 // The second and its value may be null, for a question to answer with yes or Cancel.
 void fc_choose(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value);
+// What an answer would download, drawn as a part of the disk.
+typedef struct {
+    const char *box;   // to tick for downloading, which isn't at first,
+    const char *added; // and what then follows the value
+    uint64_t total, free; // of the disk, in bytes
+    uint64_t reserve;     // what downloading leaves free
+    // For each answer: what to call it, and how much there is to download.
+    const char *names[2];
+    uint64_t bytes[2];
+} FcDownloads;
+// The same as fc_choose, with that below the message.
+void fc_choose_download(const char *title, const char *message, int command, const char *first, const char *first_value, const char *second, const char *second_value, const FcDownloads *downloads);
 // Moves a file to the Trash. If that fails, `why` (may be null) says so in
 // words, and the file is still there.
 bool fc_trash(const char *path, char *why, size_t size);
@@ -474,6 +486,9 @@ bool fc_load_preview(const char *path, float *pixels, uint32_t max, uint32_t *wi
 // False if there is no such file. `offline` (may be null): reading it would
 // download it first. Any thread.
 bool fc_file_info(const char *path, int64_t *modified_ns, uint64_t *size, bool *offline);
+// Bytes that the disk a file is on has, and that are left. Both are 0 if that can't be
+// told. Any thread.
+void fc_disk_space(const char *path, uint64_t *total, uint64_t *left);
 // Whether both are there and are the same file, however they are spelled. Any thread.
 bool fc_same_file(const char *a, const char *b);
 // Follow the download of a file by whatever keeps it in the cloud, until called
@@ -579,7 +594,7 @@ enum {
     FC_CMD_PROCESS_MATRIX, // in that dialog: the value is one of Process.Colors in src/resources/camera_profile/process.zig, or the name of a file
     FC_CMD_PROCESS_MATRIX_FILE, // the same, but import the file first; empty to ask for one
     FC_CMD_LIGHTROOM,        // import from a catalog; the value is its path, or empty to ask for one
-    FC_CMD_LIGHTROOM_IMPORT, // the answer to what: "folder" or "all"
+    FC_CMD_LIGHTROOM_IMPORT, // the answer to what: "folder" or "all", and ",download" after it
 };
 
 // A text field over the interface, for as long as it is asked for: the first
