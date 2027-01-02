@@ -119,6 +119,7 @@ fn bundle(b: *std.Build, exe: *std.Build.Step.Compile, help: std.Build.LazyPath,
     run.addFileArg(b.path("assets/assistant/manifest.json"));
     run.addFileArg(b.path("assets/assistant/start.sh"));
     if (decklink) run.addFileArg(b.path("assets/DeckLink.entitlements")) else run.addArg("");
+    run.addDirectoryArg(b.path("assets/film_looks"));
     run.addArg("Fotochema Monochrome");
     run.addFileArg(b.path("LICENSE.txt"));
     for ([_][3][]const u8{

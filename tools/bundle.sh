@@ -1,10 +1,10 @@
 #!/bin/sh
 # Assembles and signs the app. ENTITLEMENTS may be empty. Called by build.zig:
-#   bundle.sh OUT.app VERSION MIN_MACOS IDENTITY EXE INFO_PLIST ICON CREDITS HELP_PAGES HELP_PLIST MANIFEST START ENTITLEMENTS [NAME LICENCE]...
+#   bundle.sh OUT.app VERSION MIN_MACOS IDENTITY EXE INFO_PLIST ICON CREDITS HELP_PAGES HELP_PLIST MANIFEST START ENTITLEMENTS FILM_LOOKS [NAME LICENCE]...
 set -eu
 app=$1 version=$2 macos=$3 identity=$4 exe=$5 plist=$6 icon=$7 credits=$8 pages=$9 help_plist=${10}
-manifest=${11} start=${12} entitlements=${13}
-shift 13
+manifest=${11} start=${12} entitlements=${13} film_looks=${14}
+shift 14
 contents=$app/Contents
 rm -rf "$contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/Licenses"
@@ -16,6 +16,9 @@ sed -e "s/@VERSION@/$version/" -e "s/@MACOS@/$macos/" "$plist" > "$contents/Info
 plutil -lint -s "$contents/Info.plist"
 cp "$icon" "$contents/Resources/AppIcon.icns"
 cp "$credits" "$contents/Resources/Credits.html"
+# The tables of *Film look*, which src/film_look/stocks.zig reads.
+mkdir "$contents/Resources/Film Looks"
+cp "$film_looks"/*.cube "$contents/Resources/Film Looks/"
 # The help book: the pages tools/help.zig made, and an index for searching them.
 help="$contents/Resources/Fotochema Monochrome.help/Contents"
 mkdir -p "$help/Resources"

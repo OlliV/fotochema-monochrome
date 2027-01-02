@@ -9,7 +9,7 @@
 //! camera's colors to Fotochema Wide Gamut (by `camera_profile` for a digital
 //! picture), then `film.zig` for film, or the white point and a table if there
 //! is one for a digital picture, then the grade and the curve on each channel of
-//! that, how strong the colors are, and last sRGB. The planes hold the scan, up to the white balance. The
+//! that, `Film look`, how strong the colors are, and last sRGB. The planes hold the scan, up to the white balance. The
 //! rest is `Finish`: on the GPU for the screen, and here for exports and small
 //! copies. Both go by the same tables.
 const std = @import("std");
@@ -31,6 +31,8 @@ const heal = @import("../repair/heal.zig");
 const masks = @import("../masks/masks.zig");
 const noise = @import("../noise/noise.zig");
 const slices = @import("slices.zig");
+const film_look = @import("../film_look/film_look.zig");
+const hdr = @import("../tone/hdr.zig");
 const simd = @import("../simd.zig");
 const geo = @import("../geometry/geometry.zig");
 const parallel = @import("../parallel.zig");
@@ -103,6 +105,9 @@ pub const Key = struct {
     wheels: Wheels,
     channel_curves: curve.Channels,
     chroma: Chroma,
+    film_look: film_look.Settings,
+    /// Only what is above white glows by it, so null if nothing glows.
+    glow_above: ?hdr.Settings,
     slices: slices.Slices,
     roll_off: f32,
     presence: detail.Presence,
@@ -113,7 +118,7 @@ pub const Key = struct {
         var local = e.masks;
         for (local.items[0..local.len]) |*m| m.name = .{};
         const process: camera_profile.Settings = if (modes.of(e.medium).film) .{} else e.camera_profile;
-        return .{ .scan = .of(e), .process = process.kind, .from = if (camera_profile.processFor(&process)) |p| p.colors else .embedded, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .dcp = camera_profile.dcpFor(&process), .tone_curve = process.tone_curve, .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .channel_curves = e.channel_curves, .chroma = e.chroma, .slices = e.slices, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
+        return .{ .scan = .of(e), .process = process.kind, .from = if (camera_profile.processFor(&process)) |p| p.colors else .embedded, .table = camera_profile.tableFor(&process), .chart = camera_profile.chartFor(&process), .dcp = camera_profile.dcpFor(&process), .tone_curve = process.tone_curve, .film = modes.of(e.medium).film, .measured = e.colors, .filters = e.filtration, .grade = gradeOf(e), .wheels = e.wheels, .channel_curves = e.channel_curves, .chroma = e.chroma, .film_look = e.film_look, .glow_above = if (e.film_look.glows()) e.hdr else null, .slices = e.slices, .roll_off = e.roll_off, .presence = e.presence, .masks = local, .heal = e.rendered().heal };
     }
 };
 

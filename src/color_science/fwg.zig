@@ -36,6 +36,16 @@ pub fn lightOf(rgb: [3]f32) f32 {
     return light[0] * rgb[0] + light[1] * rgb[1] + light[2] * rgb[2];
 }
 
+/// How light a color is for what must not turn negative or divide by nearly nothing, as
+/// `lightOf` can with strong blue: what is below 0 counts as 0. Greys have their own light.
+pub const norm_weights = [3]f32{ 0.25, 0.65, 0.10 };
+pub const least_norm = 1e-6;
+pub fn positiveNorm(rgb: [3]f32) f32 {
+    var sum: f32 = 0;
+    for (norm_weights, rgb) |k, v| sum += k * @max(v, 0);
+    return @max(sum, least_norm);
+}
+
 // ---- Oklab
 
 // Ottosson's cone responses to linear sRGB. Going through sRGB keeps greys
@@ -298,4 +308,9 @@ test "compressing into a smaller space" {
         for (v.compressed, got) |x, y| try near(x, y, 2e-6);
     }
     try std.testing.expectEqual([3]f32{ 0, 0, 0 }, Compressor.to_srgb.apply(.{ 0, 0, 0 }));
+}
+
+test "the positive norm of a grey is its light, and no color has none" {
+    for ([_]f32{ 1e-3, 0.18, 1, 12 }) |v| try std.testing.expectApproxEqRel(v, positiveNorm(@splat(v)), 1e-6);
+    for ([_][3]f32{ .{ 0, 0, 0 }, .{ -1, -1, -1 }, .{ 0, 0, 1 }, .{ -0.5, 0.01, 3 } }) |v| try std.testing.expect(positiveNorm(v) >= least_norm);
 }

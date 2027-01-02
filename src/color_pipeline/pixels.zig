@@ -9,6 +9,7 @@ const Curves = @import("curves.zig").Curves;
 const color = @import("color.zig");
 const Finish = @import("finish.zig").Finish;
 const finishes = @import("finish.zig");
+const Here = @import("../film_look/film_look.zig").Here;
 
 /// As `matrices.times`.
 pub fn timesLanes(comptime m: Matrix, v: [3]simd.F) [3]simd.F {
@@ -55,8 +56,9 @@ pub const Tables = struct {
         return out;
     }
 
-    /// Eight at once. Does what `pixel` does, step by step; a test checks it.
-    pub fn pixels(t: *const Tables, f: *const Finish, camera: [3]simd.F, cover: []const simd.F) [3]simd.F {
+    /// Eight at once. Does what `pixel` does, step by step; a test checks it. `here` is for
+    /// what *Film look* does by the place, or null for a picture without.
+    pub fn pixels(t: *const Tables, f: *const Finish, camera: [3]simd.F, cover: []const simd.F, here: ?*const Here) [3]simd.F {
         const sp = simd.splat;
         const zero = sp(0);
         const wide = f.lightLanes(camera);
@@ -72,6 +74,8 @@ pub const Tables = struct {
             };
             for (&done, sum) |*v, x| v.* = @select(f32, any, curve_tables.atLanes(&t.light, simd.clamp(x, 0, 1)), v.*);
         }
+        done = f.film_look.lookLanes(done);
+        if (here) |p| done = f.film_look.lanes(done, p);
         const wanted = f.chromaLanes(cover, done);
         const rgb = switch (f.gamut) {
             inline else => |gamut| timesLanes(comptime gamut.matrix(), wanted),
@@ -93,8 +97,11 @@ pub const Tables = struct {
         return out;
     }
 
-    pub fn pixel(t: *const Tables, f: *const Finish, camera: [3]f32, cover: []const f32) [3]f32 {
-        var out = t.fitted(f, t.gradedBy(t.curves, f, f.light(camera), cover));
+    /// One of eight places, for the normal picture and the one in HDR.
+    pub const Places = struct { normal: ?*const Here = null, above: ?*const Here = null, lane: usize = 0 };
+
+    pub fn pixel(t: *const Tables, f: *const Finish, camera: [3]f32, cover: []const f32, places: Places) [3]f32 {
+        var out = t.fitted(f, t.gradedBy(t.curves, f, f.light(camera), cover, places));
         for (&out) |*v| v.* = curve_tables.at(&t.tone, @sqrt(std.math.clamp(v.*, 0, 1)));
         return out;
     }
@@ -102,19 +109,20 @@ pub const Tables = struct {
     /// `Finish.pixelAbove` with all the room, its light divided by the most there is.
     /// `above` are the tables for HDR.
     /// `calm` is as for `Finish.pixelAboveBy`.
-    pub fn pixelAbove(t: *const Tables, above: []const Curves, f: *const Finish, camera: [3]f32, calm: [3]f32, cover: []const f32) [3]f32 {
+    pub fn pixelAbove(t: *const Tables, above: []const Curves, f: *const Finish, camera: [3]f32, calm: [3]f32, cover: []const f32, places: Places) [3]f32 {
         const most = @exp2(f.hdr_stops);
         const wide = f.light(camera);
         var bright = if (f.shine) |*s| blk: {
             var v = t.beforeChroma(t.curves, f, wide, cover);
-            const normal = t.pixel(f, camera, cover);
+            const normal = t.pixel(f, camera, cover, places);
             for (&v, s.gains(above[0].apply(f.light(calm), t.reach), normal)) |*x, by| x.* *= by;
+            if (places.above) |p| v = f.film_look.one(v, p, places.lane);
             break :blk f.chromaUnder(cover).apply(&f.rings, cover, v);
-        } else t.gradedBy(above, f, wide, cover);
+        } else t.gradedBy(above, f, wide, cover, places);
         var least: f32 = if (f.shine != null) 0 else 1;
         for (camera, f.scale) |v, by| least = @min(least, v * by / f.full);
         if (least > finishes.blank_from) {
-            const usual = t.gradedBy(t.curves, f, wide, cover);
+            const usual = t.gradedBy(t.curves, f, wide, cover, places);
             const top = @max(bright[0], bright[1], bright[2]);
             const gain = @log2(@max(top, 1e-6) / @max(usual[0], usual[1], usual[2], 1e-6));
             const blank = finishes.ramp(least, finishes.blank_from, finishes.blank_to) * finishes.ramp(gain, 0, 1);
@@ -126,12 +134,26 @@ pub const Tables = struct {
         return out;
     }
 
-    /// Light after the grade by `curves`, masks and chroma.
-    fn gradedBy(t: *const Tables, curves: []const Curves, f: *const Finish, wide: [3]f32, cover: []const f32) [3]f32 {
-        return f.chromaUnder(cover).apply(&f.rings, cover, t.beforeChroma(curves, f, wide, cover));
+    /// Light after the grade by `curves`, masks, *Film look* and chroma.
+    fn gradedBy(t: *const Tables, curves: []const Curves, f: *const Finish, wide: [3]f32, cover: []const f32, places: Places) [3]f32 {
+        var v = t.beforeChroma(curves, f, wide, cover);
+        const here = if (curves.ptr == t.curves.ptr) places.normal else places.above;
+        if (here) |p| v = f.film_look.one(v, p, places.lane);
+        return f.chromaUnder(cover).apply(&f.rings, cover, v);
     }
 
-    /// The same without chroma.
+    /// What glows: light after the colors of the film, and in HDR, for which `above` are the
+    /// tables, with what that adds.
+    pub fn glowing(t: *const Tables, above: ?[]const Curves, f: *const Finish, camera: [3]f32, cover: []const f32) [3]f32 {
+        const wide = f.light(camera);
+        const own = above orelse return t.beforeChroma(t.curves, f, wide, cover);
+        const s = if (f.shine) |*s| s else return t.beforeChroma(own, f, wide, cover);
+        var v = t.beforeChroma(t.curves, f, wide, cover);
+        for (&v, s.gains(own[0].apply(wide, t.reach), t.pixel(f, camera, cover, .{}))) |*x, by| x.* *= by;
+        return v;
+    }
+
+    /// The same without chroma and what depends on the place.
     fn beforeChroma(t: *const Tables, curves: []const Curves, f: *const Finish, wide: [3]f32, cover: []const f32) [3]f32 {
         var done = curves[0].apply(wide, t.reach);
         if (finishes.anyOf(cover)) {
@@ -146,7 +168,7 @@ pub const Tables = struct {
             const most = srgb.toTone(@exp2(f.hdr_stops));
             for (&done, sum) |*v, x| v.* = if (normal) curve_tables.at(&t.light, std.math.clamp(x, 0, 1)) else srgb.toLight(std.math.clamp(x, 0, most));
         }
-        return done;
+        return f.film_look.look(done);
     }
 
     /// Light in the space of the picture, with what that lacks eased into it.

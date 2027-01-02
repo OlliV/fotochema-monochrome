@@ -102,6 +102,7 @@ const hdr_tool = @import("../tools/hdr.zig");
 const film_tool = @import("../tools/film.zig");
 const grade_tool = @import("../tools/grade.zig");
 const toning_tool = @import("../tools/toning.zig");
+const film_look_tool = @import("../tools/film_look.zig");
 const detail_tool = @import("../tools/detail.zig");
 const curve_tool = @import("../tools/curve.zig");
 const slices_tool = @import("../tools/slices.zig");
@@ -283,6 +284,9 @@ pub const App = struct {
     goes_above: bool = false,
     /// The table of the process that the GPU has, which may be none.
     shown_look: ?usize = null,
+    /// That of the film look, and by `Colors.glows_stamp` what glows by it.
+    shown_stock: ?usize = null,
+    shown_glows: ?u32 = null,
     /// The light set last with Temp and Tint, and what became of it.
     dialled: ?struct { gains: [2]f32, camera: Camera, light: kelvins.Light } = null,
     /// The mode the picture is being switched to, which takes several redraws,
@@ -991,6 +995,9 @@ pub const App = struct {
 
     // in ../tools/toning.zig
     pub const toningSection = toning_tool.toningSection;
+
+    // in ../tools/film_look.zig
+    pub const filmLookSection = film_look_tool.filmLookSection;
 
     // in ../tools/detail.zig
     pub const presenceSection = detail_tool.presenceSection;

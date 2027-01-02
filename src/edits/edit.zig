@@ -28,6 +28,7 @@ const Chroma = @import("../color_pipeline/wheels.zig").Chroma;
 const Wheels = @import("../color_pipeline/wheels.zig").Wheels;
 const Toning = @import("../tone/toning.zig").Toning;
 const View = @import("../geometry/warp.zig").View;
+const film_look = @import("../film_look/film_look.zig");
 
 /// What the pixels depend on.
 pub const Rendered = struct { source: sensor.Settings, flat: flat.Use, optics: lens.Optics, mottle: mottle.Use, heal: heal.List };
@@ -63,6 +64,8 @@ pub const Edit = struct {
     chroma: Chroma = .{},
     /// Hue, saturation and density of some hues. Only in color.
     slices: slices.Slices = .{},
+    /// The colors of a film, grain, halation and bloom, after the grade. Only in color.
+    film_look: film_look.Settings = .{},
     /// How gently what the grade pushes above white runs into it, 0..1. Only in
     /// color, in place of `tone.shoulder`.
     roll_off: f32 = 0.5,

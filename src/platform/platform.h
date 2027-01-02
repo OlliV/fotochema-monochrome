@@ -79,6 +79,10 @@ typedef struct {
     float measured[3][4]; // from Fotochema Wide Gamut to where clipping is marked
     float above[4];     // HDR: how many stops above white it goes, 0 for none; from where to where a sensor that gets full loses its color; what is added to light before comparing it
     float shine[4];     // HDR of film in color: 1 if it is that, whose tables for HDR say how many stops brighter each color gets; `color` or `slide_color`, and `start` of hdr.Settings
+    float film_look[4]; // film_look.Effect in src/film_look/film_look.zig: the amount of the look, 0 for none, halation, 1 to use the layers with the glow, and grain
+    float film_grain[4]; // how wide its two lattices are, and the place that it grows from, in pixels of the scan
+    float film_silver[4]; // how much bleach bypass there is
+    float film_style[4]; // of its grain: what each color has of its own, how much of that is coarse, and how much it is like sand
 } FcColorFinish;
 
 // A frame of video, 10 bits a channel: v210, or r210 if `rgb`.
@@ -396,12 +400,15 @@ void fc_upload_color_finish(const FcColorFinish *finish, const FcColorFinish *vi
 // The table of a process, as Table.forShader in src/camera_profile/camera_profile.zig writes it, or
 // Table.none. Must come before the first picture in color.
 void fc_upload_color_look(const float *values, size_t count);
+// The table of a film look, as Stock.forShader in src/film_look/stocks.zig writes it, or Stock.none.
+// As the other, it must come before the first picture in color.
+void fc_upload_film_stock(const float *values, size_t count);
 // For tests: what the shader makes of `n` colors of the camera, four floats
 // each. The fourth is how much there is of every other mask, the first included;
 // of the rest there is what is left. With `detail` in `view`, that is applied as well,
 // with layers made up from the fourth, and with `proof` the paper, whose fourth value comes out too. Without it the fourth is the
 // brightest channel in `measured`. 0 if it worked, 1 without a GPU, 2 if the shader failed.
-int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *papers, size_t paper_count, const float *in, float *out, size_t n);
+int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *stock, size_t stock_count, const float *papers, size_t paper_count, const float *in, float *out, size_t n);
 // Send part of the picture again. `pixels` is all of it.
 void fc_update_image(const void *pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 // The same after `fc_upload_colors`.
@@ -427,7 +434,7 @@ void fc_upload_color_proof(const float *values, size_t count);
 // (one per pixel) are made of, mottle, and log2 of the light without grain.
 // Null frees the memory. A picture in color has the first three as well, of which
 // SOFT is for red, and the last two.
-enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYER_SOFT_GREEN, FC_LAYER_SOFT_BLUE, FC_LAYER_CALM, FC_LAYERS };
+enum { FC_LAYER_BANDS, FC_LAYER_FINE, FC_LAYER_SOFT, FC_LAYER_MOTTLE, FC_LAYER_GUIDE, FC_LAYER_SOFT_GREEN, FC_LAYER_SOFT_BLUE, FC_LAYER_CALM, FC_LAYER_GLOW, FC_LAYER_GLOW_ABOVE, FC_LAYERS };
 void fc_upload_layer(int layer, const void *half_floats, uint32_t width, uint32_t height);
 // How to make FINE or one of the SOFT layers: what detail.recipe in src/detail/detail.zig
 // says.
@@ -479,6 +486,8 @@ void fc_cache_folder(char *out, size_t size);
 // A folder of the app for the user's own files, such as "Presets", or "". It may
 // not be there yet.
 void fc_support_folder(const char *name, char *out, size_t size);
+// One that came with the app, in its Resources.
+void fc_resource_folder(const char *name, char *out, size_t size);
 
 void fc_upload_waveform(const uint8_t *values, uint32_t width, uint32_t height);
 // One of FC_SCOPE_, in RGBA on black.

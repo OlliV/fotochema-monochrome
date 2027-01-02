@@ -45,6 +45,10 @@ pub const Colors = struct {
     layers_of: u32 = 0,
     /// The tables `done` was made with, for the GPU as well.
     curves: []Curves = &.{},
+    /// What glows by *Film look*, if anything does, for the GPU as well, and a number that
+    /// changes whenever it is made again.
+    glows: ?Finish.Glows = null,
+    glows_stamp: u32 = 0,
 
     pub fn init(gpa: std.mem.Allocator, w: usize, h: usize) !Colors {
         // Straight from the system, as they are large.
@@ -88,6 +92,7 @@ pub const Colors = struct {
         s.raster.deinit();
         if (s.layers) |*l| l.deinit();
         gpa.free(s.curves);
+        if (s.glows) |*g| g.deinit(gpa);
         s.repairs.deinit(gpa);
     }
 };

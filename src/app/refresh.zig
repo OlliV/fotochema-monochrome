@@ -24,6 +24,9 @@ const contrast = @import("../color_pipeline/contrast.zig");
 const Curves = @import("../color_pipeline/curves.zig").Curves;
 const Finish = @import("../color_pipeline/finish.zig").Finish;
 const Scopes = @import("../analysis/scopes.zig").Scopes;
+const Stock = @import("../film_look/stocks.zig").Stock;
+const Glow = @import("../film_look/glow.zig").Glow;
+const Colors = @import("../document/colors.zig").Colors;
 const App = @import("app.zig").App;
 const searches = @import("searches.zig");
 const Layers = @import("../detail/layers.zig").Layers;
@@ -215,6 +218,7 @@ fn refreshColors(a: *App, d: *Document) bool {
         c.fc_update_colors(s.planes[0].ptr, s.planes[1].ptr, s.planes[2].ptr, @intCast(part.x0), @intCast(part.y0), @intCast(part.width()), @intCast(part.height()));
         changed = true;
     }
+    if (refreshGlows(a, s)) changed = true;
     const strip: ?Strip = if (a.tool == .strip and !a.compare) a.strip else null;
     var finished = Finish.from(&d.source, &look, s.held.?.wb);
     a.goes_above = finished.goesAbove();
@@ -240,6 +244,18 @@ fn refreshColors(a: *App, d: *Document) bool {
         const first = if (strip == null) normal else 0;
         parallel.rows(own.len - first, ColorBands{ .curves = own, .first = first, .normal = normal, .bands = bands, .app = a, .source = &d.source, .look = &look }, ColorBands.bake);
     }
+    const stock_at = if (finished.film_look.stock) |t| @intFromPtr(t) else 0;
+    if (a.shown_stock == null or a.shown_stock.? != stock_at) {
+        if (finished.film_look.stock) |t| {
+            const values = t.forShader(a.gpa) catch {
+                a.notify("Not enough memory for color", .{});
+                return changed;
+            };
+            defer a.gpa.free(values);
+            c.fc_upload_film_stock(values.ptr, values.len);
+        } else c.fc_upload_film_stock(&Stock.none, Stock.none.len);
+        a.shown_stock = stock_at;
+    }
     // A table is large, and stays while the sliders move.
     const look_at = if (finished.look) |*l| l.address() else 0;
     if (a.shown_look == null or a.shown_look.? != look_at) {
@@ -258,6 +274,18 @@ fn refreshColors(a: *App, d: *Document) bool {
     const finish = finished.forShader(bands, .window);
     c.fc_upload_color_finish(&finish, &finished.forShader(bands, .video), &finished.forShader(bands, .hdr_video), @ptrCast(curves.ptr), curves.len * Curves.floats);
     a.shown_finish = wanted;
+    return true;
+}
+
+/// Sends what *Halation* and *Bloom* add. Returns whether it is something else now.
+fn refreshGlows(a: *App, s: *const Colors) bool {
+    const wanted: ?u32 = if (s.glows != null) s.glows_stamp else null;
+    if (std.meta.eql(a.shown_glows, wanted)) return false;
+    for ([_]usize{ c.FC_LAYER_GLOW, c.FC_LAYER_GLOW_ABOVE }, 0..) |layer, i| {
+        const g: Glow = if (s.glows) |*both| (if (i == 0) both.normal else both.above) else .{};
+        sendLayer(a, layer, g.texels.ptr, g.w > 0, true, g.w, g.h);
+    }
+    a.shown_glows = wanted;
     return true;
 }
 
@@ -297,6 +325,7 @@ pub fn finishedLook(a: *const App, d: *const Document) Edit {
         look.presence = .{};
         look.wheels = .{};
         look.chroma = .{};
+        look.film_look = .{};
         look.slices = .{};
         look.channel_curves = .{};
         look.tone = .{ .invert = look.tone.invert, .toe = color.soft_end, .shoulder = color.soft_end };

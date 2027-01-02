@@ -60,6 +60,7 @@ Fotochema Monochrome edits, prints, and exports pictures on film that were scann
   - [Saturation and hue](#saturation-and-hue)
   - [Roll-off of highlights](#roll-off-of-highlights)
   - [Curves for single colors](#curves-for-single-colors)
+  - [Film look](#film-look)
   - [Color slices](#color-slices)
   - [Presence and detail in color](#presence-and-detail-in-color)
   - [Masks in color](#masks-in-color)
@@ -208,7 +209,7 @@ Right-click a picture in the panel or the grid to show it in the Finder, copy it
 
 ### Before and after
 
-*Compare* (<kbd>Y</kbd>) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field, and lens profile. Before has none of the rest: grade, toning, vignette, repairs, and masks are off, and the film base and range are as first measured. In color it also has the white balance or color head, and the process, that the picture started with. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
+*Compare* (<kbd>Y</kbd>) divides the picture by a line you can drag: before editing on the left, after on the right. Both have the same frame, polarity, flat field, and lens profile. Before has none of the rest: grade, film look, toning, vignette, repairs, and masks are off, and the film base and range are as first measured. In color it also has the white balance or color head, and the process, that the picture started with. It stays on while you edit or open other pictures, and is out of the way while cropping. While a tool is in use, drag the line by its knob.
 
 ![A statue in an arched niche, divided down the middle: the scan before editing on the left, the edited picture on the right](images/compare.jpg)
 
@@ -267,7 +268,7 @@ Each picture is either film or digital, and either monochrome or color. The two 
 | [*Toning*](#toning) | ✓ | | ✓ | |
 | [Zones](#zones) | ✓ | | ✓ | |
 | [Color wheels](#color-wheels), [*Saturation*](#saturation-and-hue), [*Roll-off*](#roll-off-of-highlights) | | ✓ | | ✓ |
-| [Curves for single colors](#curves-for-single-colors), [*Color slices*](#color-slices) | | ✓ | | ✓ |
+| [Curves for single colors](#curves-for-single-colors), [*Film look*](#film-look), [*Color slices*](#color-slices) | | ✓ | | ✓ |
 | [*Limit to colors*](#limiting-a-mask-to-colors) in masks | | ✓ | | ✓ |
 | [Parade and vectorscope](#scopes-for-color) | | ✓ | | ✓ |
 | *RAW to monochrome* | [✓](#raw-to-monochrome) | | [✓](#mixing-colors-to-monochrome) | |
@@ -599,6 +600,32 @@ The rest of *Grade* works on red, green, and blue alike, so greys stay grey. Mor
 
 The circles above the graph of [*Point curve*](#point-curve) choose what the curve is for: white for red, green, and blue together, or one of them alone. Raise the curve of red for more red and lower it for more cyan; with green the other color is magenta, and with blue it is yellow. In the left part of the graph that tints the dark tones, in the right part the light ones. The curves of the single colors come after the white one. Those that do something have a dot in their circle and show faintly behind the one you work on. Double-click a circle to make its curve straight again.
 
+### Film look
+
+Gives a picture the colors of a film, and three things that film does to light: grain, halation, and bloom. Each has a box of its own and works on its own, so you can have grain without a stock or a stock without grain. Everything is off to begin with.
+
+Grade the picture first, as the look goes on top of that. Then choose a *Stock*:
+
+| Stock | What it does |
+|---|---|
+| *Balanced* | Close to how the picture was, with slightly warm whites. A good one to start with |
+| *Rich* | Deeper, stronger colors and slightly darker midtones |
+| *Cool* | Leans towards blue in the midtones, and is a little darker |
+| *Bright* | Lighter midtones and whites |
+| *Faded* | Darker whites and less contrast, leaning towards green, as in an old print |
+| *Clear* | Clean and slightly cool midtones, with bright whites |
+| *Tungsten* | Daylight on film made for lamps: navy shadows, indigo skies, violet midtones, and peach highlights, with more contrast |
+
+- *Amount* is how much of the stock there is. It leaves bleach, grain, halation, and bloom alone.
+- *Bleach* is the step of development that takes the silver out of color film, and at 100% all of it is gone, as usual. Less leaves some in, as a picture in greys on top of the one in color, and 0 is a full *bleach bypass*. Shadows get deeper, lights harder, and colors muted, while middle grey stays as light as it is. It works with any stock, and with *None*.
+- *Grain* is strongest in the midtones, weaker in the highlights, and not there in black. *Grain size* goes from fine to coarse. The grain belongs to the picture, so it stays where it is when you crop, and goes by the size of the whole picture, so it looks the same from any camera. A change of size grows it from the middle of the uncropped picture. *Grain style* goes from sand to color: to the left the grain is in brightness only, strong in the shadows, and has bright specks there, and to the right it is colorful and blotchy. Judge grain at 100%: when the whole picture is on the screen, much of it is too fine to be seen.
+- *Halation* is the red glow around lamps and bright edges, from light that went through the film and was reflected back into it. *Radius* is how far it reaches. Even areas don't change.
+- *Bloom* is a soft glow around everything light, in its own color, as from a diffusion filter on the lens. It makes the picture a little brighter.
+
+[*Saturation*, *Color boost*, *Hue shift*](#saturation-and-hue), and [*Color slices*](#color-slices) come after the film look, so you can use them to adjust its colors. With [HDR](#hdr), highlights above white get the same look.
+
+*Test strip* leaves out halation and bloom while it is on.
+
 ### Color slices
 
 Changes some colors on their own, much as *ColorSlice* in DaVinci Resolve: a deeper blue for a sky, greens that are less yellow, or warmer skin. The circles choose what the sliders are for: red, skin, yellow, green, cyan, blue, or magenta. Those that do something have a dot in them. Double-click a circle to set its slice back.
@@ -608,7 +635,7 @@ Changes some colors on their own, much as *ColorSlice* in DaVinci Resolve: a dee
 - *Density* makes them darker, as more dye in film does, by up to two stops for the strongest. To the left it makes them lighter, by up to one. The weaker a color is, the less it changes, and greys stay as they are.
 - *Center* moves the slice towards one of its neighbours, for something that lies between two. Most leaves and grass, for example, lie between yellow and green.
 
-The red line under the strip of hues shows which ones the slice changes. Each fades into its neighbours, so there are no edges, and setting all seven alike changes all colors alike. The slices go by the colors after everything in *Grade* but *Saturation*, *Color boost* and *Hue shift*, and after the curves and masks.
+The red line under the strip of hues shows which ones the slice changes. Each fades into its neighbours, so there are no edges, and setting all seven alike changes all colors alike. The slices go by the colors after everything in *Grade* but *Saturation*, *Color boost* and *Hue shift*, and after the curves, masks, and [*Film look*](#film-look).
 
 [Masks](#masks) have slices of their own, which change colors inside the mask only. They come on top of those of the picture and go by the colors that those have left: if the picture has turned its greens yellow, they are in the yellow slice of the mask. Where masks overlap, each goes by what the ones above it in the list have made. To treat just one color, a mask [limited to colors](#limiting-a-mask-to-colors) can be simpler.
 
@@ -943,7 +970,7 @@ A picture can have several numbered versions, each a complete edit of its own wi
 | *Taking lens* | ✓ |
 | *Frame*: orientation, straightening, and crop | ✓ |
 | *Perspective* | ✓ |
-| *Grade*, *Point curve*, *Color slices*, *Toning*, *Presence*, *Detail*, *Vignette* | |
+| *Grade*, *Point curve*, *Film look*, *Color slices*, *Toning*, *Presence*, *Detail*, *Vignette* | |
 | *Noise reduction* | ✓ |
 | *Film defects*: mottle | ✓ |
 | *Heal*: repairs of dust, drying marks, spills, and patches | ✓ |

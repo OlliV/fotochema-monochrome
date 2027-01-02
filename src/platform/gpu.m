@@ -32,6 +32,7 @@ static id<MTLBuffer> curveBuffer, beforeCurve, toningBuffer, proofBuffer, colorP
 static id<MTLBuffer> colorCurves; // for pictures in color, with
 static FcColorFinish colorFinish, videoFinish, hdrVideoFinish;
 static id<MTLBuffer> colorLook; // and the table of the process
+static id<MTLBuffer> filmStock; // and that of the film look
 // The same before editing. The scan is only another one if repairs were made.
 static FcColorFinish beforeFinish, beforeVideoFinish, beforeHdrFinish;
 static id<MTLBuffer> beforeColors, beforeLook;
@@ -128,7 +129,7 @@ void drawInto(id<MTLTexture> target, id<MTLCommandBuffer> commands, bool second,
 
 void fc_submit(const FcFrame *f) {
     if (!encoder) return;
-    if (f->has_image && imageTexture && greenTexture && blueTexture && colorCurves && colorLook) {
+    if (f->has_image && imageTexture && greenTexture && blueTexture && colorCurves && colorLook && filmStock) {
         [encoder setRenderPipelineState:colorPipeline];
         [encoder setVertexBytes:&f->image length:sizeof f->image atIndex:0];
         [encoder setVertexBytes:&screen length:sizeof screen atIndex:1];
@@ -148,6 +149,7 @@ void fc_submit(const FcFrame *f) {
         [encoder setFragmentBuffer:colorCurves offset:0 atIndex:2];
         [encoder setFragmentBuffer:colorLook offset:0 atIndex:3];
         [encoder setFragmentBuffer:colorProof offset:0 atIndex:4];
+        [encoder setFragmentBuffer:filmStock offset:0 atIndex:5];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         if (split) {
             if (left.proof[0] > 0.5f) left.proof[0] = 0; // the edited picture, beside the print
@@ -436,7 +438,12 @@ void fc_upload_color_look(const float *values, size_t count) {
     colorLook = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
 }
 
-int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *papers, size_t paper_count, const float *in, float *out, size_t n) {
+void fc_upload_film_stock(const float *values, size_t count) {
+    uploads++;
+    filmStock = [device newBufferWithBytes:values length:count * sizeof(float) options:MTLResourceStorageModeShared];
+}
+
+int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFinish *finish, const float *tables, size_t count, const float *look, size_t look_count, const float *stock, size_t stock_count, const float *papers, size_t paper_count, const float *in, float *out, size_t n) {
     @autoreleasepool {
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
         if (!gpu) return 1;
@@ -459,6 +466,7 @@ int fc_test_colors(const char *shaders, const FcImageView *view, const FcColorFi
         [compute setBuffer:[gpu newBufferWithBytes:look length:look_count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:4];
         [compute setBytes:view length:sizeof *view atIndex:5];
         [compute setBuffer:[gpu newBufferWithBytes:papers length:paper_count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:6];
+        [compute setBuffer:[gpu newBufferWithBytes:stock length:stock_count * sizeof(float) options:MTLResourceStorageModeShared] offset:0 atIndex:7];
         [compute dispatchThreads:MTLSizeMake(n, 1, 1) threadsPerThreadgroup:MTLSizeMake(MIN(n, pipeline.maxTotalThreadsPerThreadgroup), 1, 1)];
         [compute endEncoding];
         [commands commit];
@@ -508,7 +516,7 @@ void fc_upload_layer(int layer, const void *pixels, uint32_t w, uint32_t h) {
         betweenTexture = nil;
     }
     layerTextures[layer] = nil; // before making the next, as they are large
-    if (layer != FC_LAYER_BANDS && layer != FC_LAYER_CALM) {
+    if (layer != FC_LAYER_BANDS && layer != FC_LAYER_CALM && layer != FC_LAYER_GLOW && layer != FC_LAYER_GLOW_ABOVE) {
         layerTextures[layer] = newImage(pixels, w, h);
         return;
     }

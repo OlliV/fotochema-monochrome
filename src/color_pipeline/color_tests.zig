@@ -24,6 +24,9 @@ const Choice = @import("../print/paper.zig").Choice;
 const color = @import("color.zig");
 const Chroma = @import("wheels.zig").Chroma;
 const Curves = @import("curves.zig").Curves;
+const stocks = @import("../film_look/stocks.zig");
+const Stock = stocks.Stock;
+const film_look = @import("../film_look/film_look.zig");
 const Finish = @import("finish.zig").Finish;
 const Measured = @import("film_levels.zig").Measured;
 const RollOff = @import("grade.zig").RollOff;
@@ -259,7 +262,7 @@ test "the tables give the colors of the exact maths" {
         for (0..20_000) |i| {
             const camera = sampleColor(random.random(), i);
             const cover = sampleCover(random.random().float(f32));
-            for (f.pixel(camera, cover[0..f.masks.len]), tables.pixel(&f, camera, cover[0..f.masks.len])) |exact, v| try testing.expectApproxEqAbs(exact, v, 0.5 / 255.0);
+            for (f.pixel(camera, cover[0..f.masks.len]), tables.pixel(&f, camera, cover[0..f.masks.len], .{})) |exact, v| try testing.expectApproxEqAbs(exact, v, 0.5 / 255.0);
         }
     };
 }
@@ -283,11 +286,11 @@ test "eight pixels at once are what they are one at a time" {
                 for (&camera, sampleColor(r, round + i)) |*o, v| o[i] = if (round == 0 and i == 0) 0 else v;
                 for (&cover, sampleCover(if (r.boolean()) r.float(f32) else 0)) |*o, v| o[i] = v;
             }
-            const all = tables.pixels(&f, camera, cover[0..f.masks.len]);
+            const all = tables.pixels(&f, camera, cover[0..f.masks.len], null);
             inline for (0..simd.n) |i| {
                 var under: [masks.max]f32 = undefined;
                 for (&under, cover) |*o, v| o.* = v[i];
-                const one = tables.pixel(&f, .{ camera[0][i], camera[1][i], camera[2][i] }, under[0..f.masks.len]);
+                const one = tables.pixel(&f, .{ camera[0][i], camera[1][i], camera[2][i] }, under[0..f.masks.len], .{});
                 for (one, all) |want, v| try testing.expectApproxEqAbs(want, v[i], 1e-6);
             }
         }
@@ -385,7 +388,7 @@ test "the shader gives the colors of the exact maths" {
         const other_tables: Tables = .of(&other, all);
         for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{random.random().float(f32)};
         const finish = f.forShader(1, .window);
-        switch (c.fc_test_colors(@import("../platform/shaders.zig").source, &view, &finish, &curves[0].channels[0], all.len * Curves.floats, look.ptr, look.len, &unproofed, unproofed.len, &in[0], &out[0], n)) {
+        switch (c.fc_test_colors(@import("../platform/shaders.zig").source, &view, &finish, &curves[0].channels[0], all.len * Curves.floats, look.ptr, look.len, &Stock.none, Stock.none.len, &unproofed, unproofed.len, &in[0], &out[0], n)) {
             0 => {},
             // Where tests run without a GPU.
             1 => return error.SkipZigTest,
@@ -404,8 +407,8 @@ test "the shader gives the colors of the exact maths" {
             }
             const cover = sampleCover(v[3]);
             // What exports make of it.
-            for (tables.pixel(&f, light, cover[0..f.masks.len]), got[0..3].*) |exported, x| try testing.expectApproxEqAbs(exported, x, 0.5 / 255.0);
-            try testing.expectApproxEqAbs(std.mem.max(f32, &other_tables.pixel(&other, light, cover[0..f.masks.len])), got[3], 0.5 / 255.0);
+            for (tables.pixel(&f, light, cover[0..f.masks.len], .{}), got[0..3].*) |exported, x| try testing.expectApproxEqAbs(exported, x, 0.5 / 255.0);
+            try testing.expectApproxEqAbs(std.mem.max(f32, &other_tables.pixel(&other, light, cover[0..f.masks.len], .{})), got[3], 0.5 / 255.0);
             // Where a curve begins steeply in the deepest shadows, the steps of the tables show.
             var off: f32 = 0;
             for (f.pixel(light, cover[0..f.masks.len]), got[0..3].*) |exact, x| off = @max(off, @abs(exact - x));
@@ -462,7 +465,7 @@ test "the shader shows colors in HDR as the exact maths has them" {
         view.hdr[2] = room;
         view.hdr_smooth[0] = 0.6;
         const finish = f.forShader(1, .window);
-        switch (c.fc_test_colors(@import("../platform/shaders.zig").source, &view, &finish, &tables[0].channels[0], 2 * each * Curves.floats, &color_table.Table.none, color_table.Table.none.len, &unproofed, unproofed.len, &in[0], &out[0], n)) {
+        switch (c.fc_test_colors(@import("../platform/shaders.zig").source, &view, &finish, &tables[0].channels[0], 2 * each * Curves.floats, &color_table.Table.none, color_table.Table.none.len, &Stock.none, Stock.none.len, &unproofed, unproofed.len, &in[0], &out[0], n)) {
             0 => {},
             1 => return error.SkipZigTest,
             else => return error.Shader,
@@ -523,7 +526,7 @@ test "exports in HDR are what the screen shows with all the room" {
         for (0..1000) |i| {
             const camera: [3]f32 = .{ planes[0][i], planes[1][i], planes[2][i] };
             const cover = sampleCover(random.random().float(f32));
-            const got = tables.pixelAbove(curves[each..], &f, camera, camera, cover[0..f.masks.len]);
+            const got = tables.pixelAbove(curves[each..], &f, camera, camera, cover[0..f.masks.len], .{});
             for (f.pixelAbove(camera, cover[0..f.masks.len], f.hdr_stops), got) |want, o| try testing.expectApproxEqAbs(want, srgb.toTone(srgb.toLight(o) * @exp2(f.hdr_stops)), 3.0 / 255.0);
         }
     };
@@ -938,7 +941,7 @@ test "the shader shows colors on paper as the table says" {
         // Without paper first, as what goes in must be the very same.
         for ([_]f32{ 0, 1 }, [_][]([4]f32){ &finished, out }) |on, to| {
             view.proof[0] = on;
-            switch (c.fc_test_colors(@import("../platform/shaders.zig").source, &view, &finish, &curves.channels[0], Curves.floats, &color_table.Table.none, color_table.Table.none.len, &papers.grids[0][0][0], papers.grids.len * proof.InColors.nodes * 4, &in[0], &to[0], n)) {
+            switch (c.fc_test_colors(@import("../platform/shaders.zig").source, &view, &finish, &curves.channels[0], Curves.floats, &color_table.Table.none, color_table.Table.none.len, &Stock.none, Stock.none.len, &papers.grids[0][0][0], papers.grids.len * proof.InColors.nodes * 4, &in[0], &to[0], n)) {
                 0 => {},
                 1 => return error.SkipZigTest,
                 else => return error.Shader,
@@ -946,4 +949,160 @@ test "the shader shows colors on paper as the table says" {
         }
         for (finished, out) |before, got| for (papers.apply(gamut, before[0..3].*), got) |want, x| try testing.expectApproxEqAbs(want, x, 0.002);
     }
+}
+
+/// What `color_test` in the shader makes up for the pixel `i` of a picture, by its fourth value.
+fn placeOf(f: *const Finish, i: usize, k: f32) [2]film_look.Here {
+    const noise = f.film_look.size.lanes(@splat(@as(f32, @floatFromInt(i % 97)) * 1.5 + 0.5), @splat(@as(f32, @floatFromInt(i / 97)) * 1.5 + 0.5), 1.5);
+    var out: [2]film_look.Here = undefined;
+    for (&out, [_][3]f32{ .{ 0.02, 0.008, -0.003 }, .{ 0.05, 0.02, -0.01 } }) |*o, glow| {
+        o.noise = noise;
+        o.spread = f.film_look.size.spreadAt(1.5);
+        for (&o.glow, glow) |*v, g| v.* = @splat(k * g);
+    }
+    return out;
+}
+
+test "the shader gives pictures the film look that exports have, in HDR as well" {
+    const gpa = testing.allocator;
+    stocks.setFolder(gpa, testing.io, stocks.for_tests);
+    defer stocks.close();
+    const n = 3000;
+    const source = testSource();
+    const tables = try gpa.alloc(Curves, 2 * (1 + masks.max));
+    defer gpa.free(tables);
+    const in = try gpa.alloc([4]f32, n);
+    defer gpa.free(in);
+    const out = try gpa.alloc([4]f32, n);
+    defer gpa.free(out);
+    var random: std.Random.DefaultPrng = .init(21);
+    for (in, 0..) |*v, i| v.* = sampleColor(random.random(), i) ++ .{random.random().float(f32)};
+    const unproofed: [4]f32 = @splat(0);
+    const settings = [_]film_look.Settings{
+        .{ .stock = .balanced },
+        .{ .stock = .rich, .amount = 0.6, .grain = 0.5, .grain_style = 0, .bleach = 0.3 },
+        .{ .stock = .tungsten, .grain = 1, .halation = 1, .bloom = 1 },
+        .{ .halation = 0.7, .grain_size = 1, .grain = 0.3, .grain_style = 1, .bleach = 0 },
+        .{ .stock = .faded, .grain = 0.6, .grain_style = 0.2, .bloom = 1, .halation_radius = 1 },
+    };
+    const bright = brightSamples();
+    // Compiling the shader takes the most time, so not every one with every other. Masks,
+    // film in color, a negative and a slide are among the pictures.
+    for (settings, 0..) |s, turn| for ([_]usize{ 0, 3, 6, 8, 9 }, 0..) |which, other| for ([_]f32{ 0, 4 }) |room| {
+        if ((turn + other) % 2 == 1) continue;
+        const gamut: fwg.Gamut = if (turn % 2 == 0) .srgb else .display_p3;
+        var e = bright[which];
+        e.film_look = s;
+        e.geometry.src_w = 6000;
+        e.geometry.src_h = 4000;
+        var f: Finish = .of(&source, &e);
+        f.gamut = gamut;
+        const each = 1 + f.masks.len;
+        for (tables[0..each], tables[each..][0..each], 0..) |*normal, *above, i| {
+            normal.bakeOne(&f, i);
+            above.bakeAbove(&f, i);
+        }
+        const t: Tables = .of(&f, tables[0..each]);
+        var view = std.mem.zeroes(c.FcImageView);
+        view.hdr[2] = room;
+        const finish = f.forShader(1, .window);
+        const stock = if (f.film_look.stock) |of| try of.forShader(gpa) else try gpa.dupe(f32, &Stock.none);
+        defer gpa.free(stock);
+        switch (c.fc_test_colors(@import("../platform/shaders.zig").source, &view, &finish, &tables[0].channels[0], 2 * each * Curves.floats, &color_table.Table.none, color_table.Table.none.len, stock.ptr, stock.len, &unproofed, unproofed.len, &in[0], &out[0], n)) {
+            0 => {},
+            1 => return error.SkipZigTest,
+            else => return error.Shader,
+        }
+        for (in, out, 0..) |v, got, i| {
+            const cover = sampleCover(v[3]);
+            const places = placeOf(&f, i, v[3]);
+            const here: Tables.Places = .{ .normal = if (f.film_look.isLocal()) &places[0] else null, .above = if (f.film_look.isLocal()) &places[1] else null };
+            const camera = v[0..3].*;
+            if (room == 0) {
+                for (t.pixel(&f, camera, cover[0..f.masks.len], here), got[0..3]) |want, x| try testing.expectApproxEqAbs(want, x, 1.0 / 255.0);
+                continue;
+            }
+            for (t.pixelAbove(tables[each..][0..each], &f, camera, camera, cover[0..f.masks.len], here), got[0..3]) |want, x| {
+                try testing.expectApproxEqAbs(srgb.toTone(srgb.toLight(want) * @exp2(f.hdr_stops)), x, 4.0 / 255.0);
+            }
+        }
+    };
+}
+
+test "eight pixels with a film look are what they are one at a time" {
+    stocks.setFolder(testing.allocator, testing.io, stocks.for_tests);
+    defer stocks.close();
+    const source = testSource();
+    var e = masked_sample;
+    e.film_look = .{ .stock = .cool, .amount = 0.8, .bleach = 0.4, .grain = 0.4, .grain_style = 0.1, .halation = 0.5, .bloom = 0.5 };
+    e.geometry.src_w = 3000;
+    e.geometry.src_h = 2000;
+    const f: Finish = .of(&source, &e);
+    const curves = try testing.allocator.alloc(Curves, 1 + f.masks.len);
+    defer testing.allocator.free(curves);
+    Curves.bakeAll(curves, &f);
+    const t: Tables = .of(&f, curves);
+    var random: std.Random.DefaultPrng = .init(22);
+    for (0..500) |round| {
+        var camera: [3]simd.F = undefined;
+        var cover: [masks.max]simd.F = undefined;
+        inline for (0..simd.n) |i| {
+            for (&camera, sampleColor(random.random(), round + i)) |*o, v| o[i] = v;
+            for (&cover, sampleCover(random.random().float(f32))) |*o, v| o[i] = v;
+        }
+        const here: film_look.Here = .{ .noise = f.film_look.size.lanes(simd.middles(round), @splat(3.5), 1), .glow = .{ @splat(0.01), simd.middles(0) * simd.splat(0.001), @splat(-0.002) } };
+        const all = t.pixels(&f, camera, cover[0..f.masks.len], &here);
+        inline for (0..simd.n) |i| {
+            var under: [masks.max]f32 = undefined;
+            for (&under, cover) |*o, v| o.* = v[i];
+            const one = t.pixel(&f, .{ camera[0][i], camera[1][i], camera[2][i] }, under[0..f.masks.len], .{ .normal = &here, .lane = i });
+            for (one, all) |want, v| try testing.expectApproxEqAbs(want, v[i], 2e-6);
+        }
+    }
+}
+
+test "a part of a picture glows and has grain as all of it does, and HDR leaves the normal one alone" {
+    const gpa = testing.allocator;
+    const source = testSource();
+    const w = 320;
+    const h = 240;
+    var e = samples[0];
+    e.tone.exposure = 1;
+    e.film_look = .{ .grain = 0.5, .halation = 1, .bloom = 1 };
+    e.geometry.src_w = w;
+    e.geometry.src_h = h;
+    const all = try gpa.alloc(f16, 3 * w * h);
+    defer gpa.free(all);
+    @memset(all, 0.05);
+    for (0..3) |k| for (100..120) |y| @memset(all[k * w * h + y * w + 140 ..][0..20], 1);
+    const planes: [3][]const f16 = .{ all[0 .. w * h], all[w * h ..][0 .. w * h], all[2 * w * h ..] };
+    var small: [3]Proxy = undefined;
+    for (&small, planes) |*p, plane| {
+        p.* = try .init(gpa, w, h);
+        p.update(plane, w, 0, h);
+    }
+    defer for (&small) |*p| p.deinit(gpa);
+    var made: [2][]f32 = undefined;
+    for (&made, [_]bool{ false, true }) |*o, on| {
+        e.hdr = .{ .enabled = on, .stops = 2 };
+        var f: Finish = .of(&source, &e);
+        const curves = try gpa.alloc(Curves, 1);
+        defer gpa.free(curves);
+        Curves.bakeAll(curves, &f);
+        var glows = (try f.glowsOf(gpa, curves, .{ small[0].data, small[1].data, small[2].data }, small[0].w, .{ .step = Proxy.factor })).?;
+        defer glows.deinit(gpa);
+        try testing.expectEqual(on, glows.above.w > 0);
+        f.glows = &glows;
+        o.* = try gpa.alloc(f32, 3 * w * h);
+        try f.run(gpa, f16, f32, planes, w, 0, 0, .{ o.*[0 .. w * h], o.*[w * h ..][0 .. w * h], o.*[2 * w * h ..] }, w, .{});
+        // 100 by 60 pixels of it, from 90, 80.
+        const part = try gpa.alloc(f32, 3 * 100 * 60);
+        defer gpa.free(part);
+        try f.run(gpa, f16, f32, planes, w, 90, 80, .{ part[0..6000], part[6000..12000], part[12000..] }, 100, .{});
+        for (0..3) |k| for (0..60) |y| for (0..100) |x| {
+            try testing.expectApproxEqAbs(o.*[k * w * h + (80 + y) * w + 90 + x], part[k * 6000 + y * 100 + x], 1e-6);
+        };
+    }
+    defer for (made) |m| gpa.free(m);
+    try testing.expectEqualSlices(f32, made[0], made[1]);
 }

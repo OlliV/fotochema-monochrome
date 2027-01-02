@@ -32,6 +32,8 @@ const Tables = @import("pixels.zig").Tables;
 const color = @import("color.zig");
 const InColors = @import("../detail/in_colors.zig").InColors;
 const Raster = @import("../masks/raster.zig").Raster;
+const film_look = @import("../film_look/film_look.zig");
+const Glow = @import("../film_look/glow.zig").Glow;
 
 /// Where the shader draws. To the window go tones in sRGB, beyond 0 and 1 for what only
 /// Display P3 has, and to video light with the primaries of the monitor.
@@ -54,6 +56,10 @@ pub const Finish = struct {
     wheels: Wheels,
     channel_curves: curve.Channels,
     chroma: Chroma,
+    /// After the grade and before `chroma`.
+    film_look: film_look.Effect,
+    /// What `glowsOf` made, while they are drawn with.
+    glows: ?*const Glows = null,
     rings: slices.Rings = .{},
     ends: Ends = .{},
     roll_off: f32,
@@ -85,6 +91,7 @@ pub const Finish = struct {
             .wheels = e.wheels,
             .channel_curves = e.channel_curves,
             .chroma = e.chroma,
+            .film_look = if (modes.of(e.medium).has(.film_look)) .of(&e.film_look, e.geometry.src_w, e.geometry.src_h) else .{},
             .rings = .of(e.slices, e.masks.slice()),
             .roll_off = e.roll_off,
             .hdr_stops = if (modes.of(e.medium).has(.hdr) and e.hdr.enabled) std.math.clamp(e.hdr.stops, 0, 8) else 0,
@@ -205,6 +212,12 @@ pub const Finish = struct {
         if (f.shine) |*s| return s.stops[Shine.steps] > 0.01;
         if (f.film != null) return false;
         if (f.ends.top > 1.001) return true;
+        // Some looks make white brighter in one of the colors, and bloom adds light to it.
+        if (f.film_look.bloom > 0) return true;
+        if (f.film_look.stock != null) {
+            const white = f.gamut.of(f.film_look.look(@splat(@min(1, fwg.fromLog(f.ends.top * grades.paper)))));
+            if (@max(white[0], white[1], white[2]) > 1.001) return true;
+        }
         for (f.masks) |*m| if (f.masked(m).ends.top > 1.001) return true;
         return false;
     }
@@ -344,6 +357,8 @@ pub const Finish = struct {
             for (&plain_light, sums[0]) |*v, t| v.* = srgb.toLight(std.math.clamp(t, 0, 1));
             for (&above, sums[1]) |*v, t| v.* = srgb.toLight(std.math.clamp(t, 0, srgb.toTone(most)));
         }
+        plain_light = f.film_look.look(plain_light);
+        above = f.film_look.look(above);
         if (f.shine) |*s| {
             above = plain_light;
             for (&above, s.gains(s.each(&f.film.?, f.light(calm)), normal)) |*v, by| v.* *= by;
@@ -451,7 +466,8 @@ pub const Finish = struct {
     }
 
     /// Exactly, but slowly. What several masks do adds up in tones, each measured
-    /// from the picture without any, as in monochrome. `run` goes by tables of it. `cover` is how much of
+    /// from the picture without any, as in monochrome. `run` goes by tables of it, and adds
+    /// what depends on the place: halation, bloom and grain of *Film look*. `cover` is how much of
     /// each mask there is, 0 to 1, or empty for the picture without any.
     pub fn pixel(f: *const Finish, camera: [3]f32, cover: []const f32) [3]f32 {
         const wide = f.light(camera);
@@ -464,6 +480,7 @@ pub const Finish = struct {
             }
             for (&done, sum) |*v, t| v.* = srgb.toLight(std.math.clamp(t, 0, 1));
         }
+        done = f.film_look.look(done);
         done = f.chromaUnder(cover).apply(&f.rings, cover, done);
         var out = f.gamut.compressor().apply(f.gamut.of(done));
         for (&out) |*v| v.* = srgb.toTone(std.math.clamp(v.*, 0, 1));
@@ -507,7 +524,9 @@ pub const Finish = struct {
                             for (some[0..n], plane[begin..][0..n]) |*s, v| s.* = @floatCast(v);
                             o.* = some;
                         }
-                        for (j.out, j.tables.pixels(j.f, camera, under[0..count])) |plane, v| {
+                        var place: film_look.Here = undefined;
+                        const here = j.f.hereAt(.normal, j.cover.step, j.x0 + x, j.y0 + y, &place);
+                        for (j.out, j.tables.pixels(j.f, camera, under[0..count], here)) |plane, v| {
                             const some: [simd.n]f32 = v;
                             for (plane[y * j.out_w + x ..][0..n], some[0..n]) |*o, s| o.* = @floatCast(s);
                         }
@@ -517,6 +536,85 @@ pub const Finish = struct {
         };
         const work: Work = .{ .f = f, .tables = &tables, .in = in, .w = w, .x0 = x0, .y0 = y0, .out = out, .out_w = out_w, .cover = cover };
         parallel.balanced(out[0].len / out_w, &work, Work.rows);
+    }
+
+    /// What *Halation* and *Bloom* add to the normal picture, and to the one in HDR.
+    pub const Glows = struct {
+        normal: Glow,
+        above: Glow = .{},
+
+        pub fn deinit(g: *Glows, gpa: std.mem.Allocator) void {
+            g.normal.deinit(gpa);
+            g.above.deinit(gpa);
+        }
+    };
+
+    /// Made of a small copy of the scan, `w` wide, with what *Presence* and *Detail* did to
+    /// it, and the `curves` of the picture. Null if nothing glows.
+    pub fn glowsOf(f: *const Finish, gpa: std.mem.Allocator, curves: []const Curves, small: [3][]const f32, w: usize, cover: Cover) !?Glows {
+        if (!f.film_look.glows()) return null;
+        const n = small[0].len;
+        const all = try gpa.alloc(f32, 3 * n);
+        defer gpa.free(all);
+        const planes: [3][]f32 = .{ all[0..n], all[n..][0..n], all[2 * n ..] };
+        const tables: Tables = .of(f, curves);
+        const Work = struct {
+            f: *const Finish,
+            tables: *const Tables,
+            /// For HDR.
+            above: ?[]const Curves,
+            small: [3][]const f32,
+            out: [3][]f32,
+            w: usize,
+            cover: Cover,
+            fn rows(j: *const @This(), first: usize, last: usize) void {
+                var under: [masks.max][simd.n]f32 = undefined;
+                var own: [masks.max]f32 = undefined;
+                const count = j.f.masks.len;
+                for (first..last) |y| for (0..j.w) |x| {
+                    const lane = x % simd.n;
+                    if (lane == 0) for (under[0..count], 0..) |*v, m| {
+                        v.* = j.cover.lanes(m, x, y);
+                    };
+                    for (own[0..count], under[0..count]) |*v, lanes| v.* = lanes[lane];
+                    const i = y * j.w + x;
+                    const camera: [3]f32 = .{ j.small[0][i], j.small[1][i], j.small[2][i] };
+                    for (j.out, j.tables.glowing(j.above, j.f, camera, own[0..count])) |plane, v| plane[i] = v;
+                };
+            }
+        };
+        var work: Work = .{ .f = f, .tables = &tables, .above = null, .small = small, .out = planes, .w = w, .cover = cover };
+        parallel.balanced(n / w, &work, Work.rows);
+        var out: Glows = .{ .normal = try .of(gpa, &f.film_look, planes, w, cover.step) };
+        errdefer out.deinit(gpa);
+        if (f.hdr_stops > 0) {
+            const above = try gpa.alloc(Curves, curves.len);
+            defer gpa.free(above);
+            for (above, 0..) |*o, i| o.bakeAbove(f, i);
+            work.above = above;
+            parallel.balanced(n / w, &work, Work.rows);
+            out.above = try .of(gpa, &f.film_look, planes, w, cover.step);
+        }
+        return out;
+    }
+
+    const Side = enum { normal, above };
+
+    /// What *Film look* goes by at eight pixels of planes each of which is `step` pixels of
+    /// the scan wide. Null if it has nothing that depends on the place.
+    fn hereAt(f: *const Finish, side: Side, step: f32, x: usize, y: usize, room: *film_look.Here) ?*const film_look.Here {
+        if (!f.film_look.isLocal()) return null;
+        room.* = .{ .glow = f.glowAt(side, step, x, y) };
+        if (f.film_look.grain > 0) room.noise = f.film_look.size.lanes(simd.middles(x) * simd.splat(step), simd.splat((@as(f32, @floatFromInt(y)) + 0.5) * step), step);
+        room.spread = f.film_look.size.spreadAt(step);
+        return room;
+    }
+
+    fn glowAt(f: *const Finish, side: Side, step: f32, x: usize, y: usize) [3]simd.F {
+        const g = f.glows orelse return @splat(@splat(0));
+        const of_side = if (side == .above) &g.above else &g.normal;
+        if (of_side.w == 0) return @splat(@splat(0));
+        return of_side.lanes(simd.middles(x) * simd.splat(step), (@as(f32, @floatFromInt(y)) + 0.5) * step);
     }
 
     /// How HDR of a color negative leaves out grain.
@@ -558,11 +656,18 @@ pub const Finish = struct {
                 const count = j.f.masks.len;
                 var under: [masks.max][simd.n]f32 = undefined;
                 var own: [masks.max]f32 = undefined;
+                var places: [2]film_look.Here = undefined;
+                var here: [2]?*const film_look.Here = @splat(null);
                 for (first..last) |y| for (0..j.out_w) |x| {
                     const lane = x % simd.n;
-                    if (lane == 0) for (under[0..count], 0..) |*v, m| {
-                        v.* = j.cover.lanes(m, j.x0 + x, j.y0 + y);
-                    };
+                    if (lane == 0) {
+                        for (under[0..count], 0..) |*v, m| v.* = j.cover.lanes(m, j.x0 + x, j.y0 + y);
+                        here[0] = j.f.hereAt(.normal, j.cover.step, j.x0 + x, j.y0 + y, &places[0]);
+                        if (here[0] != null) {
+                            places[1] = .{ .noise = places[0].noise, .spread = places[0].spread, .glow = j.f.glowAt(.above, j.cover.step, j.x0 + x, j.y0 + y) };
+                            here[1] = &places[1];
+                        }
+                    }
                     for (own[0..count], under[0..count]) |*v, lanes| v.* = lanes[lane];
                     var camera: [3]f32 = undefined;
                     for (&camera, j.in) |*v, plane| v.* = @floatCast(plane[(j.y0 + y) * j.w + j.x0 + x]);
@@ -570,7 +675,7 @@ pub const Finish = struct {
                     if (j.grain) |*g| for (&calm, g.calmingAt(j.w, j.x0 + x, j.y0 + y)) |*v, by| {
                         v.* *= by;
                     };
-                    for (j.out, j.tables.pixelAbove(j.above, j.f, camera, calm, own[0..count])) |plane, v| plane[y * j.out_w + x] = v;
+                    for (j.out, j.tables.pixelAbove(j.above, j.f, camera, calm, own[0..count], .{ .normal = here[0], .above = here[1], .lane = lane })) |plane, v| plane[y * j.out_w + x] = v;
                 };
             }
         };
@@ -613,7 +718,16 @@ pub const Finish = struct {
             .measured = byRows(f.measured.matrix()),
             .above = .{ f.hdr_stops, blank_from, blank_to, gain_offset },
             .shine = if (f.shine) |*s| .{ 1, s.color, s.start, 0 } else @splat(0),
+            .film_look = undefined,
+            .film_grain = undefined,
+            .film_silver = .{ f.film_look.bleach_bypass, 0, 0, 0 },
+            .film_style = .{ f.film_look.size.own, f.film_look.size.own_coarse, f.film_look.size.sand, 0 },
         };
+        const e = &f.film_look;
+        // The bands of the test strip would each need a glow of their own.
+        const halation = if (bands > 1) 0 else e.halation;
+        out.film_look = .{ if (e.stock != null) e.amount else 0, halation, if (bands == 1 and e.glows()) 1 else 0, e.grain };
+        out.film_grain = .{ e.size.fine, e.size.coarse, e.size.middle[0], e.size.middle[1] };
         const ends = f.tones();
         out.tone_base = ends.base ++ .{@as(f32, if (ends.invert) 1 else 0)};
         out.tone_range = ends.range ++ .{@as(f32, @floatFromInt(@backingInt(gamut)))};

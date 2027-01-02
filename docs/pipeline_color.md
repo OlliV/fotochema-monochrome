@@ -18,7 +18,9 @@ These are the steps of the finish, `Finish` in `src/color_pipeline/finish.zig`, 
 | Film, film only | Each channel is stretched and bent, then the filters of the *Color head* | Tones in FWG's primaries |
 | Exposure, grade, and curves | Each channel on its own, see [below](#the-grade) | Light in FWG, 0 to 1 |
 | Masks | What each adds to the grade, by how much it covers | The same |
-| *Saturation*, *Color boost*, *Hue shift*, and *Color slices* | Scale the distance from grey in Oklab, and turn around it; the density of the slices scales the light. Between the process and the fitting, only this mixes the channels | The same, maybe a little outside 0 to 1 |
+| *Film look*: its colors | A table, mixed in by *Amount*, then *Bleach* | Light in FWG, maybe outside 0 to 1 from here on |
+| *Film look*: halation, bloom, and grain | The first two add light that was spread in the 1/8 copy, the last a pattern that goes by the place in the scan | The same |
+| *Saturation*, *Color boost*, *Hue shift*, and *Color slices* | Scale the distance from grey in Oklab, and turn around it; the density of the slices scales the light. Between the process and the fitting, only this and *Film look* mix the channels | The same |
 | Fitting | A matrix to sRGB or Display P3, then colors outside it are eased in | Light in sRGB or Display P3 |
 | Curve of sRGB | Both spaces have this one | Finished tones |
 
@@ -109,6 +111,17 @@ Each mask has three tables more, as if it covered everything. They start from th
 
 Masks for some colors go by hue and saturation before the grade, with film already developed (`Finish.ungraded`). Masks for some tones go by the monochrome picture, see below.
 
+### Film look
+
+All of it is off unless asked for, and then takes no time. The code is in `src/film_look/`.
+
+- **The colors** come from a `.cube` file for linear Rec. 709. When a look is first used, it is converted once to a table in FWG with 65 steps along each side, by the root of the light, so nothing leaves FWG for it. That also holds colors outside Rec. 709, which the file doesn't have: what is below 0 there goes through a matrix that was fitted to the file. What is above white is scaled down to the table and back up, so bright colors keep their hue. Black stays black.
+- **Bleach** comes right after the table, and does nothing at 100%. It multiplies the three channels by the same number, which goes by how light the color is, and mixes some grey into them. Black, middle grey, and white keep their light, and what is above white goes on in proportion.
+- **Halation and bloom** need the light around a pixel, so they can't be in the finish alone. `Finish.glowsOf` takes the 1/8 copy through the grade and the look, and blurs what glows: for halation the light of the bright parts, in the color it gets in the film, and for bloom all of it. The result is one small layer, and with HDR another for the brighter picture. The screen, the scopes, and exports all use that layer, so they agree. Halation also takes from each pixel what it gave, so an even area doesn't change.
+- **Grain** is a smooth pattern of random numbers made from the place in the scan, so there is nothing to store, and it doesn't move when the picture is cropped. Its size is a share of the short side. *Grain style* changes how much of it each color has of its own, and towards sand also how strong it is at each tone, and skews it to bright specks in the shadows, by its square, which leaves the mean alone. Where a pixel of the screen covers several of the scan it is weakened as much as averaging them would do.
+
+*Before and after* has none of it on the left. The bands of a test strip have no halation or bloom, as each band would need layers of its own.
+
 ### Smart looks
 
 Each look in the list (`src/smart_looks/looks.zig`) is one more mask, of the kind that fog gets (`found`), with a grade made from the look and its settings. *Darker background* is the mask of the people, inverted. `Edit.drawn()` adds them after the user's own when something is drawn, exported, or made a thumbnail of, and they are never in the list of masks that is saved. So everything that is said about masks goes for them, in monochrome as well.
@@ -193,12 +206,14 @@ flowchart TB
     subgraph cpu3["CPU, prepared from the edit"]
         matrix["Matrix of<br/>the process"]
         look["Its table<br/>or profile,<br/>sent once"]
+        stock["Table of the<br/>film look,<br/>sent once"]
         curves["Tables<br/>film, exposure,<br/>grade, curves;<br/>three for the picture<br/>and for each mask"]
         proof["Table of the paper<br/>only while proofing"]
     end
 
     subgraph small["CPU, on a copy of 1/8 size"]
         done["The same finish"]
+        glow["What halation<br/>and bloom add"]
         scopes["Parade, vectorscope,<br/>histogram, waveform"]
         done --> scopes
     end
@@ -209,12 +224,13 @@ flowchart TB
         wide["Matrix to FWG"]
         process["Process"]
         tone["Tables, with masks"]
+        film["Film look"]
         chroma["Saturation,<br/>color boost, hue,<br/>and slices"]
         fit["Fit into sRGB<br/>or Display P3"]
         edges["Vignette"]
         paper["As in print;<br/>clipping"]
         ui["Interface on top"]
-        sample --> detail --> wide --> process --> tone --> chroma --> fit --> edges --> paper --> ui
+        sample --> detail --> wide --> process --> tone --> film --> chroma --> fit --> edges --> paper --> ui
     end
 
     screen(["Screen"])
@@ -231,6 +247,8 @@ flowchart TB
     matrix --> wide
     look --> process
     curves --> tone & done
+    stock --> film & done
+    done --> glow --> film
     proof --> paper
     scopes --> ui
     ui --> screen
@@ -238,8 +256,8 @@ flowchart TB
     classDef cpu fill:#cfe2f7,stroke:#2f6da8,color:#0b2c4a
     classDef gpu fill:#fbdcb8,stroke:#b8671a,color:#4a2706
     classDef data fill:#e4e4e4,stroke:#777777,color:#222222
-    class decode,noise,flat,ca,demosaic,falloff,heal,layers,raster,matrix,look,curves,proof,done,scopes cpu
-    class sample,detail,wide,process,tone,chroma,fit,edges,paper,ui gpu
+    class decode,noise,flat,ca,demosaic,falloff,heal,layers,raster,matrix,look,stock,curves,proof,done,glow,scopes cpu
+    class sample,detail,wide,process,tone,film,chroma,fit,edges,paper,ui gpu
     class raw,edit,mono,scan,screen data
     classDef group fill:none,stroke:#888888,stroke-dasharray:4 3
     class cpu1,cpu2,cpu3,small,gpu group
@@ -304,6 +322,8 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | The box that the scopes measure | Scopes | Nothing |
 | Vignette | Scopes | A few numbers |
 | Grade, wheels, curves, *Roll-off*, *Saturation*, *Color boost*, *Hue shift*, *Color slices* | The finish | Tables of 4097 values, three for the picture and for each mask, and a few numbers |
+| *Film look*: its colors, *Amount*, *Bleach*, and grain | The finish | A few numbers, and the table if it is another |
+| Halation and bloom | The finish, and what they add; that again with any change to the finish while they are on | One small layer, or two with HDR |
 | HDR | A second set of tables; for film the scan without grain, the first time | The tables, and a few numbers; that scan the first time |
 | *White point*, film range, filters of the *Color head* | The finish; the layer for haze, if there is any; masks limited to some colors | The same, and that layer and those masks |
 | Process | The finish; masks limited to some colors | The same, and the table or profile if it is another |
@@ -337,6 +357,7 @@ Opening a file and decoding others meanwhile is [as in monochrome](pipeline_mono
 | Grade | `graded`, `balanced`, and `RollOff` in `src/color_pipeline/grade.zig`, `shape` in `src/tone/tone.zig` |
 | Tables | `Curves` in `src/color_pipeline/curves.zig` |
 | Smart looks | `src/smart_looks/looks.zig`, `src/smart_looks/finder.zig`, `Edit.drawn` in `src/edits/edit.zig`; in the background by `App.seekParts` |
+| *Film look* | `Effect` in `src/film_look/film_look.zig`, `Finish.glowsOf`; `film_look` and `film_local` in the shader |
 | Masks | `Finish.masked` in `src/color_pipeline/finish.zig`, `src/masks/hues.zig` for those limited to some colors |
 | *Saturation*, *Color boost*, and *Hue shift* | `Chroma` in `src/color_pipeline/wheels.zig`, `color_chroma` in the shader |
 | *Color slices* | `Ring` in `src/color_pipeline/slices.zig`, and `Rings` with those of masks, applied by `Chroma`; `color_slice` and `color_sliced` in the shader |

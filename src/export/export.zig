@@ -28,6 +28,10 @@ const hdr = @import("../tone/hdr.zig");
 const gain = @import("gain.zig");
 const Flattened = @import("../sensor/flatten.zig").Flattened;
 const contrast = @import("../color_pipeline/contrast.zig");
+const Proxy = @import("../sensor/proxy.zig").Proxy;
+const Cover = @import("../color_pipeline/finish.zig").Cover;
+const InColors = @import("../detail/in_colors.zig").InColors;
+const ColorCurves = @import("../color_pipeline/curves.zig").Curves;
 const Finish = @import("../color_pipeline/finish.zig").Finish;
 const Layers = @import("../detail/layers.zig").Layers;
 const Raster = @import("../masks/raster.zig").Raster;
@@ -308,6 +312,10 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const sensor.Source, given:
         defer calm.deinit(gpa);
         const as_scanned: []f16 = if (calms and contrast.layersFor(&edit).any) try pages.dupe(f16, pixels) else &.{};
         defer pages.free(as_scanned);
+        // From the same small copy as on the screen, so that both glow alike.
+        var glows = try glowsOf(gpa, planes, w, &last, &edit, &raster);
+        defer if (glows) |*g| g.deinit(gpa);
+        if (glows) |*g| last.glows = g;
         try contrast.applyDetail(gpa, planes, w, &last, &edit, &raster, .{ .x0 = area.x0, .y0 = area.y0, .x1 = area.x0 + area.w, .y1 = area.y0 + area.h });
         try last.run(gpa, f16, f32, planes, w, area.x0, area.y0, parts, area.w, .{ .raster = &raster });
         if (!shines) {
@@ -332,6 +340,31 @@ fn renderColorsBoth(gpa: std.mem.Allocator, source: *const sensor.Source, given:
         }
     }
     return out;
+}
+
+/// What *Halation* and *Bloom* add, as `drawColors` in `src/document/coloring.zig` has it.
+fn glowsOf(gpa: std.mem.Allocator, planes: colors.Planes, w: usize, f: *const Finish, edit: *const Edit, raster: *const Raster) !?Finish.Glows {
+    if (!f.film_look.glows()) return null;
+    const h = planes[0].len / w;
+    var small: [3]Proxy = undefined;
+    var made: usize = 0;
+    defer for (small[0..made]) |*p| p.deinit(gpa);
+    for (&small, planes) |*p, plane| {
+        p.* = try .init(gpa, w, h);
+        made += 1;
+        p.update(plane, w, 0, h);
+    }
+    const in: [3][]f32 = .{ small[0].data, small[1].data, small[2].data };
+    const cover: Cover = .{ .raster = raster, .step = Proxy.factor };
+    if (contrast.hasPresence(edit)) {
+        var layers: InColors = try .fromSmall(gpa, in, f.full, small[0].w, @floatFromInt(w), contrast.tonesFor(f, edit));
+        defer layers.deinit();
+        contrast.changeArea(f32, in, &layers, small[0].w, f, edit, cover, .{ .x1 = small[0].w, .y1 = small[0].h });
+    }
+    const curves = try gpa.alloc(ColorCurves, 1 + f.masks.len);
+    defer gpa.free(curves);
+    ColorCurves.bakeAll(curves, f);
+    return f.glowsOf(gpa, curves, in, small[0].w, cover);
 }
 
 /// The source with its noise taken away, as on the screen. Null if none is to be.

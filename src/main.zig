@@ -4,6 +4,7 @@ const c = @import("c");
 const App = @import("app/app.zig").App;
 const settings = @import("settings.zig");
 const models = @import("models.zig");
+const stocks = @import("film_look/stocks.zig");
 const paths = @import("paths.zig");
 const preferences = @import("preferences.zig");
 const color_panel = @import("color_panel/color_panel.zig");
@@ -175,13 +176,17 @@ pub fn main(init: std.process.Init) !void {
     var model_folder: [4096]u8 = @splat(0);
     c.fc_support_folder("Models", &model_folder, model_folder.len);
     models.setFolder(init.io, std.mem.sliceTo(&model_folder, 0));
+    var stock_folder: [4096]u8 = @splat(0);
+    c.fc_resource_folder("Film Looks", &stock_folder, stock_folder.len);
+    stocks.setFolder(init.gpa, init.io, std.mem.sliceTo(&stock_folder, 0));
+    defer stocks.close();
     if (args.len > 2 and std.mem.eql(u8, args[1], "--script")) return scripts.script(init.io, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "--mcp-headless")) {
         if (!c.fc_headless_init(shaders)) return error.NoGpu;
         return headless.serve(&app, init.io, args[2..]);
     }
     c.fc_keep_settings();
-    var layout: [256]u8 = @splat(0);
+    var layout: [320]u8 = @splat(0);
     c.fc_get_setting("panels", &layout, layout.len);
     app.panels = .parse(std.mem.sliceTo(&layout, 0));
     var copy: [1024]u8 = @splat(0);
@@ -283,6 +288,10 @@ test {
     _ = @import("export/presets.zig");
     _ = @import("export/tags.zig");
     _ = @import("files.zig");
+    _ = @import("film_look/film_look.zig");
+    _ = @import("film_look/glow.zig");
+    _ = @import("film_look/grain.zig");
+    _ = @import("film_look/stocks.zig");
     _ = @import("flat_field/flat.zig");
     _ = @import("geometry/geometry.zig");
     _ = @import("geometry/perspective.zig");

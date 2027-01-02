@@ -75,6 +75,10 @@ void fc_support_folder(const char *name, char *out, size_t size) {
     if (![[[support URLByAppendingPathComponent:@"Fotochema Monochrome"] URLByAppendingPathComponent:@(name)] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
 }
 
+void fc_resource_folder(const char *name, char *out, size_t size) {
+    if (![[NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@(name)] getFileSystemRepresentation:out maxLength:size]) out[0] = 0;
+}
+
 // Some folders in the cloud have a Trash of their own that doesn't work. From
 // there a file is first moved to this disk, and then to the Trash of the Mac.
 static BOOL trashFromHere(NSURL *url, NSError **error) {

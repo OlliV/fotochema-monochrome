@@ -90,6 +90,11 @@ pub fn drawColors(d: *Document, edit: *const Edit, quick: bool, gamut: fwg.Gamut
         s.curves = try d.gpa.alloc(Curves, 1 + e.masks.len);
     }
     Curves.bakeAll(s.curves, &finish);
+    if (s.glows) |*g| g.deinit(d.gpa);
+    s.glows = null;
+    s.glows_stamp +%= 1;
+    s.glows = try finish.glowsOf(d.gpa, s.curves, in, s.small[0].w, cover);
+    if (s.glows) |*g| finish.glows = g;
     finish.runWith(s.curves, f32, f32, in, s.small[0].w, 0, 0, out, s.small[0].w, cover);
     color.see(&s.done, gamut, &s.seen);
     s.drawn = key;
@@ -125,7 +130,7 @@ pub fn sketch(d: *const Document, gpa: std.mem.Allocator, edit: *const Edit, lon
         }
     }
     const factor = Proxy.factor * step;
-    const finish: Finish = .from(&d.source, e, held.wb);
+    var finish: Finish = .from(&d.source, e, held.wb);
     var raster: Raster = .init(gpa, src_w, d.source.info.height, factor);
     defer raster.deinit();
     raster.reading.tone = e.tone;
@@ -141,6 +146,9 @@ pub fn sketch(d: *const Document, gpa: std.mem.Allocator, edit: *const Edit, lon
     const curves = try gpa.alloc(Curves, 1 + e.masks.len);
     defer gpa.free(curves);
     Curves.bakeAll(curves, &finish);
+    var glows = try finish.glowsOf(gpa, curves, in, w, cover);
+    defer if (glows) |*g| g.deinit(gpa);
+    if (glows) |*g| finish.glows = g;
     var out: Sketch = .{ .planes = undefined, .scale = 1 / @as(f32, @floatFromInt(step)) };
     const done = try gpa.alloc(f32, 3 * n);
     var to: [3][]f32 = undefined;
@@ -165,6 +173,7 @@ pub fn finishPlain(d: *const Document, gpa: std.mem.Allocator, edit: *const Edit
     const held = (d.colors orelse return error.NotDrawn).held orelse return error.NotDrawn;
     var e = edit.*;
     e.masks = .{};
+    e.film_look = e.film_look.onlyColors();
     const finish: Finish = .from(&d.source, &e, held.wb);
     var raster: Raster = .init(gpa, 8, 8, 8);
     defer raster.deinit();

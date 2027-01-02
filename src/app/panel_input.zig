@@ -392,7 +392,7 @@ fn panelResetTools(a: *App, shift: dials.Shift) void {
         },
         // The film and its framing and repairs stay.
         .down => {
-            for ([_]Section{ .grade, .curve, .slices, .toning, .presence, .detail, .vignette, .hdr, .masks }) |s| a.resetTool(s);
+            for ([_]Section{ .grade, .curve, .film_look, .slices, .toning, .presence, .detail, .vignette, .hdr, .masks }) |s| a.resetTool(s);
             a.notify("Everything reset but film, frame and repairs", .{});
         },
     }

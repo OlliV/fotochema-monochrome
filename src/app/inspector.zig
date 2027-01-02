@@ -106,6 +106,7 @@ pub fn inspector(a: *App) void {
                 .perspective => a.perspectiveSection(&col, d),
                 .grade => a.gradeSection(&col, d),
                 .curve => a.curveSection(&col, d),
+                .film_look => a.filmLookSection(&col, d),
                 .slices => a.slicesSection(&col, d),
                 .toning => a.toningSection(&col, d),
                 .presence => a.presenceSection(&col, d),
@@ -345,6 +346,6 @@ fn moveSection(a: *App, body: Rect, gaps: *const [panels.count + 1]f32) void {
 }
 
 pub fn savePanels(a: *App) void {
-    var buf: [256]u8 = undefined;
+    var buf: [320]u8 = undefined;
     c.fc_set_setting("panels", a.panels.format(&buf).ptr);
 }
